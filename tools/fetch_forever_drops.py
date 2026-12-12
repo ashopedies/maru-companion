@@ -27,7 +27,7 @@ DROPTABLES_URLS = [
     "https://raw.githubusercontent.com/valcheffnet/DropTables/master/DropTables_Data/Data.lua",
 ]
 KB_ITEM_SOURCES_URL = "https://gblaku.github.io/wow-forever-kb/api/item_sources.json"
-USER_AGENT = "MaruCompanion/1.0 (+https://github.com/ashopedies/maru-wow-forever)"
+USER_AGENT = "MaruCompanion/1.0 (+https://github.com/ashopedies/maru-companion)"
 ATTRIBUTION_COMMENT = "# Drop data: Drop Tables contributors (CC BY-SA 4.0) & wow-forever-kb"
 
 # Keep top N sources per item so farm cards can match a specific creature/node when present

@@ -46,7 +46,7 @@ EFFECT_CREATE_ITEM_2 = 157
 
 def fetch_csv(table: str) -> list[dict[str, str]]:
     url = BASE_URL.format(table=table)
-    req = urllib.request.Request(url, headers={"User-Agent": "maru-wow-forever/1.0"})
+    req = urllib.request.Request(url, headers={"User-Agent": "maru-companion/1.0"})
     with urllib.request.urlopen(req, timeout=60) as resp:
         text = resp.read().decode("utf-8", errors="replace")
     return list(csv.DictReader(io.StringIO(text)))
