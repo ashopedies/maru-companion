@@ -1,0 +1,240 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Default-deny global safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Hardened Global Helpers
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidRegion(val) {
+      return val is string && val.size() <= 8 && val in ['US', 'EU'];
+    }
+
+    function isValidRuleset(val) {
+      return val is string && val.size() <= 20 && val in ['Normal', 'PvP', 'RP', 'RP-PvP', 'Hardcore'];
+    }
+
+    function isValidFaction(val) {
+      return val is string && val.size() <= 16 && val in ['HORDE', 'ALLIANCE'];
+    }
+
+    function isValidWowClass(val) {
+      return val is string && val.size() <= 20 && val in [
+        'WARRIOR', 'MAGE', 'ROGUE', 'PRIEST', 'HUNTER', 'WARLOCK', 'PALADIN', 'SHAMAN', 'DRUID'
+      ];
+    }
+
+    function isValidSourceType(val) {
+      return val is string && val.size() <= 32 && val in ['BLIZZARD_ARMORY', 'WOWSIMS_IMPORT', 'SIMC_IMPORT'];
+    }
+
+    function isValidFightStyle(val) {
+      return val is string && val.size() <= 24 && val in ['PATCHWERK', 'CLEAVE', 'DUNGEON'];
+    }
+
+    function isValidTimestamp(val) {
+      return val is timestamp && val <= request.time;
+    }
+
+    // 1. Validation Helper: UserPreferences
+    function isValidUserPreferences(data, userId) {
+      return data.userId is string && data.userId.size() <= 128 && data.userId == userId &&
+             isValidRegion(data.defaultRegion) &&
+             isValidRuleset(data.defaultRuleset) &&
+             isValidFaction(data.defaultFaction) &&
+             (!('activeCharacterId' in data) || data.activeCharacterId == null || (data.activeCharacterId is string && data.activeCharacterId.size() <= 128)) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    // 2. Validation Helper: SavedCharacter
+    function isValidCharacter(data, userId) {
+      return data.userId is string && data.userId.size() <= 128 && data.userId == userId &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 40 &&
+             isValidRegion(data.region) &&
+             isValidRuleset(data.ruleset) &&
+             isValidFaction(data.faction) &&
+             isValidWowClass(data.wowClass) &&
+             data.spec is string && data.spec.size() >= 1 && data.spec.size() <= 40 &&
+             data.level is int && data.level >= 1 && data.level <= 60 &&
+             data.averageItemLevel is int && data.averageItemLevel >= 0 && data.averageItemLevel <= 150 &&
+             isValidSourceType(data.sourceType) &&
+             (!('renderUrl' in data) || data.renderUrl == null || (data.renderUrl is string && data.renderUrl.size() <= 500)) &&
+             (!('talentsSummary' in data) || data.talentsSummary == null || (data.talentsSummary is string && data.talentsSummary.size() <= 200)) &&
+             data.equippedSlots is list && data.equippedSlots.size() <= 18 &&
+             (data.equippedSlots.size() == 0 || data.equippedSlots[0] is map) &&
+             data.baseStats is map &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    // 3. Validation Helper: SimProfile
+    function isValidSimProfile(data, userId) {
+      return data.userId is string && data.userId.size() <= 128 && data.userId == userId &&
+             isValidId(data.characterId) &&
+             data.label is string && data.label.size() >= 1 && data.label.size() <= 60 &&
+             isValidFightStyle(data.fightStyle) &&
+             data.fightDurationSec is int && data.fightDurationSec >= 30 && data.fightDurationSec <= 900 &&
+             data.buffFlags is list && data.buffFlags.size() <= 16 &&
+             (data.buffFlags.size() == 0 || data.buffFlags[0] is string) &&
+             (data.lastSimulatedDps is number) && data.lastSimulatedDps >= 0 && data.lastSimulatedDps <= 50000 &&
+             (!('overrideSlot' in data) || data.overrideSlot == null || (data.overrideSlot is string && data.overrideSlot.size() <= 32)) &&
+             (!('overrideItemId' in data) || data.overrideItemId == null || (data.overrideItemId is int && data.overrideItemId >= 0)) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    // 4. Validation Helper: WatchlistItem
+    function isValidWatchlistItem(data, userId) {
+      return data.userId is string && data.userId.size() <= 128 && data.userId == userId &&
+             data.itemId is int && data.itemId >= 1 && data.itemId <= 9999999 &&
+             data.itemName is string && data.itemName.size() >= 1 && data.itemName.size() <= 100 &&
+             isValidRegion(data.region) &&
+             isValidRuleset(data.ruleset) &&
+             data.category is string && data.category.size() >= 1 && data.category.size() <= 40 &&
+             data.targetPriceCopper is int && data.targetPriceCopper >= 0 && data.targetPriceCopper <= 999999999 &&
+             data.lastSeenPriceCopper is int && data.lastSeenPriceCopper >= 0 && data.lastSeenPriceCopper <= 999999999 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    // User Preferences Document
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+
+      allow create: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       incoming().keys().hasAll(['userId', 'defaultRegion', 'defaultRuleset', 'defaultFaction', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'defaultRegion', 'defaultRuleset', 'defaultFaction', 'activeCharacterId', 'createdAt', 'updatedAt']) &&
+                       isValidUserPreferences(incoming(), userId);
+
+      allow update: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       isValidUserPreferences(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['defaultRegion', 'defaultRuleset', 'defaultFaction', 'activeCharacterId', 'updatedAt']);
+
+      allow delete: if isOwner(userId) && isValidId(userId);
+
+      // Saved Characters Subcollection
+      match /characters/{characterId} {
+        allow get: if isOwner(userId) && isValidId(characterId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(characterId) &&
+                         incoming().keys().hasAll([
+                           'userId', 'name', 'region', 'ruleset', 'faction', 'wowClass', 'spec',
+                           'level', 'averageItemLevel', 'sourceType', 'equippedSlots', 'baseStats',
+                           'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'name', 'region', 'ruleset', 'faction', 'wowClass', 'spec',
+                           'level', 'averageItemLevel', 'sourceType', 'renderUrl', 'talentsSummary',
+                           'equippedSlots', 'baseStats', 'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidCharacter(incoming(), userId);
+
+        allow update: if isOwner(userId) &&
+                         isValidId(characterId) &&
+                         isValidCharacter(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'name', 'region', 'ruleset', 'faction', 'wowClass', 'spec', 'level',
+                           'averageItemLevel', 'sourceType', 'renderUrl', 'talentsSummary',
+                           'equippedSlots', 'baseStats', 'updatedAt'
+                         ]);
+
+        allow delete: if isOwner(userId) && isValidId(characterId);
+      }
+
+      // Saved Sim Profiles Subcollection
+      match /simProfiles/{profileId} {
+        allow get: if isOwner(userId) && isValidId(profileId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(profileId) &&
+                         incoming().keys().hasAll([
+                           'userId', 'characterId', 'label', 'fightStyle', 'fightDurationSec',
+                           'buffFlags', 'lastSimulatedDps', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'characterId', 'label', 'fightStyle', 'fightDurationSec',
+                           'buffFlags', 'lastSimulatedDps', 'overrideSlot', 'overrideItemId',
+                           'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidSimProfile(incoming(), userId) &&
+                         exists(/databases/$(database)/documents/users/$(userId)/characters/$(incoming().characterId));
+
+        allow update: if isOwner(userId) &&
+                         isValidId(profileId) &&
+                         isValidSimProfile(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().characterId == existing().characterId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'label', 'fightStyle', 'fightDurationSec', 'buffFlags',
+                           'lastSimulatedDps', 'overrideSlot', 'overrideItemId', 'updatedAt'
+                         ]);
+
+        allow delete: if isOwner(userId) && isValidId(profileId);
+      }
+
+      // AH Watchlist Subcollection
+      match /watchlist/{watchId} {
+        allow get: if isOwner(userId) && isValidId(watchId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(watchId) &&
+                         incoming().keys().hasAll([
+                           'userId', 'itemId', 'itemName', 'region', 'ruleset', 'category',
+                           'targetPriceCopper', 'lastSeenPriceCopper', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'itemId', 'itemName', 'region', 'ruleset', 'category',
+                           'targetPriceCopper', 'lastSeenPriceCopper', 'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidWatchlistItem(incoming(), userId);
+
+        allow update: if isOwner(userId) &&
+                         isValidId(watchId) &&
+                         isValidWatchlistItem(incoming(), userId) &&
+                         incoming().userId == existing().userId &&
+                         incoming().itemId == existing().itemId &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'itemName', 'region', 'ruleset', 'category',
+                           'targetPriceCopper', 'lastSeenPriceCopper', 'updatedAt'
+                         ]);
+
+        allow delete: if isOwner(userId) && isValidId(watchId);
+      }
+    }
+  }
+}

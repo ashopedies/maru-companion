@@ -1,0 +1,9 @@
+<resources>
+    <string name="app_name">Maru</string>
+    <string name="brand_header_subtitle">WoW Forever companion</string>
+    <string name="brand_header_a11y_label">Maru, a WoW Forever companion</string>
+    <string name="auth_title">Maru</string>
+    <string name="auth_subtitle">Your Shiba Inu guide to World of Warcraft: Forever</string>
+    <string name="auth_pitch">Proactive gear upgrades, cap-aware on-device sims, and live Auction House charts—faster than alt-tabbing.</string>
+    <string name="auth_sign_in_google">Sign in with Google</string>
+</resources>

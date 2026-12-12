@@ -1,0 +1,1578 @@
+recipeId	profession	recipeName	requiredSkill	craftedItemId	craftedQty	reagents
+17632	Alchemy	Alchemist's Stone	275	13503	1	7078:8,7076:8,7082:8,7080:8,12803:8,9262:2,13468:4
+11461	Alchemy	Arcane Elixir	235	9155	1	8839:1,3821:1,8925:1
+7836	Alchemy	Blackmouth Oil	80	6370	1	6358:2,3371:1
+12609	Alchemy	Catseye Elixir	200	10592	1	3821:1,3818:1,3372:1
+6619	Alchemy	Cowardly Flight Potion	1	5632	1	5636:1,3356:1,3372:1
+4508	Alchemy	Discolored Healing Potion	50	4596	1	3164:1,2447:1,3371:1
+15833	Alchemy	Dreamless Sleep Potion	230	12190	1	8831:3,8925:1
+11449	Alchemy	Elixir of Agility	185	8949	1	3820:1,3821:1,3372:1
+1213571	Alchemy	Elixir of Alacrity	1	233977	1	13463:2,234012:2,234011:1,8925:1
+17557	Alchemy	Elixir of Brute Force	275	13453	1	8846:2,13466:2,8925:1
+426607	Alchemy	Elixir of Coalesced Regret	1	210708	1	3820:5,3372:1,3369:5,11083:1
+3177	Alchemy	Elixir of Defense	130	3389	1	3355:1,3820:1,3372:1
+11477	Alchemy	Elixir of Demonslaying	250	9224	1	8846:1,8845:1,8925:1
+11478	Alchemy	Elixir of Detect Demon	250	9233	1	8846:2,8925:1
+3453	Alchemy	Elixir of Detect Lesser Invisibility	195	3828	1	3358:1,3818:1,3372:1
+11460	Alchemy	Elixir of Detect Undead	230	9154	1	8836:1,8925:1
+11468	Alchemy	Elixir of Dream Vision	240	9197	1	8831:3,8925:1
+7845	Alchemy	Elixir of Firepower	140	6373	1	6371:2,3356:1,3372:1
+3450	Alchemy	Elixir of Fortitude	175	3825	1	3355:1,3821:1,3372:1
+21923	Alchemy	Elixir of Frost Power	190	17708	1	3819:2,3358:1,3372:1
+8240	Alchemy	Elixir of Giant Growth	90	6662	1	6522:1,2449:1,3371:1
+11472	Alchemy	Elixir of Giants	245	9206	1	8838:1,8846:1,8925:1
+11467	Alchemy	Elixir of Greater Agility	240	9187	1	8838:1,3821:1,8925:1
+11450	Alchemy	Elixir of Greater Defense	195	8951	1	3355:1,3821:1,3372:1
+26277	Alchemy	Elixir of Greater Firepower	250	21546	1	6371:3,4625:3,8925:1
+11465	Alchemy	Elixir of Greater Intellect	235	9179	1	8839:1,3358:1,8925:1
+22808	Alchemy	Elixir of Greater Water Breathing	215	18294	1	7972:1,8831:2,8925:1
+2333	Alchemy	Elixir of Lesser Agility	140	3390	1	3355:1,2452:1,3372:1
+2329	Alchemy	Elixir of Lion's Strength	1	2454	1	2449:1,765:1,3371:1
+3230	Alchemy	Elixir of Minor Agility	50	2457	1	2452:1,765:1,3371:1
+7183	Alchemy	Elixir of Minor Defense	1	5997	1	765:2,3371:1
+3188	Alchemy	Elixir of Ogre's Strength	150	3391	1	2449:1,3356:1,3372:1
+3174	Alchemy	Elixir of Poison Resistance	120	3386	1	1288:1,2453:1,3372:1
+11476	Alchemy	Elixir of Shadow Power	250	9264	1	8845:3,8925:1
+17554	Alchemy	Elixir of Superior Defense	265	13445	1	13423:2,8838:1,8925:1
+7179	Alchemy	Elixir of Water Breathing	90	5996	1	3820:1,6370:2,3371:1
+11447	Alchemy	Elixir of Waterwalking	170	8827	1	6370:1,3357:1,3372:1
+3171	Alchemy	Elixir of Wisdom	90	3383	1	785:1,2450:2,3371:1
+1213559	Alchemy	Elixir of the Honey Badger	1	233967	1	13465:2,234012:2,234011:1,8925:1
+1213565	Alchemy	Elixir of the Ironside	1	233969	1	13467:2,234012:2,234011:1,8925:1
+1213563	Alchemy	Elixir of the Mage-Lord	1	233968	1	13466:2,234012:2,234011:1,8925:1
+17571	Alchemy	Elixir of the Mongoose	280	13452	1	13465:2,13466:2,8925:1
+17555	Alchemy	Elixir of the Sages	270	13447	1	13463:1,13466:2,8925:1
+7837	Alchemy	Fire Oil	130	6371	1	6359:2,3371:1
+7257	Alchemy	Fire Protection Potion	165	6049	1	4402:1,6371:1,3372:1
+1213546	Alchemy	Flask of Ancient Knowledge	1	233964	1	16203:1,234011:1,13512:1,8925:1
+17638	Alchemy	Flask of Chromatic Resistance	300	13513	1	13467:30,13465:10,13468:1,8925:1
+17636	Alchemy	Flask of Distilled Wisdom	300	13511	1	13463:30,13467:10,13468:1,8925:1
+446226	Alchemy	Flask of Everlasting Nightmares	1	221024	1	221021:10,220688:1,8925:1
+1213552	Alchemy	Flask of Madness	1	233962	1	16203:1,234010:1,13513:1,8925:1
+446851	Alchemy	Flask of Nightmarish Mojo	1	221313	1	221021:5,8925:1,221312:5
+17634	Alchemy	Flask of Petrification	300	13506	1	13423:30,13465:10,13468:1,8925:1
+448085	Alchemy	Flask of Restless Dreams	1	222952	1	221021:10,220688:1,8925:1
+17637	Alchemy	Flask of Supreme Power	300	13512	1	13463:30,13465:10,13468:1,8925:1
+1213544	Alchemy	Flask of Unyielding Sorrow	1	233966	1	16203:1,234012:1,13511:1,8925:1
+1213548	Alchemy	Flask of the Old Gods	1	233965	1	16203:1,234006:1,13510:1,8925:1
+17635	Alchemy	Flask of the Titans	300	13510	1	8846:30,13423:10,13468:1,8925:1
+6624	Alchemy	Free Action Potion	150	5634	1	6370:2,3820:1,3372:1
+3454	Alchemy	Frost Oil	200	3829	1	3358:4,3819:2,3372:1
+7258	Alchemy	Frost Protection Potion	190	6050	1	3819:1,3821:1,3372:1
+11473	Alchemy	Ghost Dye	245	9210	1	8845:2,4342:1,8925:1
+11466	Alchemy	Gift of Arthas	240	9088	1	8836:1,8839:1,8925:1
+11456	Alchemy	Goblin Rocket Fuel	210	9061	1	4625:1,9260:1,3372:1
+6618	Alchemy	Great Rage Potion	175	5633	1	5637:1,3356:1,3372:1
+17573	Alchemy	Greater Arcane Elixir	285	13454	1	13463:3,13465:1,8925:1
+17577	Alchemy	Greater Arcane Protection Potion	290	13461	1	11176:1,13463:1,8925:1
+24366	Alchemy	Greater Dreamless Sleep Potion	275	20002	1	13463:2,13464:1,8925:1
+17574	Alchemy	Greater Fire Protection Potion	290	13457	1	7068:1,13463:1,8925:1
+17575	Alchemy	Greater Frost Protection Potion	290	13456	1	7070:1,13463:1,8925:1
+7181	Alchemy	Greater Healing Potion	1	1710	1	3357:1,3356:1,3372:1
+17579	Alchemy	Greater Holy Protection Potion	290	13460	1	7069:1,13463:1,8925:1
+11448	Alchemy	Greater Mana Potion	205	6149	1	3358:1,3821:1,3372:1
+17576	Alchemy	Greater Nature Protection Potion	290	13458	1	7067:1,13463:1,8925:1
+17578	Alchemy	Greater Shadow Protection Potion	290	13459	1	3824:1,13463:1,8925:1
+17570	Alchemy	Greater Stoneshield Potion	280	13455	1	13423:3,10620:1,8925:1
+24266	Alchemy	Gurubashi Mojo Madness	300	19931	3	12938:1,19943:1,12804:6,13468:1
+3447	Alchemy	Healing Potion	1	929	1	2453:1,2450:1,3372:1
+7255	Alchemy	Holy Protection Potion	100	6051	1	2453:1,2452:1,3371:1
+435969	Alchemy	Insulating Gniodine	1	213372	1	3372:1,213371:5
+11464	Alchemy	Invisibility Potion	235	9172	1	8845:1,8838:1,8925:1
+439960	Alchemy	Lesser Arcane Elixir	1	217398	1	3356:1,3821:1,8925:1
+3448	Alchemy	Lesser Invisibility Potion	165	3823	1	3818:1,3355:1,3372:1
+3173	Alchemy	Lesser Mana Potion	120	3385	1	785:1,3820:1,3371:1
+4942	Alchemy	Lesser Stoneshield Potion	215	4623	1	3858:1,3821:1,3372:1
+3175	Alchemy	Limited Invulnerability Potion	250	3387	1	8839:2,8845:1,8925:1
+24367	Alchemy	Living Action Potion	285	20008	1	13467:2,13465:2,10286:2,8925:1
+24365	Alchemy	Mageblood Potion	275	20007	1	13463:1,13466:2,8925:1
+11453	Alchemy	Magic Resistance Potion	210	9036	1	3358:1,8831:1,8925:1
+1231583	Alchemy	Major Discolored Healing Potion	250	241650	2	241652:1,13466:2,8925:1
+17556	Alchemy	Major Healing Potion	1	13446	1	13464:2,13465:1,8925:1
+17580	Alchemy	Major Mana Potion	295	13444	1	13463:3,13467:2,8925:1
+22732	Alchemy	Major Rejuvenation Potion	300	18253	1	10286:1,13464:4,13463:4,18256:1
+24368	Alchemy	Major Troll's Blood Potion	290	20004	1	8846:1,13466:2,8925:1
+3452	Alchemy	Mana Potion	160	3827	1	3820:1,3356:1,3372:1
+17552	Alchemy	Mighty Rage Potion	255	13442	1	8846:3,8925:1
+3451	Alchemy	Mighty Troll's Blood Potion	180	3826	1	3357:1,2453:1,3372:1
+435971	Alchemy	Mildly Irradiated Rejuvenation Potion	1	215162	6	213371:1,2456:1,215430:3,8925:5
+2330	Alchemy	Minor Healing Potion	1	118	1	2447:1,765:1,3371:1
+3172	Alchemy	Minor Magic Resistance Potion	110	3384	1	785:3,3355:1,3371:1
+7259	Alchemy	Nature Protection Potion	190	6052	1	3357:1,3820:1,3372:1
+11451	Alchemy	Oil of Immolation	205	8956	1	4625:1,3821:1,8925:1
+11459	Alchemy	Philosophers' Stone	225	9149	1	3575:4,9262:1,8831:4,4625:4
+17572	Alchemy	Purification Potion	285	13462	1	13467:2,13466:2,8925:1
+6617	Alchemy	Rage Potion	60	5631	1	5635:1,2450:1,3371:1
+22430	Alchemy	Refined Scale of Onyxia	275	17967	1	15410:1
+11452	Alchemy	Restorative Potion	195	9030	1	7067:1,3821:1,8925:1
+3449	Alchemy	Shadow Oil	165	3824	1	3818:4,3369:4,3372:1
+7256	Alchemy	Shadow Protection Potion	135	6048	1	3369:1,3356:1,3372:1
+17551	Alchemy	Stonescale Oil	250	13423	2	13422:1,3372:1
+3176	Alchemy	Strong Troll's Blood Potion	125	3388	1	2453:2,2450:2,3372:1
+11457	Alchemy	Superior Healing Potion	1	3928	1	8838:1,3358:1,8925:1
+17553	Alchemy	Superior Mana Potion	260	13443	1	8838:2,8839:2,8925:1
+7841	Alchemy	Swim Speed Potion	100	6372	1	2452:1,6370:1,3371:1
+17559	Alchemy	Transmute: Air to Fire	275	7078	1	7082:1
+17187	Alchemy	Transmute: Arcanite	275	12360	1	12359:1,12363:1
+17566	Alchemy	Transmute: Earth to Life	275	12803	1	7076:1
+17561	Alchemy	Transmute: Earth to Water	275	7080	1	7076:1
+25146	Alchemy	Transmute: Elemental Fire	300	7068	3	7077:1
+17560	Alchemy	Transmute: Fire to Earth	275	7076	1	7078:1
+11479	Alchemy	Transmute: Iron to Gold	225	3577	1	3575:1
+17565	Alchemy	Transmute: Life to Earth	275	7076	1	12803:1
+11480	Alchemy	Transmute: Mithril to Truesilver	225	6037	1	3860:1
+17563	Alchemy	Transmute: Undeath to Water	275	7080	1	12808:1
+17562	Alchemy	Transmute: Water to Air	275	7082	1	7080:1
+17564	Alchemy	Transmute: Water to Undeath	275	12808	1	7080:1
+3170	Alchemy	Weak Troll's Blood Potion	15	3382	1	2447:1,2449:2,3371:1
+11458	Alchemy	Wildvine Potion	225	9144	1	8153:1,8831:1,8925:1
+2331	Alchemy	Minor Mana Potion	30	2455	1	785:1,765:1,3371:1
+2332	Alchemy	Minor Rejuvenation Potion	40	2456	1	785:2,2447:1,3371:1
+2334	Alchemy	Elixir of Minor Fortitude	50	2458	1	2449:2,2447:1,3371:1
+2335	Alchemy	Swiftness Potion	60	2459	1	2452:1,2450:1,3371:1
+2336	Alchemy	Elixir of Tongues	70	2460	1	2449:2,785:2,3371:1
+2337	Alchemy	Lesser Healing Potion	80	858	1	118:1,2450:1
+249409	Alchemy	Cerulean Dye	40	249409	1	3371:1,249399:2
+249410	Alchemy	Sulfuric Acid	40	249410	1	3371:1,249391:2
+249430	Alchemy	Magenta Dye	120	249430	1	3372:1,249424:2
+249431	Alchemy	Viridian Dye	230	249431	1	8925:1,249274:2
+251290	Alchemy	Transmute: Legionite	275	251290	1	248819:1,251291:1
+274273	Alchemy	Flask of Natural Accuracy	300	274273	1	13464:9,18256:1,248821:12,248822:1
+274274	Alchemy	Flask of Natural Aggression	300	274274	1	13465:6,18256:1,248821:18,248822:1
+274275	Alchemy	Flask of Natural Precision	300	274275	1	13463:9,18256:1,248822:1,248823:12
+274276	Alchemy	Flask of Natural Swiftness	300	274276	1	13467:6,18256:1,248822:1,248823:18
+279956	Alchemy	Mana Well	1	279956	1	2447:1,3371:1
+279970	Alchemy	Fermenter	140	279970	1	2452:1,3356:1,3372:1
+279990	Alchemy	Alchemy Laboratory	300	279990	1	8925:1,13463:2,273125:1
+16991	Blacksmithing	Annihilator	1	12798	1	12359:40,12360:12,12808:10,12364:8,12644:2,12810:4
+16990	Blacksmithing	Arcanite Champion	1	12790	1	12360:15,12800:8,12811:1,12799:4,12810:8,12644:2
+16994	Blacksmithing	Arcanite Reaper	1	12784	1	12360:20,12810:6,12644:2
+20201	Blacksmithing	Arcanite Rod	1	16206	1	12360:3,12644:1
+19669	Blacksmithing	Arcanite Skeleton Key	1	15872	2	12360:1,12644:1
+446191	Blacksmithing	Baleful Pauldrons	1	220739	1	221021:10,220688:1
+9818	Blacksmithing	Barbaric Iron Boots	1	7916	1	3575:12,5637:4,818:4,3486:2
+9813	Blacksmithing	Barbaric Iron Breastplate	1	7914	1	3575:20,3486:4
+9820	Blacksmithing	Barbaric Iron Gloves	1	7917	1	3575:14,3486:3,5637:2
+9814	Blacksmithing	Barbaric Iron Helm	1	7915	1	3575:10,5637:2,5635:2
+9811	Blacksmithing	Barbaric Iron Shoulders	1	7913	1	3575:8,5635:4,1210:2,3486:2
+10001	Blacksmithing	Big Black Mace	1	7945	1	3860:16,7971:1,1210:4,7966:1,4304:2
+3491	Blacksmithing	Big Bronze Knife	1	3848	1	2841:6,2880:4,3470:2,818:1,2319:1
+23638	Blacksmithing	Black Amnesty	1	19166	1	17011:3,17010:6,12360:12,11382:1,11371:4
+27589	Blacksmithing	Black Grasp of the Destroyer	1	22194	1	22203:8,22202:24,12810:8,13512:1
+1214257	Blacksmithing	Black Grasp of the Destroyer	1	234086	1	22203:8,22202:24,12810:8,13512:1
+430397	Blacksmithing	Blackfathom Sharpening Stone	1	211845	1	2863:1,10938:1
+23639	Blacksmithing	Blackfury	1	19167	1	17011:5,17010:2,12360:16,11371:6
+23652	Blacksmithing	Blackguard	1	19168	1	17011:6,17010:6,12360:10,11371:6,12809:12
+16978	Blacksmithing	Blazing Rapier	1	12777	1	12655:10,7078:4,7077:4,12800:2,12644:2
+16965	Blacksmithing	Bleakwood Hew	1	12769	1	12359:30,12803:6,8153:6,12799:6,12644:2,8170:8
+10011	Blacksmithing	Blight	1	7959	1	3860:28,7972:10,6037:10,7966:6,4304:6
+16986	Blacksmithing	Blood Talon	1	12795	1	12655:10,12360:10,12662:8,7910:10,12644:2
+24136	Blacksmithing	Bloodsoul Breastplate	1	19690	1	12359:20,19774:10,19726:2,7910:2
+24138	Blacksmithing	Bloodsoul Gauntlets	1	19692	1	12359:12,19774:6,19726:2,12810:4
+24137	Blacksmithing	Bloodsoul Shoulders	1	19691	1	12359:16,19774:8,19726:2,7910:1
+9995	Blacksmithing	Blue Glittering Axe	1	7942	1	3860:16,7909:2,7966:1,4304:4
+9987	Blacksmithing	Bronze Battle Axe	1	7958	1	2841:14,3466:1,2319:2
+9986	Blacksmithing	Bronze Greatsword	1	7957	1	2841:12,3466:2,2319:2
+9985	Blacksmithing	Bronze Warhammer	1	7956	1	2841:8,3466:1,2319:1
+3326	Blacksmithing	Coarse Grinding Stone	1	3478	1	2836:2
+3116	Blacksmithing	Coarse Weightstone	1	3240	1	2836:1,2592:1
+2738	Blacksmithing	Copper Axe	1	2845	1	2840:6,2880:1,2589:2
+3293	Blacksmithing	Copper Battle Axe	1	3488	1	2840:12,2880:2,774:2,3470:2,2318:2
+2663	Blacksmithing	Copper Bracers	1	2853	1	2840:2
+3319	Blacksmithing	Copper Chain Boots	1	3469	1	2840:8
+3321	Blacksmithing	Copper Chain Vest	1	3471	1	2840:8,774:1,3470:2
+9983	Blacksmithing	Copper Claymore	1	7955	1	2840:10,2880:2,3470:1,2318:1
+8880	Blacksmithing	Copper Dagger	1	7166	1	2840:6,2880:1,3470:1,2318:1
+2737	Blacksmithing	Copper Mace	1	2844	1	2840:6,2880:1,2589:2
+16985	Blacksmithing	Corruption	1	12782	1	12359:40,12360:2,12662:16,12808:8,12361:2,12644:2,8170:4
+24399	Blacksmithing	Dark Iron Boots	1	20039	1	17011:3,17010:3,17012:4,11371:6
+20874	Blacksmithing	Dark Iron Bracers	1	17014	1	11371:4,17010:2,17011:2
+20897	Blacksmithing	Dark Iron Destroyer	1	17016	1	11371:18,17011:12,11382:2,12810:2
+23637	Blacksmithing	Dark Iron Gauntlets	1	19164	1	17011:3,17010:5,17012:4,11371:4,11382:2
+23636	Blacksmithing	Dark Iron Helm	1	19148	1	17011:4,17010:2,11371:4
+20876	Blacksmithing	Dark Iron Leggings	1	17013	1	11371:16,17010:4,17011:6
+15293	Blacksmithing	Dark Iron Mail	1	11606	1	11371:10,7077:2
+15296	Blacksmithing	Dark Iron Plate	1	11604	1	11371:20,7077:8
+15292	Blacksmithing	Dark Iron Pulverizer	1	11608	1	11371:18,7077:4
+20890	Blacksmithing	Dark Iron Reaver	1	17015	1	11371:16,17010:12,11382:2,12810:2
+15295	Blacksmithing	Dark Iron Shoulders	1	11605	1	11371:6,7077:1
+15294	Blacksmithing	Dark Iron Sunderer	1	11607	1	11371:26,7077:4
+24914	Blacksmithing	Darkrune Breastplate	1	20550	1	12359:20,20520:10,6037:10
+24912	Blacksmithing	Darkrune Gauntlets	1	20549	1	12359:12,20520:6,6037:6,12810:2
+24913	Blacksmithing	Darkrune Helm	1	20551	1	12359:16,20520:8,6037:8,11754:1
+24139	Blacksmithing	Darksoul Breastplate	1	19693	1	12359:20,19774:14,12799:2
+24140	Blacksmithing	Darksoul Leggings	1	19694	1	12359:18,19774:12,12799:2
+24141	Blacksmithing	Darksoul Shoulders	1	19695	1	12359:16,19774:10,12799:1
+16987	Blacksmithing	Darkspear	1	12802	1	12655:20,12804:20,12364:2,12800:2,12644:2
+16970	Blacksmithing	Dawn's Edge	1	12774	1	12359:30,12655:4,7910:4,12361:4,12644:2,8170:4
+16660	Blacksmithing	Dawnbringer Shoulders	1	12625	1	12359:20,12360:4,12364:2,7080:2
+10005	Blacksmithing	Dazzling Mithril Rapier	1	7944	1	3860:14,7909:1,1705:2,1206:2,7966:1,4338:2
+3295	Blacksmithing	Deadly Bronze Poniard	1	3490	1	2841:4,3466:1,2459:1,1210:2,3478:2,2319:2
+461716	Blacksmithing	Deadly Heartseeker	1	227884	1	12360:10,12655:10,12810:2,7910:6,12800:6,12799:6,12644:4
+16667	Blacksmithing	Demon Forged Breastplate	1	12628	1	12359:40,12662:10,12361:4,7910:4
+16639	Blacksmithing	Dense Grinding Stone	1	12644	1	12365:4
+16641	Blacksmithing	Dense Sharpening Stone	1	12404	1	12365:1
+16640	Blacksmithing	Dense Weightstone	1	12643	1	12365:1,14047:1
+461714	Blacksmithing	Desecration	1	227857	1	12359:40,12360:2,12662:16,12808:8,12361:2,12644:2,8170:4
+1214309	Blacksmithing	Dreamscale Visor	1	234487	1	12360:20,12810:4,8146:8,20381:8,12803:4
+23650	Blacksmithing	Ebon Hand	1	19170	1	17011:4,17010:7,12360:12,11371:8,12800:4
+10013	Blacksmithing	Ebon Shiv	1	7947	1	3860:12,6037:6,7910:2,7966:1,4304:2
+21913	Blacksmithing	Edge of Winter	1	17704	1	3859:10,3829:1,7070:2,7069:2,4234:2
+22757	Blacksmithing	Elemental Sharpening Stone	1	18262	1	7067:2,12365:3
+16973	Blacksmithing	Enchanted Battlehammer	1	12776	1	12359:20,12655:6,12364:2,12804:4,8170:4
+16745	Blacksmithing	Enchanted Thorium Breastplate	1	12618	1	12360:8,12655:24,7076:4,7080:4,12364:2,12800:2
+16742	Blacksmithing	Enchanted Thorium Helm	1	12620	1	12360:6,12655:16,7076:6,12799:2,12800:1
+16744	Blacksmithing	Enchanted Thorium Leggings	1	12619	1	12360:10,12655:20,7080:6,12361:2,12364:1
+446188	Blacksmithing	Fearmonger's Shoulderguards	1	220740	1	221021:10,220688:1
+20872	Blacksmithing	Fiery Chain Girdle	1	16989	1	11371:6,17010:3,17011:3
+20873	Blacksmithing	Fiery Chain Shoulders	1	16988	1	11371:16,17010:4,17011:5
+16655	Blacksmithing	Fiery Plate Gauntlets	1	12631	1	12359:20,12655:6,7078:2,7910:4
+461651	Blacksmithing	Fiery Plate Gauntlets of the Hidden Technique	1	227865	1	12359:20,12655:6,7078:2,7910:4
+461733	Blacksmithing	Finely-Enchanted Battlehammer	1	227880	1	12359:20,12655:6,12364:2,12804:4,8170:4
+3497	Blacksmithing	Frost Tiger Blade	1	3854	1	3859:8,3466:2,3486:2,1529:2,3829:1,4234:4
+16992	Blacksmithing	Frostguard	1	12797	1	12360:18,12361:8,12800:8,7080:4,12644:2,12810:4
+3325	Blacksmithing	Gemmed Copper Gauntlets	1	3474	1	2840:8,818:1,774:1
+23632	Blacksmithing	Girdle of the Dawn	1	19051	1	12359:8,6037:6,12811:1
+15972	Blacksmithing	Glinting Steel Dagger	1	12259	1	3859:10,3466:2,1206:1,7067:1,4234:1
+23633	Blacksmithing	Gloves of the Dawn	1	19057	1	12360:2,6037:10,12811:1
+3495	Blacksmithing	Golden Iron Destroyer	1	3852	1	3575:10,3577:4,1705:2,3466:2,4234:2,3486:2
+14379	Blacksmithing	Golden Rod	1	11128	1	3577:1,3478:2
+3515	Blacksmithing	Golden Scale Boots	1	3847	1	3859:10,3577:4,3486:4,3864:1
+439122	Blacksmithing	Golden Scale Boots	1	217275	1	3859:10,3577:4,3486:4,3864:1
+7223	Blacksmithing	Golden Scale Bracers	1	6040	1	3859:5,3486:2
+3503	Blacksmithing	Golden Scale Coif	1	3837	1	3859:8,3577:2,3486:2
+439126	Blacksmithing	Golden Scale Coif	1	217279	1	3859:8,3577:2,3486:2
+3511	Blacksmithing	Golden Scale Cuirass	1	3845	1	3859:12,3577:2,3486:4,1529:2
+439124	Blacksmithing	Golden Scale Cuirass	1	217277	1	3859:12,3577:2,3486:4,1529:2
+11643	Blacksmithing	Golden Scale Gauntlets	1	9366	1	3859:10,3577:4,3486:4,3864:1
+439120	Blacksmithing	Golden Scale Gauntlets	1	217273	1	3859:10,3577:4,3486:4,3864:1
+3507	Blacksmithing	Golden Scale Leggings	1	3843	1	3575:10,3577:2,3486:1
+439132	Blacksmithing	Golden Scale Leggings	1	217285	1	3575:10,3577:2,3486:1
+3505	Blacksmithing	Golden Scale Shoulders	1	3841	1	3859:6,3577:2,3486:1
+439130	Blacksmithing	Golden Scale Shoulders	1	217283	1	3859:6,3577:2,3486:1
+19667	Blacksmithing	Golden Skeleton Key	1	15870	2	3577:1,3486:1
+3334	Blacksmithing	Green Iron Boots	1	3484	1	3575:4,1705:2,3478:2,2605:1
+3501	Blacksmithing	Green Iron Bracers	1	3835	1	3575:6,2605:1
+3336	Blacksmithing	Green Iron Gauntlets	1	3485	1	3575:4,5498:2,3478:2,2605:1
+3508	Blacksmithing	Green Iron Hauberk	1	3844	1	3575:20,3486:4,1529:2,1206:2,4255:1
+3502	Blacksmithing	Green Iron Helm	1	3836	1	3575:12,3864:1,2605:1
+3506	Blacksmithing	Green Iron Leggings	1	3842	1	3575:8,3486:1,2605:1
+3504	Blacksmithing	Green Iron Shoulders	1	3840	1	3575:7,3486:1,2605:1
+16988	Blacksmithing	Hammer of the Titans	1	12796	1	12359:50,12360:15,12809:4,12810:6,7076:10
+461730	Blacksmithing	Hardened Frostguard	1	227887	1	12797:1,18262:10
+3492	Blacksmithing	Hardened Iron Shortsword	1	3849	1	3575:6,3466:2,3486:1,1705:2,4234:3
+16995	Blacksmithing	Heartseeker	1	12783	1	12360:10,12655:10,12810:2,7910:6,12800:6,12799:6,12644:4
+3296	Blacksmithing	Heavy Bronze Mace	1	3491	1	2841:8,3466:1,1206:1,1210:1,3478:2,2319:2
+3292	Blacksmithing	Heavy Copper Broadsword	1	3487	1	2840:14,2880:2,818:2,2319:2
+7408	Blacksmithing	Heavy Copper Maul	1	6214	1	2840:12,2880:2,2318:2
+3337	Blacksmithing	Heavy Grinding Stone	1	3486	1	2838:3
+9993	Blacksmithing	Heavy Mithril Axe	1	7941	1	3860:12,3864:2,7966:1,4234:4
+9968	Blacksmithing	Heavy Mithril Boots	1	7933	1	3860:14,4304:4
+9959	Blacksmithing	Heavy Mithril Breastplate	1	7930	1	3860:16
+9928	Blacksmithing	Heavy Mithril Gauntlet	1	7919	1	3860:6,4338:4
+9970	Blacksmithing	Heavy Mithril Helm	1	7934	1	3860:14,7909:1
+9933	Blacksmithing	Heavy Mithril Pants	1	7921	1	3860:10,1705:2
+9926	Blacksmithing	Heavy Mithril Shoulder	1	7918	1	3860:8,4234:6
+27585	Blacksmithing	Heavy Obsidian Belt	1	22197	1	22202:14,12655:4,7076:2
+1213746	Blacksmithing	Heavy Obsidian Belt	1	234319	1	22202:14,12655:4,7076:2,19726:4
+23628	Blacksmithing	Heavy Timbermaw Belt	1	19043	1	12359:12,7076:3,12803:3
+23629	Blacksmithing	Heavy Timbermaw Boots	1	19048	1	12360:4,7076:6,12803:6
+3117	Blacksmithing	Heavy Weightstone	1	3241	1	2838:1,2592:1
+16728	Blacksmithing	Helm of the Great Chief	1	12636	1	12359:40,12655:4,8168:60,12799:6,12364:2
+16971	Blacksmithing	Huge Thorium Battleaxe	1	12775	1	12359:40,12644:6,8170:6
+28244	Blacksmithing	Icebane Bracers	1	22671	1	22682:4,12359:12,12360:2,7080:2
+1223791	Blacksmithing	Icebane Bracers	1	236696	1	236656:4,12359:12,12360:2,7080:2
+28242	Blacksmithing	Icebane Breastplate	1	22669	1	22682:7,12359:16,12360:2,7080:4
+1223787	Blacksmithing	Icebane Breastplate	1	236695	1	236656:7,12359:16,12360:2,7080:4
+28243	Blacksmithing	Icebane Gauntlets	1	22670	1	22682:5,12359:12,12360:2,7080:2
+1223789	Blacksmithing	Icebane Gauntlets	1	236697	1	236656:5,12359:12,12360:2,7080:2
+16647	Blacksmithing	Imperial Plate Belt	1	12424	1	12359:22,8170:6,7909:1
+16657	Blacksmithing	Imperial Plate Boots	1	12426	1	12359:34,7910:1,7909:1
+16649	Blacksmithing	Imperial Plate Bracers	1	12425	1	12359:20,7910:1
+16663	Blacksmithing	Imperial Plate Chest	1	12422	1	12359:40,7910:2
+16658	Blacksmithing	Imperial Plate Helm	1	12427	1	12359:34,7910:2
+16730	Blacksmithing	Imperial Plate Leggings	1	12429	1	12359:44,7910:2
+16646	Blacksmithing	Imperial Plate Shoulders	1	12428	1	12359:24,8170:6,3864:2
+11454	Blacksmithing	Inlaid Mithril Cylinder	1	9060	1	3860:5,3577:1,6037:1
+16967	Blacksmithing	Inlaid Thorium Hammer	1	12772	1	12359:30,3577:4,6037:2,12361:2,8170:4
+461735	Blacksmithing	Invincible Mail	1	227876	1	12360:30,12655:30,12364:6,12800:6
+16746	Blacksmithing	Invulnerable Mail	1	12641	1	12360:30,12655:30,12364:6,12800:6
+6518	Blacksmithing	Iridescent Hammer	1	5541	1	2841:10,3466:1,5500:1,3478:2,2319:2
+8768	Blacksmithing	Iron Buckle	1	7071	2	3575:1
+7222	Blacksmithing	Iron Counterweight	1	6043	1	3575:4,3478:2,1705:1
+7221	Blacksmithing	Iron Shield Spike	1	6042	1	3575:6,3478:4
+8367	Blacksmithing	Ironforge Breastplate	1	6731	1	2840:16,818:2,3470:3
+8366	Blacksmithing	Ironforge Chain	1	6730	1	2840:12,774:2,3470:2
+8368	Blacksmithing	Ironforge Gauntlets	1	6733	1	2841:8,1210:3,3478:4
+28463	Blacksmithing	Ironvine Belt	1	22764	1	12655:6,12803:2
+1213709	Blacksmithing	Ironvine Belt	1	234288	1	12655:8,12803:4,19726:4
+28461	Blacksmithing	Ironvine Breastplate	1	22762	1	12655:12,19726:2,12360:2,12803:2
+1213715	Blacksmithing	Ironvine Breastplate	1	234292	1	12655:14,19726:8,12360:8,12803:4
+28462	Blacksmithing	Ironvine Gloves	1	22763	1	12655:8,19726:1,12803:2
+1213711	Blacksmithing	Ironvine Gloves	1	234290	1	12655:12,19726:4,12803:2
+3493	Blacksmithing	Jade Serpentblade	1	3850	1	3575:8,3466:2,3486:2,1529:2,4234:3
+27586	Blacksmithing	Jagged Obsidian Shield	1	22198	1	22203:8,22202:24,12655:8,7076:4
+1214270	Blacksmithing	Jagged Obsidian Shield	1	234459	1	22203:8,22202:24,12655:8,7076:4
+27588	Blacksmithing	Light Obsidian Belt	1	22195	1	22202:14,12810:4
+1213748	Blacksmithing	Light Obsidian Belt	1	234321	1	22202:14,12810:6,19726:4
+16729	Blacksmithing	Lionheart Helm	1	12640	1	12359:80,12360:12,8146:40,12361:10,12800:4
+435910	Blacksmithing	Low-Background Truesilver Plates	1	213376	1	6037:1,213373:5
+427061	Blacksmithing	Mantle of the Second War	1	210773	1	2841:20,1206:2,1705:2,5500:2,2842:4
+3498	Blacksmithing	Massive Iron Axe	1	3855	1	3575:14,3466:2,3486:2,3577:4,4234:2
+16993	Blacksmithing	Masterwork Stormhammer	1	12794	1	12655:20,12364:8,12799:8,7076:6,12810:4
+3297	Blacksmithing	Mighty Iron Hammer	1	3492	1	3575:6,3466:2,3391:1,1705:2,3478:2,2319:2
+9961	Blacksmithing	Mithril Coif	1	7931	1	3860:10,4338:6
+9937	Blacksmithing	Mithril Scale Bracers	1	7924	1	3860:8,3864:2
+9942	Blacksmithing	Mithril Scale Gloves	1	7925	1	3860:8,4234:6,4338:4
+9931	Blacksmithing	Mithril Scale Pants	1	7920	1	3860:12
+9966	Blacksmithing	Mithril Scale Shoulders	1	7932	1	3860:14,4304:4,3864:4
+9939	Blacksmithing	Mithril Shield Spike	1	7967	1	3860:4,6037:2,7966:4
+9964	Blacksmithing	Mithril Spurs	1	7969	1	3860:4,7966:3
+3496	Blacksmithing	Moonsteel Broadsword	1	3853	1	3859:8,3466:2,3486:2,1705:3,4234:3
+439128	Blacksmithing	Moonsteel Broadsword	1	217281	1	3859:8,3466:2,3486:2,1705:3,4234:3
+23653	Blacksmithing	Nightfall	1	19169	1	17011:8,17010:5,12360:10,11371:12,12364:4
+1213498	Blacksmithing	Obsidian Champion	1	233490	1	12360:40,234003:10,12810:8,234004:6,20872:4,20879:2
+1213506	Blacksmithing	Obsidian Defender	1	233801	1	12360:30,234003:8,234004:6,20872:3,20871:3,20874:2
+1213500	Blacksmithing	Obsidian Destroyer	1	233796	1	12360:40,234003:10,234004:8,20873:4,20872:4,20875:2
+1213643	Blacksmithing	Obsidian Grinding Stone	1	234004	1	22202:5
+1214137	Blacksmithing	Obsidian Heartseeker	1	234428	1	12360:30,234003:8,234004:6,20871:3,20867:3,20876:2
+27590	Blacksmithing	Obsidian Mail Tunic	1	22191	1	22203:15,22202:36,12810:12,12809:10,12800:4
+1214274	Blacksmithing	Obsidian Mail Tunic	1	234460	1	22203:15,22202:36,12810:12,12809:10,12800:4
+1213492	Blacksmithing	Obsidian Reaver	1	233491	1	12360:40,234003:10,12810:8,234004:6,20873:4,20882:2
+1213504	Blacksmithing	Obsidian Sageblade	1	233798	1	12360:30,234003:8,20725:3,234004:3,20871:3,20877:2
+1213502	Blacksmithing	Obsidian Stormhammer	1	233797	1	12360:30,234003:8,12810:5,234004:6,20871:3,20878:2
+9957	Blacksmithing	Orcish War Leggings	1	7929	1	3860:12,7067:1
+9979	Blacksmithing	Ornate Mithril Boots	1	7936	1	3860:14,6037:2,4304:4,7966:1,7909:1
+9972	Blacksmithing	Ornate Mithril Breastplate	1	7935	1	3860:16,6037:6,7077:1,7966:1
+9950	Blacksmithing	Ornate Mithril Gloves	1	7927	1	3860:10,4338:6,6037:1,7966:1
+9980	Blacksmithing	Ornate Mithril Helm	1	7937	1	3860:16,6037:2,7971:1,7966:1
+9945	Blacksmithing	Ornate Mithril Pants	1	7926	1	3860:12,6037:1,7966:1,7909:1
+9952	Blacksmithing	Ornate Mithril Shoulders	1	7928	1	3860:12,6037:1,4304:6
+16969	Blacksmithing	Ornate Thorium Handaxe	1	12773	1	12359:20,12799:2,12644:2,8170:4
+6517	Blacksmithing	Pearl-handled Dagger	1	5540	1	2841:6,3466:1,5498:2,3478:2
+27830	Blacksmithing	Persuader	1	22384	1	12360:15,11371:10,12808:20,20520:20,15417:10,12753:2
+10007	Blacksmithing	Phantom Blade	1	7961	1	3860:28,7081:6,6037:8,3823:2,7909:6,7966:4,4304:2
+3513	Blacksmithing	Polished Steel Boots	1	3846	1	3859:8,3864:1,1705:1,3486:2
+16645	Blacksmithing	Radiant Belt	1	12416	1	12359:10,7077:2
+16656	Blacksmithing	Radiant Boots	1	12419	1	12359:14,7077:4
+16648	Blacksmithing	Radiant Breastplate	1	12415	1	12359:18,7077:2,7910:1
+16659	Blacksmithing	Radiant Circlet	1	12417	1	12359:18,7077:4
+16654	Blacksmithing	Radiant Gloves	1	12418	1	12359:18,7077:4
+16725	Blacksmithing	Radiant Leggings	1	12420	1	12359:20,7077:4
+1213490	Blacksmithing	Razorspike Battleplate	1	233492	1	12360:20,234003:4,12810:4,8146:10,234006:8
+1213481	Blacksmithing	Razorspike Headcage	1	233795	1	12360:15,234003:3,12810:4,8146:10,234006:4
+1213484	Blacksmithing	Razorspike Shoulderplate	1	233793	1	12360:15,234003:3,12810:4,8146:10,234006:4
+461669	Blacksmithing	Refined Arcanite Champion	1	228125	1	12790:1,18262:10
+461675	Blacksmithing	Refined Arcanite Reaper	1	227845	1	12784:1,18262:10
+461712	Blacksmithing	Refined Hammer of the Titans	1	228230	1	12796:1,18262:10
+435906	Blacksmithing	Reflective Truesilver Braincage	1	215167	1	3860:25,213376:4,213379:2,213383:1
+7817	Blacksmithing	Rough Bronze Boots	1	6350	1	2841:6,3470:6
+2671	Blacksmithing	Rough Bronze Bracers	1	2867	1	2841:4
+3328	Blacksmithing	Rough Bronze Shoulders	1	3480	1	2841:5,1210:1,3478:1
+12260	Blacksmithing	Rough Copper Vest	1	10421	1	2840:4
+3320	Blacksmithing	Rough Grinding Stone	1	3470	1	2835:2
+2660	Blacksmithing	Rough Sharpening Stone	1	2862	1	2835:1
+3115	Blacksmithing	Rough Weightstone	1	3239	1	2835:1,2589:1
+16980	Blacksmithing	Rune Edge	1	12779	1	12359:30,12799:2,12644:2,8170:4
+2664	Blacksmithing	Runed Copper Bracers	1	2854	1	2840:10,3470:3
+3323	Blacksmithing	Runed Copper Gauntlets	1	3472	1	2840:8,3470:2
+3324	Blacksmithing	Runed Copper Pants	1	3473	1	2840:8,2321:2,3470:3
+10009	Blacksmithing	Runed Mithril Hammer	1	7946	1	3860:18,7075:2,7966:1,4304:4
+16731	Blacksmithing	Runic Breastplate	1	12613	1	12359:40,12360:2,7910:1
+16665	Blacksmithing	Runic Plate Boots	1	12611	1	12359:20,12360:2,2842:10
+16726	Blacksmithing	Runic Plate Helm	1	12612	1	12359:30,12360:2,6037:2,12364:1
+16732	Blacksmithing	Runic Plate Leggings	1	12614	1	12359:40,12360:2,7910:1
+16664	Blacksmithing	Runic Plate Shoulders	1	12610	1	12359:20,12360:2,3577:6
+27832	Blacksmithing	Sageblade	1	22383	1	12360:12,20725:2,13512:2,12810:4
+461743	Blacksmithing	Sageblade of the Archmagus	1	227850	1	12360:12,20725:2,13512:2,12810:4
+1224633	Blacksmithing	Scarlet Soldier's Chestplate	1	238290	2	12938:1,12811:1,12359:24
+1224636	Blacksmithing	Scarlet Soldier's Grips	1	238292	2	12811:1,12359:20
+1224631	Blacksmithing	Scarlet Soldier's Helmet	1	238288	2	12938:1,12811:2,12359:24
+1224638	Blacksmithing	Scarlet Soldier's Legplates	1	238294	2	12938:1,12811:1,12359:20
+1224635	Blacksmithing	Scarlet Soldier's Protectors	1	238291	2	12359:16
+1224632	Blacksmithing	Scarlet Soldier's Spaulders	1	238289	2	12811:1,12359:20
+1224639	Blacksmithing	Scarlet Soldier's Stompers	1	238295	2	12811:1,12359:20
+1224637	Blacksmithing	Scarlet Soldier's Waistguard	1	238293	2	12811:1,12359:20
+15973	Blacksmithing	Searing Golden Blade	1	12260	1	3859:10,3577:4,7068:2,4234:2
+16983	Blacksmithing	Serenity	1	12781	1	12655:6,12360:2,12804:4,12799:2,12361:2,12364:1
+3500	Blacksmithing	Shadow Crescent Axe	1	3856	1	3859:10,3466:2,3486:3,3864:2,3824:1,4234:3
+429348	Blacksmithing	Shifting Silver Breastplate	1	210794	1	2870:1,211422:1
+446179	Blacksmithing	Shoulderplates of Dread	1	220738	1	221021:10,220688:1
+7818	Blacksmithing	Silver Rod	1	6338	1	2842:1,3470:2
+19666	Blacksmithing	Silver Skeleton Key	1	15869	2	2842:1,3470:1
+3331	Blacksmithing	Silvered Bronze Boots	1	3482	1	2841:6,2842:1,3478:2
+2673	Blacksmithing	Silvered Bronze Breastplate	1	2869	1	2841:10,2842:2,3478:2,1705:1
+3333	Blacksmithing	Silvered Bronze Gauntlets	1	3483	1	2841:8,2842:1,3478:2
+12259	Blacksmithing	Silvered Bronze Leggings	1	10423	1	2841:12,2842:4,3478:2
+3330	Blacksmithing	Silvered Bronze Shoulders	1	3481	1	2841:8,2842:2,3478:2
+461647	Blacksmithing	Skyrider's Masterwork Stormhammer	1	227886	1	12794:1,18262:10,12360:15
+9920	Blacksmithing	Solid Grinding Stone	1	7966	1	7912:4
+3494	Blacksmithing	Solid Iron Maul	1	3851	1	3575:8,3466:2,3486:1,2842:4,4234:2
+9918	Blacksmithing	Solid Sharpening Stone	1	7964	1	7912:1
+9921	Blacksmithing	Solid Weightstone	1	7965	1	7912:1,4306:1
+9916	Blacksmithing	Steel Breastplate	1	7963	1	3859:16,3486:3
+9935	Blacksmithing	Steel Plate Helm	1	7922	1	3859:14,7966:1
+7224	Blacksmithing	Steel Weapon Chain	1	6041	1	3859:8,3486:2,4234:4
+16661	Blacksmithing	Storm Gauntlets	1	12632	1	12359:20,12655:4,7080:4,12361:4
+461671	Blacksmithing	Stronger-hold Gauntlets	1	227885	1	12360:15,12655:20,7076:10,12361:4,12799:4
+16741	Blacksmithing	Stronghold Gauntlets	1	12639	1	12360:15,12655:20,7076:10,12361:4,12799:4
+21161	Blacksmithing	Sulfuron Hammer	1	17193	1	17203:8,11371:20,12360:50,7078:25,11382:10,17011:10,17010:10
+460460	Blacksmithing	Sulfuron Hammer	1	227684	1	17203:8,11371:20,12360:50,7078:25,11382:10,17011:10,17010:10
+461667	Blacksmithing	Tempered Dark Iron Plate	1	227871	1	11371:20,7077:8
+435908	Blacksmithing	Tempered Interference-Negating Helmet	1	215161	1	3860:25,213376:4,213379:1,213369:2
+461737	Blacksmithing	Tempest Gauntlets	1	227870	1	12359:20,12655:4,7080:4,12361:4
+10003	Blacksmithing	The Shatterer	1	7954	1	3860:24,7075:4,6037:6,3864:5,1529:5,7966:4,4304:4
+27587	Blacksmithing	Thick Obsidian Breastplate	1	22196	1	22203:18,22202:40,12655:12,7076:10,12364:4
+1215507	Blacksmithing	Thick Obsidian Breastplate	1	235040	1	22203:18,22202:40,12655:12,7076:10,12364:4
+3294	Blacksmithing	Thick War Axe	1	3489	1	2840:10,2880:2,2842:2,3470:2,2318:2
+16642	Blacksmithing	Thorium Armor	1	12405	1	12359:16,12361:1,11188:4
+16643	Blacksmithing	Thorium Belt	1	12406	1	12359:12,11186:4
+16652	Blacksmithing	Thorium Boots	1	12409	1	12359:20,8170:8,11185:4
+16644	Blacksmithing	Thorium Bracers	1	12408	1	12359:12,11184:4
+16960	Blacksmithing	Thorium Greatsword	1	12764	1	12359:16,12644:2,8170:4
+16653	Blacksmithing	Thorium Helm	1	12410	1	12359:24,7910:1,11188:4
+16662	Blacksmithing	Thorium Leggings	1	12414	1	12359:26,11186:4
+16651	Blacksmithing	Thorium Shield Spike	1	12645	1	12359:4,12644:4,7076:2
+27829	Blacksmithing	Titanic Leggings	1	22385	1	12360:12,12655:20,7076:10,13510:2
+461718	Blacksmithing	Tranquility	1	227881	1	12655:6,12360:2,12804:4,12799:2,12361:2,12364:1
+9974	Blacksmithing	Truesilver Breastplate	1	7939	1	3860:12,6037:24,7910:4,7971:4,7966:2
+10015	Blacksmithing	Truesilver Champion	1	7960	1	3860:30,6037:16,7910:6,7081:4,7966:8,4304:6
+9954	Blacksmithing	Truesilver Gauntlets	1	7938	1	3860:10,6037:8,7909:3,3864:3,5966:1,7966:2
+14380	Blacksmithing	Truesilver Rod	1	11144	1	6037:1,3486:1
+19668	Blacksmithing	Truesilver Skeleton Key	1	15871	2	6037:1,7966:1
+16984	Blacksmithing	Volcanic Hammer	1	12792	1	12359:30,7077:4,7910:4,8170:4
+461739	Blacksmithing	Warcrest of the Great Chief	1	227872	1	12359:40,12655:4,8168:60,12799:6,12364:2
+16724	Blacksmithing	Whitesoul Helm	1	12633	1	12359:20,12655:4,6037:6,3577:6,12800:2
+9997	Blacksmithing	Wicked Mithril Blade	1	7943	1	3860:14,6037:4,7966:1,4304:2
+16650	Blacksmithing	Wildthorn Mail	1	12624	1	12359:40,12655:2,12803:4,8153:4,12364:1
+2662	Blacksmithing	Copper Chain Pants	40	2852	1	2840:4
+2739	Blacksmithing	Copper Shortsword	40	2847	1	2840:6,2880:1,2589:2
+2661	Blacksmithing	Copper Chain Belt	55	2851	1	2840:6
+2740	Blacksmithing	Bronze Mace	75	2848	1	2841:6,2880:4,2319:1
+2665	Blacksmithing	Coarse Sharpening Stone	75	2863	1	2836:1
+2666	Blacksmithing	Runed Copper Belt	80	2857	1	2840:10
+2741	Blacksmithing	Bronze Axe	85	2849	1	2841:7,2880:4,2319:1
+2667	Blacksmithing	Runed Copper Breastplate	90	2864	1	2840:12,1210:1,3470:2
+2742	Blacksmithing	Bronze Shortsword	95	2850	1	2841:5,2880:4,2319:2
+2668	Blacksmithing	Rough Bronze Leggings	95	2865	1	2841:6
+2670	Blacksmithing	Rough Bronze Cuirass	105	2866	1	2841:7
+2672	Blacksmithing	Patterned Bronze Bracers	120	2868	1	2841:5,3478:2
+2674	Blacksmithing	Heavy Sharpening Stone	125	2871	1	2838:1
+2675	Blacksmithing	Shining Silver Breastplate	135	2870	1	2841:20,1206:2,1705:2,5500:2,2842:4
+18247	Cooking	Baked Salmon	275	13935	1	13889:1,3713:1
+4094	Cooking	Barbecued Buzzard Wing	175	4457	1	3404:1,2692:1
+3397	Cooking	Big Bear Steak	110	3726	1	3730:1,2692:1
+3371	Cooking	Blood Sausage	60	3220	2	3173:1,3172:1,3174:1
+6499	Cooking	Boiled Clams	50	5525	1	5503:1,159:1
+7751	Cooking	Brilliant Smallfish	1	6290	1	6291:1
+7755	Cooking	Bristle Whisker Catfish	100	4593	1	6308:1
+15863	Cooking	Carrion Surprise	175	12213	1	12037:1,2692:1
+2538	Cooking	Charred Wolf Meat	1	2679	1	2672:1
+6501	Cooking	Clam Chowder	90	5526	1	5503:1,1179:1,2678:1
+18239	Cooking	Cooked Glossy Mightfish	225	13927	1	13754:1,3713:1
+15935	Cooking	Crispy Bat Wing	1	12224	1	12223:1,2678:1
+6418	Cooking	Crispy Lizard Tail	100	5479	2	5470:1,2692:1
+3373	Cooking	Crocolisk Gumbo	120	3664	1	3667:1,2692:1
+3370	Cooking	Crocolisk Steak	80	3662	1	2924:1,2678:1
+30047	Cooking	Crystal Throat Lozenge	1	23683	2	23567:1,8150:1
+3376	Cooking	Curiously Tasty Omelet	130	3665	1	3685:1,2692:1
+470359	Cooking	Darkclaw Bisque	325	232436	1	13888:1,227813:1
+6417	Cooking	Dig Rat Stew	90	5478	2	5051:1
+25659	Cooking	Dirge's Kickin' Chimaerok Chops	300	21023	5	2692:1,9061:1,8150:1,21024:1
+15906	Cooking	Dragonbreath Chili	200	12217	1	12037:1,4402:1,2692:1
+21144	Cooking	Egg Nog	35	17198	1	6889:1,1179:1,17196:1,17194:1
+1225759	Cooking	Filet o' Flank	260	238638	3	12203:2,239016:1
+18241	Cooking	Filet of Redgill	225	13930	1	13758:1
+6415	Cooking	Fillet of Frenzy	50	5476	2	5468:1,2678:1
+7213	Cooking	Giant Clam Scorcho	175	6038	1	4655:1,2692:1
+21143	Cooking	Gingerbread Cookie	1	17197	1	6889:1,17194:1
+6500	Cooking	Goblin Deviled Clams	125	5527	1	5504:1,2692:1
+13028	Cooking	Goldthorn Tea	175	10841	4	3821:1,159:1
+3377	Cooking	Gooey Spider Cake	110	3666	1	2251:2,2692:1
+1225763	Cooking	Grand Lobster Banquet	290	238642	2	13888:12,3712:4,3404:3,239017:1
+18240	Cooking	Grilled Squid	240	13928	1	13755:1,3713:1
+24418	Cooking	Heavy Crocolisk Stew	150	20074	1	3667:2,3713:1
+15910	Cooking	Heavy Kodo Stew	200	12215	2	12204:2,3713:1,159:1
+8604	Cooking	Herb Baked Egg	1	6888	1	6889:1,2678:1
+3398	Cooking	Hot Lion Chops	125	3727	1	3731:1,2692:1
+18242	Cooking	Hot Smoked Bass	240	13929	1	13756:1,2692:2
+15856	Cooking	Hot Wolf Ribs	175	13851	1	12203:1,2692:1
+15861	Cooking	Jungle Stew	175	12212	2	12202:1,159:1,4536:2
+6412	Cooking	Kaldorei Spider Kabob	10	5472	1	5465:1
+6419	Cooking	Lean Venison	110	5480	2	5471:1,2678:4
+15853	Cooking	Lean Wolf Steak	125	12209	1	1015:1,2678:1
+18245	Cooking	Lobster Stew	275	13933	1	13888:1,159:1
+7754	Cooking	Loch Frenzy Delight	50	6316	1	6317:1,2678:1
+7753	Cooking	Longjaw Mud Snapper	50	4592	1	6289:1
+18246	Cooking	Mightfish Steak	275	13934	1	13893:1,2692:1,3713:1
+20916	Cooking	Mithril Headed Trout	175	8364	1	8365:1
+15933	Cooking	Monster Omelet	225	12218	1	12207:1,3713:2
+3372	Cooking	Murloc Fin Soup	90	3663	1	1468:2,2692:1
+15865	Cooking	Mystery Stew	175	12214	1	12037:1,2596:1
+18243	Cooking	Nightfin Soup	250	13931	1	13759:1,159:1
+18244	Cooking	Poached Sunscale Salmon	250	13932	1	13760:1
+1225758	Cooking	Prowler Steak	260	238637	3	12202:2,239016:1
+7827	Cooking	Rainbow Fin Albacore	50	5095	1	6361:1
+15855	Cooking	Roast Raptor	175	12210	1	12184:1,2692:1
+2540	Cooking	Roasted Boar Meat	1	2681	1	769:1
+6414	Cooking	Roasted Kodo Meat	35	5474	2	5467:1,2678:1
+7828	Cooking	Rockscale Cod	175	4594	1	6362:1
+22761	Cooking	Runn Tum Tuber Surprise	275	18254	1	18255:1,3713:1
+25954	Cooking	Sagefish Delight	175	21217	1	21153:1,2692:1
+8238	Cooking	Savory Deviate Delight	85	6657	1	6522:1,2678:1
+6413	Cooking	Scorpid Surprise	20	5473	1	5466:1
+7752	Cooking	Slitherskin Mackerel	1	787	1	6303:1
+8607	Cooking	Smoked Bear Meat	40	6890	1	3173:1
+24801	Cooking	Smoked Desert Dumplings	285	20452	1	20424:1,3713:1
+470370	Cooking	Smoked Redgill	325	232438	1	13758:1
+25704	Cooking	Smoked Sagefish	80	21072	1	21071:1,2678:1
+3400	Cooking	Soothing Turtle Bisque	175	3729	1	3712:1,3713:1
+1225762	Cooking	Specklefin Feast	290	238641	2	4603:12,12184:4,6362:3,239017:1
+15915	Cooking	Spiced Chili Crab	225	12216	1	12206:1,2692:2
+21175	Cooking	Spider Sausage	200	17222	1	12205:2
+18238	Cooking	Spotted Yellowtail	225	6887	1	4603:1
+6416	Cooking	Strider Stew	50	5477	2	5469:1,4536:1
+1225760	Cooking	Sunrise Omelette	260	238639	3	12207:2,239016:1
+3399	Cooking	Tasty Lion Steak	150	3728	1	3731:2,3713:1
+22480	Cooking	Tender Wolf Steak	225	18045	1	12208:1,3713:1
+9513	Cooking	Thistle Tea	60	7676	1	2452:1,159:1
+20626	Cooking	Undermine Clam Chowder	225	16766	2	7974:2,2692:1,1179:1
+2539	Cooking	Spiced Wolf Meat	30	2680	1	2672:1,2678:1
+2795	Cooking	Beer Basted Boar Ribs	40	2888	1	2886:1,2894:1
+2541	Cooking	Coyote Steak	65	2684	1	2673:1
+2542	Cooking	Goretusk Liver Pie	65	724	1	723:1,2678:1
+2544	Cooking	Crab Cake	75	2683	1	2674:1,2678:1
+2543	Cooking	Westfall Stew	75	733	1	729:1,730:1,731:1
+2545	Cooking	Cooked Crab Claw	85	2682	1	2675:1,2678:1
+2546	Cooking	Dry Pork Ribs	110	2687	1	2677:1,2678:1
+2547	Cooking	Redridge Goulash	125	1082	1	1081:1,1080:1
+2549	Cooking	Seasoned Wolf Kabob	135	1017	3	1015:2,2665:1
+2548	Cooking	Succulent Pork Ribs	135	2685	1	2677:2,2692:1
+430409	Enchanting	Blackfathom Mana Oil	1	211848	1	3372:1,10939:1,10940:5
+25130	Enchanting	Brilliant Mana Oil	1	20748	1	14344:2,8831:3,18256:1
+25129	Enchanting	Brilliant Wizard Oil	1	20749	1	14344:2,4625:3,18256:1
+22434	Enchanting	Charged Scale of Onyxia	1	17968	1	17967:1,16204:2,16203:2
+463869	Enchanting	Conductive Shield Coating	1	228980	1	16204:2,4625:1,8925:1
+22750	Enchanting	Enchant  Weapon - Healing Power	1	0	1	14344:4,16203:8,12803:6,7080:6,12811:1
+22749	Enchanting	Enchant  Weapon - Spell Power	1	0	1	14344:4,16203:12,7078:4,7080:4,7082:4,13926:2
+27837	Enchanting	Enchant 2H Weapon - Agility	1	0	1	14344:10,16203:6,16204:14,7082:4
+1231139	Enchanting	Enchant 2H Weapon - Grand Arcanist	1	0	1	14344:10,12811:4,20725:4,12938:1
+1232172	Enchanting	Enchant 2H Weapon - Grand Inquisitor	1	0	1	14344:10,12811:6,20725:4,12938:1
+13937	Enchanting	Enchant 2H Weapon - Greater Impact	1	0	1	11178:2,11176:2
+13695	Enchanting	Enchant 2H Weapon - Impact	1	0	1	11137:4,11139:1
+13529	Enchanting	Enchant 2H Weapon - Lesser Impact	1	0	1	11083:3,11084:1
+7793	Enchanting	Enchant 2H Weapon - Lesser Intellect	1	0	1	10939:3
+13380	Enchanting	Enchant 2H Weapon - Lesser Spirit	1	0	1	10998:1,10940:6
+20036	Enchanting	Enchant 2H Weapon - Major Intellect	1	0	1	16203:12,14344:2
+20035	Enchanting	Enchant 2H Weapon - Major Spirit	1	0	1	16203:12,14344:2
+7745	Enchanting	Enchant 2H Weapon - Minor Impact	1	0	1	10940:4,10978:1
+1219580	Enchanting	Enchant 2H Weapon - Spellblasting	1	0	1	20725:3,16204:24,12938:1,8831:6
+20030	Enchanting	Enchant 2H Weapon - Superior Impact	1	0	1	14344:4,16204:10
+13935	Enchanting	Enchant Boots - Agility	1	0	1	11175:2
+20023	Enchanting	Enchant Boots - Greater Agility	1	0	1	16203:8
+20020	Enchanting	Enchant Boots - Greater Stamina	1	0	1	11176:10
+13637	Enchanting	Enchant Boots - Lesser Agility	1	0	1	11083:1,11134:1
+13687	Enchanting	Enchant Boots - Lesser Spirit	1	0	1	11135:1,11134:2
+13644	Enchanting	Enchant Boots - Lesser Stamina	1	0	1	11083:4
+7867	Enchanting	Enchant Boots - Minor Agility	1	0	1	10940:6,10998:2
+13890	Enchanting	Enchant Boots - Minor Speed	1	0	1	11177:1,7909:1,11174:1
+7863	Enchanting	Enchant Boots - Minor Stamina	1	0	1	10940:8
+20024	Enchanting	Enchant Boots - Spirit	1	0	1	16203:2,16202:1
+13836	Enchanting	Enchant Boots - Stamina	1	0	1	11137:5
+1217203	Enchanting	Enchant Bracer - Agility	1	0	1	20725:2,16204:10,16203:2,7082:2
+13931	Enchanting	Enchant Bracer - Deflection	1	0	1	11175:1,11176:2
+20008	Enchanting	Enchant Bracer - Greater Intellect	1	0	1	16202:3
+1220624	Enchanting	Enchant Bracer - Greater Spellpower	1	0	1	16203:3,16204:9,12808:12,8831:2
+13846	Enchanting	Enchant Bracer - Greater Spirit	1	0	1	11174:3,11137:1
+13945	Enchanting	Enchant Bracer - Greater Stamina	1	0	1	11176:5
+13939	Enchanting	Enchant Bracer - Greater Strength	1	0	1	11176:2,11175:1
+23802	Enchanting	Enchant Bracer - Healing Power	1	0	1	14344:2,16204:20,16203:4,12803:6
+13822	Enchanting	Enchant Bracer - Intellect	1	0	1	11174:2
+13646	Enchanting	Enchant Bracer - Lesser Deflection	1	0	1	11134:1,11083:2
+13622	Enchanting	Enchant Bracer - Lesser Intellect	1	0	1	11082:2
+7859	Enchanting	Enchant Bracer - Lesser Spirit	1	0	1	10998:2
+13501	Enchanting	Enchant Bracer - Lesser Stamina	1	0	1	11083:2
+13536	Enchanting	Enchant Bracer - Lesser Strength	1	0	1	11083:2
+23801	Enchanting	Enchant Bracer - Mana Regeneration	1	0	1	16204:16,16203:4,7080:2
+7779	Enchanting	Enchant Bracer - Minor Agility	1	0	1	10940:2,10939:1
+7428	Enchanting	Enchant Bracer - Minor Deflect	1	0	1	10938:1,10940:1
+7418	Enchanting	Enchant Bracer - Minor Health	1	0	1	10940:1
+7766	Enchanting	Enchant Bracer - Minor Spirit	1	0	1	10938:2
+7457	Enchanting	Enchant Bracer - Minor Stamina	1	0	1	10940:3
+7782	Enchanting	Enchant Bracer - Minor Strength	1	0	1	10940:5
+1217189	Enchanting	Enchant Bracer - Spell Power	1	0	1	14344:2,16204:20,16203:4,7080:2,7078:2,7082:2
+13642	Enchanting	Enchant Bracer - Spirit	1	0	1	11134:1
+13648	Enchanting	Enchant Bracer - Stamina	1	0	1	11083:6
+13661	Enchanting	Enchant Bracer - Strength	1	0	1	11137:1
+20009	Enchanting	Enchant Bracer - Superior Spirit	1	0	1	16202:3,11176:10
+20011	Enchanting	Enchant Bracer - Superior Stamina	1	0	1	16204:15
+20010	Enchanting	Enchant Bracer - Superior Strength	1	0	1	16204:6,16203:6
+13640	Enchanting	Enchant Chest - Greater Health	1	0	1	11083:3
+13663	Enchanting	Enchant Chest - Greater Mana	1	0	1	11135:1
+20025	Enchanting	Enchant Chest - Greater Stats	1	0	1	14344:4,16204:15,16203:10
+7857	Enchanting	Enchant Chest - Health	1	0	1	10940:4,10998:1
+13538	Enchanting	Enchant Chest - Lesser Absorption	1	0	1	10940:2,11082:1,11084:1
+7748	Enchanting	Enchant Chest - Lesser Health	1	0	1	10940:2,10938:2
+7776	Enchanting	Enchant Chest - Lesser Mana	1	0	1	10939:1,10938:1
+13700	Enchanting	Enchant Chest - Lesser Stats	1	0	1	11135:2,11137:2,11139:1
+1213616	Enchanting	Enchant Chest - Living Stats	1	0	1	20725:2,16204:8,16203:5,13458:10,234011:2,234010:2
+20026	Enchanting	Enchant Chest - Major Health	1	0	1	16204:6,14343:1
+20028	Enchanting	Enchant Chest - Major Mana	1	0	1	16203:3,14343:1
+13607	Enchanting	Enchant Chest - Mana	1	0	1	11082:1,10998:2
+7426	Enchanting	Enchant Chest - Minor Absorption	1	0	1	10940:2,10938:1
+7420	Enchanting	Enchant Chest - Minor Health	1	0	1	10940:1
+7443	Enchanting	Enchant Chest - Minor Mana	1	0	1	10938:1
+13626	Enchanting	Enchant Chest - Minor Stats	1	0	1	11082:1,11083:1,11084:1
+435903	Enchanting	Enchant Chest - Retricutioner	1	0	1	11177:1,11176:2
+13941	Enchanting	Enchant Chest - Stats	1	0	1	11178:1,11176:3,11175:2
+13858	Enchanting	Enchant Chest - Superior Health	1	0	1	11137:6
+13917	Enchanting	Enchant Chest - Superior Mana	1	0	1	11175:1,11174:2
+1219587	Enchanting	Enchant Cloak - Agility	1	0	1	16203:3,16204:9,7078:1
+13635	Enchanting	Enchant Cloak - Defense	1	0	1	11138:1,11083:3
+25086	Enchanting	Enchant Cloak - Dodge	1	0	1	20725:3,14344:8,12809:8
+13657	Enchanting	Enchant Cloak - Fire Resistance	1	0	1	11134:1,7068:1
+13746	Enchanting	Enchant Cloak - Greater Defense	1	0	1	11137:3
+25081	Enchanting	Enchant Cloak - Greater Fire Resistance	1	0	1	20725:3,14344:8,7078:4
+25082	Enchanting	Enchant Cloak - Greater Nature Resistance	1	0	1	20725:2,14344:8,12803:4
+20014	Enchanting	Enchant Cloak - Greater Resistance	1	0	1	16202:2,7077:1,7075:1,7079:1,7081:1,7972:1
+13882	Enchanting	Enchant Cloak - Lesser Agility	1	0	1	11174:2
+7861	Enchanting	Enchant Cloak - Lesser Fire Resistance	1	0	1	6371:1,10998:1
+13421	Enchanting	Enchant Cloak - Lesser Protection	1	0	1	10940:6,10978:1
+13522	Enchanting	Enchant Cloak - Lesser Shadow Resistance	1	0	1	11082:1,6048:1
+13419	Enchanting	Enchant Cloak - Minor Agility	1	0	1	10998:1
+7771	Enchanting	Enchant Cloak - Minor Protection	1	0	1	10940:3,10939:1
+7454	Enchanting	Enchant Cloak - Minor Resistance	1	0	1	10940:1,10938:2
+13794	Enchanting	Enchant Cloak - Resistance	1	0	1	11174:1
+25083	Enchanting	Enchant Cloak - Stealth	1	0	1	20725:3,14344:8,13468:2
+25084	Enchanting	Enchant Cloak - Subtlety	1	0	1	20725:4,14344:6,11754:2
+20015	Enchanting	Enchant Cloak - Superior Defense	1	0	1	16204:8
+13868	Enchanting	Enchant Gloves - Advanced Herbalism	1	0	1	11137:3,8838:3
+13841	Enchanting	Enchant Gloves - Advanced Mining	1	0	1	11137:3,6037:3
+13815	Enchanting	Enchant Gloves - Agility	1	0	1	11174:1,11137:1
+1213626	Enchanting	Enchant Gloves - Arcane Power	1	0	1	20725:2,14344:5,12753:2
+25078	Enchanting	Enchant Gloves - Fire Power	1	0	1	20725:2,14344:10,7078:4
+13620	Enchanting	Enchant Gloves - Fishing	1	0	1	11083:1,6370:3
+25074	Enchanting	Enchant Gloves - Frost Power	1	0	1	20725:3,14344:10,7080:4
+20012	Enchanting	Enchant Gloves - Greater Agility	1	0	1	16202:3,16204:3
+20013	Enchanting	Enchant Gloves - Greater Strength	1	0	1	16203:4,16204:4
+25079	Enchanting	Enchant Gloves - Healing Power	1	0	1	20725:3,14344:8,12811:1
+13617	Enchanting	Enchant Gloves - Herbalism	1	0	1	11083:1,3356:3
+1213622	Enchanting	Enchant Gloves - Holy Power	1	0	1	20725:2,14344:5,13180:5,12735:2
+13612	Enchanting	Enchant Gloves - Mining	1	0	1	11083:1,2772:3
+13948	Enchanting	Enchant Gloves - Minor Haste	1	0	1	11178:2,8153:2
+13947	Enchanting	Enchant Gloves - Riding Skill	1	0	1	11178:2,11176:3
+25073	Enchanting	Enchant Gloves - Shadow Power	1	0	1	20725:3,14344:10,12808:6
+13698	Enchanting	Enchant Gloves - Skinning	1	0	1	11137:1,7392:3
+13887	Enchanting	Enchant Gloves - Strength	1	0	1	11174:2,11137:3
+25080	Enchanting	Enchant Gloves - Superior Agility	1	0	1	20725:3,14344:8,7082:4
+1219586	Enchanting	Enchant Gloves - Superior Strength	1	0	1	16203:7,16204:21,7078:2
+25072	Enchanting	Enchant Gloves - Threat	1	0	1	20725:4,14344:6,18512:8
+1219578	Enchanting	Enchant Off-Hand - Excellent Spirit	1	0	1	20725:2,16204:18,7080:2
+1219577	Enchanting	Enchant Off-Hand - Superior Intellect	1	0	1	20725:2,16204:18,7082:2
+1219579	Enchanting	Enchant Off-Hand - Wisdom	1	0	1	14344:6,16204:18,7082:1,7080:1
+1220623	Enchanting	Enchant Shield - Critical Strike	1	0	1	14344:5,16204:15,12938:1
+1219581	Enchanting	Enchant Shield - Excellent Stamina	1	0	1	14344:6,16204:18,7076:2
+13933	Enchanting	Enchant Shield - Frost Resistance	1	0	1	11178:1,3829:1
+13905	Enchanting	Enchant Shield - Greater Spirit	1	0	1	11175:1,11176:2
+20017	Enchanting	Enchant Shield - Greater Stamina	1	0	1	11176:10
+463871	Enchanting	Enchant Shield - Law of Nature	1	0	1	14344:4,16203:12,7078:4,7080:4,7076:1,12811:1
+13689	Enchanting	Enchant Shield - Lesser Block	1	0	1	11135:2,11137:2,11139:1
+13464	Enchanting	Enchant Shield - Lesser Protection	1	0	1	10998:1,10940:1,10978:1
+13485	Enchanting	Enchant Shield - Lesser Spirit	1	0	1	10998:2,10940:4
+13631	Enchanting	Enchant Shield - Lesser Stamina	1	0	1	11134:1,11083:1
+13378	Enchanting	Enchant Shield - Minor Stamina	1	0	1	10998:1,10940:2
+13659	Enchanting	Enchant Shield - Spirit	1	0	1	11135:1,11137:1
+13817	Enchanting	Enchant Shield - Stamina	1	0	1	11137:5
+20016	Enchanting	Enchant Shield - Superior Spirit	1	0	1	16203:2,16204:4
+23800	Enchanting	Enchant Weapon - Agility	1	0	1	14344:6,16203:6,16204:4,7082:2
+20034	Enchanting	Enchant Weapon - Crusader	1	0	1	14344:4,12811:2
+13915	Enchanting	Enchant Weapon - Demonslaying	1	0	1	11177:1,11176:2,9224:1
+435481	Enchanting	Enchant Weapon - Dismantle	1	0	1	11174:4,5637:2,11177:2
+13898	Enchanting	Enchant Weapon - Fiery Weapon	1	0	1	11177:4,7078:1
+1231128	Enchanting	Enchant Weapon - Grand Crusader	1	0	1	14344:5,12811:2,20725:2,12938:1
+1231164	Enchanting	Enchant Weapon - Grand Sorceror	1	0	1	14344:6,12811:3,20725:2,12938:1
+13943	Enchanting	Enchant Weapon - Greater Striking	1	0	1	11178:2,11175:2
+20029	Enchanting	Enchant Weapon - Icy Chill	1	0	1	14343:4,7080:1,7082:1,13467:1
+13653	Enchanting	Enchant Weapon - Lesser Beastslayer	1	0	1	11134:1,5637:2,11138:1
+13655	Enchanting	Enchant Weapon - Lesser Elemental Slayer	1	0	1	11134:1,7067:1,11138:1
+13503	Enchanting	Enchant Weapon - Lesser Striking	1	0	1	11083:2,11084:1
+20032	Enchanting	Enchant Weapon - Lifestealing	1	0	1	14344:6,12808:6,12803:6
+23804	Enchanting	Enchant Weapon - Mighty Intellect	1	0	1	14344:15,16203:12,16204:20
+23803	Enchanting	Enchant Weapon - Mighty Spirit	1	0	1	14344:10,16203:8,16204:15
+7786	Enchanting	Enchant Weapon - Minor Beastslayer	1	0	1	10940:4,10939:2
+7788	Enchanting	Enchant Weapon - Minor Striking	1	0	1	10940:2,10939:1,10978:1
+23799	Enchanting	Enchant Weapon - Strength	1	0	1	14344:6,16203:6,16204:4,7076:2
+13693	Enchanting	Enchant Weapon - Striking	1	0	1	11135:2,11139:1
+20031	Enchanting	Enchant Weapon - Superior Striking	1	0	1	14344:2,16203:10
+20033	Enchanting	Enchant Weapon - Unholy Weapon	1	0	1	14344:4,12808:4
+21931	Enchanting	Enchant Weapon - Winter's Might	1	0	1	11135:3,11137:3,11139:1,3819:2
+17181	Enchanting	Enchanted Leather	1	12810	1	8170:1,16202:1
+1213635	Enchanting	Enchanted Mushroom	1	234002	1	20725:2,234012:20,12810:3,234011:4,234010:4
+1213628	Enchanting	Enchanted Prayer Tome	1	234000	1	20725:3,234008:10,234003:2,12810:4
+1213610	Enchanting	Enchanted Repellent	1	233996	1	234011:3,234012:3,16204:2
+1213600	Enchanting	Enchanted Stopwatch	1	233993	1	234003:3,234005:6,14344:4,2459:3
+17180	Enchanting	Enchanted Thorium	1	12655	1	12359:1,11176:3
+1213633	Enchanting	Enchanted Totem	1	234001	1	20725:3,234012:10,234003:2,12810:3
+14807	Enchanting	Greater Magic Wand	1	11288	1	4470:1,10939:1
+14810	Enchanting	Greater Mystic Wand	1	11290	1	11291:1,11135:1,11137:1
+439134	Enchanting	Greater Mystic Wand	1	217287	1	11291:1,11135:1,11137:1
+1216022	Enchanting	Idol of Feline Ferocity	1	234469	1	20725:2,234012:20,12810:3,234011:4,234010:4
+1216020	Enchanting	Idol of Sidereal Wrath	1	234474	1	20725:2,234012:20,12810:3,234011:4,234010:4
+1216024	Enchanting	Idol of Ursin Power	1	234468	1	20725:2,234012:20,12810:3,234011:4,234010:4
+14293	Enchanting	Lesser Magic Wand	1	11287	1	4470:1,10938:1
+25127	Enchanting	Lesser Mana Oil	1	20747	1	11176:3,8831:2,8925:1
+14809	Enchanting	Lesser Mystic Wand	1	11289	1	11291:1,11134:1,11083:1
+25126	Enchanting	Lesser Wizard Oil	1	20746	1	11137:3,17035:2,3372:1
+1216005	Enchanting	Libram of Righteousness	1	234477	1	20725:3,234008:10,234003:2,12810:4
+1216010	Enchanting	Libram of Sanctity	1	234476	1	20725:3,234008:10,234003:2,12810:4
+1216007	Enchanting	Libram of the Exorcist	1	234475	1	20725:3,234008:10,234003:2,12810:4
+1213598	Enchanting	Lodestone of Retaliation	1	233992	1	234007:10,234010:5,20725:4,234003:10,234011:10
+471400	Enchanting	Magnificent Trollshine	1	232611	1	8151:3,8152:3,14344:2,18256:1
+25125	Enchanting	Minor Mana Oil	1	20745	1	11083:3,17034:2,3372:1
+25124	Enchanting	Minor Wizard Oil	1	20744	1	10940:2,17034:1,3371:1
+1213603	Enchanting	Ruby-Encrusted Broach	1	233994	1	234007:10,234010:5,20725:6,234003:10,234012:10,234011:10
+20051	Enchanting	Runed Arcanite Rod	1	16207	1	16206:1,13926:1,16204:10,16203:4,14343:4,14344:2
+7421	Enchanting	Runed Copper Rod	1	6218	1	6217:1,10940:1,10938:1
+13628	Enchanting	Runed Golden Rod	1	11130	1	11128:1,5500:1,11082:2,11083:2
+7795	Enchanting	Runed Silver Rod	1	6339	1	6338:1,10940:6,10939:3,1210:1
+13702	Enchanting	Runed Truesilver Rod	1	11145	1	11144:1,7971:1,11135:2,11137:2
+448624	Enchanting	Scroll of Spatial Mending	1	220792	1	4470:1,10940:4
+1213607	Enchanting	Scroll: Wrath of the Swarm	1	233995	1	16203:1,14047:1
+463866	Enchanting	Sigil of Flowing Waters	1	228978	1	16204:1
+439156	Enchanting	Sigil of Innovation	1	217308	1	11137:5
+446243	Enchanting	Sigil of Living Dreams	1	221028	1	11176:5
+15596	Enchanting	Smoking Heart of the Mountain	1	11811	1	11382:1,7078:1,14343:3
+1213593	Enchanting	Speedstone	1	233990	1	234006:10,234010:10,20725:6,234004:6,2452:20
+1213595	Enchanting	Tear of the Dreamer	1	233991	1	234006:10,234010:10,20725:4,234003:10,234012:10
+1216018	Enchanting	Totem of Flowing Magma	1	234479	1	20725:3,234012:10,234003:2,12810:3
+1216014	Enchanting	Totem of Pyroclastic Thunder	1	234480	1	20725:3,234012:10,234003:2,12810:3
+1216016	Enchanting	Totem of Thunderous Strikes	1	234478	1	20725:3,234012:10,234003:2,12810:3
+25128	Enchanting	Wizard Oil	1	20750	1	16204:3,4625:2,8925:1
+3979	Engineering	Accurate Scope	1	4407	1	4371:1,1529:1,3864:1
+3965	Engineering	Advanced Target Dummy	1	4392	1	4387:1,4382:1,4389:1,4234:4
+23096	Engineering	Alarm-O-Bot	1	18645	1	12359:4,15994:2,8170:4,7910:1,7191:1
+9271	Engineering	Aquadynamic Fish Attractor	1	6533	3	2841:2,6530:1,4364:1
+19831	Engineering	Arcane Bomb	1	16040	3	16006:1,12359:3,14047:1
+1213573	Engineering	Arcane Megabomb	1	233984	6	16006:1,20725:1,14047:1
+19830	Engineering	Arcanite Dragonling	1	16022	1	10576:1,16006:8,12655:10,15994:6,10558:4,12810:6
+7430	Engineering	Arclight Spanner	1	6219	1	2840:6
+3950	Engineering	Big Bronze Bomb	1	4380	2	4377:2,2841:3,4404:1
+3967	Engineering	Big Iron Bomb	1	4394	2	3575:3,4377:3,4404:1
+22793	Engineering	Biznicks 247x128 Accurascope	1	18283	1	17011:2,7076:2,16006:4,11371:6,16000:1
+24356	Engineering	Bloodvine Goggles	1	19999	1	19726:4,19774:5,16006:2,12804:8,12810:4
+24357	Engineering	Bloodvine Lens	1	19998	1	19726:5,19774:5,16006:1,12804:8,12810:4
+23067	Engineering	Blue Firework	1	9312	3	4377:1,4234:1
+26423	Engineering	Blue Rocket Cluster	1	21571	3	10505:1,4304:1
+12587	Engineering	Bright-Eye Goggles	1	10499	1	4234:6,3864:2
+3953	Engineering	Bronze Framework	1	4382	1	2841:2,2319:1,2592:1
+3938	Engineering	Bronze Tube	1	4371	1	2841:2,2880:1
+12607	Engineering	Catseye Ultra Goggles	1	10501	1	4304:4,7909:2,10592:1
+3929	Engineering	Coarse Blasting Powder	1	4364	1	2836:1
+3931	Engineering	Coarse Dynamite	1	4365	1	4364:3,2589:1
+3963	Engineering	Compact Harvest Reaper Kit	1	4391	1	4387:2,4382:1,4389:2,4234:4
+3926	Engineering	Copper Modulator	1	4363	1	4359:2,2840:1,2589:2
+3924	Engineering	Copper Tube	1	4361	1	2840:2,2880:1
+22795	Engineering	Core Marksman Rifle	1	18282	1	17010:4,17011:2,12360:6,16006:2,16000:2
+3930	Engineering	Crafted Heavy Shot	1	8068	200	4364:1,2840:1
+3920	Engineering	Crafted Light Shot	1	8067	200	4357:1,2840:1
+3947	Engineering	Crafted Solid Shot	1	8069	200	4377:1,2841:1
+3966	Engineering	Craftsman's Monocle	1	4393	1	4234:6,3864:2
+1221012	Engineering	Creepy Censor Sensors	1	236871	1	8170:8,12800:2
+3977	Engineering	Crude Scope	1	4405	1	4361:1,774:1,4359:1
+19799	Engineering	Dark Iron Bomb	1	16005	3	15994:2,11371:1,15992:3,14047:3
+19796	Engineering	Dark Iron Rifle	1	16004	1	16000:2,11371:6,10546:2,12361:2,12799:2,8170:4
+3936	Engineering	Deadly Blunderbuss	1	4369	1	4361:2,4359:4,4399:1,2319:2
+12597	Engineering	Deadly Scope	1	10546	1	10559:1,7909:2,4304:2
+12617	Engineering	Deepdive Helmet	1	10506	1	3860:8,10561:1,6037:1,818:4,774:4
+19815	Engineering	Delicate Arcanite Converter	1	16006	1	12360:1,14227:1
+19788	Engineering	Dense Blasting Powder	1	15992	1	12365:2
+23070	Engineering	Dense Dynamite	1	18641	2	15992:2,14047:3
+23486	Engineering	Dimensional Ripper - Everlook	1	18984	1	3860:10,18631:1,7077:4,7910:2,10586:1
+3959	Engineering	Discombobulator Ray	1	4388	1	4375:3,4306:2,1529:1,4371:1
+8339	Engineering	EZ-Thro Dynamite	1	6714	1	4364:4,2592:1
+23069	Engineering	EZ-Thro Dynamite II	1	18588	1	10505:1,4338:2
+12719	Engineering	Explosive Arrow	1	10579	100	3030:100,10505:2,3860:2
+3955	Engineering	Explosive Sheep	1	4384	1	4382:1,4375:1,4377:2,2592:2
+435966	Engineering	Ez-Thro Radiation Bomb	1	215168	2	10505:2,215430:1,3860:2
+22704	Engineering	Field Repair Bot 74A	1	18232	1	12359:12,8170:4,7191:1,7067:2,7068:1
+461710	Engineering	Fiery Core Sharpshooter Rifle	1	227849	1	17010:4,17011:2,12360:6,16006:2,16000:2
+12594	Engineering	Fire Goggles	1	10500	1	4385:1,3864:2,7068:2,4234:4
+26443	Engineering	Firework Cluster Launcher	1	21570	1	9060:4,9061:4,18631:2,10561:1
+26442	Engineering	Firework Launcher	1	21569	1	9060:1,9061:1,10560:1,10561:1
+3944	Engineering	Flame Deflector	1	4376	1	4375:1,4402:1
+8243	Engineering	Flash Bomb	1	4852	1	4611:1,4377:1,4306:1
+19833	Engineering	Flawless Arcanite Rifle	1	16007	1	12360:10,16000:2,7078:2,7076:2,12800:2,12810:2
+3934	Engineering	Flying Tiger Goggles	1	4368	1	2318:6,818:2
+22797	Engineering	Force Reactive Disk	1	18168	1	12360:6,16006:2,7082:8,12803:12,7076:8
+1213586	Engineering	G00 DV-1B3 Generator	1	233987	2	234005:20,234012:30,234009:8,234011:8,234010:8,234007:8
+12906	Engineering	Gnomish Battle Chicken	1	10725	1	10561:1,6037:6,3860:6,9060:2,10558:1,1529:2
+3971	Engineering	Gnomish Cloaking Device	1	4397	1	4389:4,1529:2,1705:2,3864:2,7191:1
+12759	Engineering	Gnomish Death Ray	1	10645	1	10559:2,10560:1,12808:1,7972:4,9060:1
+12897	Engineering	Gnomish Goggles	1	10545	1	10500:1,10559:1,10558:2,8151:2,4234:2
+12904	Engineering	Gnomish Ham Radio	1	10723	1	10561:1,3860:2,4389:1,10560:1
+12903	Engineering	Gnomish Harm Prevention Belt	1	10721	1	7387:1,3860:4,6037:2,10560:1,7909:2
+12907	Engineering	Gnomish Mind Control Cap	1	10726	1	3860:10,6037:4,10558:1,7910:2,4338:4
+12902	Engineering	Gnomish Net-o-Matic Projector	1	10720	1	10559:1,10285:2,4337:4,10505:2,3860:4
+12905	Engineering	Gnomish Rocket Boots	1	10724	1	10026:1,10559:2,4234:4,10505:8,4389:4
+12899	Engineering	Gnomish Shrink Ray	1	10716	1	10559:1,10560:1,3860:4,8151:4,1529:2
+9269	Engineering	Gnomish Universal Remote	1	7506	1	2841:6,4375:1,814:2,818:1,774:1
+12720	Engineering	Goblin "Boom" Box	1	10580	1	10561:1,10505:2,10558:1,3860:2
+12755	Engineering	Goblin Bomb Dispenser	1	10587	1	10561:2,10505:4,6037:6,10560:1,4407:2
+12718	Engineering	Goblin Construction Helmet	1	10543	1	3860:8,3864:1,7068:4
+12908	Engineering	Goblin Dragon Gun	1	10727	1	10559:2,9061:4,3860:6,6037:6,10560:1
+9273	Engineering	Goblin Jumper Cables	1	7148	1	3575:6,4375:2,814:2,4306:2,1210:2,7191:1
+23078	Engineering	Goblin Jumper Cables XL	1	18587	1	15994:2,18631:2,7191:2,14227:2,7910:2
+3968	Engineering	Goblin Land Mine	1	4395	1	4377:3,3575:2,4389:1
+12717	Engineering	Goblin Mining Helmet	1	10542	1	3860:8,3864:1,7067:4
+12716	Engineering	Goblin Mortar	1	10577	1	10559:2,3860:4,10505:5,10558:1,7068:1
+12722	Engineering	Goblin Radio	1	10585	1	10561:1,3860:2,4389:1,10560:1
+8895	Engineering	Goblin Rocket Boots	1	7189	1	10026:1,10559:2,4234:4,9061:2,10560:1
+12715	Engineering	Goblin Rocket Fuel Recipe	1	10644	1	10648:1,10647:1
+12758	Engineering	Goblin Rocket Helmet	1	10588	1	10543:1,9061:4,3860:4,10560:1
+12760	Engineering	Goblin Sapper Charge	1	10646	1	4338:1,10505:3,10560:1
+12584	Engineering	Gold Power Core	1	10558	3	3577:1
+23068	Engineering	Green Firework	1	9313	3	4377:1,4234:1
+12622	Engineering	Green Lens	1	10504	1	4304:8,1529:3,7909:3,10286:2,8153:2
+26424	Engineering	Green Rocket Cluster	1	21574	3	10505:1,4304:1
+3956	Engineering	Green Tinted Goggles	1	4385	1	2319:4,1206:2,4368:1
+3961	Engineering	Gyrochronatom	1	4389	1	3575:1,10558:1
+23077	Engineering	Gyrofreeze Ice Reflector	1	18634	1	15994:6,18631:2,12361:2,7078:4,3829:2,13467:4
+12590	Engineering	Gyromatic Micro-Adjustor	1	10498	1	3859:4
+3922	Engineering	Handful of Copper Bolts	1	4359	1	2840:1
+3945	Engineering	Heavy Blasting Powder	1	4377	1	2838:1
+3946	Engineering	Heavy Dynamite	1	4378	1	4377:2,2592:1
+12619	Engineering	Hi-Explosive Bomb	1	10562	4	10561:2,10560:1,10505:2
+12596	Engineering	Hi-Impact Mithril Slugs	1	10512	200	3860:1,10505:1
+435964	Engineering	High-Yield Radiation Bomb	1	215127	2	10505:1,215430:1,3860:2
+23081	Engineering	Hyper-Radiant Flame Reflector	1	18638	1	11371:4,18631:3,7080:6,7910:4,12800:2
+435960	Engineering	Hyperconductive Goldwap	1	215115	1	213383:3,213379:3,213369:1,3577:10
+3957	Engineering	Ice Deflector	1	4386	1	4375:1,3829:1
+12895	Engineering	Inlaid Mithril Cylinder Plans	1	10713	1	10648:1,10647:1
+3962	Engineering	Iron Grenade	1	4390	2	3575:1,4377:1,4306:1
+3958	Engineering	Iron Strut	1	4387	1	3575:2
+26420	Engineering	Large Blue Rocket	1	21589	3	4377:1,4234:1
+26426	Engineering	Large Blue Rocket Cluster	1	21714	3	15992:1,8170:1
+3937	Engineering	Large Copper Bomb	1	4370	2	2840:3,4364:4,4404:1
+26421	Engineering	Large Green Rocket	1	21590	3	4377:1,4234:1
+26427	Engineering	Large Green Rocket Cluster	1	21716	3	15992:1,8170:1
+26422	Engineering	Large Red Rocket	1	21592	3	4377:1,4234:1
+26428	Engineering	Large Red Rocket Cluster	1	21718	3	15992:1,8170:1
+3972	Engineering	Large Seaforium Charge	1	4398	1	10505:2,4234:2,159:1
+19793	Engineering	Lifelike Mechanical Toad	1	15996	1	12803:1,15994:4,10558:1,8170:1
+15633	Engineering	Lil' Smoky	1	11826	1	7075:1,4389:2,7191:1,3860:2,6037:1
+3939	Engineering	Lovingly Crafted Boomstick	1	4372	1	4371:2,4359:2,4400:1,1206:3
+23079	Engineering	Major Recombobulator	1	18637	1	16000:2,18631:1,14047:2
+19825	Engineering	Master Engineer's Goggles	1	16008	1	10500:1,12364:2,12810:4
+19814	Engineering	Masterwork Target Dummy	1	16023	1	10561:1,16000:1,15994:2,6037:1,8170:2,14047:4
+3969	Engineering	Mechanical Dragonling	1	4396	1	4382:1,4387:4,4389:4,3864:2,7191:1
+15255	Engineering	Mechanical Repair Kit	1	11590	1	3860:1,4338:1,10505:1
+3928	Engineering	Mechanical Squirrel	1	4401	1	4363:1,4359:1,2840:1,774:2
+3952	Engineering	Minor Recombobulator	1	4381	1	4371:1,4375:2,2319:2,1206:1
+12595	Engineering	Mithril Blunderbuss	1	10508	1	10559:1,10560:1,4400:1,3860:4,7068:2
+12599	Engineering	Mithril Casing	1	10561	1	3860:3
+12603	Engineering	Mithril Frag Bomb	1	10514	3	10561:1,10560:1,10505:1
+12621	Engineering	Mithril Gyro-Shot	1	10513	200	3860:2,10505:2
+12614	Engineering	Mithril Heavy-bore Rifle	1	10510	1	10559:2,10560:1,4400:1,3860:6,3864:2
+12624	Engineering	Mithril Mechanical Dragonling	1	10576	1	3860:14,7077:4,6037:4,9060:2,9061:2,7910:2
+12589	Engineering	Mithril Tube	1	10559	1	3860:3
+12900	Engineering	Mobile Alarm	1	10719	1	10559:1,10560:1,3860:4
+3954	Engineering	Moonsight Rifle	1	4383	1	4371:3,4375:3,4400:1,1705:2
+1213646	Engineering	Obsidian Blasting Powder	1	234005	2	22202:2
+1213578	Engineering	Obsidian Bomb	1	233986	4	234005:3,234007:1,234008:1,12365:1
+1217207	Engineering	Obsidian Scope	1	235529	1	16000:1,12363:1,234003:1
+1214145	Engineering	Obsidian Shotgun	1	234434	1	12360:30,234003:8,20725:3,20868:3,20870:3,20881:2
+6458	Engineering	Ornate Spyglass	1	5507	1	4371:2,4375:2,4363:1,1206:1
+12616	Engineering	Parachute Cloak	1	10518	1	4339:4,10285:2,10560:1,10505:4
+15628	Engineering	Pet Bombling	1	11825	1	4394:1,7077:1,7191:1,3860:6
+435956	Engineering	Polished Truesilver Gears	1	213383	1	6037:1,213381:5
+1228088	Engineering	Pop-Up Shrub	1	237023	2	15994:1,10560:1,4382:1
+3960	Engineering	Portable Bronze Mortar	1	4403	1	4371:4,4387:1,4377:4,2319:4
+23080	Engineering	Powerful Seaforium Charge	1	18594	1	15994:2,15992:3,8170:2,159:1
+8334	Engineering	Practice Lock	1	6712	1	2841:1,4359:2,2880:1
+23066	Engineering	Red Firework	1	9318	3	4377:1,4234:1
+26425	Engineering	Red Rocket Cluster	1	21576	3	10505:1,4304:1
+12618	Engineering	Rose Colored Goggles	1	10503	1	4304:6,7910:2
+3918	Engineering	Rough Blasting Powder	1	4357	1	2835:1
+3925	Engineering	Rough Boomstick	1	4362	1	4361:1,4359:1,4399:1
+3923	Engineering	Rough Copper Bomb	1	4360	2	2840:1,4359:1,4357:2,2589:1
+3919	Engineering	Rough Dynamite	1	4358	2	4357:2,2589:1
+19567	Engineering	Salt Shaker	1	15846	1	10561:1,12359:6,10558:1,10560:4
+1226213	Engineering	Semisafe Transporter: New Avalon	1	238781	2	16006:1,18631:2,10560:1,10561:2,10588:2,12811:1
+3940	Engineering	Shadow Goggles	1	4373	1	2319:4,1210:2
+424641	Engineering	Shredder Autosalvage Unit	1	210147	1	4382:1,4375:2,4234:1
+3973	Engineering	Silver Contact	1	4404	5	2842:1
+3949	Engineering	Silver-plated Shotgun	1	4379	1	4371:2,4375:2,4400:1,2842:3
+26416	Engineering	Small Blue Rocket	1	21558	3	4364:1,2319:1
+3941	Engineering	Small Bronze Bomb	1	4374	1	4364:4,2841:2,4404:1,2592:1
+26417	Engineering	Small Green Rocket	1	21559	3	4364:1,2319:1
+26418	Engineering	Small Red Rocket	1	21557	3	4364:1,2319:1
+3933	Engineering	Small Seaforium Charge	1	4367	1	4364:2,4363:1,2318:1,159:1
+23507	Engineering	Snake Burst Firework	1	19026	4	15992:2,14047:2,8150:1
+12620	Engineering	Sniper Scope	1	10548	1	10559:1,7910:1,6037:2
+21940	Engineering	SnowMaster 9000	1	17716	1	3860:8,4389:4,17202:4,3829:1
+12585	Engineering	Solid Blasting Powder	1	10505	1	7912:2
+12586	Engineering	Solid Dynamite	1	10507	2	10505:1,4306:1
+431362	Engineering	Soul Vessel	1	211427	1	1210:4,9262:1,16583:1
+12615	Engineering	Spellpower Goggles Xtreme	1	10502	1	4304:4,7910:2
+19794	Engineering	Spellpower Goggles Xtreme Plus	1	15999	1	10502:1,7910:4,12810:2,14047:8
+3978	Engineering	Standard Scope	1	4406	1	4371:1,1206:1
+28327	Engineering	Steam Tonk Controller	1	22728	1	15994:2,10561:1,10558:1
+3932	Engineering	Target Dummy	1	4366	1	4363:1,4359:2,2841:1,2592:1
+12754	Engineering	The Big One	1	10586	2	10561:1,9061:1,10507:6,10560:1
+1213576	Engineering	The Fumigator	1	233985	1	234011:1,234005:2,14047:1
+13240	Engineering	The Mortar: Reloaded	1	10577	1	10577:1,3860:1,10505:3
+19790	Engineering	Thorium Grenade	1	15993	3	15994:1,12359:3,15992:3,14047:3
+19792	Engineering	Thorium Rifle	1	15995	1	10559:2,10561:2,15994:2,12359:4,10546:1
+19800	Engineering	Thorium Shells	1	15997	200	12359:2,15992:1
+19795	Engineering	Thorium Tube	1	16000	1	12359:6
+19791	Engineering	Thorium Widget	1	15994	1	12359:3,14047:1
+1226206	Engineering	Tinkerbox	1	238737	2	10561:1,10558:2
+1226209	Engineering	Tinkerbox: Magnetic Displacement	1	238736	1	238737:1,10560:1,4387:2
+1226208	Engineering	Tinkerbox: Nitro Boosts	1	238735	1	238737:1,10560:1,16000:1
+1226207	Engineering	Tinkerbox: Teleport	1	238734	1	238737:1,10560:1,15994:1
+26011	Engineering	Tranquil Mechanical Yeti	1	21277	1	15407:1,15994:4,7079:2,18631:2,10558:1
+23071	Engineering	Truesilver Transformer	1	18631	1	6037:2,7067:2,7069:1
+1213588	Engineering	Tuned Force Reactive Disk	1	233988	2	18168:1,234007:4,234003:8,234005:5
+23082	Engineering	Ultra-Flash Shadow Reflector	1	18639	1	11371:8,18631:4,12803:6,12808:4,12800:2,12799:2
+23489	Engineering	Ultrasafe Transporter - Gadgetzan	1	18986	1	3860:12,18631:2,7075:4,7079:2,7909:4,9060:1
+12591	Engineering	Unstable Trigger	1	10560	1	3860:1,4338:1,10505:1
+19819	Engineering	Voice Amplification Modulator	1	16009	1	16006:2,10558:1,15994:1,12799:1
+446236	Engineering	Void-Powered Invoker's Vambraces	1	221025	1	221021:10,220688:1,220689:1,10558:2,15994:2
+446238	Engineering	Void-Powered Protector's Vambraces	1	221027	1	221021:10,220688:1,220689:1,10558:2,16000:2
+446237	Engineering	Void-Powered Slayer's Vambraces	1	221026	1	221021:10,220688:1,220689:1,15992:3,7910:2
+435958	Engineering	Whirling Truesilver Gearwall	1	213390	1	213376:3,213383:5,213369:2,10561:2,4389:2,3860:15
+3942	Engineering	Whirring Bronze Gizmo	1	4375	1	2841:2,2592:1
+23129	Engineering	World Enlarger	1	18660	1	10561:1,15994:2,10558:1,10560:1,3864:1
+7934	First Aid	Anti-Venom	1	6452	3	1475:1
+30021	First Aid	Crystal Infused Bandage	1	23684	4	23567:1,14047:10
+470349	First Aid	Dense Runecloth Bandage	1	232433	1	14530:2
+3276	First Aid	Heavy Linen Bandage	1	2581	1	2589:2
+10841	First Aid	Heavy Mageweave Bandage	1	8545	1	4338:2
+18630	First Aid	Heavy Runecloth Bandage	1	14530	1	14047:2
+7929	First Aid	Heavy Silk Bandage	1	6451	1	4306:2
+3278	First Aid	Heavy Wool Bandage	1	3531	1	2592:2
+3275	First Aid	Linen Bandage	1	1251	1	2589:1
+10840	First Aid	Mageweave Bandage	1	8544	1	4338:1
+23787	First Aid	Powerful Anti-Venom	1	19440	1	19441:1
+18629	First Aid	Runecloth Bandage	1	14529	1	14047:1
+7928	First Aid	Silk Bandage	1	6450	1	4306:1
+7935	First Aid	Strong Anti-Venom	1	6453	3	1288:1
+3277	First Aid	Wool Bandage	1	3530	1	2592:1
+3779	Leatherworking	Barbaric Belt	1	4264	1	4234:6,4236:2,4096:2,5633:1,4291:1,7071:1
+23399	Leatherworking	Barbaric Bracers	1	18948	1	4234:8,4236:2,5498:4,4461:1,5637:4
+3771	Leatherworking	Barbaric Gloves	1	4254	1	4234:6,5637:2,2321:1
+6661	Leatherworking	Barbaric Harness	1	5739	1	4234:14,2321:2,7071:1
+7149	Leatherworking	Barbaric Leggings	1	5963	1	4234:10,2321:2,1206:1
+7151	Leatherworking	Barbaric Shoulders	1	5964	1	4234:8,4236:1,2321:2
+10562	Leatherworking	Big Voodoo Cloak	1	8216	1	4304:14,8152:4,8343:2
+10531	Leatherworking	Big Voodoo Mask	1	8201	1	4304:8,8151:6,8343:1
+439105	Leatherworking	Big Voodoo Mask	1	217259	1	4304:8,8151:6,8343:1
+10560	Leatherworking	Big Voodoo Pants	1	8202	1	4304:10,8152:6,8343:2
+10520	Leatherworking	Big Voodoo Robe	1	8200	1	4304:10,8151:4,8343:1
+439108	Leatherworking	Big Voodoo Robe	1	217261	1	4304:10,8151:4,8343:1
+20855	Leatherworking	Black Dragonscale Boots	1	16984	1	12810:6,15416:30,17010:4,17011:3,14341:2
+19085	Leatherworking	Black Dragonscale Breastplate	1	15050	1	8170:40,15416:60,15407:1,14341:2
+19107	Leatherworking	Black Dragonscale Leggings	1	15052	1	8170:40,15416:60,12810:4,15407:1,14341:2
+19094	Leatherworking	Black Dragonscale Shoulders	1	15051	1	8170:44,15416:45,12810:2,15407:1,14341:1
+9070	Leatherworking	Black Whelp Cloak	1	7283	1	7286:12,2319:4,2321:1
+24940	Leatherworking	Black Whelp Tunic	1	20575	1	2319:8,7286:8,4231:1,2321:2
+24124	Leatherworking	Blood Tiger Breastplate	1	19688	1	19768:35,19726:2,15407:3,14341:3
+24125	Leatherworking	Blood Tiger Shoulders	1	19689	1	19768:25,19726:2,15407:3,14341:3
+19077	Leatherworking	Blue Dragonscale Breastplate	1	15048	1	8170:28,15415:30,15407:1,14341:1
+24654	Leatherworking	Blue Dragonscale Leggings	1	20295	1	8170:28,15415:36,15407:2,14341:2
+19089	Leatherworking	Blue Dragonscale Shoulders	1	15049	1	8170:28,15415:30,12810:2,15407:1,14341:1
+28474	Leatherworking	Bramblewood Belt	1	22761	1	12810:4,12803:2,15407:1
+1213734	Leatherworking	Bramblewood Belt	1	234306	1	12810:6,12803:4,15407:2,19726:4
+28473	Leatherworking	Bramblewood Boots	1	22760	1	12810:6,18512:2,12803:2,15407:2
+1213736	Leatherworking	Bramblewood Boots	1	234308	1	12810:6,18512:3,12803:4,15407:4,19726:6
+28472	Leatherworking	Bramblewood Helm	1	22759	1	12810:12,19726:2,12803:2,15407:2
+1213738	Leatherworking	Bramblewood Helm	1	234310	1	12810:14,19726:7,12803:4,15407:4
+461653	Leatherworking	Brilliant Chromatic Cloak	1	227869	1	8170:30,12607:12,15416:30,15414:30,15407:5,14341:8
+446186	Leatherworking	Cacophonous Chain Shoulderguards	1	220743	1	221021:10,220688:1,15416:4,8170:10
+19063	Leatherworking	Chimeric Boots	1	15073	1	8170:4,15423:8,14341:1
+19053	Leatherworking	Chimeric Gloves	1	15074	1	8170:6,15423:6,14341:1
+19073	Leatherworking	Chimeric Leggings	1	15072	1	8170:8,15423:8,14341:1
+19081	Leatherworking	Chimeric Vest	1	15075	1	8170:10,15423:10,14341:1
+22926	Leatherworking	Chromatic Cloak	1	18509	1	8170:30,12607:12,15416:30,15414:30,15407:5,14341:8
+23708	Leatherworking	Chromatic Gauntlets	1	19157	1	17010:5,17011:2,17012:4,12607:4,15407:4,14227:4
+10490	Leatherworking	Comfortable Leather Hat	1	8174	1	4234:12,4236:2,4291:2
+22727	Leatherworking	Core Armor Kit	1	18251	1	17012:3,14341:2
+23709	Leatherworking	Corehound Belt	1	19162	1	17010:8,17012:12,12810:10,15407:4,14227:4
+20853	Leatherworking	Corehound Boots	1	16982	1	17012:20,17010:6,17011:2,14341:2
+3818	Leatherworking	Cured Heavy Hide	1	4236	1	4235:1,4289:3
+3816	Leatherworking	Cured Light Hide	1	4231	1	783:1,4289:1
+3817	Leatherworking	Cured Medium Hide	1	4233	1	4232:1,4289:1
+19047	Leatherworking	Cured Rugged Hide	1	15407	1	8171:1,15409:1
+10482	Leatherworking	Cured Thick Hide	1	8172	1	8169:1,8150:1
+3766	Leatherworking	Dark Leather Belt	1	4249	1	4246:1,4233:1,2321:2,4340:1
+3765	Leatherworking	Dark Leather Gloves	1	4248	1	2312:1,4233:1,2321:1,4340:1
+7135	Leatherworking	Dark Leather Pants	1	5961	1	2319:12,4340:1,2321:1
+3769	Leatherworking	Dark Leather Shoulders	1	4252	1	2319:12,3390:1,4340:1,2321:2
+23705	Leatherworking	Dawn Treaders	1	19052	1	8170:30,12809:2,7080:4,15407:2,14341:2
+7955	Leatherworking	Deviate Scale Belt	1	6468	1	6471:10,6470:10,2321:2
+7953	Leatherworking	Deviate Scale Cloak	1	6466	1	6470:8,4231:1,2321:1
+7954	Leatherworking	Deviate Scale Gloves	1	6467	1	6471:2,6470:6,2321:2
+461722	Leatherworking	Devilcore Gauntlets	1	227848	1	8170:30,15417:8,14341:1,7078:8
+461724	Leatherworking	Devilcore Leggings	1	227847	1	8170:30,15417:20,15407:1,14341:1,7078:10
+19084	Leatherworking	Devilsaur Gauntlets	1	15063	1	8170:30,15417:8,14341:1
+19097	Leatherworking	Devilsaur Leggings	1	15062	1	8170:30,15417:14,15407:1,14341:1
+10650	Leatherworking	Dragonscale Breastplate	1	8367	1	4304:40,8165:30,8343:4,8172:4
+10619	Leatherworking	Dragonscale Gauntlets	1	8347	1	4304:24,8165:12,8343:4,8172:2
+24703	Leatherworking	Dreamscale Breastplate	1	20380	1	12810:12,20381:6,12803:4,15407:4,14227:6
+1213751	Leatherworking	Dreamscale Breastplate	1	234324	1	12810:12,20381:6,12803:4,15407:4,14227:6
+1214303	Leatherworking	Dreamscale Kilt	1	234482	1	12810:12,20381:6,12803:4,15407:4,14227:6
+9206	Leatherworking	Dusky Belt	1	7387	1	4234:10,4305:2,2325:2,7071:1
+9207	Leatherworking	Dusky Boots	1	7390	1	4234:8,7428:2,3824:1,4291:2
+9201	Leatherworking	Dusky Bracers	1	7378	1	4234:16,2325:1,4291:2
+9196	Leatherworking	Dusky Leather Armor	1	7374	1	4234:10,3824:1,2321:2
+9195	Leatherworking	Dusky Leather Leggings	1	7373	1	4234:10,2325:1,2321:2
+9147	Leatherworking	Earthen Leather Shoulders	1	7352	1	2319:6,7067:1,2321:2
+3756	Leatherworking	Embossed Leather Gloves	1	4239	1	2318:3,2320:2
+3759	Leatherworking	Embossed Leather Pants	1	4242	1	4231:1,2318:6,2320:2
+435819	Leatherworking	Faintly Glowing Leather	1	213369	1	8172:1,213370:5
+10647	Leatherworking	Feathered Breastplate	1	8349	1	4304:40,8168:40,7971:2,8172:4,8343:4
+3763	Leatherworking	Fine Leather Belt	1	4246	1	2318:6,2320:2
+2159	Leatherworking	Fine Leather Cloak	1	2308	1	2318:10,2321:2
+7133	Leatherworking	Fine Leather Pants	1	5958	1	2319:8,2997:1,2321:1
+3761	Leatherworking	Fine Leather Tunic	1	4243	1	4231:3,2318:6,2320:4
+9145	Leatherworking	Fletcher's Gloves	1	7348	1	2319:8,5116:4,2321:2
+9198	Leatherworking	Frost Leather Cloak	1	7377	1	4234:6,7067:2,7070:2,2321:2
+19066	Leatherworking	Frostsaber Boots	1	15071	1	8170:4,15422:6,14341:1
+19087	Leatherworking	Frostsaber Gloves	1	15070	1	8170:6,15422:10,14341:1
+19074	Leatherworking	Frostsaber Leggings	1	15069	1	8170:6,15422:8,14341:1
+19104	Leatherworking	Frostsaber Tunic	1	15068	1	8170:12,15422:12,15407:1,14341:2
+10630	Leatherworking	Gauntlets of the Sea	1	8346	1	4304:20,7079:8,7075:2,8172:1,8343:4
+3778	Leatherworking	Gem-studded Leather Belt	1	4262	1	4236:4,5500:2,1529:2,3864:1,2321:1
+461754	Leatherworking	Girdle of Arcane Insight	1	227882	1	8170:12,12804:12,15407:2,14341:4
+22921	Leatherworking	Girdle of Insight	1	18504	1	8170:12,12804:12,15407:2,14341:4
+21943	Leatherworking	Gloves of the Greatfather	1	17721	1	4234:8,7067:4,4291:1
+1213513	Leatherworking	Glowing Chitin Armor Kit	1	233802	1	234007:5,14342:3,18251:1
+435904	Leatherworking	Glowing Gneuro-Linked Cowl	1	215166	1	213379:1,8172:5,4291:2,213369:5
+435949	Leatherworking	Glowing Hyperconductive Scale Coif	1	215114	1	213376:1,5785:10,213369:5,213372:1
+435951	Leatherworking	Gneuro-Conductive Channeler's Hood	1	215381	1	213372:1,8172:5,213369:5,213379:1
+23706	Leatherworking	Golden Mantle of the Dawn	1	19058	1	12810:8,12803:4,12809:4,15407:2,14341:2
+22815	Leatherworking	Gordok Ogre Suit	1	18258	1	8170:4,14048:2,18240:1,14341:1
+19050	Leatherworking	Green Dragonscale Breastplate	1	15045	1	8170:20,15412:25,14341:2
+24655	Leatherworking	Green Dragonscale Gauntlets	1	20296	1	8170:20,15412:30,15407:1,14341:2
+19060	Leatherworking	Green Dragonscale Leggings	1	15046	1	8170:20,15412:25,14341:1
+3772	Leatherworking	Green Leather Armor	1	4255	1	4234:9,2605:2,2321:4
+3774	Leatherworking	Green Leather Belt	1	4257	1	4236:1,4234:5,2321:1,2605:1,7071:1
+3776	Leatherworking	Green Leather Bracers	1	4259	1	4236:2,4234:6,2605:1,2321:1
+9197	Leatherworking	Green Whelp Armor	1	7375	1	7392:4,4234:10,2321:2
+9202	Leatherworking	Green Whelp Bracers	1	7386	1	7392:6,4234:8,4291:2
+3773	Leatherworking	Guardian Armor	1	4256	1	4236:2,4234:12,3824:1,2321:2
+3775	Leatherworking	Guardian Belt	1	4258	1	4236:2,4234:4,2321:1,7071:1
+439112	Leatherworking	Guardian Belt	1	217265	1	4236:2,4234:4,2321:1,7071:1
+7153	Leatherworking	Guardian Cloak	1	5965	1	4234:14,4305:2,4291:2
+7156	Leatherworking	Guardian Gloves	1	5966	1	4234:4,4236:1,4291:1
+3777	Leatherworking	Guardian Leather Bracers	1	4260	1	4234:6,4236:2,4291:1
+439110	Leatherworking	Guardian Leather Bracers	1	217263	1	4234:6,4236:2,4291:1
+7147	Leatherworking	Guardian Pants	1	5962	1	4234:12,4305:2,2321:2
+439114	Leatherworking	Guardian Pants	1	217267	1	4234:12,4305:2,2321:2
+3753	Leatherworking	Handstitched Leather Belt	1	4237	1	2318:6,2320:1
+2149	Leatherworking	Handstitched Leather Boots	1	2302	1	2318:2,2320:1
+9059	Leatherworking	Handstitched Leather Bracers	1	7277	1	2318:2,2320:3
+9058	Leatherworking	Handstitched Leather Cloak	1	7276	1	2318:2,2320:1
+7126	Leatherworking	Handstitched Leather Vest	1	5957	1	2318:3,2320:1
+461655	Leatherworking	Hardened Black Dragonscale Breastplate	1	227851	1	8170:40,15416:60,15407:1,14341:2
+461657	Leatherworking	Hardened Black Dragonscale Leggings	1	227852	1	8170:40,15416:60,12810:4,15407:1,14341:2
+461659	Leatherworking	Hardened Black Dragonscale Shoulders	1	227853	1	8170:44,15416:45,12810:2,15407:1,14341:1
+3780	Leatherworking	Heavy Armor Kit	1	4265	1	4234:5,2321:1
+9149	Leatherworking	Heavy Earthen Gloves	1	7359	1	2319:12,7067:2,2997:2,2321:2
+20649	Leatherworking	Heavy Leather	1	4234	1	2319:5
+9194	Leatherworking	Heavy Leather Ammo Pouch	1	7372	1	4234:8,2321:2
+23190	Leatherworking	Heavy Leather Ball	1	18662	1	4234:2,2321:1
+9193	Leatherworking	Heavy Quiver	1	7371	1	4234:8,2321:2
+19070	Leatherworking	Heavy Scorpid Belt	1	15082	1	8170:6,15408:8,14341:1
+19048	Leatherworking	Heavy Scorpid Bracers	1	15077	1	8170:4,15408:4,14341:1
+19064	Leatherworking	Heavy Scorpid Gauntlets	1	15078	1	8170:6,15408:8,14341:1
+19088	Leatherworking	Heavy Scorpid Helm	1	15080	1	8170:8,15408:12,15407:1,14341:1
+19075	Leatherworking	Heavy Scorpid Leggings	1	15079	1	8170:8,15408:12,14341:1
+19100	Leatherworking	Heavy Scorpid Shoulders	1	15081	1	8170:14,15408:14,15407:1,14341:2
+19051	Leatherworking	Heavy Scorpid Vest	1	15076	1	8170:6,15408:6,14341:1
+10632	Leatherworking	Helm of Fire	1	8348	1	4304:40,7077:8,7075:4,8172:2,8343:4
+9146	Leatherworking	Herbalist's Gloves	1	7349	1	2319:8,3356:4,2321:2
+22927	Leatherworking	Hide of the Wild	1	18510	1	8170:30,12803:12,7080:10,18512:8,15407:3,14341:8
+3767	Leatherworking	Hillman's Belt	1	4250	1	2319:8,3383:1,2321:2
+3760	Leatherworking	Hillman's Cloak	1	3719	1	4234:5,2321:2
+3764	Leatherworking	Hillman's Leather Gloves	1	4247	1	2319:14,2321:4
+3762	Leatherworking	Hillman's Leather Vest	1	4244	1	4243:1,4231:2,2320:2
+3768	Leatherworking	Hillman's Shoulders	1	4251	1	4233:1,2319:4,2321:1
+461673	Leatherworking	Honed Blue Dragonscale Breastplate	1	227875	1	8170:28,15415:30,15407:1,14341:1
+462227	Leatherworking	Honed Blue Dragonscale Leggings	1	227874	1	8170:28,15415:36,15407:2,14341:2
+461645	Leatherworking	Honed Blue Dragonscale Shoulders	1	227873	1	8170:28,15415:30,12810:2,15407:1,14341:1
+28224	Leatherworking	Icy Scale Bracers	1	22665	1	22682:4,15408:16,7080:2,15407:2,14227:4
+1223778	Leatherworking	Icy Scale Bracers	1	236698	1	236656:4,15408:16,7080:2,15407:2,14227:4
+28222	Leatherworking	Icy Scale Breastplate	1	22664	1	22682:7,15408:24,7080:2,15407:4,14227:4
+1223774	Leatherworking	Icy Scale Breastplate	1	236699	1	236656:7,15408:24,7080:2,15407:4,14227:4
+28223	Leatherworking	Icy Scale Gauntlets	1	22666	1	22682:5,15408:16,7080:2,15407:3,14227:4
+1223776	Leatherworking	Icy Scale Gauntlets	1	236700	1	236656:5,15408:16,7080:2,15407:3,14227:4
+19086	Leatherworking	Ironfeather Breastplate	1	15066	1	8170:40,15420:120,1529:1,15407:1,14341:1
+19062	Leatherworking	Ironfeather Shoulders	1	15067	1	8170:24,15420:80,1529:2,14341:1
+5244	Leatherworking	Kodo Hide Bag	1	5081	1	5082:3,2318:4,2320:1
+23707	Leatherworking	Lava Belt	1	19149	1	17011:5,15407:4,14227:4
+2152	Leatherworking	Light Armor Kit	1	2304	1	2318:1
+2881	Leatherworking	Light Leather	1	2318	1	2934:3
+9065	Leatherworking	Light Leather Bracers	1	7281	1	2318:6,2320:4
+9068	Leatherworking	Light Leather Pants	1	7282	1	2318:10,4231:1,2321:1
+9060	Leatherworking	Light Leather Quiver	1	7278	1	2318:4,2320:2
+19095	Leatherworking	Living Breastplate	1	15059	1	8170:16,12803:8,14342:2,15407:1,14341:2
+461720	Leatherworking	Living Green Dragonscale Breastplate	1	227879	1	8170:20,15412:25,14341:2
+461677	Leatherworking	Living Green Dragonscale Gauntlets	1	227878	1	8170:20,15412:25,14341:1
+461649	Leatherworking	Living Green Dragonscale Leggings	1	227877	1	8170:20,15412:25,14341:1
+19078	Leatherworking	Living Leggings	1	15060	1	8170:16,12803:6,15407:1,14341:1
+19061	Leatherworking	Living Shoulders	1	15061	1	8170:12,12803:4,14341:1
+461690	Leatherworking	Mastercrafted Shifting Cloak	1	227854	1	8170:30,7082:12,12753:4,12809:8,15407:4,14341:8
+461661	Leatherworking	Masterwork Volcanic Breastplate	1	227868	1	8170:8,7078:1,7076:1,14341:1
+461665	Leatherworking	Masterwork Volcanic Leggings	1	227867	1	8170:6,7078:1,7075:1,14341:1
+461663	Leatherworking	Masterwork Volcanic Shoulders	1	227866	1	8170:10,7078:1,7076:1,14341:2
+20648	Leatherworking	Medium Leather	1	2319	1	2318:4
+446192	Leatherworking	Membrane of Dark Neurosis	1	220745	1	221021:10,220688:1,15407:2,8170:6
+23703	Leatherworking	Might of the Timbermaw	1	19044	1	8170:30,12804:2,12803:4,15407:2,14341:2
+23710	Leatherworking	Molten Belt	1	19163	1	17010:2,17011:7,7076:6,15407:4,14227:4
+20854	Leatherworking	Molten Helm	1	16983	1	17012:15,17010:3,17011:6,14341:2
+22922	Leatherworking	Mongoose Boots	1	18506	1	8170:12,7082:6,11754:4,15407:2,14341:4
+8322	Leatherworking	Moonglow Vest	1	6709	1	2318:6,4231:1,2320:4,5498:1
+6702	Leatherworking	Murloc Scale Belt	1	5780	1	5784:8,2318:6,2321:1
+6705	Leatherworking	Murloc Scale Bracers	1	5783	1	5785:16,4236:1,4234:14,4291:1
+6703	Leatherworking	Murloc Scale Breastplate	1	5781	1	5784:12,4231:1,2318:8,2321:1
+10558	Leatherworking	Nightscape Boots	1	8197	1	4304:16,8343:2
+10550	Leatherworking	Nightscape Cloak	1	8195	1	4304:12,4291:4
+10507	Leatherworking	Nightscape Headband	1	8176	1	4304:5,4291:2
+10548	Leatherworking	Nightscape Pants	1	8193	1	4304:14,4291:4
+10516	Leatherworking	Nightscape Shoulders	1	8192	1	4304:8,4338:6,4291:3
+10499	Leatherworking	Nightscape Tunic	1	8175	1	4304:7,4291:2
+9074	Leatherworking	Nimble Leather Gloves	1	7285	1	2457:1,2319:6,2321:1
+19106	Leatherworking	Onyxia Scale Breastplate	1	15141	1	8170:40,15410:12,15416:60,14341:2
+19093	Leatherworking	Onyxia Scale Cloak	1	15138	1	15410:1,14044:1,14341:1
+446183	Leatherworking	Paranoia Mantle	1	220747	1	221021:10,220688:1,15423:8,8170:4
+9148	Leatherworking	Pilferer's Gloves	1	7358	1	2319:10,5373:2,2321:2
+28221	Leatherworking	Polar Bracers	1	22663	1	22682:4,12810:12,7080:2,15407:2,14227:4
+1223784	Leatherworking	Polar Bracers	1	236701	1	236656:4,12810:12,7080:2,15407:2,14227:4
+28220	Leatherworking	Polar Gloves	1	22662	1	22682:5,12810:12,7080:2,15407:3,14227:4
+1223782	Leatherworking	Polar Gloves	1	236703	1	236656:5,12810:12,7080:2,15407:3,14227:4
+28219	Leatherworking	Polar Tunic	1	22661	1	22682:7,12810:16,7080:2,15407:4,14227:4
+1223780	Leatherworking	Polar Tunic	1	236702	1	236656:7,12810:16,7080:2,15407:4,14227:4
+24123	Leatherworking	Primal Batskin Bracers	1	19687	1	19767:8,15407:3,12803:4,14341:3
+24122	Leatherworking	Primal Batskin Gloves	1	19686	1	19767:10,15407:4,12803:4,14341:3
+24121	Leatherworking	Primal Batskin Jerkin	1	19685	1	19767:14,15407:5,12803:4,14341:4
+14930	Leatherworking	Quickdraw Quiver	1	8217	1	4304:12,8172:1,8949:1,4291:4
+435953	Leatherworking	Rad-Resistant Scale Hood	1	215382	1	213376:1,8172:5,213369:5,213372:1
+4097	Leatherworking	Raptor Hide Belt	1	4456	1	4461:4,4234:4,2321:2
+4096	Leatherworking	Raptor Hide Harness	1	4455	1	4461:6,4234:4,2321:2
+1213521	Leatherworking	Razorbramble Cowl	1	233808	1	234007:15,12810:8,234009:8,15407:8
+1213525	Leatherworking	Razorbramble Leathers	1	233813	1	234007:22,12810:12,234009:12,15407:12
+1213523	Leatherworking	Razorbramble Shoulderpads	1	233804	1	234007:15,12810:8,234009:8,15407:8
+19054	Leatherworking	Red Dragonscale Breastplate	1	15047	1	8170:40,15414:30,14341:1
+9072	Leatherworking	Red Whelp Gloves	1	7284	1	7287:6,2319:4,2321:1
+19058	Leatherworking	Rugged Armor Kit	1	15564	1	8170:5
+22331	Leatherworking	Rugged Leather	1	8170	1	4304:6
+9064	Leatherworking	Rugged Leather Pants	1	7280	1	2318:5,2320:5
+19102	Leatherworking	Runic Leather Armor	1	15090	1	8170:22,12810:4,14047:16,15407:1,14341:2
+19072	Leatherworking	Runic Leather Belt	1	15093	1	8170:12,14047:10,14341:1
+19065	Leatherworking	Runic Leather Bracers	1	15092	1	8170:6,7971:1,14047:6,14341:1
+19055	Leatherworking	Runic Leather Gauntlets	1	15091	1	8170:10,14047:6,14341:1
+19082	Leatherworking	Runic Leather Headband	1	15094	1	8170:14,14047:10,14341:1
+19091	Leatherworking	Runic Leather Pants	1	15095	1	8170:18,14047:12,12810:2,14341:1
+19103	Leatherworking	Runic Leather Shoulders	1	15096	1	8170:16,12810:4,14047:18,15407:1,14341:2
+24849	Leatherworking	Sandstalker Bracers	1	20476	1	20501:1,20498:20,18512:2
+1213717	Leatherworking	Sandstalker Bracers	1	234294	1	20501:2,20498:20,18512:4,19726:4
+24851	Leatherworking	Sandstalker Breastplate	1	20478	1	20501:3,20498:40,18512:2,15407:2
+1213723	Leatherworking	Sandstalker Breastplate	1	234298	1	20501:5,20498:40,18512:4,15407:4,19726:8
+24850	Leatherworking	Sandstalker Gauntlets	1	20477	1	20501:2,20498:30,18512:2,15407:1
+1213720	Leatherworking	Sandstalker Gauntlets	1	234296	1	20501:4,20498:30,18512:4,15407:2,19726:6
+1226690	Leatherworking	Scarlet Ammo Pouch	1	238926	2	12811:1,15408:24,15407:2
+1224630	Leatherworking	Scarlet Huntsman's Boots	1	238287	2	12811:1,15408:10
+1224625	Leatherworking	Scarlet Huntsman's Chain	1	238282	2	12938:1,12811:1,15408:12
+1224628	Leatherworking	Scarlet Huntsman's Clasp	1	238285	2	12811:1,15408:10
+1224623	Leatherworking	Scarlet Huntsman's Coif	1	238280	2	12938:1,12811:2,15408:12
+1224627	Leatherworking	Scarlet Huntsman's Handguards	1	238284	2	12811:1,15408:10
+1224629	Leatherworking	Scarlet Huntsman's Legguards	1	238286	2	12938:1,12811:1,15408:12
+1224624	Leatherworking	Scarlet Huntsman's Pauldrons	1	238281	2	12811:1,15408:10
+1224626	Leatherworking	Scarlet Huntsman's Wristguards	1	238283	2	15408:8
+1224615	Leatherworking	Scarlet Infiltrator's Bandana	1	238272	2	12938:1,12811:2,8170:12
+1224620	Leatherworking	Scarlet Infiltrator's Belt	1	238277	2	12811:1,8170:10
+1224618	Leatherworking	Scarlet Infiltrator's Bracers	1	238275	2	8170:8
+1224619	Leatherworking	Scarlet Infiltrator's Gloves	1	238276	2	12811:1,8170:10
+1224622	Leatherworking	Scarlet Infiltrator's Shoes	1	238279	2	12811:1,8170:10
+1224616	Leatherworking	Scarlet Infiltrator's Shoulderpads	1	238273	2	12811:1,8170:10
+1224621	Leatherworking	Scarlet Infiltrator's Trousers	1	238278	2	12938:1,12811:1,8170:12
+1224617	Leatherworking	Scarlet Infiltrator's Vest	1	238274	2	12938:1,12811:1,8170:12
+1226689	Leatherworking	Scarlet Quiver	1	238925	2	12811:1,8170:24,15407:2
+451706	Leatherworking	Screaming Chain Pauldrons	1	220741	1	221021:10,220688:1,15412:5,8170:10
+22711	Leatherworking	Shadowskin Gloves	1	18238	1	4304:6,7428:8,7971:2,4236:2,1210:4,8343:1
+1213519	Leatherworking	Sharpened Chitin Armor Kit	1	233803	1	234007:5,15407:3,18251:1
+22928	Leatherworking	Shifting Cloak	1	18511	1	8170:30,7082:12,12753:4,12809:8,15407:4,14341:8
+446189	Leatherworking	Shoulderpads of Obsession	1	220748	1	221021:10,220688:1,7080:1,8170:12
+446185	Leatherworking	Shrieking Spaulders	1	220742	1	221021:10,220688:1,15416:8,8170:8
+9062	Leatherworking	Small Leather Ammo Pouch	1	7279	1	2318:3,2320:4
+24846	Leatherworking	Spitfire Bracers	1	20481	1	20500:1,20498:20,7078:2
+1213726	Leatherworking	Spitfire Bracers	1	234300	1	20500:2,20498:20,7078:2,19726:4
+24848	Leatherworking	Spitfire Breastplate	1	20479	1	20500:3,20498:40,7078:2,15407:2
+1213731	Leatherworking	Spitfire Breastplate	1	234304	1	20500:4,20498:40,7078:2,15407:4,19726:8
+24847	Leatherworking	Spitfire Gauntlets	1	20480	1	20500:2,20498:30,7078:2,15407:1
+1213728	Leatherworking	Spitfire Gauntlets	1	234302	1	20500:3,20498:30,7078:2,15407:2,19726:6
+19079	Leatherworking	Stormshroud Armor	1	15056	1	8170:16,7080:3,7082:3,15407:1,14341:1
+26279	Leatherworking	Stormshroud Gloves	1	21278	1	12810:6,7080:4,7082:4,15407:2,14227:2
+19067	Leatherworking	Stormshroud Pants	1	15057	1	8170:16,7080:2,7082:2,14341:1
+19090	Leatherworking	Stormshroud Shoulders	1	15058	1	8170:12,7080:3,7082:3,12810:2,14341:1
+9208	Leatherworking	Swift Boots	1	7391	1	4234:10,2459:2,4337:2,4291:1
+22923	Leatherworking	Swift Flight Bracers	1	18508	1	8170:12,18512:8,15420:60,15407:4,14341:4
+461706	Leatherworking	Swift Flight Vambraces	1	227883	1	8170:12,18512:8,15420:60,15407:4,14341:4
+10487	Leatherworking	Thick Armor Kit	1	8173	1	4304:5,4291:1
+20650	Leatherworking	Thick Leather	1	4304	1	4234:6
+14932	Leatherworking	Thick Leather Ammo Pouch	1	8218	1	4304:10,8172:1,8951:1,4291:6
+6704	Leatherworking	Thick Murloc Armor	1	5782	1	5785:12,4236:1,4234:10,2321:3
+23704	Leatherworking	Timbermaw Brawlers	1	19049	1	12810:8,12804:6,12803:6,15407:2,14227:2
+10554	Leatherworking	Tough Scorpid Boots	1	8209	1	4304:12,8154:12,4291:6
+10533	Leatherworking	Tough Scorpid Bracers	1	8205	1	4304:10,8154:4,4291:2
+10525	Leatherworking	Tough Scorpid Breastplate	1	8203	1	4304:12,8154:12,4291:4
+10542	Leatherworking	Tough Scorpid Gloves	1	8204	1	4304:6,8154:8,4291:2
+10570	Leatherworking	Tough Scorpid Helm	1	8208	1	4304:10,8154:20,8343:2
+10568	Leatherworking	Tough Scorpid Leggings	1	8206	1	4304:14,8154:8,8343:2
+10564	Leatherworking	Tough Scorpid Shoulders	1	8207	1	4304:12,8154:16,8343:2
+3770	Leatherworking	Toughened Leather Gloves	1	4253	1	2319:4,4233:2,3389:2,3182:2,2321:2
+10518	Leatherworking	Turtle Scale Bracers	1	8198	1	4304:8,8167:12,8343:1
+10511	Leatherworking	Turtle Scale Breastplate	1	8189	1	4304:6,8167:12,8343:1
+439116	Leatherworking	Turtle Scale Breastplate	1	217268	1	4304:6,8167:12,8343:1
+10509	Leatherworking	Turtle Scale Gloves	1	8187	1	4304:6,8167:8,8343:1
+439118	Leatherworking	Turtle Scale Gloves	1	217270	1	4304:6,8167:8,8343:1
+10552	Leatherworking	Turtle Scale Helm	1	8191	1	4304:14,8167:24,8343:1
+10556	Leatherworking	Turtle Scale Leggings	1	8185	1	4304:14,8167:28,8343:1
+429869	Leatherworking	Void-Touched Leather Gauntlets	1	211502	1	211422:1,4253:1
+429354	Leatherworking	Void-Touched Leather Gloves	1	211423	1	211422:1,4253:1
+19076	Leatherworking	Volcanic Breastplate	1	15053	1	8170:8,7078:1,7076:1,14341:1
+19059	Leatherworking	Volcanic Leggings	1	15054	1	8170:6,7078:1,7075:1,14341:1
+19101	Leatherworking	Volcanic Shoulders	1	15055	1	8170:10,7078:1,7076:1,14341:2
+446190	Leatherworking	Wailing Chain Mantle	1	220744	1	221021:10,220688:1,15412:8,8170:8
+19068	Leatherworking	Warbear Harness	1	15064	1	8170:28,15419:12,14341:1
+19080	Leatherworking	Warbear Woolies	1	15065	1	8170:24,15419:14,14341:1
+19098	Leatherworking	Wicked Leather Armor	1	15085	1	8170:20,15407:2,14256:6,2325:4,14341:2
+19092	Leatherworking	Wicked Leather Belt	1	15088	1	8170:14,2325:2,14341:2
+19052	Leatherworking	Wicked Leather Bracers	1	15084	1	8170:8,2325:1,14341:1
+19049	Leatherworking	Wicked Leather Gauntlets	1	15083	1	8170:8,2325:1,14341:1
+19071	Leatherworking	Wicked Leather Headband	1	15086	1	8170:12,2325:1,14341:1
+19083	Leatherworking	Wicked Leather Pants	1	15087	1	8170:16,15407:1,2325:3,14341:1
+10566	Leatherworking	Wild Leather Boots	1	8213	1	4304:14,8153:4,8172:2
+10574	Leatherworking	Wild Leather Cloak	1	8215	1	4304:16,8153:6,8172:2
+10546	Leatherworking	Wild Leather Helmet	1	8214	1	4304:10,8153:2,8172:1
+10572	Leatherworking	Wild Leather Leggings	1	8212	1	4304:16,8153:6,8172:2
+10529	Leatherworking	Wild Leather Shoulders	1	8210	1	4304:10,8153:1,8172:1
+10544	Leatherworking	Wild Leather Vest	1	8211	1	4304:12,8153:2,8172:1
+10621	Leatherworking	Wolfshead Helm	1	8345	1	4304:18,8368:2,8146:8,8343:4,8172:2
+2153	Leatherworking	Handstitched Leather Pants	30	2303	1	2318:4,2320:1
+2158	Leatherworking	Fine Leather Boots	45	2307	1	2318:7,2320:2
+2160	Leatherworking	Embossed Leather Vest	50	2300	1	2318:8,2320:4
+2161	Leatherworking	Embossed Leather Boots	65	2309	1	2318:8,2320:5
+2162	Leatherworking	Embossed Leather Cloak	65	2310	1	2318:5,2320:2
+2164	Leatherworking	Fine Leather Gloves	70	2312	1	4231:1,2318:4,2320:2
+2163	Leatherworking	White Leather Jerkin	70	2311	1	2318:8,2320:2,2324:1
+2165	Leatherworking	Medium Armor Kit	75	2313	1	2319:4,2320:1
+2167	Leatherworking	Dark Leather Boots	100	2315	1	2319:4,2321:2,4340:1
+2169	Leatherworking	Dark Leather Tunic	100	2317	1	2319:6,2321:1,4340:1
+2168	Leatherworking	Dark Leather Cloak	110	2316	1	2319:8,2321:1,4340:1
+2166	Leatherworking	Toughened Leather Armor	125	2314	1	2319:10,4231:2,2321:2
+2659	Mining	Smelt Bronze	1	2841	2	2840:1,3576:1
+2657	Mining	Smelt Copper	1	2840	1	2770:1
+14891	Mining	Smelt Dark Iron	1	11371	1	11370:8
+22967	Mining	Smelt Elementium	1	17771	1	18562:1,12360:10,17010:1,18567:3
+3308	Mining	Smelt Gold	1	3577	1	2776:1
+3307	Mining	Smelt Iron	1	3575	1	2772:1
+10097	Mining	Smelt Mithril	1	3860	1	3858:1
+1213638	Mining	Smelt Obsidian-Infused Thorium Bar	1	234003	1	12655:2,22203:2
+2658	Mining	Smelt Silver	1	2842	1	2775:1
+3569	Mining	Smelt Steel	1	3859	1	3575:1,3857:1
+16153	Mining	Smelt Thorium	1	12359	1	10620:1
+3304	Mining	Smelt Tin	1	3576	1	2771:1
+10098	Mining	Smelt Truesilver	1	6037	1	7911:1
+12081	Tailoring	Admiral's Hat	1	10030	1	4339:3,4589:6,8343:2
+23664	Tailoring	Argent Boots	1	19056	1	14048:6,12810:4,13926:2,12809:2,14227:2
+23665	Tailoring	Argent Shoulders	1	19059	1	14342:5,12809:2,14227:2
+8795	Tailoring	Azure Shoulders	1	7060	1	4305:6,7072:2,6260:2,4291:2
+8766	Tailoring	Azure Silk Belt	1	7052	1	4305:4,7070:1,6260:2,2321:2,7071:1
+8786	Tailoring	Azure Silk Cloak	1	7053	1	4305:3,6260:2,2321:2
+3854	Tailoring	Azure Silk Gloves	1	4319	1	4305:3,4234:2,6260:2,2321:2
+8760	Tailoring	Azure Silk Hood	1	7048	1	4305:2,6260:2,2321:1
+8758	Tailoring	Azure Silk Pants	1	7046	1	4305:4,6260:2,2321:3
+3859	Tailoring	Azure Silk Vest	1	4324	1	4305:5,6260:4
+2395	Tailoring	Barbaric Linen Vest	1	2578	1	2996:4,2318:1,2321:1
+22866	Tailoring	Belt of the Archmage	1	18405	1	14048:16,9210:10,14342:10,7080:12,7078:12,14344:6,14341:6
+27660	Tailoring	Big Bag of Enchantment	1	22249	1	14048:6,14344:4,12810:4,14227:4
+12073	Tailoring	Black Mageweave Boots	1	10026	1	4339:3,8343:2,4304:2
+12053	Tailoring	Black Mageweave Gloves	1	10003	1	4339:2,8343:2
+12072	Tailoring	Black Mageweave Headband	1	10024	1	4339:3,8343:2
+12049	Tailoring	Black Mageweave Leggings	1	9999	1	4339:2,4291:3
+439088	Tailoring	Black Mageweave Leggings	1	217247	1	4339:2,4291:3
+12050	Tailoring	Black Mageweave Robe	1	10001	1	4339:3,8343:1
+12074	Tailoring	Black Mageweave Shoulders	1	10027	1	4339:3,8343:2
+12048	Tailoring	Black Mageweave Vest	1	9998	1	4339:2,4291:3
+439086	Tailoring	Black Mageweave Vest	1	217246	1	4339:2,4291:3
+6695	Tailoring	Black Silk Pack	1	5765	1	4305:5,2325:1,2321:4
+3873	Tailoring	Black Swashbuckler's Shirt	1	4336	1	4305:5,2325:1,4291:1
+24093	Tailoring	Bloodvine Boots	1	19684	1	14342:3,19726:3,12810:4,14048:4,14227:4
+24092	Tailoring	Bloodvine Leggings	1	19683	1	14342:4,19726:4,12804:4,14048:4,14227:2
+24091	Tailoring	Bloodvine Vest	1	19682	1	14342:3,19726:5,12804:4,14048:4,14227:2
+7633	Tailoring	Blue Linen Robe	1	6242	1	2996:4,2320:2,6260:2
+2394	Tailoring	Blue Linen Shirt	1	2577	1	2996:2,2320:1,6260:1
+7630	Tailoring	Blue Linen Vest	1	6240	1	2996:3,2320:1,6260:1
+7639	Tailoring	Blue Overalls	1	6263	1	2997:4,2321:2,6260:2
+2963	Tailoring	Bolt of Linen Cloth	1	2996	1	2589:2
+3865	Tailoring	Bolt of Mageweave	1	4339	1	4338:5
+1214173	Tailoring	Bolt of Qiraji Silk	1	234009	1	234008:5
+18401	Tailoring	Bolt of Runecloth	1	14048	1	14047:5
+3839	Tailoring	Bolt of Silk Cloth	1	4305	1	4306:4
+2964	Tailoring	Bolt of Woolen Cloth	1	2997	1	2592:3
+8778	Tailoring	Boots of Darkness	1	7027	1	4305:3,2319:2,6048:1,2321:2
+3860	Tailoring	Boots of the Enchanter	1	4325	1	4305:4,4291:1,4337:2
+439097	Tailoring	Boots of the Enchanter	1	217253	1	4305:4,4291:1,4337:2
+18455	Tailoring	Bottomless Bag	1	14156	1	14048:8,14342:12,14344:2,17012:2,14341:2
+463972	Tailoring	Bottomless Bag	1	228994	1	14048:8,14342:12,14344:2,17012:2,14341:2
+3869	Tailoring	Bright Yellow Shirt	1	4332	1	4305:1,4341:1,2321:1
+18420	Tailoring	Brightcloth Cloak	1	14103	1	14048:4,3577:2,14341:1
+18415	Tailoring	Brightcloth Gloves	1	14101	1	14048:4,3577:2,14341:1
+18439	Tailoring	Brightcloth Pants	1	14104	1	14048:6,3577:4,14227:1,14341:1
+18414	Tailoring	Brightcloth Robe	1	14100	1	14048:5,3577:2,14341:1
+3914	Tailoring	Brown Linen Pants	1	4343	1	2996:2,2320:1
+7623	Tailoring	Brown Linen Robe	1	6238	1	2996:3,2320:1
+3915	Tailoring	Brown Linen Shirt	1	4344	1	2996:1,2320:1
+2385	Tailoring	Brown Linen Vest	1	2568	1	2996:1,2320:1
+27724	Tailoring	Cenarion Herb Bag	1	22251	1	14048:5,8831:10,11040:8,14341:2
+12088	Tailoring	Cindercloth Boots	1	10044	1	4339:5,7077:1,8343:3,4304:2
+18418	Tailoring	Cindercloth Cloak	1	14044	1	14048:5,7078:1,14341:1
+18412	Tailoring	Cindercloth Gloves	1	14043	1	14048:4,7077:3,14341:1
+18434	Tailoring	Cindercloth Pants	1	14045	1	14048:6,7078:1,14341:1
+12069	Tailoring	Cindercloth Robe	1	10042	1	4339:5,7077:2,8343:2
+18408	Tailoring	Cindercloth Vest	1	14042	1	14048:5,7077:3,14341:1
+18422	Tailoring	Cloak of Fire	1	14134	1	14048:6,7078:4,7077:4,7068:4,14341:1
+22870	Tailoring	Cloak of Warding	1	18413	1	14048:12,12809:4,12360:1,14341:2
+12047	Tailoring	Colorful Kilt	1	10048	1	2997:5,2604:3,2321:1
+26087	Tailoring	Core Felcloth Bag	1	21342	1	14256:20,17012:16,19726:8,7078:4,14227:4
+1227724	Tailoring	Crimson Dawnwoven Bag	1	239148	2	12938:1,14048:24,2604:4,12808:2,12811:2
+8772	Tailoring	Crimson Silk Belt	1	7055	1	4305:4,7071:1,2604:2,4291:1
+439098	Tailoring	Crimson Silk Belt	1	217255	1	4305:4,7071:1,2604:2,4291:1
+8789	Tailoring	Crimson Silk Cloak	1	7056	1	4305:5,2604:2,6371:2,4291:1
+8804	Tailoring	Crimson Silk Gloves	1	7064	1	4305:6,7068:2,6371:2,4304:2,2604:4,4291:2
+8799	Tailoring	Crimson Silk Pantaloons	1	7062	1	4305:4,2604:2,4291:2
+8802	Tailoring	Crimson Silk Robe	1	7063	1	4305:8,7068:4,3827:2,2604:4,4291:1
+439085	Tailoring	Crimson Silk Robe	1	217245	1	4305:8,7068:4,3827:2,2604:4,4291:1
+8793	Tailoring	Crimson Silk Shoulders	1	7059	1	4305:5,6371:2,2604:2,4291:2
+439093	Tailoring	Crimson Silk Shoulders	1	217250	1	4305:5,6371:2,2604:2,4291:2
+8791	Tailoring	Crimson Silk Vest	1	7058	1	4305:4,2604:2,2321:2
+1227723	Tailoring	Crusader's Knapsack	1	239147	2	12811:1,14048:14,2604:8,14227:3
+3870	Tailoring	Dark Silk Shirt	1	4333	1	4305:2,4340:2,2321:1
+3848	Tailoring	Double-stitched Woolen Shoulders	1	4314	1	2997:3,2321:2
+1214306	Tailoring	Dreamscale Bracers	1	234484	1	14048:30,20381:4,12803:4,14342:4,14227:6
+1214307	Tailoring	Dreamscale Mitts	1	234485	1	14048:30,20381:5,12803:4,14342:4,14227:6
+12092	Tailoring	Dreamweave Circlet	1	10041	1	4339:8,8153:4,10286:2,8343:3,6037:1,1529:1
+12067	Tailoring	Dreamweave Gloves	1	10019	1	4339:4,8153:4,10286:2,8343:2
+12070	Tailoring	Dreamweave Vest	1	10021	1	4339:6,8153:6,10286:2,8343:2
+8797	Tailoring	Earthen Silk Belt	1	7061	1	4305:5,7067:4,4234:4,7071:1,4291:2
+439091	Tailoring	Earthen Silk Belt	1	217248	1	4305:5,7067:4,4234:4,7071:1,4291:2
+8764	Tailoring	Earthen Vest	1	7051	1	4305:3,7067:1,2321:2
+439100	Tailoring	Earthen Vest	1	217256	1	4305:3,7067:1,2321:2
+462282	Tailoring	Embroidered Belt of the Archmage	1	228476	1	14048:16,9210:10,14342:10,7080:12,7078:12,14344:6,14341:6
+27658	Tailoring	Enchanted Mageweave Pouch	1	22246	1	4339:4,11137:4,8343:2
+27659	Tailoring	Enchanted Runecloth Bag	1	22248	1	14048:5,16203:2,14341:2
+3857	Tailoring	Enchanter's Cowl	1	4322	1	4305:3,2321:2,4337:2
+439102	Tailoring	Enchanter's Cowl	1	217257	1	4305:3,2321:2,4337:2
+429351	Tailoring	Extraplanar Spidersilk Boots	1	210795	1	211422:1,4320:1
+26086	Tailoring	Felcloth Bag	1	21341	1	14256:12,12810:6,20520:2,14227:4
+18437	Tailoring	Felcloth Boots	1	14108	1	14048:6,14256:4,8170:4,14341:1
+22867	Tailoring	Felcloth Gloves	1	18407	1	14048:12,14256:20,12662:6,12808:8,14341:2
+18442	Tailoring	Felcloth Hood	1	14111	1	14048:5,14256:4,14341:1
+18419	Tailoring	Felcloth Pants	1	14107	1	14048:5,14256:4,14341:1
+18451	Tailoring	Felcloth Robe	1	14106	1	14048:8,14256:8,12662:4,14341:2
+18453	Tailoring	Felcloth Shoulders	1	14112	1	14048:7,14256:6,12662:4,8170:4,14341:2
+26403	Tailoring	Festive Red Dress	1	21154	1	14048:4,4625:2,2604:2,14341:1
+26407	Tailoring	Festive Red Pant Suit	1	21542	1	14048:4,4625:2,2604:2,14341:1
+20849	Tailoring	Flarecore Gloves	1	16979	1	14048:8,17010:6,7078:4,12810:2,14341:2
+23667	Tailoring	Flarecore Leggings	1	19165	1	14342:8,17010:5,17011:3,7078:10,14227:4
+20848	Tailoring	Flarecore Mantle	1	16980	1	14048:12,17010:4,17011:4,12810:6,14341:2
+23666	Tailoring	Flarecore Robe	1	19156	1	14342:10,17010:2,17011:3,7078:6,14227:4
+22759	Tailoring	Flarecore Wraps	1	18263	1	14342:6,17010:8,7078:2,12810:6,14341:4
+3871	Tailoring	Formal White Shirt	1	4334	1	4305:3,2324:2,2321:1
+446193	Tailoring	Fractured Mind Pauldrons	1	220750	1	221021:10,220688:1,14256:8,14048:8
+18411	Tailoring	Frostweave Gloves	1	13870	1	14048:3,7080:1,14341:1
+18424	Tailoring	Frostweave Pants	1	13871	1	14048:6,7080:1,14341:1
+18404	Tailoring	Frostweave Robe	1	13868	1	14048:5,7079:2,14341:1
+18403	Tailoring	Frostweave Tunic	1	13869	1	14048:5,7079:2,14341:1
+1223770	Tailoring	Frosty Gloves	1	236705	1	236656:5,14048:4,7080:4,14227:4
+1223768	Tailoring	Frosty Vest	1	236706	1	236656:7,14048:8,7080:6,14227:8
+1223772	Tailoring	Frosty Wrists	1	236704	1	236656:4,14048:2,7080:2,14227:4
+28210	Tailoring	Gaea's Embrace	1	22660	1	19726:1,14342:2,12803:4,14227:4
+18410	Tailoring	Ghostweave Belt	1	14143	1	14048:3,9210:2,14227:1,14341:1
+18413	Tailoring	Ghostweave Gloves	1	14142	1	14048:4,9210:2,14227:1,14341:1
+18441	Tailoring	Ghostweave Pants	1	14144	1	14048:6,9210:4,14341:1
+18416	Tailoring	Ghostweave Vest	1	14141	1	14048:6,9210:4,14227:1,14341:1
+28208	Tailoring	Glacial Cloak	1	22658	1	22682:5,14048:4,7080:2,14227:4
+1223762	Tailoring	Glacial Cloak	1	236690	1	236656:5,14048:4,7080:2,14227:4
+28205	Tailoring	Glacial Gloves	1	22654	1	22682:5,14048:4,7080:4,14227:4
+1223764	Tailoring	Glacial Gloves	1	236692	1	236656:5,14048:4,7080:4,14227:4
+28207	Tailoring	Glacial Vest	1	22652	1	22682:7,14048:8,7080:6,14227:8
+1223760	Tailoring	Glacial Vest	1	236694	1	236656:7,14048:8,7080:6,14227:8
+28209	Tailoring	Glacial Wrists	1	22655	1	22682:4,14048:2,7080:2,14227:4
+1223766	Tailoring	Glacial Wrists	1	236693	1	236656:4,14048:2,7080:2,14227:4
+3852	Tailoring	Gloves of Meditation	1	4318	1	2997:4,2321:3,3383:1
+18454	Tailoring	Gloves of Spell Mastery	1	14146	1	14048:10,14342:10,9210:10,13926:6,12364:6,12810:8,14341:2
+435610	Tailoring	Gneuro-Linked Arcano-Filament Monocle	1	215111	1	213379:5,213369:1,213372:1,11137:10,4339:10
+22813	Tailoring	Gordok Ogre Suit	1	18258	1	14048:2,8170:4,18240:1,14341:1
+2403	Tailoring	Gray Woolen Robe	1	2585	1	2997:4,2321:3,4340:1
+2406	Tailoring	Gray Woolen Shirt	1	2587	1	2997:2,2321:1,4340:1
+7643	Tailoring	Greater Adept's Robe	1	6264	1	2997:5,2321:3,2604:3
+21945	Tailoring	Green Holiday Shirt	1	17723	1	4305:5,2605:4,4291:1
+3841	Tailoring	Green Linen Bracers	1	4308	1	2996:3,2320:2,2605:1
+2396	Tailoring	Green Linen Shirt	1	2579	1	2996:3,2321:1,2605:1
+8784	Tailoring	Green Silk Armor	1	7065	1	4305:5,2605:2,4291:1
+6693	Tailoring	Green Silk Pack	1	5764	1	4305:4,4234:3,2321:3,2605:1
+8774	Tailoring	Green Silken Shoulders	1	7057	1	4305:5,4291:2
+3758	Tailoring	Green Woolen Bag	1	4241	1	2997:4,2605:1,2321:1
+7636	Tailoring	Green Woolen Robe	1	6243	1	2997:3,2321:2,2605:1
+2399	Tailoring	Green Woolen Vest	1	2582	1	2997:2,2321:2,2605:1
+8780	Tailoring	Hands of Darkness	1	7047	1	4305:3,4234:2,6048:2,2321:2
+3842	Tailoring	Handstitched Linen Britches	1	4309	1	2996:4,2321:2
+3840	Tailoring	Heavy Linen Gloves	1	4307	1	2996:2,2320:1
+3844	Tailoring	Heavy Woolen Cloak	1	4311	1	2997:3,2321:2,5498:2
+3843	Tailoring	Heavy Woolen Gloves	1	4310	1	2997:3,2321:1
+3850	Tailoring	Heavy Woolen Pants	1	4316	1	2997:5,2321:4
+435827	Tailoring	Hyperconductive Arcano-Filament	1	213379	1	4339:2,213378:5,8343:5
+3862	Tailoring	Icy Cloak	1	4327	1	4339:3,4291:2,3829:1,4337:2
+461750	Tailoring	Incandescent Mooncloth Circlet	1	227863	1	14048:4,14342:6,12800:1,12810:2,14341:2
+461752	Tailoring	Incandescent Mooncloth Leggings	1	227864	1	14048:6,14342:4,14341:1
+461708	Tailoring	Incandescent Mooncloth Robe	1	227861	1	14048:6,14342:4,13926:2,14341:2
+461747	Tailoring	Incandescent Mooncloth Vest	1	227860	1	14048:6,14342:4,14341:1
+22868	Tailoring	Inferno Gloves	1	18408	1	14048:12,7078:10,7910:2,14341:2
+435841	Tailoring	Invoker's Cord	1	215366	1	4305:3,1210:1,2321:1,4340:1
+435848	Tailoring	Invoker's Mantle	1	215365	1	4305:4,4340:4,2321:1,6260:4
+12075	Tailoring	Lavender Mageweave Shirt	1	10054	1	4339:2,4342:2,8343:2
+461727	Tailoring	Leather-Reinforced Runecloth Bag	1	227844	1	14048:5,8170:2,14341:1,15407:1
+6690	Tailoring	Lesser Wizard's Robe	1	5766	1	4305:2,2321:2,3182:2
+3755	Tailoring	Linen Bag	1	4238	1	2996:3,2320:3
+8776	Tailoring	Linen Belt	1	7026	1	2996:1,2320:1
+2386	Tailoring	Linen Boots	1	2569	1	2996:3,2320:1,2318:1
+2387	Tailoring	Linen Cloak	1	2570	1	2996:1,2320:1
+3861	Tailoring	Long Silken Cloak	1	4326	1	4305:4,3827:1,4291:1
+439094	Tailoring	Long Silken Cloak	1	217252	1	4305:4,3827:1,4291:1
+12065	Tailoring	Mageweave Bag	1	10050	1	4339:4,4291:2
+446194	Tailoring	Mantle of Insanity	1	220749	1	221021:10,220688:1,12803:4,14048:10
+23663	Tailoring	Mantle of the Timbermaw	1	19050	1	14342:5,7076:5,12803:5,14227:2
+18560	Tailoring	Mooncloth	1	14342	1	14256:2
+18445	Tailoring	Mooncloth Bag	1	14155	1	14048:4,14342:1,14341:1
+19435	Tailoring	Mooncloth Boots	1	15802	1	14048:6,14342:4,7971:2,14341:1
+18452	Tailoring	Mooncloth Circlet	1	14140	1	14048:4,14342:6,12800:1,12810:2,14341:2
+22869	Tailoring	Mooncloth Gloves	1	18409	1	14048:12,14342:6,13926:2,14341:2
+18440	Tailoring	Mooncloth Leggings	1	14137	1	14048:6,14342:4,14341:1
+22902	Tailoring	Mooncloth Robe	1	18486	1	14048:6,14342:4,13926:2,14341:2
+18448	Tailoring	Mooncloth Shoulders	1	14139	1	14048:5,14342:5,14341:1
+18447	Tailoring	Mooncloth Vest	1	14138	1	14048:6,14342:4,14341:1
+12061	Tailoring	Orange Mageweave Shirt	1	10056	1	4339:1,6261:1,8343:1
+12064	Tailoring	Orange Martial Shirt	1	10052	1	4339:2,6261:2,8343:1
+6521	Tailoring	Pearl-clasped Cloak	1	5542	1	2997:3,2321:2,5498:1
+428424	Tailoring	Phoenix Bindings	1	210781	1	2997:6,814:2,2321:2
+3868	Tailoring	Phoenix Gloves	1	4331	1	2997:4,5500:1,2321:4,2324:2
+3851	Tailoring	Phoenix Pants	1	4317	1	2997:6,5500:1,2321:3
+12080	Tailoring	Pink Mageweave Shirt	1	10055	1	4339:3,10290:1,8343:1
+1213536	Tailoring	Qiraji Silk Cape	1	233958	1	234009:9,234007:8,15407:4,12810:8,14341:1
+1213538	Tailoring	Qiraji Silk Cloak	1	233959	1	234009:9,234007:8,15407:4,12810:8,14341:1
+1213540	Tailoring	Qiraji Silk Drape	1	233960	1	234009:9,234007:8,15407:4,12810:8,14341:1
+1213534	Tailoring	Qiraji Silk Scarf	1	233956	1	234009:9,234007:8,15407:4,12810:8,14341:1
+6686	Tailoring	Red Linen Bag	1	5762	1	2996:4,2321:1,2604:1
+2389	Tailoring	Red Linen Robe	1	2572	1	2996:3,2320:2,2604:2
+2392	Tailoring	Red Linen Shirt	1	2575	1	2996:2,2320:1,2604:1
+7629	Tailoring	Red Linen Vest	1	6239	1	2996:3,2320:1,2604:1
+12079	Tailoring	Red Mageweave Bag	1	10051	1	4339:4,2604:2,8343:2
+12066	Tailoring	Red Mageweave Gloves	1	10018	1	4339:3,2604:2,8343:2
+12084	Tailoring	Red Mageweave Headband	1	10033	1	4339:4,2604:2,8343:2
+12060	Tailoring	Red Mageweave Pants	1	10009	1	4339:3,2604:2,8343:1
+12078	Tailoring	Red Mageweave Shoulders	1	10029	1	4339:4,2604:2,8343:3
+12056	Tailoring	Red Mageweave Vest	1	10007	1	4339:3,2604:2,8343:1
+8489	Tailoring	Red Swashbuckler's Shirt	1	6796	1	4305:3,2604:2,4291:1
+6688	Tailoring	Red Woolen Bag	1	5763	1	2997:4,2604:1,2321:1
+3847	Tailoring	Red Woolen Boots	1	4313	1	2997:4,2318:2,2321:1,2604:2
+2397	Tailoring	Reinforced Linen Cape	1	2580	1	2996:2,2320:3
+3849	Tailoring	Reinforced Woolen Shoulders	1	4315	1	2997:6,2319:2,2321:2
+3872	Tailoring	Rich Purple Silk Shirt	1	4335	1	4305:4,4342:1,4291:1
+8770	Tailoring	Robe of Power	1	7054	1	4339:2,7067:2,7070:2,7068:2,7069:2,4291:2
+18436	Tailoring	Robe of Winter Night	1	14136	1	14048:10,14256:12,12808:4,7080:4,14341:1
+18457	Tailoring	Robe of the Archmage	1	14152	1	14048:12,7078:10,7082:10,7076:10,7080:10,14341:2
+18458	Tailoring	Robe of the Void	1	14153	1	14048:12,12662:20,14256:40,7078:12,12808:12,14341:2
+6692	Tailoring	Robes of Arcana	1	5770	1	4305:4,2321:2,3182:2
+18405	Tailoring	Runecloth Bag	1	14046	1	14048:5,8170:2,14341:1
+18402	Tailoring	Runecloth Belt	1	13856	1	14048:3,14341:1
+18423	Tailoring	Runecloth Boots	1	13864	1	14048:4,14227:2,8170:4,14341:1
+18409	Tailoring	Runecloth Cloak	1	13860	1	14048:4,14227:1,14341:1
+18417	Tailoring	Runecloth Gloves	1	13863	1	14048:4,8170:4,14341:1
+18444	Tailoring	Runecloth Headband	1	13866	1	14048:4,14227:2,14341:1
+18438	Tailoring	Runecloth Pants	1	13865	1	14048:6,14227:2,14341:1
+18406	Tailoring	Runecloth Robe	1	13858	1	14048:5,14227:1,14341:1
+18449	Tailoring	Runecloth Shoulders	1	13867	1	14048:7,14227:2,8170:4,14341:1
+18407	Tailoring	Runecloth Tunic	1	13857	1	14048:5,14227:1,14341:1
+24902	Tailoring	Runed Stygian Belt	1	20539	1	14048:2,20520:6,14256:2,12810:2,14227:2
+24903	Tailoring	Runed Stygian Boots	1	20537	1	14048:4,20520:6,14256:4,12810:2,14227:2
+24901	Tailoring	Runed Stygian Leggings	1	20538	1	14048:6,20520:8,14256:6,14227:2
+27725	Tailoring	Satchel of Cenarius	1	22252	1	14048:6,14342:2,13468:1,14227:4
+1224610	Tailoring	Scarlet Augur's Cuffs	1	238267	2	14048:8
+1224607	Tailoring	Scarlet Augur's Hood	1	238264	2	12938:1,12811:2,14048:12
+1224613	Tailoring	Scarlet Augur's Leggings	1	238270	2	12938:1,12811:1,14048:12
+1224608	Tailoring	Scarlet Augur's Mantle	1	238265	2	12811:1,14048:10
+1224611	Tailoring	Scarlet Augur's Mitts	1	238268	2	12811:1,14048:10
+1224614	Tailoring	Scarlet Augur's Soles	1	238271	2	12811:1,14048:10
+1224612	Tailoring	Scarlet Augur's Strap	1	238269	2	12811:1,14048:10
+1224609	Tailoring	Scarlet Augur's Vestaments	1	238266	2	12938:1,12811:1,14048:12
+3858	Tailoring	Shadow Hood	1	4323	1	4305:4,4291:1,3824:1
+12082	Tailoring	Shadoweave Boots	1	10031	1	4339:6,10285:6,8343:3,4304:2
+12071	Tailoring	Shadoweave Gloves	1	10023	1	4339:5,10285:5,8343:2
+12086	Tailoring	Shadoweave Mask	1	10025	1	4339:2,10285:8,8343:2
+12052	Tailoring	Shadoweave Pants	1	10002	1	4339:3,10285:2,8343:1
+12055	Tailoring	Shadoweave Robe	1	10004	1	4339:3,10285:2,8343:1
+12076	Tailoring	Shadoweave Shoulders	1	10028	1	4339:5,10285:4,8343:2
+446195	Tailoring	Shoulderpads of the Deranged	1	220751	1	221021:10,220688:1,14256:6,7080:1,14048:3
+8762	Tailoring	Silk Headband	1	7050	1	4305:3,2321:2
+12077	Tailoring	Simple Black Dress	1	10053	1	4339:3,2325:1,8343:1,2324:1
+8465	Tailoring	Simple Dress	1	6786	1	2996:2,2320:1,6260:1,2324:1
+12046	Tailoring	Simple Kilt	1	10047	1	2996:4,2321:1
+12045	Tailoring	Simple Linen Boots	1	10046	1	2996:2,2318:1,2320:1
+12044	Tailoring	Simple Linen Pants	1	10045	1	2996:1,2320:1
+3813	Tailoring	Small Silk Pack	1	4245	1	4305:3,4234:2,2321:3
+3845	Tailoring	Soft-soled Linen Boots	1	4312	1	2996:5,2318:2,2321:1
+26085	Tailoring	Soul Pouch	1	21340	1	14048:6,8170:4,7972:2,14341:1
+3863	Tailoring	Spider Belt	1	4328	1	4305:4,4337:2,7071:1
+3856	Tailoring	Spider Silk Slippers	1	4321	1	4305:3,3182:1,2321:2
+3855	Tailoring	Spidersilk Boots	1	4320	1	4305:2,2319:4,3182:4,5500:2
+3864	Tailoring	Star Belt	1	4329	1	4339:4,4234:4,3864:1,7071:1,4291:1
+12090	Tailoring	Stormcloth Boots	1	10039	1	4339:6,7079:6,8343:3,4304:2
+12063	Tailoring	Stormcloth Gloves	1	10011	1	4339:3,7079:2,8343:2
+12083	Tailoring	Stormcloth Headband	1	10032	1	4339:4,7079:4,8343:2
+12062	Tailoring	Stormcloth Pants	1	10010	1	4339:4,7079:2,8343:2
+12087	Tailoring	Stormcloth Shoulders	1	10038	1	4339:5,7079:6,8343:3
+12068	Tailoring	Stormcloth Vest	1	10020	1	4339:5,7079:3,8343:2
+7892	Tailoring	Stylish Blue Shirt	1	6384	1	2997:4,6260:2,4340:1,2321:1
+7893	Tailoring	Stylish Green Shirt	1	6385	1	2997:4,2605:2,4340:1,2321:1
+3866	Tailoring	Stylish Red Shirt	1	4330	1	2997:3,2604:2,2321:1
+28481	Tailoring	Sylvan Crown	1	22757	1	14048:4,14342:2,12803:2,14227:2
+1213742	Tailoring	Sylvan Crown	1	234315	1	14048:4,14342:4,12803:3,14227:3,19726:4
+28482	Tailoring	Sylvan Shoulders	1	22758	1	14048:2,12803:4,14227:2
+1213740	Tailoring	Sylvan Shoulders	1	234312	1	14048:4,12803:4,14227:4,19726:3
+28480	Tailoring	Sylvan Vest	1	22756	1	14048:4,19726:2,12803:2,14227:2
+1213744	Tailoring	Sylvan Vest	1	234317	1	14048:4,19726:3,12803:2,14227:3,14342:4
+461692	Tailoring	Synthetic Gordok Ogre Suit	1	227855	1	8170:4,14048:2,18240:1,14341:1
+8782	Tailoring	Truefaith Gloves	1	7049	1	4305:3,4234:2,929:4,2321:1
+18456	Tailoring	Truefaith Vestments	1	14154	1	14048:12,14342:10,12811:4,13926:4,9210:10,14341:2
+12093	Tailoring	Tuxedo Jacket	1	10036	1	4339:5,8343:3
+12089	Tailoring	Tuxedo Pants	1	10035	1	4339:4,8343:3
+12085	Tailoring	Tuxedo Shirt	1	10034	1	4339:4,8343:2
+1213527	Tailoring	Vampiric Cowl	1	233826	1	234009:15,14342:8,12810:8,14341:1
+1213532	Tailoring	Vampiric Robe	1	233837	1	234009:25,14342:12,12810:12,14341:1
+1213530	Tailoring	Vampiric Shawl	1	233833	1	234009:15,14342:8,12810:8,14341:1
+12059	Tailoring	White Bandit Mask	1	10008	1	4339:1,2324:1,8343:1
+7624	Tailoring	White Linen Robe	1	6241	1	2996:3,2320:1,2324:1
+2393	Tailoring	White Linen Shirt	1	2576	1	2996:1,2320:1,2324:1
+8483	Tailoring	White Swashbuckler's Shirt	1	6795	1	4305:3,2324:2,4291:1
+12091	Tailoring	White Wedding Dress	1	10040	1	4339:5,8343:3,2324:1
+8467	Tailoring	White Woolen Dress	1	6787	1	2997:3,2324:4,2321:1
+23662	Tailoring	Wisdom of the Timbermaw	1	19047	1	14048:8,7076:3,12803:3,14227:2
+18421	Tailoring	Wizardweave Leggings	1	14132	1	14048:6,11176:1,14341:1
+18446	Tailoring	Wizardweave Robe	1	14128	1	14048:8,11176:2,14341:1
+18450	Tailoring	Wizardweave Turban	1	14130	1	14048:6,11176:4,7910:1,14341:1
+3757	Tailoring	Woolen Bag	1	4240	1	2997:3,2321:1
+2401	Tailoring	Woolen Boots	1	2583	1	2997:4,2321:2,2318:2
+2402	Tailoring	Woolen Cape	1	2584	1	2997:1,2321:1

@@ -1,0 +1,683 @@
+package com.example.data
+
+import android.content.Context
+import android.database.Cursor
+import android.database.sqlite.SQLiteDatabase
+import com.example.domain.*
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import java.io.File
+import java.io.IOException
+import java.util.concurrent.TimeUnit
+
+data class UpgradeScanResult(
+    val observed: Long,
+    val scored: Int,
+    val positive: Int,
+    val skipReasons: Map<String, Int>,
+    val offers: List<UpgradeCandidateResult>,
+    val refreshFailed: Boolean,
+    val totalListedEligible: Int = scored + skipReasons.values.sum(),
+    val profileLabel: String = "",
+    val ambiguousRole: Boolean = false,
+    val allRankedOffers: List<UpgradeCandidateResult> = offers,
+    val unverifiedOffers: List<UpgradeCandidateResult> = emptyList()
+)
+
+internal fun comparableSlot(equipped: EquippedSlotItem?) = equipped == null || equipped.stats != CharacterStats()
+
+private val ENCHANT_WORD_REGEX = Regex("""\benchant\b""", RegexOption.IGNORE_CASE)
+private val PLACEHOLDER_ITEM_NAME_REGEX = Regex("""^Item\s*#?\d+$""", RegexOption.IGNORE_CASE)
+
+/**
+ * Returns true when an item name represents a real verified item rather than a blank field,
+ * numeric fallback placeholder (`Item #12345`), or explicitly unverified entry.
+ */
+fun isVerifiedItemName(name: String?): Boolean {
+    val clean = name?.trim().orEmpty()
+    if (clean.isBlank()) return false
+    if (PLACEHOLDER_ITEM_NAME_REGEX.matches(clean)) return false
+    if (clean.equals("Unknown item", ignoreCase = true)) return false
+    if (clean.contains("unverified", ignoreCase = true)) return false
+    if (clean.contains("placeholder", ignoreCase = true)) return false
+    return true
+}
+
+/**
+ * Shared eligibility guard used by both Gear and Campfire "Find me something".
+ * Guarantees positive AH BoE gear upgrades only and strictly excludes enchants and consumables.
+ */
+fun isEligibleAhGearOffer(
+    offer: UpgradeCandidateResult,
+    marketItems: Map<Int, MarketItemSnapshot> = emptyMap()
+): Boolean {
+    if (offer.item.acquireType != ItemAcquireType.AH_BOE) return false
+    if (offer.metricDelta <= 0.0) return false
+    val price = offer.ahPriceCopper ?: return false
+    if (price <= 0L) return false
+    val name = offer.item.name
+    val source = offer.item.sourceLocation
+    val detail = offer.item.bossOrQuestName
+    if (name.startsWith("Formula:", ignoreCase = true) ||
+        name.startsWith("Recipe:", ignoreCase = true) ||
+        name.startsWith("Scroll of ", ignoreCase = true) ||
+        ENCHANT_WORD_REGEX.containsMatchIn(name) ||
+        name.contains("Elixir", ignoreCase = true) ||
+        name.contains("Flask", ignoreCase = true) ||
+        name.contains("Potion", ignoreCase = true) ||
+        source.contains("Enchant", ignoreCase = true) ||
+        source.contains("Consumable", ignoreCase = true) ||
+        detail.contains("Enchant", ignoreCase = true) ||
+        detail.contains("Consumable", ignoreCase = true)
+    ) {
+        return false
+    }
+    val snap = marketItems[offer.item.itemId]
+    if (snap != null && (
+            snap.category.contains("Consumable", ignoreCase = true) ||
+                snap.category.contains("Enchant", ignoreCase = true)
+            )
+    ) {
+        return false
+    }
+    return true
+}
+
+/**
+ * Strict verification guard for primary AH upgrade lists and Campfire "Find me something".
+ * Excludes items with placeholder/blank names, missing stats, unverified labels, or
+ * non-verified market quote provenance ([QuoteProvenance.PROVIDER_UNVERIFIED] / [QuoteProvenance.UNOBSERVED]).
+ */
+fun isVerifiedAhGearOffer(
+    offer: UpgradeCandidateResult,
+    marketItems: Map<Int, MarketItemSnapshot> = emptyMap()
+): Boolean {
+    if (!isEligibleAhGearOffer(offer, marketItems)) return false
+    if (!isVerifiedItemName(offer.item.name)) return false
+    if (offer.item.stats == CharacterStats()) return false
+    if (offer.item.sourceLocation.contains("unverified", ignoreCase = true) ||
+        offer.item.bossOrQuestName.contains("unverified", ignoreCase = true) ||
+        offer.longevityLabel.contains("unverified", ignoreCase = true)
+    ) {
+        return false
+    }
+    val snap = marketItems[offer.item.itemId]
+    if (snap != null && (
+            snap.provenance != QuoteProvenance.VERIFIED_UNIT_BUYOUT ||
+                snap.isStale ||
+                snap.isCarriedForward ||
+                snap.isBidOnlyListing ||
+                snap.sourceLabel.startsWith(AhLedgerMarket.AHLEDGER_AVG_SOURCE_PREFIX, ignoreCase = true)
+            )
+    ) {
+        return false
+    }
+    return true
+}
+
+private val auctionOfferComparator: Comparator<UpgradeCandidateResult> =
+    compareByDescending<UpgradeCandidateResult> { it.gainPerGold }
+        .thenByDescending { it.metricDelta }
+        .thenBy { it.item.itemId }
+
+/**
+ * Canonical AH gear ranking shared by Gear ("AH upgrades") and Campfire ("Find me something"):
+ * filters to verified, eligible AH BoE gear (excluding enchants, consumables, and unverified
+ * items/quotes by default), then ranks by highest Maru points per gold, then highest points
+ * gained, then stable item ID tie-break.
+ */
+fun rankAllAuctionOffers(
+    offers: List<UpgradeCandidateResult>,
+    marketItems: Map<Int, MarketItemSnapshot> = emptyMap(),
+    includeUnverified: Boolean = false
+): List<UpgradeCandidateResult> = offers
+    .filter {
+        if (includeUnverified) isEligibleAhGearOffer(it, marketItems)
+        else isVerifiedAhGearOffer(it, marketItems)
+    }
+    .sortedWith(auctionOfferComparator)
+
+internal fun rankAuctionOffers(offers: List<UpgradeCandidateResult>) = offers
+    .filter { it.metricDelta > 0.0 && (it.ahPriceCopper ?: 0L) > 0L }
+    .sortedWith(auctionOfferComparator)
+    .take(SimEngine.AH_SHORTLIST_SIZE)
+
+/**
+ * Resolves verified, eligible AH gear opportunities for Campfire "Find me something" using the
+ * exact same ranking order as Gear, filtered by this character's ignored item IDs.
+ */
+fun filterCampfireGearFinds(
+    scan: UpgradeScanResult?,
+    ignoredItemIds: Set<Int>,
+    marketItems: Map<Int, MarketItemSnapshot> = emptyMap()
+): List<UpgradeCandidateResult> {
+    if (scan == null) return emptyList()
+    val source = if (scan.allRankedOffers.isNotEmpty()) scan.allRankedOffers else scan.offers
+    return rankAllAuctionOffers(source, marketItems, includeUnverified = false)
+        .filter { it.item.itemId !in ignoredItemIds }
+}
+
+/**
+ * Evaluates eligible AH BoE gear items from the offline Forever catalog against observed quotes
+ * using the exact same [GearScore] and [rankAllAuctionOffers] ranking as [AuctionUpgradeScan].
+ * Used as a transparent offline/pre-download fallback when the full KB SQLite scan has not run yet.
+ */
+fun scoreCatalogAhGearOffers(
+    character: ForeverCharacter,
+    config: SimConfig,
+    saved: SavedArmoryProfileRecord?,
+    intent: CharacterPlayIntent,
+    marketItems: Map<Int, MarketItemSnapshot>,
+    observedFallbackMs: Long = 0L
+): UpgradeScanResult? {
+    val matchingSaved = matchingScoreProfile(character, saved)
+    val scorer = gearScoreFor(character, config, matchingSaved, intent)
+    val equipment = character.equippedItems.associateBy { it.slot }
+    val verifiedOffers = mutableListOf<UpgradeCandidateResult>()
+    val unverifiedOffers = mutableListOf<UpgradeCandidateResult>()
+    val skipReasons = linkedMapOf<String, Int>()
+    fun skip(reason: String) { skipReasons[reason] = (skipReasons[reason] ?: 0) + 1 }
+    var scored = 0
+    var latestObserved = observedFallbackMs
+
+    ForeverCatalog.gearCatalog
+        .asSequence()
+        .filter { item ->
+            item.acquireType == ItemAcquireType.AH_BOE &&
+                item.requiredLevel <= character.level &&
+                character.wowClass in item.suitableClasses &&
+                (item.factionOnly == null || item.factionOnly == character.faction)
+        }
+        .forEach { item ->
+            val snap = marketItems[item.itemId] ?: return@forEach
+            if (snap.isBidOnlyListing ||
+                snap.isStale ||
+                snap.isCarriedForward ||
+                snap.sourceLabel.startsWith(AhLedgerMarket.AHLEDGER_AVG_SOURCE_PREFIX, ignoreCase = true)
+            ) {
+                return@forEach
+            }
+            val price = snap.takeIf { it.hasObservedQuote }?.minBuyoutCopper ?: return@forEach
+            if (price <= 0L) return@forEach
+            if (snap.observedRegion != null && snap.observedRegion != character.region) return@forEach
+            if (snap.observedRuleset != null && snap.observedRuleset != character.ruleset) return@forEach
+            if (snap.category.contains("Consumable", ignoreCase = true) ||
+                snap.category.contains("Enchant", ignoreCase = true)
+            ) return@forEach
+
+            snap.observedAtEpochMs?.let { if (it > latestObserved) latestObserved = it }
+            val slots = when (item.slot) {
+                GearSlot.FINGER1, GearSlot.FINGER2 -> listOf(GearSlot.FINGER1, GearSlot.FINGER2)
+                GearSlot.TRINKET1, GearSlot.TRINKET2 -> listOf(GearSlot.TRINKET1, GearSlot.TRINKET2)
+                else -> listOf(item.slot)
+            }
+            val swaps = slots.mapNotNull { slot ->
+                val worn = equipment[slot]
+                if (worn?.itemId == item.itemId) return@mapNotNull null
+                if (!comparableSlot(worn)) return@mapNotNull null
+                val before = worn?.stats ?: CharacterStats()
+                val breakdown = scorer.compare(
+                    old = before,
+                    new = item.stats,
+                    currentHit = matchingSaved?.reportedStats?.hitPct,
+                    slot = slot
+                ) ?: return@mapNotNull null
+                Triple(slot, before, breakdown)
+            }
+            val best = swaps.maxByOrNull { it.third.sumOf { p -> p.second } } ?: return@forEach
+            val gain = best.third.sumOf { it.second }
+            if (gain <= 0.0) {
+                if (snap.provenance == QuoteProvenance.VERIFIED_UNIT_BUYOUT) scored++
+                return@forEach
+            }
+            val notes = buildUpgradeScoreNotes(
+                character = character,
+                config = config,
+                saved = matchingSaved,
+                intent = intent,
+                scorer = scorer,
+                beforeStats = best.second,
+                afterStats = item.stats,
+                breakdown = best.third,
+                slot = best.first
+            )
+            val worn = equipment[best.first]
+            val hitBeforeOld = matchingSaved?.reportedStats?.hitPct
+                ?.let { (it - best.second.hitPct).coerceAtLeast(0.0) }
+                ?: 0.0
+            val equippedScore = if (worn == null) 0.0 else scorer.scoreItem(
+                stats = best.second,
+                currentHit = hitBeforeOld,
+                slot = best.first
+            )
+            val candidateScore = (equippedScore + gain).coerceAtLeast(0.0)
+            val gainPercent = GearScore.computeGainPercent(equippedScore, candidateScore)
+            val candidateOffer = UpgradeCandidateResult(
+                item = item.copy(slot = best.first),
+                currentItemName = worn?.let { ItemDisplayResolver.displayName(it, marketItems) } ?: "Empty slot",
+                metricDelta = gain,
+                pctGain = gainPercent,
+                metricUnit = "pts",
+                longevityLabel = notes.joinToString("\n"),
+                ahPriceCopper = price,
+                copperPerDps = null,
+                equippedScore = equippedScore,
+                candidateScore = candidateScore
+            )
+            val isVerifiedQuote = snap.provenance == QuoteProvenance.VERIFIED_UNIT_BUYOUT
+            val isVerifiedItem = isVerifiedItemName(item.name) && item.stats != CharacterStats()
+            if (isVerifiedQuote && isVerifiedItem) {
+                scored++
+                verifiedOffers += candidateOffer
+            } else {
+                skip(if (!isVerifiedQuote) "Unverified auction quote" else "Unverified item data")
+                unverifiedOffers += candidateOffer
+            }
+        }
+
+    val rankedAll = rankAllAuctionOffers(verifiedOffers, marketItems, includeUnverified = false)
+    val rankedUnverified = rankAllAuctionOffers(unverifiedOffers, marketItems, includeUnverified = true)
+    if (rankedAll.isEmpty() && rankedUnverified.isEmpty() && scored == 0) return null
+    return UpgradeScanResult(
+        observed = latestObserved,
+        scored = scored,
+        positive = rankedAll.size,
+        skipReasons = skipReasons,
+        offers = rankedAll.take(SimEngine.AH_SHORTLIST_SIZE),
+        refreshFailed = false,
+        totalListedEligible = scored + skipReasons.values.sum(),
+        profileLabel = scorer.profile.displayName,
+        ambiguousRole = GearScore.isUnknownPriestRole(character, intent),
+        allRankedOffers = rankedAll,
+        unverifiedOffers = rankedUnverified
+    )
+}
+
+internal fun matchingScoreProfile(character: ForeverCharacter, profile: SavedArmoryProfileRecord?) =
+    profile?.takeIf { saved ->
+        saved.characterId == character.id && saved.cachedCharacter?.let { cached ->
+            CampfireMemory.key(cached) == CampfireMemory.key(character) && cached.level == character.level &&
+                cached.spec == character.spec && cached.equippedItems == character.equippedItems
+        } == true
+    }
+
+internal fun gearScoreFor(
+    character: ForeverCharacter,
+    config: SimConfig,
+    saved: SavedArmoryProfileRecord?,
+    intent: CharacterPlayIntent = CharacterPlayIntent.AUTO
+): GearScore {
+    val talentsAvailable = !saved?.talentTrees.isNullOrEmpty()
+    val ranks = saved?.talentTrees.orEmpty().flatMap { it.talents }.associate { it.id to it.rank }
+    return GearScore.forCharacter(character, config, ranks, intent, talentsAvailable)
+}
+
+/**
+ * Builds transparent per-item scoring notes, including talent availability vs confirmed-zero
+ * disclosure for Shaman/Priest/Hunter and dual-role notes when Priest Healing vs Solo damage diverge.
+ */
+internal fun buildUpgradeScoreNotes(
+    character: ForeverCharacter,
+    config: SimConfig,
+    saved: SavedArmoryProfileRecord?,
+    intent: CharacterPlayIntent,
+    scorer: GearScore,
+    beforeStats: CharacterStats,
+    afterStats: CharacterStats,
+    breakdown: List<Pair<String, Double>>,
+    removedOffhandName: String? = null,
+    slot: GearSlot? = null,
+    oldSpeed: Double = 0.0,
+    newSpeed: Double = 0.0
+): List<String> = buildList {
+    breakdown.sortedByDescending { kotlin.math.abs(it.second) }.forEach { (name, points) ->
+        add("%s %+.2f pts".format(name, points))
+    }
+    scorer.talentDisclosure(character)?.let { add(it) }
+    if (character.wowClass == WowClass.PRIEST && intent == CharacterPlayIntent.AUTO) {
+        val altRole = if (scorer.role == GearScoreRole.HEALER) GearScoreRole.CASTER else GearScoreRole.HEALER
+        val talentsAvailable = !saved?.talentTrees.isNullOrEmpty()
+        val ranks = saved?.talentTrees.orEmpty().flatMap { it.talents }.associate { it.id to it.rank }
+        val altScorer = GearScore.forRole(character, config, altRole, ranks, talentsAvailable)
+        val primaryGain = breakdown.sumOf { it.second }
+        val altBreakdown = altScorer.compare(beforeStats, afterStats, saved?.reportedStats?.hitPct, slot, oldSpeed, newSpeed)
+        val altGain = altBreakdown?.sumOf { it.second }
+        val primaryLabel = scorer.role.displayLabel(character.wowClass)
+        val altLabel = altRole.displayLabel(character.wowClass)
+        val unknownRole = GearScore.isUnknownPriestRole(character, intent)
+        val disagrees = altGain != null &&
+            ((primaryGain > 0.05 && altGain < -0.05) || (primaryGain < -0.05 && altGain > 0.05))
+        when {
+            unknownRole && altGain != null ->
+                add("Role ambiguous · %s %+.2f pts · %s %+.2f pts".format(primaryLabel, primaryGain, altLabel, altGain))
+            unknownRole ->
+                add("Role ambiguous · %s %+.2f pts · %s needs current hit %%".format(primaryLabel, primaryGain, altLabel))
+            disagrees ->
+                add("Role note · %s scores this %+.2f pts".format(altLabel, altGain))
+        }
+    }
+    if (!removedOffhandName.isNullOrBlank()) {
+        add("Also removes $removedOffhandName")
+    }
+}
+
+private data class FixedGear(val stats: CharacterStats, val inventory: Int, val speed: Double, val excluded: String?)
+
+private fun Cursor.fixedGear(
+    characterClass: WowClass,
+    allowDefensiveStats: Boolean = false
+): FixedGear {
+    fun n(key: String) = getDouble(getColumnIndexOrThrow(key))
+    fun optN(key: String): Double? {
+        val idx = getColumnIndex(key)
+        return if (idx >= 0 && !isNull(idx)) getDouble(idx) else null
+    }
+    fun text(key: String) = getString(getColumnIndexOrThrow(key)).orEmpty()
+    val inventory = n("inventory_type").toInt()
+    val subclass = text("subclass")
+    val hunter = characterClass == WowClass.HUNTER
+    val wandUser = characterClass in setOf(WowClass.PRIEST, WowClass.MAGE, WowClass.WARLOCK)
+    val ranged = inventory in listOf(15, 25, 26)
+    val isWand = subclass.equals("Wand", ignoreCase = true) || (wandUser && inventory == 26)
+    val meleeWeapon = inventory in listOf(13, 17, 21, 22)
+    val dpsVal = n("dps")
+    val extractedWeaponDps = when {
+        hunter -> if (ranged) dpsVal else 0.0
+        wandUser -> if (isWand) dpsVal else 0.0
+        else -> if (meleeWeapon) dpsVal else 0.0
+    }
+    val feralAp = if (characterClass == WowClass.DRUID) (optN("feral_attack_power") ?: 0.0) else 0.0
+    val damage = maxOf(n("spell_damage"), n("spell_power"))
+    val stats = CharacterStats(
+        strength = n("strength"), agility = n("agility"), stamina = n("stamina"),
+        intellect = n("intellect"), spirit = n("spirit"),
+        attackPower = n("attack_power") + (if (hunter) n("ranged_attack_power") else 0.0) + feralAp,
+        spellPower = damage,
+        healingPower = maxOf(n("healing"), n("spell_power")), mp5 = n("mp5"),
+        armor = n("armor") + n("bonus_armor"),
+        hitPct = n("hit") / 10.0, critPct = n("crit") / 14.0, hastePct = n("haste") / 10.0,
+        weaponDps = extractedWeaponDps,
+        defense = if (allowDefensiveStats) n("defense") else 0.0,
+        dodgePct = if (allowDefensiveStats) n("dodge") else 0.0,
+        parryPct = if (allowDefensiveStats) n("parry") else 0.0,
+        blockPct = if (allowDefensiveStats) n("block") else 0.0,
+        blockValue = if (allowDefensiveStats) n("block_value") else 0.0
+    )
+    val noSecondaryStats = stats.copy(armor = 0.0, weaponDps = 0.0) == CharacterStats()
+    val isScorableFixedWand = isWand && extractedWeaponDps > 0.0 && n("dps_approx") == 0.0
+    val explicitUnverified = optN("unverified")?.let { it != 0.0 } == true ||
+        optN("verified")?.let { it == 0.0 } == true ||
+        optN("is_verified")?.let { it == 0.0 } == true
+    val unscoredStatCols = if (allowDefensiveStats) {
+        listOf("expertise", "fire_res", "frost_res", "nature_res", "shadow_res", "arcane_res")
+    } else {
+        listOf(
+            "defense", "dodge", "parry", "block", "block_value", "expertise",
+            "fire_res", "frost_res", "nature_res", "shadow_res", "arcane_res"
+        )
+    }
+    val reason = when {
+        n("dps_approx") != 0.0 && stats.weaponDps > 0.0 -> "Approximate weapon DPS"
+        n("estimated") != 0.0 || n("hidden") != 0.0 || n("junk") != 0.0 || explicitUnverified ->
+            "Unverified item data"
+        text("effects").isNotBlank() || text("other_stats").isNotBlank() || text("item_set").isNotBlank() ->
+            "Unscored effect, stat or set bonus"
+        unscoredStatCols.any { n(it) != 0.0 } -> "Unscored defensive or specialty stat"
+        !isScorableFixedWand && noSecondaryStats && n("quality") == 2.0 ->
+            "Random suffix / unfixed stats"
+        !isScorableFixedWand && noSecondaryStats && n("quality") <= 1.0 && stats.weaponDps == 0.0 ->
+            "Unverified / common item without stats"
+        !isScorableFixedWand && noSecondaryStats && (n("quality") > 2.0 || stats == CharacterStats()) ->
+            "No scorable fixed bonus"
+        else -> null
+    }
+    return FixedGear(stats, inventory, n("speed"), reason)
+}
+
+class AuctionUpgradeScan(
+    private val context: Context,
+    private val ledger: AhLedgerMarket = AhLedgerMarket(context)
+) {
+    private val store = LedgerScanStore(context.filesDir)
+
+    companion object {
+        private val downloadLock = Mutex()
+        private val http = OkHttpClient.Builder().callTimeout(90, TimeUnit.SECONDS).build()
+    }
+
+    internal suspend fun database(refresh: Boolean): File = downloadLock.withLock {
+        val file = File(context.filesDir, "forever-upgrade-items.db")
+        if (file.exists() && (!refresh || System.currentTimeMillis() - file.lastModified() < TimeUnit.DAYS.toMillis(7))) return@withLock file
+        if (!refresh) throw IOException("Tap Scan to download item stats.")
+        val temp = File.createTempFile("item-data-", ".db", context.filesDir)
+        try {
+            val request = Request.Builder().url("https://gblaku.github.io/wow-forever-kb/wow_forever.db").build()
+            http.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) throw IOException("Item database HTTP ${response.code}")
+                val body = response.body ?: throw IOException("Empty item database")
+                temp.outputStream().use { out -> body.byteStream().use { it.copyTo(out) } }
+            }
+            SQLiteDatabase.openDatabase(temp.path, null, SQLiteDatabase.OPEN_READONLY).use { db ->
+                db.rawQuery("SELECT items.id FROM items, armor_proficiency, proficiency LIMIT 1", null).use {
+                    if (!it.moveToFirst()) throw IOException("Empty item index")
+                }
+            }
+            if (!temp.renameTo(file)) throw IOException("Could not save item database")
+        } catch (e: Exception) {
+            if (!file.exists()) throw e
+        } finally {
+            temp.delete()
+        }
+        file
+    }
+
+    suspend fun run(
+        character: ForeverCharacter,
+        config: SimConfig,
+        refresh: Boolean,
+        profile: SavedArmoryProfileRecord? = null,
+        intent: CharacterPlayIntent = CharacterPlayIntent.AUTO
+    ): UpgradeScanResult? =
+        withContext(Dispatchers.IO) {
+            val pool = listOf(
+                "forever", character.ruleset.apiName.lowercase().replace("-", ""),
+                character.faction.name.lowercase(), character.region.code.lowercase()
+            ).joinToString(".")
+            val fetch = if (refresh) ledger.load(character.region, character.ruleset, character.faction, true) else null
+            val table = store.read(pool) ?: if (refresh) throw IOException(fetch?.sourceSummary ?: "No auction snapshot") else return@withContext null
+            val file = database(refresh)
+            val bit = mapOf(
+                "Warrior" to 1, "Paladin" to 2, "Hunter" to 3, "Rogue" to 4, "Priest" to 5,
+                "Shaman" to 7, "Mage" to 8, "Warlock" to 9, "Druid" to 11
+            ).getValue(character.wowClass.displayName)
+            val sql = """
+                SELECT i.* FROM items i WHERE COALESCE(required_level, 0) <= CAST(? AS INTEGER) AND inventory_type IN
+                (1,2,3,5,6,7,8,9,10,11,12,13,14,15,16,17,20,21,22,23,25,26)
+                AND (class_mask IS NULL OR class_mask IN (0,-1) OR (class_mask & ?) != 0)
+                AND ((item_class='Weapon' COLLATE NOCASE AND EXISTS (SELECT 1 FROM proficiency p WHERE p.class=? AND p.subclass=i.subclass))
+                OR (item_class='Armor' COLLATE NOCASE AND EXISTS (SELECT 1 FROM armor_proficiency a WHERE a.class=? AND a.armor=i.subclass AND a.from_level <= ?)))
+            """.trimIndent()
+            val level = character.level.toString()
+            val cls = character.wowClass.displayName
+            val equipment = character.equippedItems.associateBy { it.slot }
+            val saved = matchingScoreProfile(character, profile)
+            val scorer = gearScoreFor(character, config, saved, intent)
+            val ambiguousRole = GearScore.isUnknownPriestRole(character, intent)
+            val offers = mutableListOf<UpgradeCandidateResult>()
+            var scored = 0
+            var listedEligible = 0
+            val skipped = linkedMapOf<String, Int>()
+            fun skip(reason: String) { skipped[reason] = (skipped[reason] ?: 0) + 1 }
+            val allowDefensiveStats = scorer.role == GearScoreRole.TANK
+            SQLiteDatabase.openDatabase(file.path, null, SQLiteDatabase.OPEN_READONLY).use { db ->
+                val worn = equipment.mapValues { (_, equipped) ->
+                    db.rawQuery("SELECT * FROM items WHERE id=?", arrayOf(equipped.itemId.toString())).use {
+                        if (it.moveToFirst()) it.fixedGear(character.wowClass, allowDefensiveStats) else null
+                    }
+                }
+                db.rawQuery(sql, arrayOf(level, (1 shl (bit - 1)).toString(), cls, cls, level)).use { c ->
+                    fun number(k: String) = c.getDouble(c.getColumnIndexOrThrow(k))
+                    fun str(k: String) = c.getString(c.getColumnIndexOrThrow(k)).orEmpty()
+                    while (c.moveToNext()) {
+                        val id = number("id").toInt()
+                        val row = table.rows[id] ?: continue
+                        if (row.isBidOnly) continue
+                        val price = row.minimum ?: continue
+                        if (price <= 0 || row.quantity == 0) continue
+                        val inv = number("inventory_type").toInt()
+                        val slots = when (inv) {
+                            11 -> listOf(GearSlot.FINGER1, GearSlot.FINGER2)
+                            12 -> listOf(GearSlot.TRINKET1, GearSlot.TRINKET2)
+                            13 -> listOf(GearSlot.MAIN_HAND, GearSlot.OFF_HAND)
+                            17, 21 -> listOf(GearSlot.MAIN_HAND)
+                            14, 22, 23 -> listOf(GearSlot.OFF_HAND)
+                            15, 25, 26 -> listOf(GearSlot.RANGED)
+                            3 -> listOf(GearSlot.SHOULDERS)
+                            16 -> listOf(GearSlot.BACK)
+                            20 -> listOf(GearSlot.CHEST)
+                            else -> {
+                                val rawSlot = str("slot").trim()
+                                val parsed = GearSlot.entries.firstOrNull { it.name.equals(rawSlot, ignoreCase = true) }
+                                if (parsed != null) listOf(parsed) else emptyList()
+                            }
+                        }
+                        if (number("is_unique") != 0.0 && equipment.values.any { it.itemId == id }) continue
+                        listedEligible++
+                        if (slots.isEmpty()) { skip("Unverified slot data"); continue }
+                        val resolvedName = str("name").trim().ifBlank {
+                            ItemDisplayResolver.verifiedEnglishBaseName(id).orEmpty()
+                        }
+                        if (!isVerifiedItemName(resolvedName)) {
+                            skip("Unverified item name")
+                            continue
+                        }
+                        val candidate = c.fixedGear(character.wowClass, allowDefensiveStats)
+                        val itemClass = str("item_class")
+                        val subclass = str("subclass")
+                        val armorType = if (itemClass.equals("Armor", ignoreCase = true)) {
+                            ArmorType.fromSubclass(subclass)
+                        } else null
+                        val weaponType = if (itemClass.equals("Weapon", ignoreCase = true) || inv in listOf(14, 23)) {
+                            WeaponType.fromSubclass(subclass, inv)
+                        } else null
+                        val mainHandIsTwoHanded = worn[GearSlot.MAIN_HAND]?.inventory == 17
+                        val canEquipAsOffHandWeapon = weaponType != null &&
+                            ClassEquipmentRules.canEquipOffHand(character.wowClass, character.level, weaponType, mainHandIsTwoHanded)
+                        val reason = candidate.excluded ?: when {
+                            str("required_reputation").isNotBlank() -> "Reputation requirement"
+                            armorType != null && !ClassEquipmentRules.canEquipArmor(character.wowClass, character.level, armorType) ->
+                                "Armor proficiency requires higher level or different class"
+                            weaponType != null && !ClassEquipmentRules.canEquipWeapon(character.wowClass, weaponType) ->
+                                "Weapon proficiency unsupported for class"
+                            inv == 22 && !canEquipAsOffHandWeapon ->
+                                "Off-hand weapon proficiency unverified"
+                            inv in listOf(14, 23) && equipment[GearSlot.MAIN_HAND] != null &&
+                                worn[GearSlot.MAIN_HAND]?.inventory !in listOf(13, 21) -> "Main-hand configuration"
+                            else -> null
+                        }
+                        if (reason != null) { skip(reason); continue }
+                        val usable = slots.filter { slot ->
+                            (inv != 13 || slot != GearSlot.OFF_HAND || canEquipAsOffHandWeapon) &&
+                                equipment[slot]?.itemId != id &&
+                                (equipment[slot] == null || worn[slot]?.let { it.excluded == null } == true)
+                        }
+                        if (usable.isEmpty() || (inv == 17 && equipment[GearSlot.OFF_HAND] != null &&
+                                worn[GearSlot.OFF_HAND]?.let { it.excluded == null } != true)
+                        ) {
+                            skip("Equipped item has unknown bonuses"); continue
+                        }
+                        val stats = candidate.stats
+                        val item = CatalogItem(
+                            id, resolvedName, usable.first(), number("item_level").toInt(),
+                            number("required_level").toInt(), ItemRarity.fromRaw(str("quality_name")), ItemAcquireType.AH_BOE,
+                            "Auction House", "Auction snapshot", suitableClasses = setOf(character.wowClass),
+                            expectedOutscaleLevel = character.level, stats = stats
+                        )
+                        val swaps = usable.mapNotNull { slot ->
+                            val previous = worn[slot]
+                            val off = if (inv == 17) worn[GearSlot.OFF_HAND] else null
+                            val weightedOffStats = off?.stats?.let { oh ->
+                                oh.copy(weaponDps = oh.weaponDps * 0.5)
+                            } ?: CharacterStats()
+                            val before = (previous?.stats ?: CharacterStats()) + weightedOffStats
+                            val changes = scorer.compare(
+                                old = before,
+                                new = stats,
+                                currentHit = saved?.reportedStats?.hitPct,
+                                slot = slot,
+                                oldSpeed = previous?.speed ?: 0.0,
+                                newSpeed = candidate.speed
+                            ) ?: return@mapNotNull null
+                            Triple(slot, before to (previous?.speed ?: 0.0), changes)
+                        }
+                        val best = swaps.maxByOrNull { swap -> swap.third.sumOf { it.second } }
+                        if (best == null) { skip("Current hit unavailable for cap comparison"); continue }
+                        scored++
+                        val gain = best.third.sumOf { it.second }
+                        if (gain <= 0.0) continue
+                        val notes = buildUpgradeScoreNotes(
+                            character = character,
+                            config = config,
+                            saved = saved,
+                            intent = intent,
+                            scorer = scorer,
+                            beforeStats = best.second.first,
+                            afterStats = stats,
+                            breakdown = best.third,
+                            removedOffhandName = if (inv == 17) equipment[GearSlot.OFF_HAND]?.let { ItemDisplayResolver.displayName(it) } else null,
+                            slot = best.first,
+                            oldSpeed = best.second.second,
+                            newSpeed = candidate.speed
+                        )
+                        val slot = best.first
+                        val hasAnyEquipped = equipment[slot] != null || (inv == 17 && equipment[GearSlot.OFF_HAND] != null)
+                        val hitBeforeOld = saved?.reportedStats?.hitPct
+                            ?.let { (it - best.second.first.hitPct).coerceAtLeast(0.0) }
+                            ?: 0.0
+                        val equippedScore = if (!hasAnyEquipped) 0.0 else scorer.scoreItem(
+                            stats = best.second.first,
+                            currentHit = hitBeforeOld,
+                            slot = slot,
+                            speed = best.second.second
+                        )
+                        val candidateScore = (equippedScore + gain).coerceAtLeast(0.0)
+                        val gainPercent = GearScore.computeGainPercent(equippedScore, candidateScore)
+                        val allNotes = if (row.quantity in 1..2) {
+                            notes + "Thin AH supply (${row.quantity} listed)"
+                        } else {
+                            notes
+                        }
+                        offers += UpgradeCandidateResult(
+                            item = item.copy(slot = slot),
+                            currentItemName = equipment[slot]?.let { ItemDisplayResolver.displayName(it) } ?: "Empty slot",
+                            metricDelta = gain,
+                            pctGain = gainPercent,
+                            metricUnit = "pts",
+                            longevityLabel = allNotes.joinToString("\n"),
+                            ahPriceCopper = price,
+                            copperPerDps = null,
+                            equippedScore = equippedScore,
+                            candidateScore = candidateScore
+                        )
+                    }
+                }
+            }
+            val rankedAll = rankAllAuctionOffers(offers)
+            UpgradeScanResult(
+                observed = table.observed,
+                scored = scored,
+                positive = rankedAll.size,
+                skipReasons = skipped,
+                offers = rankedAll.take(SimEngine.AH_SHORTLIST_SIZE),
+                refreshFailed = fetch?.refreshFailed == true,
+                totalListedEligible = listedEligible,
+                profileLabel = scorer.profile.displayName,
+                ambiguousRole = ambiguousRole,
+                allRankedOffers = rankedAll
+            )
+        }
+}

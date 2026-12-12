@@ -1,0 +1,263 @@
+{
+  "entities": {
+    "UserPreferences": {
+      "title": "UserPreferences",
+      "description": "Per-user WoW Forever region, ruleset, faction, and active character selection.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Authenticated Firebase UID owning this profile."
+        },
+        "defaultRegion": {
+          "type": "string",
+          "enum": ["US", "EU"],
+          "description": "Preferred Blizzard region."
+        },
+        "defaultRuleset": {
+          "type": "string",
+          "enum": ["Normal", "PvP", "RP", "RP-PvP", "Hardcore"],
+          "description": "Preferred WoW Forever realmless ruleset."
+        },
+        "defaultFaction": {
+          "type": "string",
+          "enum": ["HORDE", "ALLIANCE"],
+          "description": "Preferred faction for quest and upgrade sources."
+        },
+        "activeCharacterId": {
+          "type": "string",
+          "description": "Optional document ID of the currently selected character in the 1-tap alt bar."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Creation server timestamp (clients must submit FieldValue.serverTimestamp())."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Last update server timestamp (clients must submit FieldValue.serverTimestamp())."
+        }
+      },
+      "required": ["userId", "defaultRegion", "defaultRuleset", "defaultFaction", "createdAt", "updatedAt"]
+    },
+    "SavedCharacter": {
+      "title": "SavedCharacter",
+      "description": "A user's WoW Forever character synced from Blizzard Armory, /simc, or WoWSims import.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner UID matching parent path."
+        },
+        "name": {
+          "type": "string",
+          "description": "Character display name."
+        },
+        "region": {
+          "type": "string",
+          "enum": ["US", "EU"]
+        },
+        "ruleset": {
+          "type": "string",
+          "enum": ["Normal", "PvP", "RP", "RP-PvP", "Hardcore"]
+        },
+        "faction": {
+          "type": "string",
+          "enum": ["HORDE", "ALLIANCE"]
+        },
+        "wowClass": {
+          "type": "string",
+          "enum": ["WARRIOR", "MAGE", "ROGUE", "PRIEST", "HUNTER", "WARLOCK", "PALADIN", "SHAMAN", "DRUID"]
+        },
+        "spec": {
+          "type": "string",
+          "description": "Specialization name (e.g. Fury, Frost, Restoration)."
+        },
+        "level": {
+          "type": "integer",
+          "description": "Character level (1-60)."
+        },
+        "averageItemLevel": {
+          "type": "integer",
+          "description": "Average equipped item level."
+        },
+        "sourceType": {
+          "type": "string",
+          "enum": ["BLIZZARD_ARMORY", "WOWSIMS_IMPORT", "SIMC_IMPORT"]
+        },
+        "renderUrl": {
+          "type": "string",
+          "description": "Optional Blizzard character render URL."
+        },
+        "talentsSummary": {
+          "type": "string",
+          "description": "Optional talent point split or build summary."
+        },
+        "equippedSlots": {
+          "type": "array",
+          "description": "Bounded list of equipped slot item maps (max 18)."
+        },
+        "baseStats": {
+          "type": "object",
+          "description": "Map of character primary and secondary stats."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Creation server timestamp (FieldValue.serverTimestamp())."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Last update server timestamp (FieldValue.serverTimestamp())."
+        }
+      },
+      "required": [
+        "userId",
+        "name",
+        "region",
+        "ruleset",
+        "faction",
+        "wowClass",
+        "spec",
+        "level",
+        "averageItemLevel",
+        "sourceType",
+        "equippedSlots",
+        "baseStats",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SimProfile": {
+      "title": "SimProfile",
+      "description": "Saved on-device simulation configuration and what-if snapshot for a character.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string"
+        },
+        "characterId": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "fightStyle": {
+          "type": "string",
+          "enum": ["PATCHWERK", "CLEAVE", "DUNGEON"]
+        },
+        "fightDurationSec": {
+          "type": "integer"
+        },
+        "buffFlags": {
+          "type": "array"
+        },
+        "lastSimulatedDps": {
+          "type": "number"
+        },
+        "overrideSlot": {
+          "type": "string"
+        },
+        "overrideItemId": {
+          "type": "integer"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Creation server timestamp (FieldValue.serverTimestamp())."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Update server timestamp (FieldValue.serverTimestamp())."
+        }
+      },
+      "required": [
+        "userId",
+        "characterId",
+        "label",
+        "fightStyle",
+        "fightDurationSec",
+        "buffFlags",
+        "lastSimulatedDps",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "WatchlistItem": {
+      "title": "WatchlistItem",
+      "description": "Auction House item tracked by the user with a target buy price threshold in copper.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string"
+        },
+        "itemId": {
+          "type": "integer"
+        },
+        "itemName": {
+          "type": "string"
+        },
+        "region": {
+          "type": "string",
+          "enum": ["US", "EU"]
+        },
+        "ruleset": {
+          "type": "string",
+          "enum": ["Normal", "PvP", "RP", "RP-PvP", "Hardcore"]
+        },
+        "category": {
+          "type": "string"
+        },
+        "targetPriceCopper": {
+          "type": "integer"
+        },
+        "lastSeenPriceCopper": {
+          "type": "integer"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Creation server timestamp (FieldValue.serverTimestamp())."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Update server timestamp (FieldValue.serverTimestamp())."
+        }
+      },
+      "required": [
+        "userId",
+        "itemId",
+        "itemName",
+        "region",
+        "ruleset",
+        "category",
+        "targetPriceCopper",
+        "lastSeenPriceCopper",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserPreferences" },
+      "description": "User preferences for region, ruleset, faction, and active character."
+    },
+    "/users/{userId}/characters/{characterId}": {
+      "schema": { "$ref": "#/entities/SavedCharacter" },
+      "description": "User's saved WoW Forever characters for 1-tap switching, armory inspection, and simming."
+    },
+    "/users/{userId}/simProfiles/{profileId}": {
+      "schema": { "$ref": "#/entities/SimProfile" },
+      "description": "User's saved simulation presets and what-if snapshots."
+    },
+    "/users/{userId}/watchlist/{watchId}": {
+      "schema": { "$ref": "#/entities/WatchlistItem" },
+      "description": "User's Auction House watchlist items with target buy-price thresholds."
+    }
+  }
+}

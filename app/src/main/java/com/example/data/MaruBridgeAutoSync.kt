@@ -1,0 +1,212 @@
+package com.example.data
+
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.provider.DocumentsContract
+import android.provider.OpenableColumns
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
+import java.io.IOException
+import java.security.MessageDigest
+
+const val DEFAULT_MARUBRIDGE_AUTO_SYNC_THROTTLE_MS = 20_000L
+
+/**
+ * Device-local metadata for a user-selected `MaruBridge.lua` document accessed via Android's
+ * Storage Access Framework (SAF). Persisted privately so Maru can re-check and auto-import
+ * updates without prompting the user again.
+ */
+data class MaruBridgeLinkMetadata(
+    val uriString: String,
+    val displayName: String = DEFAULT_DISPLAY_NAME,
+    val lastModifiedEpochMs: Long? = null,
+    val lastContentSha256: String? = null,
+    val lastSyncedAtEpochMs: Long? = null,
+    val persistableGrantHeld: Boolean = true,
+    val consecutiveFailures: Int = 0,
+    val needsReselection: Boolean = false
+) {
+    companion object {
+        const val DEFAULT_DISPLAY_NAME = "MaruBridge.lua"
+        const val FAILURE_THRESHOLD_FOR_RESELECTION = 3
+    }
+}
+
+data class MaruBridgeDocumentSnapshot(
+    val displayName: String,
+    val lastModifiedEpochMs: Long?,
+    val content: String,
+    val contentSha256: String
+)
+
+sealed interface MaruBridgeReadResult {
+    data class Success(val snapshot: MaruBridgeDocumentSnapshot) : MaruBridgeReadResult
+    data class PermissionRevoked(val reason: String) : MaruBridgeReadResult
+    data class Unavailable(val reason: String) : MaruBridgeReadResult
+}
+
+enum class MaruBridgeAutoSyncOutcome {
+    UPDATED,
+    UNCHANGED,
+    THROTTLED,
+    NOT_LINKED,
+    IN_FLIGHT,
+    FAILED
+}
+
+interface MaruBridgeDocumentReader {
+    /**
+     * Attempts to persist read access for [uriString] across app restarts. Returns true if the
+     * provider accepted the persistable grant, false if unsupported or denied (non-fatal).
+     */
+    fun takePersistableReadPermission(uriString: String): Boolean
+
+    /**
+     * Queries display metadata and reads the UTF-8 contents of [uriString] along with its
+     * SHA-256 content hash. Never throws; errors are mapped to [MaruBridgeReadResult].
+     */
+    suspend fun readDocument(uriString: String): MaruBridgeReadResult
+}
+
+fun sha256Hex(bytes: ByteArray): String {
+    val digest = MessageDigest.getInstance("SHA-256").digest(bytes)
+    val hex = StringBuilder(digest.size * 2)
+    for (b in digest) {
+        val v = b.toInt() and 0xFF
+        hex.append("0123456789abcdef"[v ushr 4])
+        hex.append("0123456789abcdef"[v and 0x0F])
+    }
+    return hex.toString()
+}
+
+fun sha256Hex(text: String): String = sha256Hex(text.toByteArray(Charsets.UTF_8))
+
+/**
+ * Returns true if the newly observed [snapshot] differs from the last imported [saved] metadata
+ * by either SHA-256 content hash or `LAST_MODIFIED` timestamp. Identical timestamp + hash returns
+ * false so background checks skip redundant Lua parsing.
+ */
+fun hasMaruBridgeDocumentChanged(
+    saved: MaruBridgeLinkMetadata,
+    snapshot: MaruBridgeDocumentSnapshot
+): Boolean {
+    val hashDiffers = saved.lastContentSha256.isNullOrBlank() ||
+        saved.lastContentSha256 != snapshot.contentSha256
+    val lastModifiedDiffers = saved.lastModifiedEpochMs != null &&
+        snapshot.lastModifiedEpochMs != null &&
+        saved.lastModifiedEpochMs != snapshot.lastModifiedEpochMs
+    return hashDiffers || lastModifiedDiffers
+}
+
+class ContentResolverMaruBridgeReader(
+    private val appContext: Context
+) : MaruBridgeDocumentReader {
+
+    override fun takePersistableReadPermission(uriString: String): Boolean {
+        val uri = runCatching { Uri.parse(uriString) }.getOrNull() ?: return false
+        return try {
+            appContext.contentResolver.takePersistableUriPermission(
+                uri,
+                Intent.FLAG_GRANT_READ_URI_PERMISSION
+            )
+            true
+        } catch (_: SecurityException) {
+            // Some third-party providers grant read access without supporting persistable grants.
+            false
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    override suspend fun readDocument(uriString: String): MaruBridgeReadResult =
+        withContext(Dispatchers.IO) {
+            val uri = runCatching { Uri.parse(uriString) }.getOrNull()
+                ?: return@withContext MaruBridgeReadResult.Unavailable("Invalid file URI.")
+            val resolver = appContext.contentResolver
+
+            var displayName: String? = null
+            var lastModified: Long? = null
+
+            try {
+                resolver.query(
+                    uri,
+                    arrayOf(
+                        OpenableColumns.DISPLAY_NAME,
+                        DocumentsContract.Document.COLUMN_LAST_MODIFIED
+                    ),
+                    null,
+                    null,
+                    null
+                )?.use { cursor ->
+                    if (cursor.moveToFirst()) {
+                        val nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                        if (nameIdx >= 0 && !cursor.isNull(nameIdx)) {
+                            displayName = cursor.getString(nameIdx)?.trim()?.takeIf { it.isNotBlank() }
+                        }
+                        val modIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_LAST_MODIFIED)
+                        if (modIdx >= 0 && !cursor.isNull(modIdx)) {
+                            lastModified = cursor.getLong(modIdx).takeIf { it > 0L }
+                        }
+                    }
+                }
+            } catch (sec: SecurityException) {
+                return@withContext MaruBridgeReadResult.PermissionRevoked(
+                    sec.localizedMessage ?: "Permission to read the linked file was revoked."
+                )
+            } catch (_: Throwable) {
+                // Metadata projection may be unsupported on some document providers; still try stream read.
+            }
+
+            try {
+                val inputStream = resolver.openInputStream(uri)
+                    ?: return@withContext MaruBridgeReadResult.Unavailable("Linked file could not be opened.")
+                val bytes = inputStream.use { stream ->
+                    val out = ByteArrayOutputStream()
+                    val buf = ByteArray(DEFAULT_BUFFER_SIZE)
+                    var total = 0
+                    while (true) {
+                        val read = stream.read(buf)
+                        if (read <= 0) break
+                        total += read
+                        if (total > MAX_LUA_FILE_BYTES) {
+                            return@withContext MaruBridgeReadResult.Unavailable(
+                                "Selected file exceeds the 5 MB limit for MaruBridge.lua."
+                            )
+                        }
+                        out.write(buf, 0, read)
+                    }
+                    out.toByteArray()
+                }
+                val content = bytes.toString(Charsets.UTF_8)
+                val resolvedName = displayName
+                    ?: uri.lastPathSegment?.substringAfterLast('/')?.takeIf { it.isNotBlank() }
+                    ?: MaruBridgeLinkMetadata.DEFAULT_DISPLAY_NAME
+                MaruBridgeReadResult.Success(
+                    MaruBridgeDocumentSnapshot(
+                        displayName = resolvedName,
+                        lastModifiedEpochMs = lastModified,
+                        content = content,
+                        contentSha256 = sha256Hex(bytes)
+                    )
+                )
+            } catch (sec: SecurityException) {
+                MaruBridgeReadResult.PermissionRevoked(
+                    sec.localizedMessage ?: "Permission to read the linked file was revoked."
+                )
+            } catch (io: IOException) {
+                MaruBridgeReadResult.Unavailable(
+                    io.localizedMessage ?: "Linked file is currently unreachable."
+                )
+            } catch (t: Throwable) {
+                MaruBridgeReadResult.Unavailable(
+                    t.localizedMessage ?: "Could not read linked file."
+                )
+            }
+        }
+
+    companion object {
+        private const val MAX_LUA_FILE_BYTES = 5 * 1024 * 1024
+    }
+}

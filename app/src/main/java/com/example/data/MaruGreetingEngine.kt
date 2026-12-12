@@ -1,0 +1,587 @@
+package com.example.data
+
+import com.example.domain.ForeverCharacter
+import com.example.domain.GearSlot
+import com.example.domain.WowClass
+import org.json.JSONArray
+import org.json.JSONObject
+
+enum class MaruGreetingTrigger {
+    QUIET_AMBIENT,
+    QUIET_SYNC_ARMORY
+}
+
+/**
+ * Global, bounded local memory of Maru's quiet Campfire remarks and silent pauses.
+ * Shared across all characters on the device and persisted across app restarts.
+ */
+data class MaruGreetingMemory(
+    val recentLineIds: List<String> = emptyList(),
+    val recentIdeaGroups: List<String> = emptyList(),
+    val lastShownEpochByLineId: Map<String, Long> = emptyMap(),
+    val quietVisitsSinceSilence: Int = 0
+) {
+    fun recordShown(
+        lineId: String?,
+        ideaGroup: String?,
+        isSilence: Boolean,
+        epochMs: Long,
+        countsTowardAmbientSilence: Boolean = true
+    ): MaruGreetingMemory {
+        if (isSilence) {
+            return copy(quietVisitsSinceSilence = 0)
+        }
+        if (lineId.isNullOrBlank() || ideaGroup.isNullOrBlank()) return this
+
+        val nextRecentLines = (recentLineIds.filterNot { it == lineId } + lineId)
+            .takeLast(MAX_RECENT_LINE_IDS)
+        val nextRecentIdeas = (recentIdeaGroups + ideaGroup)
+            .takeLast(MAX_RECENT_IDEA_GROUPS)
+        val normalizedTs = epochMs.coerceAtLeast(1L)
+        val nextLastShown = (lastShownEpochByLineId + (lineId to normalizedTs))
+            .entries
+            .sortedByDescending { it.value }
+            .take(MAX_LAST_SHOWN_ENTRIES)
+            .associate { it.key to it.value }
+        val nextVisitsSinceSilence = if (countsTowardAmbientSilence) {
+            (quietVisitsSinceSilence + 1).coerceAtMost(AMBIENT_VISITS_BEFORE_SILENCE + 1)
+        } else {
+            quietVisitsSinceSilence
+        }
+
+        return MaruGreetingMemory(
+            recentLineIds = nextRecentLines,
+            recentIdeaGroups = nextRecentIdeas,
+            lastShownEpochByLineId = nextLastShown,
+            quietVisitsSinceSilence = nextVisitsSinceSilence
+        )
+    }
+
+    companion object {
+        const val MAX_RECENT_LINE_IDS = 24
+        const val MAX_RECENT_IDEA_GROUPS = 10
+        const val MAX_LAST_SHOWN_ENTRIES = 32
+        const val AMBIENT_VISITS_BEFORE_SILENCE = 4
+    }
+}
+
+data class MaruPhrase(
+    val id: String,
+    val trigger: MaruGreetingTrigger,
+    val ideaGroup: String,
+    val text: String,
+    val specificity: Int = 0,
+    val isEligible: (MaruGreetingContext) -> Boolean = { true }
+)
+
+data class MaruGreetingContext(
+    val activeHero: ForeverCharacter?,
+    val armoryOutcome: SyncSourceOutcome = SyncSourceOutcome.NOT_ATTEMPTED,
+    val hasExistingBaseline: Boolean = false,
+    val hasVerifiedWand: Boolean = hasVerifiedEquippedWand(activeHero),
+    val hasVerifiedMainHand: Boolean = hasVerifiedEquippedMainHand(activeHero),
+    val memory: MaruGreetingMemory = MaruGreetingMemory(),
+    val visitSeed: String = ""
+) {
+    val isVerifiedUnchangedArmory: Boolean
+        get() = armoryOutcome == SyncSourceOutcome.SUCCEEDED_UNCHANGED && hasExistingBaseline
+
+    val isVerifiedUnchangedWand: Boolean
+        get() = isVerifiedUnchangedArmory && hasVerifiedWand
+
+    val isVerifiedUnchangedMainHand: Boolean
+        get() = isVerifiedUnchangedArmory && hasVerifiedMainHand
+}
+
+data class MaruGreetingSelection(
+    val trigger: MaruGreetingTrigger,
+    val lineId: String?,
+    val ideaGroup: String?,
+    val text: String?,
+    val isSilence: Boolean,
+    val suggestEarPeek: Boolean = false
+)
+
+fun hasVerifiedEquippedWand(hero: ForeverCharacter?): Boolean {
+    if (hero == null) return false
+    val ranged = hero.equippedItems.firstOrNull { it.slot == GearSlot.RANGED && it.itemId > 0 }
+        ?: return false
+    return hero.wowClass in WAND_CLASSES || ranged.name.contains("wand", ignoreCase = true)
+}
+
+fun hasVerifiedEquippedMainHand(hero: ForeverCharacter?): Boolean {
+    if (hero == null) return false
+    return hero.equippedItems.any { it.slot == GearSlot.MAIN_HAND && it.itemId > 0 }
+}
+
+private val WAND_CLASSES = setOf(WowClass.PRIEST, WowClass.MAGE, WowClass.WARLOCK)
+
+object MaruGreetingCatalog {
+
+    /**
+     * Slice 1 ambient pool: 20 short lines spanning 12 genuinely distinct ideas.
+     * Dry, attentive Shiba humor; offline-safe and free of game-state claims.
+     */
+    val ambientLines: List<MaruPhrase> = listOf(
+        // 1. hearth_fire
+        MaruPhrase(
+            id = "ambient.hearth.pine_knot",
+            trigger = MaruGreetingTrigger.QUIET_AMBIENT,
+            ideaGroup = "hearth_fire",
+            text = "Pine knot popped. Nearly moved."
+        ),
+        MaruPhrase(
+            id = "ambient.hearth.embers",
+            trigger = MaruGreetingTrigger.QUIET_AMBIENT,
+            ideaGroup = "hearth_fire",
+            text = "Logs settled. Fire's doing the work."
+        ),
+        // 2. door_latch
+        MaruPhrase(
+            id = "ambient.door.latch",
+            trigger = MaruGreetingTrigger.QUIET_AMBIENT,
+            ideaGroup = "door_latch",
+            text = "Heard the latch. Didn't get up."
+        ),
+        MaruPhrase(
+            id = "ambient.door.draft",
+            trigger = MaruGreetingTrigger.QUIET_AMBIENT,
+            ideaGroup = "door_latch",
+            text = "Cool draft by the door. Better here."
+        ),
+        // 3. good_spot
+        MaruPhrase(
+            id = "ambient.spot.rug",
+            trigger = MaruGreetingTrigger.QUIET_AMBIENT,
+            ideaGroup = "good_spot",
+            text = "Best corner of the rug is still mine."
+        ),
+        // 4. shiba_ear
+        MaruPhrase(
+            id = "ambient.ear.one_up",
+            trigger = MaruGreetingTrigger.QUIET_AMBIENT,
+            ideaGroup = "shiba_ear",
+            text = "One ear up counts as a greeting."
+        ),
+        MaruPhrase(
+            id = "ambient.ear.tail",
+            trigger = MaruGreetingTrigger.QUIET_AMBIENT,
+            ideaGroup = "shiba_ear",
+            text = "Tail thumped once. Don't push it."
+        ),
+        // 5. tavern_sounds
+        MaruPhrase(
+            id = "ambient.tavern.kettle",
+            trigger = MaruGreetingTrigger.QUIET_AMBIENT,
+            ideaGroup = "tavern_sounds",
+            text = "Kettle went quiet a while ago."
+        ),
+        MaruPhrase(
+            id = "ambient.tavern.floorboard",
+            trigger = MaruGreetingTrigger.QUIET_AMBIENT,
+            ideaGroup = "tavern_sounds",
+            text = "Same creaky floorboard by the bar."
+        ),
+        // 6. pack_boots
+        MaruPhrase(
+            id = "ambient.gear.boots",
+            trigger = MaruGreetingTrigger.QUIET_AMBIENT,
+            ideaGroup = "pack_boots",
+            text = "Boots are dry, at least."
+        ),
+        MaruPhrase(
+            id = "ambient.gear.pack",
+            trigger = MaruGreetingTrigger.QUIET_AMBIENT,
+            ideaGroup = "pack_boots",
+            text = "Your pack's still leaning where you left it."
+        ),
+        // 7. window_road
+        MaruPhrase(
+            id = "ambient.window.outside",
+            trigger = MaruGreetingTrigger.QUIET_AMBIENT,
+            ideaGroup = "window_road",
+            text = "Checked the window. Still looks like work out there."
+        ),
+        MaruPhrase(
+            id = "ambient.window.lantern",
+            trigger = MaruGreetingTrigger.QUIET_AMBIENT,
+            ideaGroup = "window_road",
+            text = "Quiet road past the lantern."
+        ),
+        // 8. ledger_calm
+        MaruPhrase(
+            id = "ambient.ledger.closed",
+            trigger = MaruGreetingTrigger.QUIET_AMBIENT,
+            ideaGroup = "ledger_calm",
+            text = "Ledger's closed. Nothing's on fire."
+        ),
+        MaruPhrase(
+            id = "ambient.ledger.ink",
+            trigger = MaruGreetingTrigger.QUIET_AMBIENT,
+            ideaGroup = "ledger_calm",
+            text = "Ink's dry. No news to chase."
+        ),
+        // 9. nap_schedule
+        MaruPhrase(
+            id = "ambient.nap.behind",
+            trigger = MaruGreetingTrigger.QUIET_AMBIENT,
+            ideaGroup = "nap_schedule",
+            text = "Very busy here. Two naps behind schedule."
+        ),
+        MaruPhrase(
+            id = "ambient.nap.eyes",
+            trigger = MaruGreetingTrigger.QUIET_AMBIENT,
+            ideaGroup = "nap_schedule",
+            text = "Eyes closed doesn't mean I missed you."
+        ),
+        // 10. snack_hope
+        MaruPhrase(
+            id = "ambient.snack.jerky",
+            trigger = MaruGreetingTrigger.QUIET_AMBIENT,
+            ideaGroup = "snack_hope",
+            text = "If that's boar jerky in your pocket, speak up."
+        ),
+        // 11. polite_nod
+        MaruPhrase(
+            id = "ambient.nod.there",
+            trigger = MaruGreetingTrigger.QUIET_AMBIENT,
+            ideaGroup = "polite_nod",
+            text = "Ah. There you are."
+        ),
+        // 12. hearth_company
+        MaruPhrase(
+            id = "ambient.company.stool",
+            trigger = MaruGreetingTrigger.QUIET_AMBIENT,
+            ideaGroup = "hearth_company",
+            text = "Pull up a stool if you're staying."
+        )
+    )
+
+    /**
+     * Slice 1 unchanged-Armory-sync pool: 8 lines spanning 5 distinct ideas.
+     * Strictly gated on a verified, successful unchanged Armory comparison.
+     */
+    val unchangedSyncLines: List<MaruPhrase> = listOf(
+        // 1. sync_wand (specificity = 2)
+        MaruPhrase(
+            id = "sync.wand.respectable",
+            trigger = MaruGreetingTrigger.QUIET_SYNC_ARMORY,
+            ideaGroup = "sync_wand",
+            text = "Same wand. Still respectable.",
+            specificity = 2,
+            isEligible = { it.isVerifiedUnchangedWand }
+        ),
+        MaruPhrase(
+            id = "sync.wand.loyal",
+            trigger = MaruGreetingTrigger.QUIET_SYNC_ARMORY,
+            ideaGroup = "sync_wand",
+            text = "Still the same wand. At least it's loyal.",
+            specificity = 2,
+            isEligible = { it.isVerifiedUnchangedWand }
+        ),
+        // 2. sync_weapon (specificity = 1)
+        MaruPhrase(
+            id = "sync.weapon.bite",
+            trigger = MaruGreetingTrigger.QUIET_SYNC_ARMORY,
+            ideaGroup = "sync_weapon",
+            text = "Same weapon on your hip. Still has bite.",
+            specificity = 1,
+            isEligible = { it.isVerifiedUnchangedMainHand }
+        ),
+        MaruPhrase(
+            id = "sync.weapon.familiar",
+            trigger = MaruGreetingTrigger.QUIET_SYNC_ARMORY,
+            ideaGroup = "sync_weapon",
+            text = "Checked the Armory. Edge looks familiar.",
+            specificity = 1,
+            isEligible = { it.isVerifiedUnchangedMainHand }
+        ),
+        // 3. sync_wardrobe (specificity = 0)
+        MaruPhrase(
+            id = "sync.gear.left_it",
+            trigger = MaruGreetingTrigger.QUIET_SYNC_ARMORY,
+            ideaGroup = "sync_wardrobe",
+            text = "Everything's right where you left it.",
+            specificity = 0,
+            isEligible = { it.isVerifiedUnchangedArmory }
+        ),
+        MaruPhrase(
+            id = "sync.gear.shopping",
+            trigger = MaruGreetingTrigger.QUIET_SYNC_ARMORY,
+            ideaGroup = "sync_wardrobe",
+            text = "Armory matches. No secret shopping trips.",
+            specificity = 0,
+            isEligible = { it.isVerifiedUnchangedArmory }
+        ),
+        // 4. sync_steady (specificity = 0)
+        MaruPhrase(
+            id = "sync.gear.steady",
+            trigger = MaruGreetingTrigger.QUIET_SYNC_ARMORY,
+            ideaGroup = "sync_steady",
+            text = "Same kit, same level. Steady hand.",
+            specificity = 0,
+            isEligible = { it.isVerifiedUnchangedArmory }
+        ),
+        // 5. sync_tally (specificity = 0)
+        MaruPhrase(
+            id = "sync.gear.tally",
+            trigger = MaruGreetingTrigger.QUIET_SYNC_ARMORY,
+            ideaGroup = "sync_tally",
+            text = "Counted every slot. All accounted for.",
+            specificity = 0,
+            isEligible = { it.isVerifiedUnchangedArmory }
+        )
+    )
+}
+
+object MaruGreetingSelector {
+
+    private const val AMBIENT_IDEA_COOLDOWN_WINDOW = 6
+    private const val SYNC_EXHAUSTION_IDEA_WINDOW = 2
+
+    /**
+     * Selects a quiet ambient greeting (or intentional quiet ear-lift/sleep silence)
+     * for an ordinary quiet Campfire visit with no higher-priority personal or guild news.
+     */
+    fun selectQuietAmbient(ctx: MaruGreetingContext): MaruGreetingSelection {
+        if (ctx.memory.quietVisitsSinceSilence >= MaruGreetingMemory.AMBIENT_VISITS_BEFORE_SILENCE) {
+            return MaruGreetingSelection(
+                trigger = MaruGreetingTrigger.QUIET_AMBIENT,
+                lineId = null,
+                ideaGroup = null,
+                text = null,
+                isSilence = true,
+                suggestEarPeek = true
+            )
+        }
+        val eligible = MaruGreetingCatalog.ambientLines.filter { it.isEligible(ctx) }
+        val chosen = pickFromPool(
+            eligible = eligible,
+            memory = ctx.memory,
+            seed = ctx.visitSeed,
+            ideaCooldownWindow = AMBIENT_IDEA_COOLDOWN_WINDOW
+        ) ?: return MaruGreetingSelection(
+            trigger = MaruGreetingTrigger.QUIET_AMBIENT,
+            lineId = null,
+            ideaGroup = null,
+            text = null,
+            isSilence = true,
+            suggestEarPeek = false
+        )
+        return MaruGreetingSelection(
+            trigger = MaruGreetingTrigger.QUIET_AMBIENT,
+            lineId = chosen.id,
+            ideaGroup = chosen.ideaGroup,
+            text = chosen.text,
+            isSilence = false,
+            suggestEarPeek = false
+        )
+    }
+
+    /**
+     * Selects a grounded unchanged-Armory-sync remark when a deliberate sync has verified
+     * `armoryOutcome == SUCCEEDED_UNCHANGED` against an existing baseline.
+     *
+     * Returns `null` if the Armory comparison was NOT verified unchanged (e.g., failed,
+     * incomplete, stale, baseline-only, or offline), so callers never claim gear was unchanged
+     * without evidence.
+     */
+    fun selectUnchangedArmorySync(ctx: MaruGreetingContext): MaruGreetingSelection? {
+        if (!ctx.isVerifiedUnchangedArmory) return null
+        val eligible = MaruGreetingCatalog.unchangedSyncLines.filter { it.isEligible(ctx) }
+        if (eligible.isEmpty()) return null
+
+        val recentSet = ctx.memory.recentLineIds.toSet()
+        val recentTwoIdeas = ctx.memory.recentIdeaGroups.takeLast(SYNC_EXHAUSTION_IDEA_WINDOW).toSet()
+
+        // If every eligible line's idea was just used in the narrow recent window, allow silence/pose.
+        val freshIdeaPool = eligible.filter { it.ideaGroup !in recentTwoIdeas }
+        if (freshIdeaPool.isEmpty()) {
+            return MaruGreetingSelection(
+                trigger = MaruGreetingTrigger.QUIET_SYNC_ARMORY,
+                lineId = null,
+                ideaGroup = null,
+                text = null,
+                isSilence = true,
+                suggestEarPeek = true
+            )
+        }
+
+        // Prefer unused high-specificity lines (e.g., verified equipped wand for Wita) first.
+        val topSpecificity = freshIdeaPool
+            .filter { it.id !in recentSet && it.specificity > 0 }
+            .maxOfOrNull { it.specificity }
+        if (topSpecificity != null) {
+            val specificUnused = freshIdeaPool.filter {
+                it.id !in recentSet && it.specificity == topSpecificity
+            }
+            if (specificUnused.isNotEmpty()) {
+                val lead = specificUnused.first()
+                return MaruGreetingSelection(
+                    trigger = MaruGreetingTrigger.QUIET_SYNC_ARMORY,
+                    lineId = lead.id,
+                    ideaGroup = lead.ideaGroup,
+                    text = lead.text,
+                    isSilence = false,
+                    suggestEarPeek = false
+                )
+            }
+        }
+
+        val chosen = pickFromPool(
+            eligible = freshIdeaPool,
+            memory = ctx.memory,
+            seed = ctx.visitSeed,
+            ideaCooldownWindow = 4
+        ) ?: return MaruGreetingSelection(
+            trigger = MaruGreetingTrigger.QUIET_SYNC_ARMORY,
+            lineId = null,
+            ideaGroup = null,
+            text = null,
+            isSilence = true,
+            suggestEarPeek = true
+        )
+
+        return MaruGreetingSelection(
+            trigger = MaruGreetingTrigger.QUIET_SYNC_ARMORY,
+            lineId = chosen.id,
+            ideaGroup = chosen.ideaGroup,
+            text = chosen.text,
+            isSilence = false,
+            suggestEarPeek = false
+        )
+    }
+
+    private fun pickFromPool(
+        eligible: List<MaruPhrase>,
+        memory: MaruGreetingMemory,
+        seed: String,
+        ideaCooldownWindow: Int
+    ): MaruPhrase? {
+        if (eligible.isEmpty()) return null
+        val recentLineSet = memory.recentLineIds.toSet()
+        val spacedIdeaSet = memory.recentIdeaGroups.takeLast(ideaCooldownWindow).toSet()
+        val lastIdea = memory.recentIdeaGroups.lastOrNull()
+
+        // Tier 1: Unused line AND idea not seen in cooldown window
+        val tier1 = eligible.filter { it.id !in recentLineSet && it.ideaGroup !in spacedIdeaSet }
+        if (tier1.isNotEmpty()) {
+            return deterministicPick(tier1, seed)
+        }
+
+        // Tier 2: Unused line AND different idea from immediately previous spoken visit
+        val tier2 = eligible.filter { it.id !in recentLineSet && it.ideaGroup != lastIdea }
+        if (tier2.isNotEmpty()) {
+            return deterministicPick(tier2, seed)
+        }
+
+        // Tier 3: Least-recently-used line with a different idea from immediately previous spoken visit
+        val tier3 = eligible
+            .filter { it.ideaGroup != lastIdea }
+            .sortedWith(
+                compareBy<MaruPhrase> { memory.lastShownEpochByLineId[it.id] ?: 0L }
+                    .thenBy { it.id }
+            )
+        if (tier3.isNotEmpty()) {
+            val oldestTs = memory.lastShownEpochByLineId[tier3.first().id] ?: 0L
+            val oldestTie = tier3.filter { (memory.lastShownEpochByLineId[it.id] ?: 0L) == oldestTs }
+            return deterministicPick(oldestTie, seed)
+        }
+
+        return null
+    }
+
+    private fun deterministicPick(candidates: List<MaruPhrase>, seed: String): MaruPhrase {
+        if (candidates.size == 1) return candidates.first()
+        val positiveHash = seed.hashCode() and 0x7fffffff
+        return candidates[positiveHash % candidates.size]
+    }
+}
+
+internal fun encodeMaruGreetingMemoryJson(memory: MaruGreetingMemory): JSONObject {
+    val epochsObj = JSONObject()
+    memory.lastShownEpochByLineId.forEach { (id, ts) ->
+        if (id.isNotBlank() && ts > 0L) epochsObj.put(id, ts)
+    }
+    return JSONObject()
+        .put("recentLineIds", JSONArray(memory.recentLineIds.takeLast(MaruGreetingMemory.MAX_RECENT_LINE_IDS)))
+        .put("recentIdeaGroups", JSONArray(memory.recentIdeaGroups.takeLast(MaruGreetingMemory.MAX_RECENT_IDEA_GROUPS)))
+        .put("lastShownEpochByLineId", epochsObj)
+        .put("quietVisitsSinceSilence", memory.quietVisitsSinceSilence.coerceAtLeast(0))
+}
+
+internal fun decodeMaruGreetingMemoryJson(json: JSONObject?): MaruGreetingMemory {
+    if (json == null) return MaruGreetingMemory()
+    val lines = mutableListOf<String>()
+    json.optJSONArray("recentLineIds")?.let { arr ->
+        for (i in 0 until arr.length()) {
+            arr.optString(i).takeIf { it.isNotBlank() }?.let { lines += it }
+        }
+    }
+    val ideas = mutableListOf<String>()
+    json.optJSONArray("recentIdeaGroups")?.let { arr ->
+        for (i in 0 until arr.length()) {
+            arr.optString(i).takeIf { it.isNotBlank() }?.let { ideas += it }
+        }
+    }
+    val epochs = mutableMapOf<String, Long>()
+    json.optJSONObject("lastShownEpochByLineId")?.let { obj ->
+        obj.keys().forEach { key ->
+            val ts = obj.optLong(key, 0L)
+            if (key.isNotBlank() && ts > 0L) epochs[key] = ts
+        }
+    }
+    val visits = json.optInt("quietVisitsSinceSilence", 0).coerceAtLeast(0)
+    return MaruGreetingMemory(
+        recentLineIds = lines.takeLast(MaruGreetingMemory.MAX_RECENT_LINE_IDS),
+        recentIdeaGroups = ideas.takeLast(MaruGreetingMemory.MAX_RECENT_IDEA_GROUPS),
+        lastShownEpochByLineId = epochs.entries
+            .sortedByDescending { it.value }
+            .take(MaruGreetingMemory.MAX_LAST_SHOWN_ENTRIES)
+            .associate { it.key to it.value },
+        quietVisitsSinceSilence = visits
+    )
+}
+
+internal fun mergeMaruGreetingMemory(
+    current: MaruGreetingMemory,
+    incoming: MaruGreetingMemory
+): MaruGreetingMemory {
+    val mergedEpochs = (current.lastShownEpochByLineId.keys + incoming.lastShownEpochByLineId.keys)
+        .associateWith { key ->
+            maxOf(
+                current.lastShownEpochByLineId[key] ?: 0L,
+                incoming.lastShownEpochByLineId[key] ?: 0L
+            )
+        }
+        .filterValues { it > 0L }
+        .entries
+        .sortedByDescending { it.value }
+        .take(MaruGreetingMemory.MAX_LAST_SHOWN_ENTRIES)
+        .associate { it.key to it.value }
+
+    val currentMax = current.lastShownEpochByLineId.values.maxOrNull() ?: 0L
+    val incomingMax = incoming.lastShownEpochByLineId.values.maxOrNull() ?: 0L
+    val newer = if (incomingMax >= currentMax) incoming else current
+    val older = if (incomingMax >= currentMax) current else incoming
+
+    val mergedLines = (older.recentLineIds + newer.recentLineIds)
+        .filter { it.isNotBlank() }
+        .fold(mutableListOf<String>()) { acc, id ->
+            acc.remove(id)
+            acc.add(id)
+            acc
+        }
+        .takeLast(MaruGreetingMemory.MAX_RECENT_LINE_IDS)
+
+    val mergedIdeas = (older.recentIdeaGroups + newer.recentIdeaGroups)
+        .filter { it.isNotBlank() }
+        .takeLast(MaruGreetingMemory.MAX_RECENT_IDEA_GROUPS)
+
+    return MaruGreetingMemory(
+        recentLineIds = mergedLines,
+        recentIdeaGroups = mergedIdeas,
+        lastShownEpochByLineId = mergedEpochs,
+        quietVisitsSinceSilence = newer.quietVisitsSinceSilence
+    )
+}

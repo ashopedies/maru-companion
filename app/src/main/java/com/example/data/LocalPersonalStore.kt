@@ -1,0 +1,2660 @@
+package com.example.data
+
+import android.content.Context
+import android.content.SharedPreferences
+import com.example.domain.AppearanceSettings
+import com.example.domain.CharacterPlayIntent
+import com.example.domain.CharacterProfessionEntry
+import com.example.domain.CharacterProfessionProfile
+import com.example.domain.CharacterSourceType
+import com.example.domain.CharacterStats
+import com.example.domain.DropRateBasis
+import com.example.domain.EquippedSlotItem
+import com.example.domain.FarmDropObservation
+import com.example.domain.FarmRunLog
+import com.example.domain.ForeverCharacter
+import com.example.domain.GearSlot
+import com.example.domain.GoldPlanKind
+import com.example.domain.ItemDisplayResolver
+import com.example.domain.ItemRarity
+import com.example.domain.MaruFontChoice
+import com.example.domain.PinnedGoldPlan
+import com.example.domain.ScannedProfessionRecipes
+import com.example.domain.ScannedRecipeReagent
+import com.example.domain.ScannedTradeSkillRecipe
+import com.example.domain.WowClass
+import com.example.domain.WowFaction
+import com.example.domain.WowRegion
+import com.example.domain.WowRuleset
+import com.example.domain.WowheadReagentLookupCacheEntry
+import com.example.domain.WowheadReagentRecipeRef
+import com.example.domain.isAllowedDropReferenceUrl
+import com.example.domain.professionKey
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import org.json.JSONArray
+import org.json.JSONObject
+
+data class CloudBackupMetadata(
+    val lastBackupEpochMs: Long? = null,
+    val lastMigrationEpochMs: Long? = null,
+    val lastMigratedUid: String? = null,
+    val pendingMigrationUid: String? = null
+)
+
+internal fun SavedArmoryProfileRecord.profileStorageKey(): String? {
+    characterId?.takeIf { it.isNotBlank() }?.let { return it }
+    cachedCharacter?.id?.takeIf { it.isNotBlank() }?.let { return it }
+    return parseOfficialForeverArmoryUrl(armoryUrl)?.let { "link|${it.region.name}|${it.characterSlug}" }
+}
+
+private fun SavedArmoryProfileRecord.isOlderThan(existing: SavedArmoryProfileRecord?): Boolean {
+    val existingTime = existing?.lastSuccessfulImportMs ?: return false
+    val incomingTime = this.lastSuccessfulImportMs ?: return false
+    return incomingTime < existingTime
+}
+
+data class MaterialVerdictObservation(
+    val verdictName: String,
+    val bestRecipeId: Int? = null,
+    val bestRecipeName: String? = null,
+    val markedGainCopper: Long? = null,
+    val observedAtEpochMs: Long,
+    val previousVerdictName: String? = null,
+    val previousRecipeName: String? = null,
+    val previousObservedAtEpochMs: Long? = null
+) {
+    companion object {
+        fun key(
+            characterId: String,
+            region: WowRegion,
+            ruleset: WowRuleset,
+            faction: WowFaction,
+            itemId: Int
+        ): String = "$characterId|${region.code}|${ruleset.apiName}|${faction.name}|$itemId"
+    }
+}
+
+data class PersonalLocalState(
+    val enchantReminders: Boolean = true,
+    val levelingSelections: Map<String, Set<String>> = emptyMap(),
+    val playIntents: Map<String, CharacterPlayIntent> = emptyMap(),
+    val appearance: AppearanceSettings = AppearanceSettings(),
+    val professionProfiles: Map<String, CharacterProfessionProfile> = emptyMap(),
+    val farmRunLogs: List<FarmRunLog> = emptyList(),
+    val cachedFarmDrops: Map<String, FarmDropObservation> = emptyMap(),
+    val pinnedPlans: List<PinnedGoldPlan> = emptyList(),
+    val savedArmoryProfile: SavedArmoryProfileRecord? = null,
+    val savedArmoryProfiles: Map<String, SavedArmoryProfileRecord> = emptyMap(),
+    val mainCharacterId: String? = null,
+    val characterOrder: List<String> = emptyList(),
+    val syncs: Map<String, CampfireSync> = emptyMap(),
+    val campfire: Map<String, CampfireMemory> = emptyMap(),
+    val ignoredFindItemIds: Map<String, Set<Int>> = emptyMap(),
+    val followedGuilds: Map<String, FollowedGuildRecord> = emptyMap(),
+    val guildMemberPlanningNotes: Map<String, GuildMemberPlanningNote> = emptyMap(),
+    val guildPairings: Map<String, GuildCharacterPairing> = emptyMap(),
+    val cachedGuildMemberProfiles: Map<String, CachedGuildMemberProfile> = emptyMap(),
+    val verifiedEnglishItemNames: Map<Int, String> = emptyMap(),
+    val wowheadReagentLookups: Map<Int, WowheadReagentLookupCacheEntry> = emptyMap(),
+    val materialVerdictMemory: Map<String, MaterialVerdictObservation> = emptyMap(),
+    val characterHearthBaselines: Map<String, CharacterHearthBaseline> = emptyMap(),
+    val sketchbookMemories: List<SketchbookMemoryRecord> = emptyList(),
+    val hearthKeepsakes: Map<String, HearthKeepsakeRecord> = emptyMap(),
+    val acknowledgedArrivalKeys: Set<String> = emptySet(),
+    val lastSeenGuildEventKey: String? = null,
+    val lastAppOpenEpochMs: Long? = null,
+    val maruGreetingHistory: MaruGreetingMemory = MaruGreetingMemory(),
+    val cloudBackup: CloudBackupMetadata = CloudBackupMetadata(),
+    val maruBridgeLink: MaruBridgeLinkMetadata? = null
+) {
+    /**
+     * Resolves the Armory profile belonging specifically to [character], never returning
+     * another character's profile. Falls back to a link-only record only when [character] is null.
+     */
+    fun armoryProfileFor(character: ForeverCharacter?): SavedArmoryProfileRecord? {
+        if (character == null) {
+            return savedArmoryProfiles.values.firstOrNull { it.characterId == null }
+                ?: savedArmoryProfile?.takeIf { it.characterId == null }
+                ?: savedArmoryProfile
+        }
+        savedArmoryProfiles[character.id]?.let { return it }
+        val charKey = CampfireMemory.key(character)
+        savedArmoryProfiles.values.firstOrNull { rec ->
+            rec.characterId == character.id ||
+                rec.cachedCharacter?.let { CampfireMemory.key(it) == charKey } == true
+        }?.let { return it }
+        return savedArmoryProfile?.takeIf { rec ->
+            rec.characterId == character.id ||
+                rec.cachedCharacter?.let { CampfireMemory.key(it) == charKey } == true
+        }
+    }
+
+    fun playIntentFor(characterId: String?): CharacterPlayIntent =
+        characterId?.let { playIntents[it] } ?: CharacterPlayIntent.AUTO
+
+    fun ignoredFindsFor(characterId: String?): Set<Int> =
+        characterId?.let { ignoredFindItemIds[it] }.orEmpty()
+
+    /**
+     * Orders roster characters with the Main character first (far left), existing characters in
+     * their stable recorded order, and newly added alts appended to the right.
+     */
+    fun orderCharacters(characters: List<ForeverCharacter>): List<ForeverCharacter> =
+        orderRosterCharacters(characters, mainCharacterId, characterOrder)
+
+    fun effectiveMainId(characters: List<ForeverCharacter>): String? =
+        effectiveRosterMainId(characters, mainCharacterId, characterOrder)
+}
+
+internal fun orderRosterCharacters(
+    characters: List<ForeverCharacter>,
+    mainCharacterId: String?,
+    characterOrder: List<String>
+): List<ForeverCharacter> {
+    if (characters.size <= 1) return characters
+    val byId = characters.associateBy { it.id }
+    val knownIds = characterOrder.filter { it in byId }
+    val knownSet = knownIds.toSet()
+    val extras = characters
+        .filter { it.id !in knownSet }
+        .sortedWith(
+            compareBy<ForeverCharacter> { if (it.updatedAtEpochMs > 0L) it.updatedAtEpochMs else Long.MAX_VALUE }
+                .thenBy { it.name.lowercase() }
+        )
+    val combined = knownIds.mapNotNull { byId[it] } + extras
+    val pinnedMain = mainCharacterId?.takeIf { it in byId } ?: return combined
+    val mainChar = byId[pinnedMain] ?: return combined
+    return listOf(mainChar) + combined.filterNot { it.id == pinnedMain }
+}
+
+internal fun effectiveRosterMainId(
+    characters: List<ForeverCharacter>,
+    mainCharacterId: String?,
+    characterOrder: List<String>
+): String? {
+    val ordered = orderRosterCharacters(characters, mainCharacterId, characterOrder)
+    val pinned = mainCharacterId?.takeIf { id -> ordered.any { it.id == id } }
+    return pinned ?: ordered.firstOrNull()?.id
+}
+
+interface PersonalStore {
+    val state: StateFlow<PersonalLocalState>
+
+    fun setEnchantReminders(enabled: Boolean)
+    fun setLevelingSelection(characterId: String, names: Set<String>)
+    fun setPlayIntent(characterId: String, intent: CharacterPlayIntent) {}
+    fun ignoreCampfireFind(characterId: String, itemId: Int) {}
+    fun clearIgnoredCampfireFinds(characterId: String) {}
+    fun setMainCharacter(characterId: String, existingOrder: List<String> = emptyList()) {}
+    fun appendCharacterOrder(characterId: String, existingOrder: List<String> = emptyList()) {}
+    fun removeCharacterFromOrder(characterId: String) {}
+    fun updateAppearance(transform: (AppearanceSettings) -> AppearanceSettings)
+    fun saveProfessionProfile(profile: CharacterProfessionProfile)
+    fun addFarmRunLog(log: FarmRunLog)
+    fun saveFarmDropObservations(observations: List<FarmDropObservation>)
+    fun pinGoldPlan(plan: PinnedGoldPlan)
+    fun unpinGoldPlan(planId: String)
+    fun saveCampfireSync(key: String, sync: CampfireSync)
+    fun saveArmoryProfile(record: SavedArmoryProfileRecord?)
+    fun removeArmoryProfile(characterId: String) {}
+    fun saveFollowedGuild(record: FollowedGuildRecord) {}
+    fun removeFollowedGuild(guildKey: String) {}
+    fun saveGuildMemberPlanningNote(note: GuildMemberPlanningNote) {}
+    fun removeGuildMemberPlanningNote(memberKey: String) {}
+    fun saveGuildCharacterPairing(pairing: GuildCharacterPairing) {}
+    fun removeGuildCharacterPairing(pairingKey: String) {}
+    fun saveCachedGuildMemberProfile(profile: CachedGuildMemberProfile) {}
+    fun saveVerifiedEnglishItemNames(namesById: Map<Int, String>) {}
+    fun saveWowheadReagentLookups(entries: Map<Int, WowheadReagentLookupCacheEntry>) {}
+    fun recordMaterialVerdictObservations(observations: Map<String, MaterialVerdictObservation>) {}
+    fun saveCharacterHearthBaseline(baseline: CharacterHearthBaseline) {}
+    fun recordSketchbookMemories(memories: List<SketchbookMemoryRecord>) {}
+    fun recordHearthKeepsakes(keepsakes: List<HearthKeepsakeRecord>) {}
+    fun acknowledgeHearthArrival(arrivalKey: String) {}
+    fun markGuildEventSeen(eventKey: String) {}
+    fun markAppOpened(epochMs: Long) {}
+    fun recordMaruGreeting(
+        lineId: String?,
+        ideaGroup: String?,
+        isSilence: Boolean,
+        epochMs: Long,
+        countsTowardAmbientSilence: Boolean = true
+    ) {}
+    fun mergeTransferPersonalState(incoming: PersonalLocalState) {}
+    fun updateCloudBackupMetadata(transform: (CloudBackupMetadata) -> CloudBackupMetadata)
+    fun saveMaruBridgeLink(metadata: MaruBridgeLinkMetadata?) {}
+}
+
+private fun migrateInitialState(initial: PersonalLocalState): PersonalLocalState {
+    val legacy = initial.savedArmoryProfile ?: return initial
+    val key = legacy.profileStorageKey() ?: return initial
+    if (key in initial.savedArmoryProfiles) return initial
+    return initial.copy(savedArmoryProfiles = initial.savedArmoryProfiles + (key to legacy))
+}
+
+class InMemoryPersonalStore(
+    initial: PersonalLocalState = PersonalLocalState()
+) : PersonalStore {
+    private val _state = MutableStateFlow(migrateInitialState(initial))
+    override val state: StateFlow<PersonalLocalState> = _state.asStateFlow()
+
+    override fun setEnchantReminders(enabled: Boolean) {
+        _state.update { cur -> cur.copy(enchantReminders = enabled) }
+    }
+
+    override fun setLevelingSelection(characterId: String, names: Set<String>) {
+        _state.update { cur -> cur.copy(levelingSelections = cur.levelingSelections + (characterId to names)) }
+    }
+
+    override fun setPlayIntent(characterId: String, intent: CharacterPlayIntent) {
+        _state.update { cur -> cur.copy(playIntents = cur.playIntents + (characterId to intent)) }
+    }
+
+    override fun ignoreCampfireFind(characterId: String, itemId: Int) {
+        if (characterId.isBlank() || itemId <= 0) return
+        val existing = _state.value.ignoredFindItemIds[characterId].orEmpty()
+        _state.update { cur -> cur.copy(
+            ignoredFindItemIds = cur.ignoredFindItemIds + (characterId to (existing + itemId))
+        ) }
+    }
+
+    override fun clearIgnoredCampfireFinds(characterId: String) {
+        if (characterId.isBlank()) return
+        _state.update { cur -> cur.copy(
+            ignoredFindItemIds = cur.ignoredFindItemIds - characterId
+        ) }
+    }
+
+    override fun setMainCharacter(characterId: String, existingOrder: List<String>) {
+        if (characterId.isBlank()) return
+        val base = (_state.value.characterOrder + existingOrder).filter { it.isNotBlank() }.distinct()
+        val nextOrder = listOf(characterId) + base.filterNot { it == characterId }
+        _state.update { cur -> cur.copy(mainCharacterId = characterId, characterOrder = nextOrder) }
+    }
+
+    override fun appendCharacterOrder(characterId: String, existingOrder: List<String>) {
+        if (characterId.isBlank()) return
+        val base = (_state.value.characterOrder + existingOrder).filter { it.isNotBlank() }.distinct()
+        val nextOrder = if (characterId in base) base else base + characterId
+        val nextMain = _state.value.mainCharacterId?.takeIf { it.isNotBlank() } ?: nextOrder.firstOrNull()
+        _state.update { cur -> cur.copy(mainCharacterId = nextMain, characterOrder = nextOrder) }
+    }
+
+    override fun removeCharacterFromOrder(characterId: String) {
+        val nextOrder = _state.value.characterOrder.filterNot { it == characterId }
+        val nextMain = if (_state.value.mainCharacterId == characterId) nextOrder.firstOrNull() else _state.value.mainCharacterId
+        val nextKeepsakes = _state.value.hearthKeepsakes.filterValues { it.characterId != characterId }
+        _state.update { cur ->
+            cur.copy(
+                mainCharacterId = nextMain,
+                characterOrder = nextOrder,
+                hearthKeepsakes = nextKeepsakes
+            )
+        }
+    }
+
+    override fun updateAppearance(transform: (AppearanceSettings) -> AppearanceSettings) {
+        _state.update { cur -> cur.copy(appearance = transform(cur.appearance)) }
+    }
+
+    override fun saveProfessionProfile(profile: CharacterProfessionProfile) {
+        _state.update { cur -> cur.copy(
+            professionProfiles = cur.professionProfiles + (profile.characterId to profile)
+        ) }
+    }
+
+    override fun addFarmRunLog(log: FarmRunLog) {
+        _state.update { cur -> cur.copy(farmRunLogs = listOf(log) + cur.farmRunLogs) }
+    }
+
+    override fun saveFarmDropObservations(observations: List<FarmDropObservation>) {
+        if (observations.isEmpty()) return
+        val merged = _state.value.cachedFarmDrops.toMutableMap()
+        observations.forEach { obs ->
+            if (obs.farmId.isNotBlank() && isAllowedDropReferenceUrl(obs.sourceReferenceUrl)) {
+                merged[obs.farmId] = obs
+            }
+        }
+        _state.update { cur -> cur.copy(cachedFarmDrops = merged) }
+    }
+
+    override fun pinGoldPlan(plan: PinnedGoldPlan) {
+        val next = listOf(plan) + _state.value.pinnedPlans.filterNot { it.id == plan.id }
+        _state.update { cur -> cur.copy(pinnedPlans = next) }
+    }
+
+    override fun unpinGoldPlan(planId: String) {
+        _state.update { cur -> cur.copy(
+            pinnedPlans = cur.pinnedPlans.filterNot { it.id == planId }
+        ) }
+    }
+
+    override fun saveCampfireSync(key: String, sync: CampfireSync) {
+        val existing = _state.value.syncs[key]
+        if (existing != null && (
+                (sync.gearObserved > 0L && existing.gearObserved > 0L && sync.gearObserved < existing.gearObserved) ||
+                    (sync.checked > 0L && existing.checked > 0L && sync.checked < existing.checked)
+            )
+        ) {
+            return
+        }
+        _state.update { cur -> cur.copy(syncs = cur.syncs + (key to sync)) }
+    }
+
+    override fun saveArmoryProfile(record: SavedArmoryProfileRecord?) {
+        if (record == null) {
+            _state.update { cur -> cur.copy(savedArmoryProfile = null) }
+            return
+        }
+        val key = record.profileStorageKey()
+        val existing = key?.let { _state.value.savedArmoryProfiles[it] }
+        if (record.isOlderThan(existing)) return
+        val cleaned = if (record.characterId != null) {
+            _state.value.savedArmoryProfiles.filterNot { (k, v) ->
+                k.startsWith("link|") && v.armoryUrl.equals(record.armoryUrl, ignoreCase = true)
+            }
+        } else {
+            _state.value.savedArmoryProfiles
+        }
+        val nextProfiles = if (key != null) cleaned + (key to record) else cleaned
+        val memories = _state.value.campfire.observe(record)
+        _state.update { cur -> cur.copy(
+            savedArmoryProfile = record,
+            savedArmoryProfiles = nextProfiles,
+            campfire = memories
+        ) }
+    }
+
+    override fun removeArmoryProfile(characterId: String) {
+        val nextProfiles = _state.value.savedArmoryProfiles.filterNot { (k, v) ->
+            k == characterId || v.characterId == characterId
+        }
+        val nextLegacy = _state.value.savedArmoryProfile?.takeUnless { it.characterId == characterId }
+        _state.update { cur -> cur.copy(
+            savedArmoryProfile = nextLegacy,
+            savedArmoryProfiles = nextProfiles
+        ) }
+    }
+
+    override fun saveFollowedGuild(record: FollowedGuildRecord) {
+        if (record.guildKey.isBlank()) return
+        _state.update { cur -> cur.copy(
+            followedGuilds = cur.followedGuilds + (record.guildKey to record)
+        ) }
+    }
+
+    override fun removeFollowedGuild(guildKey: String) {
+        if (guildKey.isBlank()) return
+        _state.update { cur -> cur.copy(
+            followedGuilds = cur.followedGuilds - guildKey
+        ) }
+    }
+
+    override fun saveGuildMemberPlanningNote(note: GuildMemberPlanningNote) {
+        if (note.memberKey.isBlank()) return
+        if (note.isEmpty) {
+            removeGuildMemberPlanningNote(note.memberKey)
+            return
+        }
+        _state.update { cur -> cur.copy(
+            guildMemberPlanningNotes = cur.guildMemberPlanningNotes + (note.memberKey to note)
+        ) }
+    }
+
+    override fun removeGuildMemberPlanningNote(memberKey: String) {
+        if (memberKey.isBlank()) return
+        _state.update { cur -> cur.copy(
+            guildMemberPlanningNotes = cur.guildMemberPlanningNotes - memberKey
+        ) }
+    }
+
+    override fun saveGuildCharacterPairing(pairing: GuildCharacterPairing) {
+        if (pairing.guildKey.isBlank() || pairing.activeCharacterId.isBlank()) return
+        val key = GuildPlanning.pairingKey(pairing.guildKey, pairing.activeCharacterId)
+        if (pairing.isEmpty) {
+            removeGuildCharacterPairing(key)
+            return
+        }
+        _state.update { cur -> cur.copy(
+            guildPairings = cur.guildPairings + (key to pairing)
+        ) }
+    }
+
+    override fun removeGuildCharacterPairing(pairingKey: String) {
+        if (pairingKey.isBlank()) return
+        _state.update { cur -> cur.copy(
+            guildPairings = cur.guildPairings - pairingKey
+        ) }
+    }
+
+    override fun saveCachedGuildMemberProfile(profile: CachedGuildMemberProfile) {
+        if (profile.memberKey.isBlank()) return
+        val merged = GuildPlanning.mergeCachedProfile(_state.value.cachedGuildMemberProfiles[profile.memberKey], profile)
+        _state.update { cur -> cur.copy(
+            cachedGuildMemberProfiles = cur.cachedGuildMemberProfiles + (merged.memberKey to merged)
+        ) }
+    }
+
+    override fun saveVerifiedEnglishItemNames(namesById: Map<Int, String>) {
+        if (namesById.isEmpty()) return
+        val clean = namesById.filter { (id, name) -> id > 0 && name.isNotBlank() }
+        if (clean.isEmpty()) return
+        ItemDisplayResolver.registerEnglishNames(clean)
+        _state.update { cur -> cur.copy(
+            verifiedEnglishItemNames = cur.verifiedEnglishItemNames + clean
+        ) }
+    }
+
+    override fun saveWowheadReagentLookups(entries: Map<Int, WowheadReagentLookupCacheEntry>) {
+        if (entries.isEmpty()) return
+        val clean = entries.filterKeys { it > 0 }
+        if (clean.isEmpty()) return
+        _state.update { cur ->
+            cur.copy(wowheadReagentLookups = cur.wowheadReagentLookups + clean)
+        }
+    }
+
+    override fun recordMaterialVerdictObservations(observations: Map<String, MaterialVerdictObservation>) {
+        if (observations.isEmpty()) return
+        val next = mergeMaterialVerdictObservations(_state.value.materialVerdictMemory, observations)
+        if (next != _state.value.materialVerdictMemory) {
+            _state.update { cur -> cur.copy(materialVerdictMemory = next) }
+        }
+    }
+
+    override fun saveCharacterHearthBaseline(baseline: CharacterHearthBaseline) {
+        if (baseline.characterKey.isBlank()) return
+        _state.update { cur -> cur.copy(
+            characterHearthBaselines = cur.characterHearthBaselines + (baseline.characterKey to baseline)
+        ) }
+    }
+
+    override fun recordSketchbookMemories(memories: List<SketchbookMemoryRecord>) {
+        if (memories.isEmpty()) return
+        val merged = mergeSketchbookMemories(_state.value.sketchbookMemories, memories)
+        if (merged != _state.value.sketchbookMemories) {
+            _state.update { cur -> cur.copy(sketchbookMemories = merged) }
+        }
+    }
+
+    override fun recordHearthKeepsakes(keepsakes: List<HearthKeepsakeRecord>) {
+        if (keepsakes.isEmpty()) return
+        val merged = mergeHearthKeepsakes(_state.value.hearthKeepsakes, keepsakes.associateBy { it.id })
+        if (merged != _state.value.hearthKeepsakes) {
+            _state.update { cur -> cur.copy(hearthKeepsakes = merged) }
+        }
+    }
+
+    override fun acknowledgeHearthArrival(arrivalKey: String) {
+        if (arrivalKey.isBlank() || arrivalKey in _state.value.acknowledgedArrivalKeys) return
+        _state.update { cur -> cur.copy(
+            acknowledgedArrivalKeys = (cur.acknowledgedArrivalKeys + arrivalKey).toList().takeLast(200).toSet()
+        ) }
+    }
+
+    override fun markGuildEventSeen(eventKey: String) {
+        if (eventKey.isBlank() || eventKey == _state.value.lastSeenGuildEventKey) return
+        _state.update { cur -> cur.copy(lastSeenGuildEventKey = eventKey) }
+    }
+
+    override fun markAppOpened(epochMs: Long) {
+        if (epochMs <= 0L) return
+        val prev = _state.value.lastAppOpenEpochMs ?: 0L
+        if (epochMs > prev) {
+            _state.update { cur -> cur.copy(lastAppOpenEpochMs = epochMs) }
+        }
+    }
+
+    override fun recordMaruGreeting(
+        lineId: String?,
+        ideaGroup: String?,
+        isSilence: Boolean,
+        epochMs: Long,
+        countsTowardAmbientSilence: Boolean
+    ) {
+        _state.update { cur ->
+            val next = cur.maruGreetingHistory.recordShown(
+                lineId = lineId,
+                ideaGroup = ideaGroup,
+                isSilence = isSilence,
+                epochMs = epochMs,
+                countsTowardAmbientSilence = countsTowardAmbientSilence
+            )
+            if (next == cur.maruGreetingHistory) cur else cur.copy(maruGreetingHistory = next)
+        }
+    }
+
+    override fun mergeTransferPersonalState(incoming: PersonalLocalState) {
+        _state.value = mergePersonalStateIdempotent(_state.value, incoming)
+    }
+
+    override fun updateCloudBackupMetadata(transform: (CloudBackupMetadata) -> CloudBackupMetadata) {
+        _state.update { cur -> cur.copy(cloudBackup = transform(cur.cloudBackup)) }
+    }
+
+    override fun saveMaruBridgeLink(metadata: MaruBridgeLinkMetadata?) {
+        _state.update { cur -> cur.copy(maruBridgeLink = metadata) }
+    }
+}
+
+/**
+ * Private, device-local SharedPreferences store for Appearance settings, character professions,
+ * recipes, owned reagents, per-character remembered official Armory profiles, cached drop-rate
+ * observations, optional Google backup metadata, preserved legacy farm run logs, Campfire memory,
+ * and offline pinned plans.
+ */
+class SharedPreferencesPersonalStore(
+    private val prefs: SharedPreferences
+) : PersonalStore {
+
+    constructor(context: Context, prefsName: String = DEFAULT_PREFS_NAME) : this(
+        context.applicationContext.getSharedPreferences(prefsName, Context.MODE_PRIVATE)
+    )
+
+    private val _state = MutableStateFlow(loadFromPrefs())
+    override val state: StateFlow<PersonalLocalState> = _state.asStateFlow()
+
+    override fun setEnchantReminders(enabled: Boolean) {
+        _state.update { cur -> cur.copy(enchantReminders = enabled) }
+        prefs.edit().putBoolean("reminders.enchants", enabled).apply()
+    }
+
+    override fun setLevelingSelection(characterId: String, names: Set<String>) {
+        _state.update { cur -> cur.copy(levelingSelections = cur.levelingSelections + (characterId to names)) }
+        prefs.edit().putStringSet("leveling.selection.$characterId", names).apply()
+    }
+
+    override fun setPlayIntent(characterId: String, intent: CharacterPlayIntent) {
+        _state.update { cur -> cur.copy(playIntents = cur.playIntents + (characterId to intent)) }
+        prefs.edit().putString("$PREFIX_PLAY_INTENT$characterId", intent.name).apply()
+    }
+
+    override fun ignoreCampfireFind(characterId: String, itemId: Int) {
+        if (characterId.isBlank() || itemId <= 0) return
+        val next = _state.value.ignoredFindItemIds[characterId].orEmpty() + itemId
+        _state.update { cur -> cur.copy(
+            ignoredFindItemIds = cur.ignoredFindItemIds + (characterId to next)
+        ) }
+        prefs.edit()
+            .putString("$PREFIX_IGNORED_FINDS$characterId", JSONArray(next.sorted()).toString())
+            .apply()
+    }
+
+    override fun clearIgnoredCampfireFinds(characterId: String) {
+        if (characterId.isBlank()) return
+        _state.update { cur -> cur.copy(
+            ignoredFindItemIds = cur.ignoredFindItemIds - characterId
+        ) }
+        prefs.edit().remove("$PREFIX_IGNORED_FINDS$characterId").apply()
+    }
+
+    override fun setMainCharacter(characterId: String, existingOrder: List<String>) {
+        if (characterId.isBlank()) return
+        val base = (_state.value.characterOrder + existingOrder).filter { it.isNotBlank() }.distinct()
+        val nextOrder = listOf(characterId) + base.filterNot { it == characterId }
+        _state.update { cur -> cur.copy(mainCharacterId = characterId, characterOrder = nextOrder) }
+        prefs.edit()
+            .putString(KEY_MAIN_CHARACTER_ID, characterId)
+            .putString(KEY_CHARACTER_ORDER, JSONArray(nextOrder).toString())
+            .apply()
+    }
+
+    override fun appendCharacterOrder(characterId: String, existingOrder: List<String>) {
+        if (characterId.isBlank()) return
+        val base = (_state.value.characterOrder + existingOrder).filter { it.isNotBlank() }.distinct()
+        val nextOrder = if (characterId in base) base else base + characterId
+        val nextMain = _state.value.mainCharacterId?.takeIf { it.isNotBlank() } ?: nextOrder.firstOrNull()
+        _state.update { cur -> cur.copy(mainCharacterId = nextMain, characterOrder = nextOrder) }
+        val editor = prefs.edit().putString(KEY_CHARACTER_ORDER, JSONArray(nextOrder).toString())
+        if (nextMain != null) editor.putString(KEY_MAIN_CHARACTER_ID, nextMain)
+        editor.apply()
+    }
+
+    override fun removeCharacterFromOrder(characterId: String) {
+        val nextOrder = _state.value.characterOrder.filterNot { it == characterId }
+        val nextMain = if (_state.value.mainCharacterId == characterId) nextOrder.firstOrNull() else _state.value.mainCharacterId
+        val nextKeepsakes = _state.value.hearthKeepsakes.filterValues { it.characterId != characterId }
+        val keepsakesChanged = nextKeepsakes.size != _state.value.hearthKeepsakes.size
+        _state.update { cur ->
+            cur.copy(
+                mainCharacterId = nextMain,
+                characterOrder = nextOrder,
+                hearthKeepsakes = nextKeepsakes
+            )
+        }
+        val editor = prefs.edit().putString(KEY_CHARACTER_ORDER, JSONArray(nextOrder).toString())
+        if (nextMain == null) editor.remove(KEY_MAIN_CHARACTER_ID) else editor.putString(KEY_MAIN_CHARACTER_ID, nextMain)
+        if (keepsakesChanged) {
+            editor.putString(KEY_HEARTH_KEEPSAKES, encodeHearthKeepsakes(nextKeepsakes))
+        }
+        editor.apply()
+    }
+
+    override fun saveVerifiedEnglishItemNames(namesById: Map<Int, String>) {
+        if (namesById.isEmpty()) return
+        val clean = namesById.filter { (id, name) -> id > 0 && name.isNotBlank() }
+        if (clean.isEmpty()) return
+        ItemDisplayResolver.registerEnglishNames(clean)
+        val merged = _state.value.verifiedEnglishItemNames + clean
+        _state.update { cur -> cur.copy(verifiedEnglishItemNames = merged) }
+        val obj = JSONObject()
+        merged.forEach { (id, name) -> obj.put(id.toString(), name) }
+        prefs.edit().putString(KEY_ENGLISH_ITEM_NAMES, obj.toString()).apply()
+    }
+
+    override fun saveWowheadReagentLookups(entries: Map<Int, WowheadReagentLookupCacheEntry>) {
+        if (entries.isEmpty()) return
+        val clean = entries.filterKeys { it > 0 }
+        if (clean.isEmpty()) return
+        val merged = _state.value.wowheadReagentLookups + clean
+        _state.update { cur -> cur.copy(wowheadReagentLookups = merged) }
+        prefs.edit().putString(KEY_WOWHEAD_REAGENT_LOOKUPS, encodeWowheadReagentLookups(merged)).apply()
+    }
+
+    override fun updateAppearance(transform: (AppearanceSettings) -> AppearanceSettings) {
+        val updated = transform(_state.value.appearance)
+        _state.update { cur -> cur.copy(appearance = updated) }
+        prefs.edit()
+            .putBoolean(KEY_USE_CLASS_COLOR, updated.useClassColor)
+            .putBoolean(KEY_MATCH_MARU_LOOK, updated.matchMaruClassLook)
+            .putBoolean(KEY_DARK_THEME, updated.darkTheme)
+            .putBoolean(KEY_SHOW_RESET_TIMERS, updated.showResetTimers)
+            .putString(KEY_FONT_CHOICE, updated.fontChoice.storageKey)
+            .apply()
+    }
+
+    override fun saveProfessionProfile(profile: CharacterProfessionProfile) {
+        val updated = _state.value.professionProfiles + (profile.characterId to profile)
+        _state.update { cur -> cur.copy(professionProfiles = updated) }
+        prefs.edit()
+            .putString(KEY_PROFESSION_PROFILES, encodeProfessionProfiles(updated))
+            .apply()
+    }
+
+    override fun addFarmRunLog(log: FarmRunLog) {
+        val updated = (listOf(log) + _state.value.farmRunLogs).take(120)
+        _state.update { cur -> cur.copy(farmRunLogs = updated) }
+        prefs.edit()
+            .putString(KEY_FARM_RUN_LOGS, encodeFarmRunLogs(updated))
+            .apply()
+    }
+
+    override fun saveFarmDropObservations(observations: List<FarmDropObservation>) {
+        if (observations.isEmpty()) return
+        val updated = _state.value.cachedFarmDrops.toMutableMap()
+        observations.forEach { obs ->
+            if (obs.farmId.isNotBlank() && isAllowedDropReferenceUrl(obs.sourceReferenceUrl)) {
+                updated[obs.farmId] = obs
+            }
+        }
+        _state.update { cur -> cur.copy(cachedFarmDrops = updated) }
+        prefs.edit()
+            .putString(KEY_CACHED_FARM_DROPS, encodeFarmDropObservations(updated))
+            .apply()
+    }
+
+    override fun pinGoldPlan(plan: PinnedGoldPlan) {
+        val updated = (listOf(plan) + _state.value.pinnedPlans.filterNot { it.id == plan.id }).take(40)
+        _state.update { cur -> cur.copy(pinnedPlans = updated) }
+        prefs.edit()
+            .putString(KEY_PINNED_PLANS, encodePinnedPlans(updated))
+            .apply()
+    }
+
+    override fun unpinGoldPlan(planId: String) {
+        val updated = _state.value.pinnedPlans.filterNot { it.id == planId }
+        _state.update { cur -> cur.copy(pinnedPlans = updated) }
+        prefs.edit()
+            .putString(KEY_PINNED_PLANS, encodePinnedPlans(updated))
+            .apply()
+    }
+
+    override fun saveCampfireSync(key: String, sync: CampfireSync) {
+        val existing = _state.value.syncs[key]
+        if (existing != null && (
+                (sync.gearObserved > 0L && existing.gearObserved > 0L && sync.gearObserved < existing.gearObserved) ||
+                    (sync.checked > 0L && existing.checked > 0L && sync.checked < existing.checked)
+            )
+        ) {
+            return
+        }
+        val json = encodeCampfireSyncJson(sync, ::encodeCharacter)
+        prefs.edit().putString("session.v1.$key", json.toString()).apply()
+        _state.update { it.copy(syncs = it.syncs + (key to sync)) }
+    }
+
+    override fun saveArmoryProfile(record: SavedArmoryProfileRecord?) {
+        if (record == null) {
+            _state.update { cur -> cur.copy(savedArmoryProfile = null) }
+            prefs.edit().remove(KEY_SAVED_ARMORY_PROFILE).apply()
+            return
+        }
+        val key = record.profileStorageKey()
+        val existing = key?.let { _state.value.savedArmoryProfiles[it] }
+        if (record.isOlderThan(existing)) return
+
+        val editor = prefs.edit()
+        val staleLinkKeys = if (record.characterId != null) {
+            _state.value.savedArmoryProfiles.filter { (k, v) ->
+                k.startsWith("link|") && v.armoryUrl.equals(record.armoryUrl, ignoreCase = true)
+            }.keys
+        } else {
+            emptySet()
+        }
+        staleLinkKeys.forEach { editor.remove("$PREFIX_ARMORY_PROFILE_V2$it") }
+
+        val cleaned = _state.value.savedArmoryProfiles - staleLinkKeys
+        val nextProfiles = if (key != null) cleaned + (key to record) else cleaned
+        val memories = _state.value.campfire.observe(record)
+        _state.update { cur -> cur.copy(
+            savedArmoryProfile = record,
+            savedArmoryProfiles = nextProfiles,
+            campfire = memories
+        ) }
+        record.cachedCharacter?.let { hero ->
+            val memKey = CampfireMemory.key(hero)
+            memories[memKey]?.let { memory ->
+                editor.putString(
+                    "campfire.v1.$memKey",
+                    JSONObject()
+                        .put("latest", encodeCharacter(memory.latest))
+                        .put("previous", memory.previous?.let(::encodeCharacter) ?: JSONObject.NULL)
+                        .put("url", memory.armoryUrl ?: JSONObject.NULL)
+                        .put("observed", memory.observed)
+                        .toString()
+                )
+            }
+        }
+        val encoded = encodeSavedArmoryProfile(record)
+        if (key != null) {
+            editor.putString("$PREFIX_ARMORY_PROFILE_V2$key", encoded)
+        }
+        editor.putString(KEY_SAVED_ARMORY_PROFILE, encoded)
+        editor.apply()
+    }
+
+    override fun removeArmoryProfile(characterId: String) {
+        val removedKeys = _state.value.savedArmoryProfiles.filter { (k, v) ->
+            k == characterId || v.characterId == characterId
+        }.keys
+        val nextProfiles = _state.value.savedArmoryProfiles - removedKeys
+        val clearLegacy = _state.value.savedArmoryProfile?.characterId == characterId
+        val nextLegacy = if (clearLegacy) nextProfiles.values.firstOrNull() else _state.value.savedArmoryProfile
+        _state.update { cur -> cur.copy(
+            savedArmoryProfile = nextLegacy,
+            savedArmoryProfiles = nextProfiles
+        ) }
+        val editor = prefs.edit()
+        removedKeys.forEach { editor.remove("$PREFIX_ARMORY_PROFILE_V2$it") }
+        if (clearLegacy) {
+            if (nextLegacy == null) editor.remove(KEY_SAVED_ARMORY_PROFILE)
+            else editor.putString(KEY_SAVED_ARMORY_PROFILE, encodeSavedArmoryProfile(nextLegacy))
+        }
+        editor.apply()
+    }
+
+    override fun saveFollowedGuild(record: FollowedGuildRecord) {
+        if (record.guildKey.isBlank()) return
+        _state.update { cur -> cur.copy(
+            followedGuilds = cur.followedGuilds + (record.guildKey to record)
+        ) }
+        prefs.edit()
+            .putString("$PREFIX_FOLLOWED_GUILD${record.guildKey}", encodeFollowedGuildRecord(record).toString())
+            .apply()
+    }
+
+    override fun removeFollowedGuild(guildKey: String) {
+        if (guildKey.isBlank()) return
+        _state.update { cur -> cur.copy(
+            followedGuilds = cur.followedGuilds - guildKey
+        ) }
+        prefs.edit().remove("$PREFIX_FOLLOWED_GUILD$guildKey").apply()
+    }
+
+    override fun saveGuildMemberPlanningNote(note: GuildMemberPlanningNote) {
+        if (note.memberKey.isBlank()) return
+        if (note.isEmpty) {
+            removeGuildMemberPlanningNote(note.memberKey)
+            return
+        }
+        _state.update { cur -> cur.copy(
+            guildMemberPlanningNotes = cur.guildMemberPlanningNotes + (note.memberKey to note)
+        ) }
+        prefs.edit()
+            .putString("$PREFIX_GUILD_MEMBER_NOTE${note.memberKey}", encodeGuildMemberPlanningNoteJson(note).toString())
+            .apply()
+    }
+
+    override fun removeGuildMemberPlanningNote(memberKey: String) {
+        if (memberKey.isBlank()) return
+        _state.update { cur -> cur.copy(
+            guildMemberPlanningNotes = cur.guildMemberPlanningNotes - memberKey
+        ) }
+        prefs.edit().remove("$PREFIX_GUILD_MEMBER_NOTE$memberKey").apply()
+    }
+
+    override fun saveGuildCharacterPairing(pairing: GuildCharacterPairing) {
+        if (pairing.guildKey.isBlank() || pairing.activeCharacterId.isBlank()) return
+        val key = GuildPlanning.pairingKey(pairing.guildKey, pairing.activeCharacterId)
+        if (pairing.isEmpty) {
+            removeGuildCharacterPairing(key)
+            return
+        }
+        _state.update { cur -> cur.copy(
+            guildPairings = cur.guildPairings + (key to pairing)
+        ) }
+        prefs.edit()
+            .putString("$PREFIX_GUILD_PAIRING$key", encodeGuildCharacterPairingJson(pairing).toString())
+            .apply()
+    }
+
+    override fun removeGuildCharacterPairing(pairingKey: String) {
+        if (pairingKey.isBlank()) return
+        _state.update { cur -> cur.copy(
+            guildPairings = cur.guildPairings - pairingKey
+        ) }
+        prefs.edit().remove("$PREFIX_GUILD_PAIRING$pairingKey").apply()
+    }
+
+    override fun saveCachedGuildMemberProfile(profile: CachedGuildMemberProfile) {
+        if (profile.memberKey.isBlank()) return
+        val merged = GuildPlanning.mergeCachedProfile(_state.value.cachedGuildMemberProfiles[profile.memberKey], profile)
+        _state.update { cur -> cur.copy(
+            cachedGuildMemberProfiles = cur.cachedGuildMemberProfiles + (merged.memberKey to merged)
+        ) }
+        prefs.edit()
+            .putString("$PREFIX_GUILD_MEMBER_PROFILE${merged.memberKey}", encodeCachedGuildMemberProfileJson(merged).toString())
+            .apply()
+    }
+
+    override fun recordMaterialVerdictObservations(observations: Map<String, MaterialVerdictObservation>) {
+        if (observations.isEmpty()) return
+        val next = mergeMaterialVerdictObservations(_state.value.materialVerdictMemory, observations)
+        if (next == _state.value.materialVerdictMemory) return
+        _state.update { cur -> cur.copy(materialVerdictMemory = next) }
+        prefs.edit().putString(KEY_MATERIAL_VERDICT_MEMORY, encodeMaterialVerdictMemory(next)).apply()
+    }
+
+    override fun saveCharacterHearthBaseline(baseline: CharacterHearthBaseline) {
+        if (baseline.characterKey.isBlank()) return
+        val next = _state.value.characterHearthBaselines + (baseline.characterKey to baseline)
+        _state.update { cur -> cur.copy(characterHearthBaselines = next) }
+        prefs.edit().putString("$PREFIX_HEARTH_BASELINE${baseline.characterKey}", encodeCharacterHearthBaselineJson(baseline).toString()).apply()
+    }
+
+    override fun recordSketchbookMemories(memories: List<SketchbookMemoryRecord>) {
+        if (memories.isEmpty()) return
+        val merged = mergeSketchbookMemories(_state.value.sketchbookMemories, memories)
+        if (merged == _state.value.sketchbookMemories) return
+        _state.update { cur -> cur.copy(sketchbookMemories = merged) }
+        prefs.edit().putString(KEY_SKETCHBOOK_MEMORIES, encodeSketchbookMemories(merged)).apply()
+    }
+
+    override fun recordHearthKeepsakes(keepsakes: List<HearthKeepsakeRecord>) {
+        if (keepsakes.isEmpty()) return
+        val merged = mergeHearthKeepsakes(_state.value.hearthKeepsakes, keepsakes.associateBy { it.id })
+        if (merged == _state.value.hearthKeepsakes) return
+        _state.update { cur -> cur.copy(hearthKeepsakes = merged) }
+        prefs.edit().putString(KEY_HEARTH_KEEPSAKES, encodeHearthKeepsakes(merged)).apply()
+    }
+
+    override fun acknowledgeHearthArrival(arrivalKey: String) {
+        if (arrivalKey.isBlank() || arrivalKey in _state.value.acknowledgedArrivalKeys) return
+        val next = (_state.value.acknowledgedArrivalKeys + arrivalKey).toList().takeLast(200).toSet()
+        _state.update { cur -> cur.copy(acknowledgedArrivalKeys = next) }
+        prefs.edit().putString(KEY_ACK_ARRIVALS, JSONArray(next.sorted()).toString()).apply()
+    }
+
+    override fun markGuildEventSeen(eventKey: String) {
+        if (eventKey.isBlank() || eventKey == _state.value.lastSeenGuildEventKey) return
+        _state.update { cur -> cur.copy(lastSeenGuildEventKey = eventKey) }
+        prefs.edit().putString(KEY_LAST_SEEN_GUILD_EVENT_KEY, eventKey).apply()
+    }
+
+    override fun markAppOpened(epochMs: Long) {
+        if (epochMs <= 0L) return
+        val prev = _state.value.lastAppOpenEpochMs ?: 0L
+        if (epochMs <= prev) return
+        _state.update { cur -> cur.copy(lastAppOpenEpochMs = epochMs) }
+        prefs.edit().putLong(KEY_LAST_APP_OPEN_MS, epochMs).apply()
+    }
+
+    override fun recordMaruGreeting(
+        lineId: String?,
+        ideaGroup: String?,
+        isSilence: Boolean,
+        epochMs: Long,
+        countsTowardAmbientSilence: Boolean
+    ) {
+        val current = _state.value.maruGreetingHistory
+        val next = current.recordShown(
+            lineId = lineId,
+            ideaGroup = ideaGroup,
+            isSilence = isSilence,
+            epochMs = epochMs,
+            countsTowardAmbientSilence = countsTowardAmbientSilence
+        )
+        if (next == current) return
+        _state.update { cur -> cur.copy(maruGreetingHistory = next) }
+        prefs.edit().putString(KEY_MARU_GREETING_HISTORY, encodeMaruGreetingMemoryJson(next).toString()).apply()
+    }
+
+    override fun mergeTransferPersonalState(incoming: PersonalLocalState) {
+        val merged = mergePersonalStateIdempotent(_state.value, incoming)
+        _state.value = merged
+        persistFullState(merged)
+    }
+
+    private fun persistFullState(state: PersonalLocalState) {
+        val editor = prefs.edit()
+        editor.putBoolean("reminders.enchants", state.enchantReminders)
+        editor.putBoolean(KEY_USE_CLASS_COLOR, state.appearance.useClassColor)
+        editor.putBoolean(KEY_MATCH_MARU_LOOK, state.appearance.matchMaruClassLook)
+        editor.putBoolean(KEY_DARK_THEME, state.appearance.darkTheme)
+        editor.putBoolean(KEY_SHOW_RESET_TIMERS, state.appearance.showResetTimers)
+        editor.putString(KEY_FONT_CHOICE, state.appearance.fontChoice.storageKey)
+        if (state.mainCharacterId.isNullOrBlank()) editor.remove(KEY_MAIN_CHARACTER_ID)
+        else editor.putString(KEY_MAIN_CHARACTER_ID, state.mainCharacterId)
+        editor.putString(KEY_CHARACTER_ORDER, JSONArray(state.characterOrder).toString())
+
+        state.levelingSelections.forEach { (charId, set) ->
+            editor.putStringSet("leveling.selection.$charId", set)
+        }
+        state.playIntents.forEach { (charId, intent) ->
+            editor.putString("$PREFIX_PLAY_INTENT$charId", intent.name)
+        }
+        state.ignoredFindItemIds.forEach { (charId, ids) ->
+            if (ids.isNotEmpty()) {
+                editor.putString("$PREFIX_IGNORED_FINDS$charId", JSONArray(ids.sorted()).toString())
+            }
+        }
+        state.followedGuilds.forEach { (key, record) ->
+            editor.putString("$PREFIX_FOLLOWED_GUILD$key", encodeFollowedGuildRecord(record).toString())
+        }
+        state.guildMemberPlanningNotes.forEach { (key, note) ->
+            editor.putString("$PREFIX_GUILD_MEMBER_NOTE$key", encodeGuildMemberPlanningNoteJson(note).toString())
+        }
+        state.guildPairings.forEach { (key, pairing) ->
+            editor.putString("$PREFIX_GUILD_PAIRING$key", encodeGuildCharacterPairingJson(pairing).toString())
+        }
+        state.cachedGuildMemberProfiles.forEach { (key, profile) ->
+            editor.putString("$PREFIX_GUILD_MEMBER_PROFILE$key", encodeCachedGuildMemberProfileJson(profile).toString())
+        }
+        state.campfire.forEach { (memKey, memory) ->
+            editor.putString(
+                "campfire.v1.$memKey",
+                JSONObject()
+                    .put("latest", encodeCharacter(memory.latest))
+                    .put("previous", memory.previous?.let(::encodeCharacter) ?: JSONObject.NULL)
+                    .put("url", memory.armoryUrl ?: JSONObject.NULL)
+                    .put("observed", memory.observed)
+                    .toString()
+            )
+        }
+        state.syncs.forEach { (syncKey, sync) ->
+            editor.putString("session.v1.$syncKey", encodeCampfireSync(sync).toString())
+        }
+        state.savedArmoryProfiles.forEach { (key, record) ->
+            editor.putString("$PREFIX_ARMORY_PROFILE_V2$key", encodeSavedArmoryProfile(record))
+        }
+        state.savedArmoryProfile?.let {
+            editor.putString(KEY_SAVED_ARMORY_PROFILE, encodeSavedArmoryProfile(it))
+        }
+        editor.putString(KEY_PROFESSION_PROFILES, encodeProfessionProfiles(state.professionProfiles))
+        editor.putString(KEY_FARM_RUN_LOGS, encodeFarmRunLogs(state.farmRunLogs))
+        editor.putString(KEY_PINNED_PLANS, encodePinnedPlans(state.pinnedPlans))
+        editor.putString(KEY_MATERIAL_VERDICT_MEMORY, encodeMaterialVerdictMemory(state.materialVerdictMemory))
+        state.characterHearthBaselines.forEach { (key, base) ->
+            editor.putString("$PREFIX_HEARTH_BASELINE$key", encodeCharacterHearthBaselineJson(base).toString())
+        }
+        editor.putString(KEY_SKETCHBOOK_MEMORIES, encodeSketchbookMemories(state.sketchbookMemories))
+        editor.putString(KEY_HEARTH_KEEPSAKES, encodeHearthKeepsakes(state.hearthKeepsakes))
+        editor.putString(KEY_ACK_ARRIVALS, JSONArray(state.acknowledgedArrivalKeys.sorted()).toString())
+        if (state.lastSeenGuildEventKey.isNullOrBlank()) editor.remove(KEY_LAST_SEEN_GUILD_EVENT_KEY)
+        else editor.putString(KEY_LAST_SEEN_GUILD_EVENT_KEY, state.lastSeenGuildEventKey)
+        state.lastAppOpenEpochMs?.let { editor.putLong(KEY_LAST_APP_OPEN_MS, it) }
+        editor.putString(KEY_MARU_GREETING_HISTORY, encodeMaruGreetingMemoryJson(state.maruGreetingHistory).toString())
+        editor.apply()
+    }
+
+    override fun updateCloudBackupMetadata(transform: (CloudBackupMetadata) -> CloudBackupMetadata) {
+        val updated = transform(_state.value.cloudBackup)
+        _state.update { cur -> cur.copy(cloudBackup = updated) }
+        prefs.edit()
+            .putString(KEY_CLOUD_BACKUP_META, encodeCloudBackupMetadata(updated))
+            .apply()
+    }
+
+    override fun saveMaruBridgeLink(metadata: MaruBridgeLinkMetadata?) {
+        _state.update { cur -> cur.copy(maruBridgeLink = metadata) }
+        val editor = prefs.edit()
+        if (metadata == null) {
+            editor.remove(KEY_MARUBRIDGE_LINK_META)
+        } else {
+            editor.putString(KEY_MARUBRIDGE_LINK_META, encodeMaruBridgeLinkMetadata(metadata))
+        }
+        editor.apply()
+    }
+
+    private fun loadFromPrefs(): PersonalLocalState {
+        val appearance = AppearanceSettings(
+            useClassColor = prefs.getBoolean(KEY_USE_CLASS_COLOR, false),
+            matchMaruClassLook = prefs.getBoolean(KEY_MATCH_MARU_LOOK, false),
+            darkTheme = prefs.getBoolean(KEY_DARK_THEME, true),
+            showResetTimers = prefs.getBoolean(KEY_SHOW_RESET_TIMERS, true),
+            fontChoice = MaruFontChoice.fromStorageKey(prefs.getString(KEY_FONT_CHOICE, null))
+        )
+        val existingCampfire = prefs.all.entries
+            .filter { it.key.startsWith("campfire.v1.") }
+            .mapNotNull { entry ->
+                runCatching {
+                    val json = JSONObject(entry.value as String)
+                    val latest = decodeCharacter(json.getJSONObject("latest"))
+                    CampfireMemory.key(latest) to CampfireMemory(
+                        latest = latest,
+                        previous = json.optJSONObject("previous")?.let(::decodeCharacter),
+                        observed = json.getLong("observed"),
+                        armoryUrl = json.optString("url").takeIf { it.isNotBlank() && it != "null" }
+                    )
+                }.getOrNull()
+            }.toMap()
+
+        val v2Profiles = prefs.all.entries
+            .filter { it.key.startsWith(PREFIX_ARMORY_PROFILE_V2) }
+            .mapNotNull { entry ->
+                val raw = entry.value as? String ?: return@mapNotNull null
+                val decoded = decodeSavedArmoryProfile(raw) ?: return@mapNotNull null
+                entry.key.removePrefix(PREFIX_ARMORY_PROFILE_V2) to decoded
+            }.toMap().toMutableMap()
+
+        // Non-destructive migration of legacy single saved Armory profile to per-character storage.
+        // Preserves all existing Campfire history and never manufactures a false "new gear" event.
+        val legacyProfile = decodeSavedArmoryProfile(prefs.getString(KEY_SAVED_ARMORY_PROFILE, null))
+        var migratedCampfire = existingCampfire
+        if (legacyProfile != null) {
+            val migratedKey = legacyProfile.profileStorageKey()
+            if (migratedKey != null && migratedKey !in v2Profiles) {
+                v2Profiles[migratedKey] = legacyProfile
+                prefs.edit().putString("$PREFIX_ARMORY_PROFILE_V2$migratedKey", encodeSavedArmoryProfile(legacyProfile)).apply()
+            }
+            val legacyHero = legacyProfile.cachedCharacter
+            val legacyTime = legacyProfile.lastSuccessfulImportMs
+            if (legacyHero != null && legacyTime != null && legacyHero.id.isNotBlank() &&
+                legacyHero.equippedItems.any { it.itemId > 0 }
+            ) {
+                val memKey = CampfireMemory.key(legacyHero)
+                if (memKey !in migratedCampfire) {
+                    migratedCampfire = migratedCampfire + (
+                        memKey to CampfireMemory(
+                            latest = legacyHero,
+                            previous = null,
+                            observed = legacyTime,
+                            armoryUrl = legacyProfile.armoryUrl
+                        )
+                    )
+                }
+            }
+        }
+
+        val playIntents = prefs.all.entries
+            .filter { it.key.startsWith(PREFIX_PLAY_INTENT) }
+            .mapNotNull { entry ->
+                val raw = entry.value as? String ?: return@mapNotNull null
+                val intent = runCatching { CharacterPlayIntent.valueOf(raw) }.getOrNull() ?: return@mapNotNull null
+                entry.key.removePrefix(PREFIX_PLAY_INTENT) to intent
+            }.toMap()
+
+        val syncs = prefs.all.entries
+            .filter { it.key.startsWith("session.v1.") }
+            .mapNotNull { entry ->
+                runCatching {
+                    val json = JSONObject(entry.value as String)
+                    val margins = json.optJSONObject("margins") ?: JSONObject()
+                    val lines = json.optJSONArray("lines") ?: JSONArray()
+                    val destKind = runCatching {
+                        CampfireDestinationKind.valueOf(json.optString("destinationKind", CampfireDestinationKind.NONE.name))
+                    }.getOrDefault(CampfireDestinationKind.NONE)
+                    val destSlot = json.optString("destinationSlot").takeIf { it.isNotBlank() && it != "null" }
+                        ?.let { runCatching { GearSlot.valueOf(it) }.getOrNull() }
+                    val destRecipeId = if (!json.has("destinationRecipeId") || json.isNull("destinationRecipeId")) {
+                        null
+                    } else {
+                        json.optInt("destinationRecipeId", 0).takeIf { it > 0 }
+                    }
+                    entry.key.removePrefix("session.v1.") to CampfireSync(
+                        gear = json.optJSONObject("gear")?.let(::decodeCharacter),
+                        marketTime = json.optLong("market", 0L),
+                        margins = margins.keys().asSequence().associateWith { margins.getLong(it) },
+                        lines = (0 until lines.length()).map { lines.getString(it) },
+                        checked = json.optLong("checked", 0L),
+                        gearObserved = json.optLong("gearObserved", 0L),
+                        marketPool = json.optString("marketPool").takeIf { it.isNotBlank() && it != "null" },
+                        scoringProfileKey = json.optString("scoringProfileKey").takeIf { it.isNotBlank() && it != "null" },
+                        hasNewResult = json.optBoolean("hasNewResult", false),
+                        destinationKind = destKind,
+                        destinationSlot = destSlot,
+                        destinationRecipeId = destRecipeId,
+                        destinationRecipeName = json.optString("destinationRecipeName").takeIf { it.isNotBlank() && it != "null" },
+                        destinationIsTransmute = json.optBoolean("destinationIsTransmute", false),
+                        destinationRecipeGain = if (!json.has("destinationRecipeGain") || json.isNull("destinationRecipeGain")) null else json.optLong("destinationRecipeGain"),
+                        reactionLine = json.optString("reactionLine").takeIf { it.isNotBlank() && it != "null" },
+                        previousGear = json.optJSONObject("previousGear")?.let(::decodeCharacter)
+                    )
+                }.getOrNull()
+            }.toMap()
+
+        val savedOrder = runCatching {
+            val raw = prefs.getString(KEY_CHARACTER_ORDER, null)
+            if (raw.isNullOrBlank()) emptyList()
+            else {
+                val arr = JSONArray(raw)
+                (0 until arr.length()).mapNotNull { idx -> arr.optString(idx).takeIf { it.isNotBlank() } }.distinct()
+            }
+        }.getOrDefault(emptyList())
+        val savedMainId = prefs.getString(KEY_MAIN_CHARACTER_ID, null)?.takeIf { it.isNotBlank() }
+
+        val ignoredFinds = prefs.all.entries
+            .filter { it.key.startsWith(PREFIX_IGNORED_FINDS) }
+            .mapNotNull { entry ->
+                val raw = entry.value as? String ?: return@mapNotNull null
+                val charId = entry.key.removePrefix(PREFIX_IGNORED_FINDS)
+                if (charId.isBlank()) return@mapNotNull null
+                val ids = runCatching {
+                    val arr = JSONArray(raw)
+                    (0 until arr.length()).mapNotNull { idx -> arr.optInt(idx, 0).takeIf { it > 0 } }.toSet()
+                }.getOrDefault(emptySet())
+                if (ids.isEmpty()) null else charId to ids
+            }.toMap()
+
+        val followedGuilds = prefs.all.entries
+            .filter { it.key.startsWith(PREFIX_FOLLOWED_GUILD) }
+            .mapNotNull { entry ->
+                val raw = entry.value as? String ?: return@mapNotNull null
+                val decoded = decodeFollowedGuildRecord(raw) ?: return@mapNotNull null
+                decoded.guildKey to decoded
+            }.toMap()
+
+        val guildMemberNotes = prefs.all.entries
+            .filter { it.key.startsWith(PREFIX_GUILD_MEMBER_NOTE) }
+            .mapNotNull { entry ->
+                val raw = entry.value as? String ?: return@mapNotNull null
+                val decoded = runCatching { decodeGuildMemberPlanningNoteJson(JSONObject(raw)) }.getOrNull() ?: return@mapNotNull null
+                decoded.memberKey to decoded
+            }.toMap()
+
+        val guildPairings = prefs.all.entries
+            .filter { it.key.startsWith(PREFIX_GUILD_PAIRING) }
+            .mapNotNull { entry ->
+                val raw = entry.value as? String ?: return@mapNotNull null
+                val decoded = runCatching { decodeGuildCharacterPairingJson(JSONObject(raw)) }.getOrNull() ?: return@mapNotNull null
+                GuildPlanning.pairingKey(decoded.guildKey, decoded.activeCharacterId) to decoded
+            }.toMap()
+
+        val cachedGuildProfiles = prefs.all.entries
+            .filter { it.key.startsWith(PREFIX_GUILD_MEMBER_PROFILE) }
+            .mapNotNull { entry ->
+                val raw = entry.value as? String ?: return@mapNotNull null
+                val decoded = runCatching { decodeCachedGuildMemberProfileJson(JSONObject(raw)) }.getOrNull() ?: return@mapNotNull null
+                decoded.memberKey to decoded
+            }.toMap()
+
+        val englishNames = runCatching {
+            val raw = prefs.getString(KEY_ENGLISH_ITEM_NAMES, null)
+            if (raw.isNullOrBlank()) emptyMap()
+            else {
+                val obj = JSONObject(raw)
+                buildMap {
+                    obj.keys().forEach { k ->
+                        val id = k.toIntOrNull()
+                        val v = obj.optString(k).trim()
+                        if (id != null && id > 0 && v.isNotBlank()) put(id, v)
+                    }
+                }
+            }
+        }.getOrDefault(emptyMap())
+        if (englishNames.isNotEmpty()) {
+            ItemDisplayResolver.registerEnglishNames(englishNames)
+        }
+
+        val baselines = prefs.all.entries
+            .filter { it.key.startsWith(PREFIX_HEARTH_BASELINE) }
+            .mapNotNull { entry ->
+                val raw = entry.value as? String ?: return@mapNotNull null
+                val decoded = runCatching { decodeCharacterHearthBaselineJson(JSONObject(raw)) }.getOrNull() ?: return@mapNotNull null
+                decoded.characterKey to decoded
+            }.toMap()
+        val sketchbook = decodeSketchbookMemories(prefs.getString(KEY_SKETCHBOOK_MEMORIES, null))
+        val keepsakes = decodeHearthKeepsakes(prefs.getString(KEY_HEARTH_KEEPSAKES, null))
+        val ackArrivals = runCatching {
+            val raw = prefs.getString(KEY_ACK_ARRIVALS, null)
+            if (raw.isNullOrBlank()) emptySet()
+            else {
+                val arr = JSONArray(raw)
+                (0 until arr.length()).mapNotNull { arr.optString(it).takeIf { s -> s.isNotBlank() } }.toSet()
+            }
+        }.getOrDefault(emptySet())
+        val lastSeenGuildEvent = prefs.getString(KEY_LAST_SEEN_GUILD_EVENT_KEY, null)?.takeIf { it.isNotBlank() }
+        val lastOpen = prefs.getLong(KEY_LAST_APP_OPEN_MS, 0L).takeIf { it > 0L }
+        val greetingHistory = runCatching {
+            prefs.getString(KEY_MARU_GREETING_HISTORY, null)?.takeIf { it.isNotBlank() }?.let { raw ->
+                decodeMaruGreetingMemoryJson(JSONObject(raw))
+            }
+        }.getOrNull() ?: MaruGreetingMemory()
+
+        return PersonalLocalState(
+            enchantReminders = prefs.getBoolean("reminders.enchants", true),
+            levelingSelections = prefs.all.keys.filter { it.startsWith("leveling.selection.") }.associate {
+                it.removePrefix("leveling.selection.") to prefs.getStringSet(it, emptySet()).orEmpty().toSet()
+            },
+            playIntents = playIntents,
+            syncs = syncs,
+            campfire = migratedCampfire,
+            ignoredFindItemIds = ignoredFinds,
+            followedGuilds = followedGuilds,
+            guildMemberPlanningNotes = guildMemberNotes,
+            guildPairings = guildPairings,
+            cachedGuildMemberProfiles = cachedGuildProfiles,
+            verifiedEnglishItemNames = englishNames,
+            wowheadReagentLookups = decodeWowheadReagentLookups(prefs.getString(KEY_WOWHEAD_REAGENT_LOOKUPS, null)),
+            materialVerdictMemory = decodeMaterialVerdictMemory(prefs.getString(KEY_MATERIAL_VERDICT_MEMORY, null)),
+            characterHearthBaselines = baselines,
+            sketchbookMemories = sketchbook,
+            hearthKeepsakes = keepsakes,
+            acknowledgedArrivalKeys = ackArrivals,
+            lastSeenGuildEventKey = lastSeenGuildEvent,
+            lastAppOpenEpochMs = lastOpen,
+            maruGreetingHistory = greetingHistory,
+            appearance = appearance,
+            professionProfiles = decodeProfessionProfiles(prefs.getString(KEY_PROFESSION_PROFILES, null)),
+            farmRunLogs = decodeFarmRunLogs(prefs.getString(KEY_FARM_RUN_LOGS, null)),
+            cachedFarmDrops = decodeFarmDropObservations(prefs.getString(KEY_CACHED_FARM_DROPS, null)),
+            pinnedPlans = decodePinnedPlans(prefs.getString(KEY_PINNED_PLANS, null)),
+            savedArmoryProfile = legacyProfile,
+            savedArmoryProfiles = v2Profiles,
+            mainCharacterId = savedMainId,
+            characterOrder = savedOrder,
+            cloudBackup = decodeCloudBackupMetadata(prefs.getString(KEY_CLOUD_BACKUP_META, null)),
+            maruBridgeLink = decodeMaruBridgeLinkMetadata(prefs.getString(KEY_MARUBRIDGE_LINK_META, null))
+        )
+    }
+
+    private fun encodeProfessionProfiles(map: Map<String, CharacterProfessionProfile>): String {
+        val arr = JSONArray()
+        map.values.forEach { profile ->
+            val profs = JSONArray()
+            profile.professions.forEach { p ->
+                profs.put(JSONObject().put("name", p.name).put("skill", p.skillLevel))
+            }
+            val recipes = JSONArray()
+            profile.knownRecipeIds.forEach { recipes.put(it) }
+            val owned = JSONObject()
+            profile.ownedMaterials.forEach { (itemId, qty) ->
+                if (qty > 0) owned.put(itemId.toString(), qty)
+            }
+            arr.put(
+                JSONObject()
+                    .put("characterId", profile.characterId)
+                    .put("professions", profs)
+                    .put("knownRecipeIds", recipes)
+                    .put("ownedMaterials", owned)
+                    .put("scannedRecipes", encodeScannedRecipesJson(profile.scannedRecipes))
+            )
+        }
+        return arr.toString()
+    }
+
+    private fun decodeProfessionProfiles(raw: String?): Map<String, CharacterProfessionProfile> {
+        if (raw.isNullOrBlank()) return emptyMap()
+        return runCatching {
+            val arr = JSONArray(raw)
+            val result = mutableMapOf<String, CharacterProfessionProfile>()
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val charId = obj.optString("characterId").takeIf { it.isNotBlank() } ?: continue
+                val profsArr = obj.optJSONArray("professions")
+                val profs = mutableListOf<CharacterProfessionEntry>()
+                if (profsArr != null) {
+                    for (j in 0 until profsArr.length()) {
+                        val pObj = profsArr.optJSONObject(j) ?: continue
+                        val name = pObj.optString("name").takeIf { it.isNotBlank() } ?: continue
+                        profs += CharacterProfessionEntry(name, pObj.optInt("skill", 1).coerceIn(1, 300))
+                    }
+                }
+                val recArr = obj.optJSONArray("knownRecipeIds")
+                val recipes = mutableSetOf<Int>()
+                if (recArr != null) {
+                    for (j in 0 until recArr.length()) {
+                        val id = recArr.optInt(j, 0)
+                        if (id > 0) recipes += id
+                    }
+                }
+                val ownedObj = obj.optJSONObject("ownedMaterials")
+                val owned = mutableMapOf<Int, Int>()
+                if (ownedObj != null) {
+                    val keys = ownedObj.keys()
+                    while (keys.hasNext()) {
+                        val k = keys.next()
+                        val id = k.toIntOrNull() ?: continue
+                        val qty = ownedObj.optInt(k, 0)
+                        if (qty > 0) owned[id] = qty
+                    }
+                }
+                val scanned = decodeScannedRecipesJson(obj.optJSONObject("scannedRecipes"))
+                result[charId] = CharacterProfessionProfile(charId, profs, recipes, owned, scanned)
+            }
+            result
+        }.getOrDefault(emptyMap())
+    }
+
+    private fun encodeFarmRunLogs(logs: List<FarmRunLog>): String {
+        val arr = JSONArray()
+        logs.forEach { log ->
+            val dropsObj = JSONObject()
+            log.drops.forEach { (itemId, count) ->
+                if (count > 0) dropsObj.put(itemId.toString(), count)
+            }
+            arr.put(
+                JSONObject()
+                    .put("id", log.id)
+                    .put("farmId", log.farmId)
+                    .put("characterId", log.characterId)
+                    .put("durationMinutes", log.durationMinutes)
+                    .put("drops", dropsObj)
+                    .put("recordedAtEpochMs", log.recordedAtEpochMs)
+            )
+        }
+        return arr.toString()
+    }
+
+    private fun decodeFarmRunLogs(raw: String?): List<FarmRunLog> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            val result = mutableListOf<FarmRunLog>()
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val dropsObj = obj.optJSONObject("drops")
+                val drops = mutableMapOf<Int, Int>()
+                if (dropsObj != null) {
+                    val keys = dropsObj.keys()
+                    while (keys.hasNext()) {
+                        val k = keys.next()
+                        val id = k.toIntOrNull() ?: continue
+                        val qty = dropsObj.optInt(k, 0)
+                        if (qty > 0) drops[id] = qty
+                    }
+                }
+                result += FarmRunLog(
+                    id = obj.optString("id"),
+                    farmId = obj.optString("farmId"),
+                    characterId = obj.optString("characterId"),
+                    durationMinutes = obj.optInt("durationMinutes", 30).coerceAtLeast(1),
+                    drops = drops,
+                    recordedAtEpochMs = obj.optLong("recordedAtEpochMs", 0L)
+                )
+            }
+            result
+        }.getOrDefault(emptyList())
+    }
+
+    private fun encodePinnedPlans(plans: List<PinnedGoldPlan>): String {
+        val arr = JSONArray()
+        plans.forEach { p ->
+            arr.put(
+                JSONObject()
+                    .put("id", p.id)
+                    .put("characterId", p.characterId ?: JSONObject.NULL)
+                    .put("characterName", p.characterName)
+                    .put("kind", p.kind.name)
+                    .put("title", p.title)
+                    .put("subtitle", p.subtitle)
+                    .put("targetItemId", p.targetItemId)
+                    .put("region", p.region.code)
+                    .put("ruleset", p.ruleset.apiName)
+                    .put("summaryLine", p.summaryLine)
+                    .put("calculationBreakdown", p.calculationBreakdown)
+                    .put("sourceLabel", p.sourceLabel)
+                    .put("observedAtEpochMs", p.observedAtEpochMs ?: JSONObject.NULL)
+                    .put("pinnedAtEpochMs", p.pinnedAtEpochMs)
+            )
+        }
+        return arr.toString()
+    }
+
+    private fun decodePinnedPlans(raw: String?): List<PinnedGoldPlan> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            val result = mutableListOf<PinnedGoldPlan>()
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val observed = if (obj.isNull("observedAtEpochMs")) null else obj.optLong("observedAtEpochMs")
+                val charId = if (obj.isNull("characterId")) null else obj.optString("characterId").takeIf { it.isNotBlank() }
+                result += PinnedGoldPlan(
+                    id = obj.optString("id"),
+                    characterId = charId,
+                    characterName = obj.optString("characterName", "Any Hero"),
+                    kind = runCatching { GoldPlanKind.valueOf(obj.optString("kind")) }.getOrDefault(GoldPlanKind.FARM),
+                    title = obj.optString("title"),
+                    subtitle = obj.optString("subtitle"),
+                    targetItemId = obj.optInt("targetItemId", 0),
+                    region = WowRegion.fromCode(obj.optString("region")),
+                    ruleset = WowRuleset.fromApiName(obj.optString("ruleset")),
+                    summaryLine = obj.optString("summaryLine"),
+                    calculationBreakdown = obj.optString("calculationBreakdown"),
+                    sourceLabel = obj.optString("sourceLabel"),
+                    observedAtEpochMs = observed,
+                    pinnedAtEpochMs = obj.optLong("pinnedAtEpochMs", 0L)
+                )
+            }
+            result
+        }.getOrDefault(emptyList())
+    }
+
+    private fun encodeFarmDropObservations(map: Map<String, FarmDropObservation>): String {
+        val arr = JSONArray()
+        map.values.forEach { obs ->
+            arr.put(
+                JSONObject()
+                    .put("farmId", obs.farmId)
+                    .put("itemId", obs.itemId)
+                    .put("sourceName", obs.sourceName)
+                    .put("zone", obs.zone)
+                    .put("basis", obs.basis.name)
+                    .put("dropChancePct", obs.dropChancePct ?: JSONObject.NULL)
+                    .put("sampleSize", obs.sampleSize ?: JSONObject.NULL)
+                    .put("gameVersionLabel", obs.gameVersionLabel)
+                    .put("sourceReferenceName", obs.sourceReferenceName)
+                    .put("sourceReferenceUrl", obs.sourceReferenceUrl)
+                    .put("cachedAtEpochMs", obs.cachedAtEpochMs ?: JSONObject.NULL)
+            )
+        }
+        return arr.toString()
+    }
+
+    private fun decodeFarmDropObservations(raw: String?): Map<String, FarmDropObservation> {
+        if (raw.isNullOrBlank()) return emptyMap()
+        return runCatching {
+            val arr = JSONArray(raw)
+            val result = mutableMapOf<String, FarmDropObservation>()
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val farmId = obj.optString("farmId").takeIf { it.isNotBlank() } ?: continue
+                val url = obj.optString("sourceReferenceUrl").takeIf { isAllowedDropReferenceUrl(it) } ?: continue
+                val basis = runCatching { DropRateBasis.valueOf(obj.optString("basis")) }
+                    .getOrDefault(DropRateBasis.FOREVER_UNKNOWN)
+                val pct = if (obj.isNull("dropChancePct")) null else obj.optDouble("dropChancePct").takeIf { !it.isNaN() && it in 0.0..100.0 }
+                val sample = if (obj.isNull("sampleSize")) null else obj.optInt("sampleSize", -1).takeIf { it > 0 }
+                val cachedAt = if (obj.isNull("cachedAtEpochMs")) null else obj.optLong("cachedAtEpochMs", 0L).takeIf { it > 0L }
+                result[farmId] = FarmDropObservation(
+                    farmId = farmId,
+                    itemId = obj.optInt("itemId", 0),
+                    sourceName = obj.optString("sourceName"),
+                    zone = obj.optString("zone"),
+                    basis = if (pct == null) DropRateBasis.FOREVER_UNKNOWN else basis,
+                    dropChancePct = pct,
+                    sampleSize = sample,
+                    gameVersionLabel = obj.optString("gameVersionLabel", "WoW: Forever"),
+                    sourceReferenceName = obj.optString("sourceReferenceName", "Wowhead Forever"),
+                    sourceReferenceUrl = url,
+                    cachedAtEpochMs = cachedAt
+                )
+            }
+            result
+        }.getOrDefault(emptyMap())
+    }
+
+    private fun encodeSavedArmoryProfile(record: SavedArmoryProfileRecord): String {
+        val profsArr = JSONArray()
+        record.professions.forEach { p ->
+            profsArr.put(
+                JSONObject()
+                    .put("name", p.name)
+                    .put("skillPoints", p.skillPoints)
+                    .put("maxSkillPoints", p.maxSkillPoints)
+                    .put("isPrimary", p.isPrimary)
+            )
+        }
+        val missingArr = JSONArray()
+        record.missingFields.forEach { missingArr.put(it) }
+
+        val stats = record.reportedStats
+        val reportedStatsObj = JSONObject()
+            .put("health", stats.health ?: JSONObject.NULL)
+            .put("mana", stats.mana ?: JSONObject.NULL)
+            .put("itemLevel", stats.itemLevel ?: JSONObject.NULL)
+            .put("strength", stats.strength ?: JSONObject.NULL)
+            .put("agility", stats.agility ?: JSONObject.NULL)
+            .put("intellect", stats.intellect ?: JSONObject.NULL)
+            .put("stamina", stats.stamina ?: JSONObject.NULL)
+            .put("spirit", stats.spirit ?: JSONObject.NULL)
+            .put("critPct", stats.critPct ?: JSONObject.NULL)
+            .put("hastePct", stats.hastePct ?: JSONObject.NULL)
+            .put("hitPct", stats.hitPct ?: JSONObject.NULL)
+            .put("attackPower", stats.attackPower ?: JSONObject.NULL)
+            .put("attackDps", stats.attackDps ?: JSONObject.NULL)
+            .put("spellPower", stats.spellPower ?: JSONObject.NULL)
+            .put("healingPower", stats.healingPower ?: JSONObject.NULL)
+            .put("manaRegen", stats.manaRegen ?: JSONObject.NULL)
+            .put("armor", stats.armor ?: JSONObject.NULL)
+            .put("dodgePct", stats.dodgePct ?: JSONObject.NULL)
+            .put("parryPct", stats.parryPct ?: JSONObject.NULL)
+            .put("blockPct", stats.blockPct ?: JSONObject.NULL)
+
+        return JSONObject()
+            .put("talentTrees", JSONArray().apply {
+                record.talentTrees.forEach { tree ->
+                    put(
+                        JSONObject().put("id", tree.id).put("name", tree.name).put("spentPoints", tree.spent)
+                            .put("talents", JSONArray().apply {
+                                tree.talents.forEach { t ->
+                                    put(JSONObject().put("id", t.id).put("name", t.name).put("rank", t.rank))
+                                }
+                            })
+                    )
+                }
+            })
+            .put("armoryUrl", record.armoryUrl)
+            .put("locale", record.locale)
+            .put("characterId", record.characterId ?: JSONObject.NULL)
+            .put("cachedCharacter", record.cachedCharacter?.let(::encodeCharacter) ?: JSONObject.NULL)
+            .put("localizedClassName", record.localizedClassName ?: JSONObject.NULL)
+            .put("raceName", record.raceName ?: JSONObject.NULL)
+            .put("guildName", record.guildName ?: JSONObject.NULL)
+            .put("professions", profsArr)
+            .put("reportedStats", reportedStatsObj)
+            .put("missingFields", missingArr)
+            .put("blizzardLastUpdatedIso", record.blizzardLastUpdatedIso ?: JSONObject.NULL)
+            .put("lastSuccessfulImportMs", record.lastSuccessfulImportMs ?: JSONObject.NULL)
+            .toString()
+    }
+
+    private fun decodeSavedArmoryProfile(raw: String?): SavedArmoryProfileRecord? {
+        if (raw.isNullOrBlank()) return null
+        return runCatching {
+            val obj = JSONObject(raw)
+            val url = obj.optString("armoryUrl").takeIf { it.isNotBlank() } ?: return null
+            val profs = mutableListOf<ArmoryProfessionSnapshot>()
+            obj.optJSONArray("professions")?.let { arr ->
+                for (i in 0 until arr.length()) {
+                    val p = arr.optJSONObject(i) ?: continue
+                    val name = p.optString("name").takeIf { it.isNotBlank() } ?: continue
+                    profs += ArmoryProfessionSnapshot(
+                        name = name,
+                        skillPoints = p.optInt("skillPoints", 0),
+                        maxSkillPoints = p.optInt("maxSkillPoints", 300),
+                        isPrimary = p.optBoolean("isPrimary", true)
+                    )
+                }
+            }
+            val missing = mutableListOf<String>()
+            obj.optJSONArray("missingFields")?.let { arr ->
+                for (i in 0 until arr.length()) {
+                    arr.optString(i).takeIf { it.isNotBlank() }?.let { missing += it }
+                }
+            }
+            val statsObj = obj.optJSONObject("reportedStats")
+            fun optNullableInt(o: JSONObject?, k: String): Int? =
+                if (o == null || !o.has(k) || o.isNull(k)) null else o.optInt(k)
+            fun optNullableDouble(o: JSONObject?, k: String): Double? =
+                if (o == null || !o.has(k) || o.isNull(k)) null else o.optDouble(k).takeIf { !it.isNaN() }
+
+            val reportedStats = ArmoryReportedStats(
+                health = optNullableInt(statsObj, "health"),
+                mana = optNullableInt(statsObj, "mana"),
+                itemLevel = optNullableInt(statsObj, "itemLevel"),
+                strength = optNullableInt(statsObj, "strength"),
+                agility = optNullableInt(statsObj, "agility"),
+                intellect = optNullableInt(statsObj, "intellect"),
+                stamina = optNullableInt(statsObj, "stamina"),
+                spirit = optNullableInt(statsObj, "spirit"),
+                critPct = optNullableDouble(statsObj, "critPct"),
+                hastePct = optNullableDouble(statsObj, "hastePct"),
+                hitPct = optNullableDouble(statsObj, "hitPct"),
+                attackPower = optNullableInt(statsObj, "attackPower"),
+                attackDps = optNullableDouble(statsObj, "attackDps"),
+                spellPower = optNullableInt(statsObj, "spellPower"),
+                healingPower = optNullableInt(statsObj, "healingPower"),
+                manaRegen = optNullableInt(statsObj, "manaRegen"),
+                armor = optNullableInt(statsObj, "armor"),
+                dodgePct = optNullableDouble(statsObj, "dodgePct"),
+                parryPct = optNullableDouble(statsObj, "parryPct"),
+                blockPct = optNullableDouble(statsObj, "blockPct")
+            )
+
+            SavedArmoryProfileRecord(
+                armoryUrl = url,
+                locale = obj.optString("locale", "en-us"),
+                characterId = if (obj.isNull("characterId")) null else obj.optString("characterId").takeIf { it.isNotBlank() },
+                cachedCharacter = obj.optJSONObject("cachedCharacter")?.let(::decodeCharacter),
+                localizedClassName = if (obj.isNull("localizedClassName")) null else obj.optString("localizedClassName").takeIf { it.isNotBlank() },
+                raceName = if (obj.isNull("raceName")) null else obj.optString("raceName").takeIf { it.isNotBlank() },
+                guildName = if (obj.isNull("guildName")) null else obj.optString("guildName").takeIf { it.isNotBlank() },
+                professions = profs,
+                reportedStats = reportedStats,
+                talentTrees = readArmoryTalents(obj.optJSONArray("talentTrees")),
+                missingFields = missing,
+                blizzardLastUpdatedIso = if (obj.isNull("blizzardLastUpdatedIso")) null else obj.optString("blizzardLastUpdatedIso").takeIf { it.isNotBlank() },
+                lastSuccessfulImportMs = if (obj.isNull("lastSuccessfulImportMs")) null else obj.optLong("lastSuccessfulImportMs", 0L).takeIf { it > 0L }
+            )
+        }.getOrNull()
+    }
+
+    private fun encodeCharacter(c: ForeverCharacter): JSONObject {
+        val gearArr = JSONArray()
+        c.equippedItems.forEach { item ->
+            gearArr.put(
+                JSONObject()
+                    .put("slot", item.slot.name)
+                    .put("itemId", item.itemId)
+                    .put("name", item.name)
+                    .put("itemLevel", item.itemLevel)
+                    .put("rarity", item.rarity.name)
+                    .put("enchantName", item.enchantName ?: JSONObject.NULL)
+                    .put("stats", encodeStats(item.stats))
+            )
+        }
+        return JSONObject()
+            .put("id", c.id)
+            .put("name", c.name)
+            .put("region", c.region.code)
+            .put("ruleset", c.ruleset.apiName)
+            .put("faction", c.faction.name)
+            .put("wowClass", c.wowClass.name)
+            .put("spec", c.spec)
+            .put("level", c.level)
+            .put("averageItemLevel", c.averageItemLevel)
+            .put("sourceType", c.sourceType.name)
+            .put("renderUrl", c.renderUrl ?: JSONObject.NULL)
+            .put("talentsSummary", c.talentsSummary ?: JSONObject.NULL)
+            .put("equippedItems", gearArr)
+            .put("baseStats", encodeStats(c.baseStats))
+            .put("updatedAtEpochMs", c.updatedAtEpochMs)
+    }
+
+    private fun decodeCharacter(obj: JSONObject): ForeverCharacter {
+        val gear = mutableListOf<EquippedSlotItem>()
+        obj.optJSONArray("equippedItems")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val g = arr.optJSONObject(i) ?: continue
+                gear += EquippedSlotItem(
+                    slot = GearSlot.fromRaw(g.optString("slot")),
+                    itemId = g.optInt("itemId", 0),
+                    name = g.optString("name"),
+                    itemLevel = g.optInt("itemLevel", 0),
+                    rarity = ItemRarity.fromRaw(g.optString("rarity")),
+                    enchantName = if (g.isNull("enchantName")) null else g.optString("enchantName").takeIf { it.isNotBlank() },
+                    stats = decodeStats(g.optJSONObject("stats"))
+                )
+            }
+        }
+        return ForeverCharacter(
+            id = obj.optString("id"),
+            name = obj.optString("name"),
+            region = WowRegion.fromCode(obj.optString("region")),
+            ruleset = WowRuleset.fromApiName(obj.optString("ruleset")),
+            faction = WowFaction.fromRaw(obj.optString("faction")),
+            wowClass = WowClass.fromRaw(obj.optString("wowClass")),
+            spec = obj.optString("spec"),
+            level = obj.optInt("level", 60).coerceIn(1, 60),
+            averageItemLevel = obj.optInt("averageItemLevel", 0).coerceAtLeast(0),
+            sourceType = CharacterSourceType.fromRaw(obj.optString("sourceType")),
+            renderUrl = if (obj.isNull("renderUrl")) null else obj.optString("renderUrl").takeIf { it.isNotBlank() },
+            talentsSummary = if (obj.isNull("talentsSummary")) null else obj.optString("talentsSummary").takeIf { it.isNotBlank() },
+            equippedItems = gear,
+            baseStats = decodeStats(obj.optJSONObject("baseStats")),
+            updatedAtEpochMs = obj.optLong("updatedAtEpochMs", 0L)
+        )
+    }
+
+    private fun encodeStats(s: CharacterStats): JSONObject = JSONObject()
+        .put("strength", s.strength)
+        .put("agility", s.agility)
+        .put("stamina", s.stamina)
+        .put("intellect", s.intellect)
+        .put("spirit", s.spirit)
+        .put("attackPower", s.attackPower)
+        .put("spellPower", s.spellPower)
+        .put("healingPower", s.healingPower)
+        .put("hitPct", s.hitPct)
+        .put("critPct", s.critPct)
+        .put("hastePct", s.hastePct)
+        .put("mp5", s.mp5)
+        .put("armor", s.armor)
+        .put("weaponDps", s.weaponDps)
+
+    private fun decodeStats(obj: JSONObject?): CharacterStats {
+        if (obj == null) return CharacterStats()
+        return CharacterStats(
+            strength = obj.optDouble("strength", 0.0),
+            agility = obj.optDouble("agility", 0.0),
+            stamina = obj.optDouble("stamina", 0.0),
+            intellect = obj.optDouble("intellect", 0.0),
+            spirit = obj.optDouble("spirit", 0.0),
+            attackPower = obj.optDouble("attackPower", 0.0),
+            spellPower = obj.optDouble("spellPower", 0.0),
+            healingPower = obj.optDouble("healingPower", 0.0),
+            hitPct = obj.optDouble("hitPct", 0.0),
+            critPct = obj.optDouble("critPct", 0.0),
+            hastePct = obj.optDouble("hastePct", 0.0),
+            mp5 = obj.optDouble("mp5", 0.0),
+            armor = obj.optDouble("armor", 0.0),
+            weaponDps = obj.optDouble("weaponDps", 0.0)
+        )
+    }
+
+    private fun encodeCloudBackupMetadata(meta: CloudBackupMetadata): String = JSONObject()
+        .put("lastBackupEpochMs", meta.lastBackupEpochMs ?: JSONObject.NULL)
+        .put("lastMigrationEpochMs", meta.lastMigrationEpochMs ?: JSONObject.NULL)
+        .put("lastMigratedUid", meta.lastMigratedUid ?: JSONObject.NULL)
+        .put("pendingMigrationUid", meta.pendingMigrationUid ?: JSONObject.NULL)
+        .toString()
+
+    private fun decodeCloudBackupMetadata(raw: String?): CloudBackupMetadata {
+        if (raw.isNullOrBlank()) return CloudBackupMetadata()
+        return runCatching {
+            val obj = JSONObject(raw)
+            CloudBackupMetadata(
+                lastBackupEpochMs = if (obj.isNull("lastBackupEpochMs")) null else obj.optLong("lastBackupEpochMs", 0L).takeIf { it > 0L },
+                lastMigrationEpochMs = if (obj.isNull("lastMigrationEpochMs")) null else obj.optLong("lastMigrationEpochMs", 0L).takeIf { it > 0L },
+                lastMigratedUid = if (obj.isNull("lastMigratedUid")) null else obj.optString("lastMigratedUid").takeIf { it.isNotBlank() },
+                pendingMigrationUid = if (obj.isNull("pendingMigrationUid")) null else obj.optString("pendingMigrationUid").takeIf { it.isNotBlank() }
+            )
+        }.getOrDefault(CloudBackupMetadata())
+    }
+
+    private fun encodeMaruBridgeLinkMetadata(meta: MaruBridgeLinkMetadata): String = JSONObject()
+        .put("uriString", meta.uriString)
+        .put("displayName", meta.displayName)
+        .put("lastModifiedEpochMs", meta.lastModifiedEpochMs ?: JSONObject.NULL)
+        .put("lastContentSha256", meta.lastContentSha256 ?: JSONObject.NULL)
+        .put("lastSyncedAtEpochMs", meta.lastSyncedAtEpochMs ?: JSONObject.NULL)
+        .put("persistableGrantHeld", meta.persistableGrantHeld)
+        .put("consecutiveFailures", meta.consecutiveFailures)
+        .put("needsReselection", meta.needsReselection)
+        .toString()
+
+    private fun decodeMaruBridgeLinkMetadata(raw: String?): MaruBridgeLinkMetadata? {
+        if (raw.isNullOrBlank()) return null
+        return runCatching {
+            val obj = JSONObject(raw)
+            val uri = obj.optString("uriString").takeIf { it.isNotBlank() && it != "null" } ?: return null
+            MaruBridgeLinkMetadata(
+                uriString = uri,
+                displayName = obj.optString("displayName")
+                    .takeIf { it.isNotBlank() && it != "null" }
+                    ?: MaruBridgeLinkMetadata.DEFAULT_DISPLAY_NAME,
+                lastModifiedEpochMs = if (obj.isNull("lastModifiedEpochMs")) null
+                else obj.optLong("lastModifiedEpochMs", 0L).takeIf { it > 0L },
+                lastContentSha256 = if (obj.isNull("lastContentSha256")) null
+                else obj.optString("lastContentSha256").takeIf { it.isNotBlank() && it != "null" },
+                lastSyncedAtEpochMs = if (obj.isNull("lastSyncedAtEpochMs")) null
+                else obj.optLong("lastSyncedAtEpochMs", 0L).takeIf { it > 0L },
+                persistableGrantHeld = obj.optBoolean("persistableGrantHeld", true),
+                consecutiveFailures = obj.optInt("consecutiveFailures", 0).coerceAtLeast(0),
+                needsReselection = obj.optBoolean("needsReselection", false)
+            )
+        }.getOrNull()
+    }
+
+    private fun encodeCampfireSync(sync: CampfireSync): JSONObject =
+        encodeCampfireSyncJson(sync, ::encodeCharacter)
+
+    private fun encodeWowheadReagentLookups(map: Map<Int, WowheadReagentLookupCacheEntry>): String {
+        val obj = JSONObject()
+        map.forEach { (itemId, entry) ->
+            val recipesArr = JSONArray()
+            entry.recipes.forEach { ref ->
+                recipesArr.put(
+                    JSONObject()
+                        .put("id", ref.craftedItemId)
+                        .put("name", ref.craftedName)
+                )
+            }
+            obj.put(
+                itemId.toString(),
+                JSONObject()
+                    .put("itemId", entry.itemId)
+                    .put("itemName", entry.itemName ?: JSONObject.NULL)
+                    .put("checkedAtEpochMs", entry.checkedAtEpochMs)
+                    .put("recipes", recipesArr)
+            )
+        }
+        return obj.toString()
+    }
+
+    private fun decodeWowheadReagentLookups(raw: String?): Map<Int, WowheadReagentLookupCacheEntry> {
+        if (raw.isNullOrBlank()) return emptyMap()
+        val obj = runCatching { JSONObject(raw) }.getOrNull() ?: return emptyMap()
+        val out = LinkedHashMap<Int, WowheadReagentLookupCacheEntry>()
+        val keys = obj.keys()
+        while (keys.hasNext()) {
+            val key = keys.next()
+            val itemId = key.toIntOrNull()?.takeIf { it > 0 } ?: continue
+            val entryObj = obj.optJSONObject(key) ?: continue
+            val itemName = if (entryObj.isNull("itemName")) null else entryObj.optString("itemName").takeIf { it.isNotBlank() }
+            val checkedAt = entryObj.optLong("checkedAtEpochMs", 0L)
+            val recipesArr = entryObj.optJSONArray("recipes")
+            val recipes = buildList {
+                if (recipesArr != null) {
+                    for (i in 0 until recipesArr.length()) {
+                        val rObj = recipesArr.optJSONObject(i) ?: continue
+                        val craftedId = rObj.optInt("id", 0)
+                        val craftedName = rObj.optString("name").trim()
+                        if (craftedId > 0 && craftedName.isNotBlank()) {
+                            add(WowheadReagentRecipeRef(craftedItemId = craftedId, craftedName = craftedName))
+                        }
+                    }
+                }
+            }
+            out[itemId] = WowheadReagentLookupCacheEntry(
+                itemId = itemId,
+                itemName = itemName,
+                recipes = recipes,
+                checkedAtEpochMs = checkedAt
+            )
+        }
+        return out
+    }
+
+    companion object {
+        const val DEFAULT_PREFS_NAME = "maru_personal_local_store"
+        private const val KEY_USE_CLASS_COLOR = "appearance_use_class_color"
+        private const val KEY_MATCH_MARU_LOOK = "appearance_match_maru_look"
+        private const val KEY_DARK_THEME = "appearance_dark_theme"
+        private const val KEY_SHOW_RESET_TIMERS = "appearance_show_reset_timers"
+        private const val KEY_FONT_CHOICE = "appearance_font_choice"
+        private const val KEY_PROFESSION_PROFILES = "character_profession_profiles_json"
+        private const val KEY_FARM_RUN_LOGS = "farm_run_logs_json"
+        private const val KEY_CACHED_FARM_DROPS = "cached_farm_drop_observations_json"
+        private const val KEY_PINNED_PLANS = "pinned_gold_plans_json"
+        private const val KEY_SAVED_ARMORY_PROFILE = "saved_armory_profile_json"
+        private const val KEY_CLOUD_BACKUP_META = "cloud_backup_metadata_json"
+        private const val KEY_MARUBRIDGE_LINK_META = "marubridge_link_metadata_json"
+        private const val KEY_MAIN_CHARACTER_ID = "roster_main_character_id"
+        private const val KEY_CHARACTER_ORDER = "roster_character_order_json"
+        private const val PREFIX_ARMORY_PROFILE_V2 = "armory.profile.v2."
+        private const val PREFIX_PLAY_INTENT = "play.intent."
+        private const val PREFIX_IGNORED_FINDS = "campfire.ignored.finds."
+        private const val PREFIX_FOLLOWED_GUILD = "guild.followed.v1."
+        private const val PREFIX_GUILD_MEMBER_NOTE = "guild.member.note.v1."
+        private const val PREFIX_GUILD_PAIRING = "guild.pairing.v1."
+        private const val PREFIX_GUILD_MEMBER_PROFILE = "guild.member.profile.v1."
+        private const val KEY_ENGLISH_ITEM_NAMES = "verified_english_item_names_json"
+        private const val KEY_WOWHEAD_REAGENT_LOOKUPS = "wowhead_reagent_lookups_json"
+        private const val KEY_MATERIAL_VERDICT_MEMORY = "material_verdict_memory_json"
+        private const val PREFIX_HEARTH_BASELINE = "hearth.baseline.v1."
+        private const val KEY_SKETCHBOOK_MEMORIES = "hearth_sketchbook_memories_json"
+        private const val KEY_HEARTH_KEEPSAKES = "hearth_keepsakes_json"
+        private const val KEY_ACK_ARRIVALS = "hearth_ack_arrivals_json"
+        private const val KEY_LAST_SEEN_GUILD_EVENT_KEY = "last_seen_guild_event_key"
+        private const val KEY_LAST_APP_OPEN_MS = "hearth_last_app_open_epoch_ms"
+        private const val KEY_MARU_GREETING_HISTORY = "hearth_maru_greeting_history_json"
+    }
+}
+
+internal fun encodeCampfireSyncJson(
+    sync: CampfireSync,
+    encodeChar: (ForeverCharacter) -> JSONObject
+): JSONObject = JSONObject()
+    .put("gear", sync.gear?.let(encodeChar) ?: JSONObject.NULL)
+    .put("previousGear", sync.previousGear?.let(encodeChar) ?: JSONObject.NULL)
+    .put("market", sync.marketTime)
+    .put("margins", JSONObject(sync.margins))
+    .put("lines", JSONArray(sync.lines))
+    .put("checked", sync.checked)
+    .put("gearObserved", sync.gearObserved)
+    .put("marketPool", sync.marketPool ?: JSONObject.NULL)
+    .put("scoringProfileKey", sync.scoringProfileKey ?: JSONObject.NULL)
+    .put("hasNewResult", sync.hasNewResult)
+    .put("destinationKind", sync.destinationKind.name)
+    .put("destinationSlot", sync.destinationSlot?.name ?: JSONObject.NULL)
+    .put("destinationRecipeId", sync.destinationRecipeId ?: JSONObject.NULL)
+    .put("destinationRecipeName", sync.destinationRecipeName ?: JSONObject.NULL)
+    .put("destinationIsTransmute", sync.destinationIsTransmute)
+    .put("destinationRecipeGain", sync.destinationRecipeGain ?: JSONObject.NULL)
+    .put("reactionLine", sync.reactionLine ?: JSONObject.NULL)
+    .put("armoryOutcome", sync.armoryOutcome.name)
+    .put("guildOutcome", sync.guildOutcome.name)
+    .put("marketOutcome", sync.marketOutcome.name)
+
+internal fun decodeCampfireSyncJson(
+    json: JSONObject,
+    decodeChar: (JSONObject) -> ForeverCharacter
+): CampfireSync {
+    val margins = json.optJSONObject("margins") ?: JSONObject()
+    val lines = json.optJSONArray("lines") ?: JSONArray()
+    val destKind = runCatching {
+        CampfireDestinationKind.valueOf(json.optString("destinationKind", CampfireDestinationKind.NONE.name))
+    }.getOrDefault(CampfireDestinationKind.NONE)
+    val destSlot = json.optString("destinationSlot").takeIf { it.isNotBlank() && it != "null" }
+        ?.let { runCatching { GearSlot.valueOf(it) }.getOrNull() }
+    val destRecipeId = if (!json.has("destinationRecipeId") || json.isNull("destinationRecipeId")) {
+        null
+    } else {
+        json.optInt("destinationRecipeId", 0).takeIf { it > 0 }
+    }
+    fun decodeOutcome(field: String): SyncSourceOutcome = runCatching {
+        SyncSourceOutcome.valueOf(json.optString(field, SyncSourceOutcome.NOT_ATTEMPTED.name))
+    }.getOrDefault(SyncSourceOutcome.NOT_ATTEMPTED)
+    return CampfireSync(
+        gear = json.optJSONObject("gear")?.let(decodeChar),
+        marketTime = json.optLong("market", 0L),
+        margins = margins.keys().asSequence().associateWith { margins.getLong(it) },
+        lines = (0 until lines.length()).map { lines.getString(it) },
+        checked = json.optLong("checked", 0L),
+        gearObserved = json.optLong("gearObserved", 0L),
+        marketPool = json.optString("marketPool").takeIf { it.isNotBlank() && it != "null" },
+        scoringProfileKey = json.optString("scoringProfileKey").takeIf { it.isNotBlank() && it != "null" },
+        hasNewResult = json.optBoolean("hasNewResult", false),
+        destinationKind = destKind,
+        destinationSlot = destSlot,
+        destinationRecipeId = destRecipeId,
+        destinationRecipeName = json.optString("destinationRecipeName").takeIf { it.isNotBlank() && it != "null" },
+        destinationIsTransmute = json.optBoolean("destinationIsTransmute", false),
+        destinationRecipeGain = if (!json.has("destinationRecipeGain") || json.isNull("destinationRecipeGain")) null else json.optLong("destinationRecipeGain"),
+        reactionLine = json.optString("reactionLine").takeIf { it.isNotBlank() && it != "null" },
+        previousGear = json.optJSONObject("previousGear")?.let(decodeChar),
+        armoryOutcome = decodeOutcome("armoryOutcome"),
+        guildOutcome = decodeOutcome("guildOutcome"),
+        marketOutcome = decodeOutcome("marketOutcome")
+    )
+}
+
+/**
+ * Strictly idempotent merge of transferred [incoming] personal state into [current]:
+ * - Preserves transferred roster order & main character without creating duplicates.
+ * - Unions per-character ignores and restores roles (`playIntents`).
+ * - Restores `campfire`, `syncs`, `savedArmoryProfiles`, and `followedGuilds` directly
+ *   without manufacturing false accomplishments or guild milestones (even if imported twice).
+ */
+internal fun mergePersonalStateIdempotent(
+    current: PersonalLocalState,
+    incoming: PersonalLocalState
+): PersonalLocalState {
+    // Roster order: incoming order takes precedence when present, preserving any extra local IDs after it
+    val mergedOrder = (incoming.characterOrder + current.characterOrder)
+        .filter { it.isNotBlank() }
+        .distinct()
+    val mergedMain = incoming.mainCharacterId?.takeIf { it.isNotBlank() }
+        ?: current.mainCharacterId?.takeIf { it.isNotBlank() }
+        ?: mergedOrder.firstOrNull()
+
+    // Per-character ignores: set union (strictly idempotent)
+    val mergedIgnores = (current.ignoredFindItemIds.keys + incoming.ignoredFindItemIds.keys)
+        .associateWith { id ->
+            (current.ignoredFindItemIds[id].orEmpty() + incoming.ignoredFindItemIds[id].orEmpty())
+                .filter { it > 0 }
+                .toSet()
+        }
+        .filterValues { it.isNotEmpty() }
+
+    // Per-character roles: incoming wins when present, keeping local-only characters intact
+    val mergedPlayIntents = current.playIntents + incoming.playIntents
+
+    // Followed guilds: keep record with newer check or higher syncCount while preserving per-event timestamps
+    val mergedGuilds = current.followedGuilds.toMutableMap()
+    incoming.followedGuilds.forEach { (key, inc) ->
+        val cur = mergedGuilds[key]
+        if (cur == null) {
+            mergedGuilds[key] = inc
+        } else {
+            val incTime = inc.lastCheckedAtEpochMs ?: inc.followedAtEpochMs
+            val curTime = cur.lastCheckedAtEpochMs ?: cur.followedAtEpochMs
+            val primary = if (incTime > curTime || (incTime == curTime && inc.syncCount > cur.syncCount)) inc else cur
+            val secondary = if (primary === inc) cur else inc
+            val mergedMilestones = GuildLedger.mergeMilestones(
+                guildKey = primary.guildKey,
+                existing = secondary.lastMilestones,
+                existingFallbackObservedAt = secondary.lastMilestonesObservedAtEpochMs ?: secondary.lastCheckedAtEpochMs,
+                incoming = primary.lastMilestones,
+                incomingFallbackObservedAt = primary.lastMilestonesObservedAtEpochMs ?: primary.lastCheckedAtEpochMs,
+                nowMs = maxOf(incTime, curTime)
+            )
+            val mergedObservedAt = mergedMilestones.mapNotNull { it.detectedAtMillis?.takeIf { ts -> ts > 0L } }.maxOrNull()
+                ?: primary.lastMilestonesObservedAtEpochMs
+            mergedGuilds[key] = primary.copy(
+                lastMilestones = mergedMilestones,
+                lastMilestonesObservedAtEpochMs = if (mergedMilestones.isEmpty()) null else mergedObservedAt
+            )
+        }
+    }
+
+    // Campfire memory: direct restore (never calls observe() -> zero false gear arrivals!)
+    val mergedCampfire = current.campfire.toMutableMap()
+    incoming.campfire.forEach { (key, inc) ->
+        val cur = mergedCampfire[key]
+        if (cur == null || inc.observed > cur.observed || (inc.observed == cur.observed && cur.previous == null && inc.previous != null)) {
+            mergedCampfire[key] = inc
+        }
+    }
+
+    // Campfire syncs: direct restore (keeps newer checked/gearObserved -> zero false accomplishments!)
+    val mergedSyncs = current.syncs.toMutableMap()
+    incoming.syncs.forEach { (key, inc) ->
+        val cur = mergedSyncs[key]
+        if (cur == null || inc.checked > cur.checked || inc.gearObserved > cur.gearObserved) {
+            mergedSyncs[key] = inc
+        }
+    }
+
+    // Saved Armory profiles: keep newer import per key
+    val mergedArmory = current.savedArmoryProfiles.toMutableMap()
+    incoming.savedArmoryProfiles.forEach { (key, inc) ->
+        val cur = mergedArmory[key]
+        val incTs = inc.lastSuccessfulImportMs ?: 0L
+        val curTs = cur?.lastSuccessfulImportMs ?: 0L
+        if (cur == null || incTs > curTs) {
+            mergedArmory[key] = inc
+        }
+    }
+
+    // Professions: merge per character (incoming wins if local absent or incoming has more professions/recipes)
+    val mergedProfs = current.professionProfiles.toMutableMap()
+    incoming.professionProfiles.forEach { (charId, inc) ->
+        val cur = mergedProfs[charId]
+        if (cur == null) {
+            mergedProfs[charId] = inc
+        } else {
+            val profMap = (cur.professions + inc.professions).associateBy { it.name.lowercase() }.values.toList()
+            mergedProfs[charId] = CharacterProfessionProfile(
+                characterId = charId,
+                professions = profMap,
+                knownRecipeIds = cur.knownRecipeIds + inc.knownRecipeIds,
+                ownedMaterials = cur.ownedMaterials + inc.ownedMaterials,
+                scannedRecipes = mergeScannedRecipes(cur.scannedRecipes, inc.scannedRecipes)
+            )
+        }
+    }
+
+    // Pinned gold plans: deduplicate by id, newest first
+    val mergedPins = (incoming.pinnedPlans + current.pinnedPlans)
+        .distinctBy { it.id }
+        .sortedByDescending { it.pinnedAtEpochMs }
+        .take(40)
+
+    // Farm run logs: deduplicate by id, newest first
+    val mergedLogs = (incoming.farmRunLogs + current.farmRunLogs)
+        .distinctBy { it.id }
+        .sortedByDescending { it.recordedAtEpochMs }
+        .take(120)
+
+    // Leveling selections: merge by characterId
+    val mergedLeveling = current.levelingSelections + incoming.levelingSelections
+
+    // Material verdict history: keep newer observation per key without manufacturing flips
+    val mergedVerdicts = current.materialVerdictMemory.toMutableMap()
+    incoming.materialVerdictMemory.forEach { (key, inc) ->
+        val cur = mergedVerdicts[key]
+        if (cur == null || inc.observedAtEpochMs > cur.observedAtEpochMs) {
+            mergedVerdicts[key] = inc
+        }
+    }
+
+    // Guild planning notes: keep newer update per member key
+    val mergedGuildNotes = current.guildMemberPlanningNotes.toMutableMap()
+    incoming.guildMemberPlanningNotes.forEach { (key, inc) ->
+        val cur = mergedGuildNotes[key]
+        if (cur == null || inc.updatedAtEpochMs >= cur.updatedAtEpochMs) {
+            mergedGuildNotes[key] = inc
+        }
+    }
+
+    // Per-character guild pairings & "Next time we play" notes: keep newer update per pairing key
+    val mergedGuildPairings = current.guildPairings.toMutableMap()
+    incoming.guildPairings.forEach { (key, inc) ->
+        val cur = mergedGuildPairings[key]
+        if (cur == null || inc.updatedAtEpochMs >= cur.updatedAtEpochMs) {
+            mergedGuildPairings[key] = inc
+        }
+    }
+
+    // Cached guildmate profiles: merge per member key preserving newer checks & prior verified data
+    val mergedCachedGuildProfiles = current.cachedGuildMemberProfiles.toMutableMap()
+    incoming.cachedGuildMemberProfiles.forEach { (key, inc) ->
+        mergedCachedGuildProfiles[key] = GuildPlanning.mergeCachedProfile(mergedCachedGuildProfiles[key], inc)
+    }
+
+    // Hearth baselines, sketchbook memories, and keepsakes: idempotent union preserving original snapshots
+    val mergedBaselines = current.characterHearthBaselines.toMutableMap()
+    incoming.characterHearthBaselines.forEach { (key, inc) ->
+        val cur = mergedBaselines[key]
+        if (cur == null) {
+            mergedBaselines[key] = inc
+        } else {
+            mergedBaselines[key] = cur.copy(
+                firstSeenEpochMs = minOf(cur.firstSeenEpochMs, inc.firstSeenEpochMs),
+                firstSeenLevel = minOf(cur.firstSeenLevel, inc.firstSeenLevel),
+                lastObservedLevel = maxOf(cur.lastObservedLevel, inc.lastObservedLevel),
+                firstSeenProfessionSkills = cur.firstSeenProfessionSkills + inc.firstSeenProfessionSkills.filterKeys { it !in cur.firstSeenProfessionSkills },
+                lastObservedProfessionSkills = (cur.lastObservedProfessionSkills.keys + inc.lastObservedProfessionSkills.keys).associateWith { p ->
+                    maxOf(cur.lastObservedProfessionSkills[p] ?: 0, inc.lastObservedProfessionSkills[p] ?: 0)
+                },
+                lastBankImportHash = inc.lastBankImportHash ?: cur.lastBankImportHash,
+                lastBankObservedEpochMs = maxOfNotNull(cur.lastBankObservedEpochMs, inc.lastBankObservedEpochMs)
+            )
+        }
+    }
+    val mergedSketchbook = mergeSketchbookMemories(current.sketchbookMemories, incoming.sketchbookMemories)
+    val mergedKeepsakes = mergeHearthKeepsakes(current.hearthKeepsakes, incoming.hearthKeepsakes)
+    val mergedAcks = (current.acknowledgedArrivalKeys + incoming.acknowledgedArrivalKeys).toList().takeLast(200).toSet()
+    val mergedLastOpen = maxOfNotNull(current.lastAppOpenEpochMs, incoming.lastAppOpenEpochMs)
+    val mergedGreetingHistory = mergeMaruGreetingMemory(current.maruGreetingHistory, incoming.maruGreetingHistory)
+
+    return current.copy(
+        enchantReminders = incoming.enchantReminders,
+        appearance = incoming.appearance,
+        mainCharacterId = mergedMain,
+        characterOrder = mergedOrder,
+        playIntents = mergedPlayIntents,
+        ignoredFindItemIds = mergedIgnores,
+        followedGuilds = mergedGuilds,
+        guildMemberPlanningNotes = mergedGuildNotes,
+        guildPairings = mergedGuildPairings,
+        cachedGuildMemberProfiles = mergedCachedGuildProfiles,
+        verifiedEnglishItemNames = current.verifiedEnglishItemNames + incoming.verifiedEnglishItemNames,
+        wowheadReagentLookups = current.wowheadReagentLookups + incoming.wowheadReagentLookups,
+        materialVerdictMemory = mergedVerdicts,
+        characterHearthBaselines = mergedBaselines,
+        sketchbookMemories = mergedSketchbook,
+        hearthKeepsakes = mergedKeepsakes,
+        acknowledgedArrivalKeys = mergedAcks,
+        lastSeenGuildEventKey = incoming.lastSeenGuildEventKey ?: current.lastSeenGuildEventKey,
+        lastAppOpenEpochMs = mergedLastOpen,
+        maruGreetingHistory = mergedGreetingHistory,
+        campfire = mergedCampfire,
+        syncs = mergedSyncs,
+        savedArmoryProfiles = mergedArmory,
+        savedArmoryProfile = mergedArmory.values.maxByOrNull { it.lastSuccessfulImportMs ?: 0L }
+            ?: current.savedArmoryProfile
+            ?: incoming.savedArmoryProfile,
+        professionProfiles = mergedProfs,
+        pinnedPlans = mergedPins,
+        farmRunLogs = mergedLogs,
+        levelingSelections = mergedLeveling
+    )
+}
+
+internal fun mergeScannedRecipes(
+    current: Map<String, ScannedProfessionRecipes>,
+    incoming: Map<String, ScannedProfessionRecipes>
+): Map<String, ScannedProfessionRecipes> {
+    if (incoming.isEmpty()) return current
+    if (current.isEmpty()) return incoming
+    val merged = LinkedHashMap<String, ScannedProfessionRecipes>()
+    val allProfs = (current.values + incoming.values)
+    allProfs.forEach { candidate ->
+        val pKey = professionKey(candidate.profession)
+        val existingEntry = merged.entries.firstOrNull { professionKey(it.key) == pKey }
+        if (existingEntry == null) {
+            merged[candidate.profession] = candidate
+        } else if (candidate.scannedAtEpochSec >= existingEntry.value.scannedAtEpochSec) {
+            merged.remove(existingEntry.key)
+            merged[candidate.profession] = candidate
+        }
+    }
+    return merged
+}
+
+internal fun encodeScannedRecipesJson(map: Map<String, ScannedProfessionRecipes>): JSONObject {
+    val root = JSONObject()
+    map.forEach { (profName, profScan) ->
+        val entriesArr = JSONArray()
+        profScan.entries.forEach { entry ->
+            val reagentsArr = JSONArray()
+            entry.reagents.forEach { r ->
+                reagentsArr.put(
+                    JSONObject()
+                        .put("id", r.id)
+                        .put("name", r.name)
+                        .put("count", r.count)
+                )
+            }
+            entriesArr.put(
+                JSONObject()
+                    .put("name", entry.name)
+                    .put("learned", entry.learned)
+                    .put("difficulty", entry.difficulty)
+                    .put("craftedItemId", entry.craftedItemId)
+                    .put("minMade", entry.minMade)
+                    .put("maxMade", entry.maxMade)
+                    .put("reagents", reagentsArr)
+            )
+        }
+        root.put(
+            profName,
+            JSONObject()
+                .put("profession", profScan.profession)
+                .put("skill", profScan.skill)
+                .put("maxSkill", profScan.maxSkill)
+                .put("scannedAtEpochSec", profScan.scannedAtEpochSec)
+                .put("learnedCount", profScan.learnedCount)
+                .put("unlearnedCount", profScan.unlearnedCount)
+                .put("entries", entriesArr)
+        )
+    }
+    return root
+}
+
+internal fun decodeScannedRecipesJson(obj: JSONObject?): Map<String, ScannedProfessionRecipes> {
+    if (obj == null) return emptyMap()
+    val result = linkedMapOf<String, ScannedProfessionRecipes>()
+    val keys = obj.keys()
+    while (keys.hasNext()) {
+        val profKey = keys.next()
+        val pObj = obj.optJSONObject(profKey) ?: continue
+        val profName = pObj.optString("profession", profKey).takeIf { it.isNotBlank() } ?: continue
+        val entriesArr = pObj.optJSONArray("entries")
+        val entries = mutableListOf<ScannedTradeSkillRecipe>()
+        if (entriesArr != null) {
+            for (j in 0 until entriesArr.length()) {
+                val eObj = entriesArr.optJSONObject(j) ?: continue
+                val rName = eObj.optString("name").takeIf { it.isNotBlank() } ?: continue
+                val reagentsArr = eObj.optJSONArray("reagents")
+                val reagents = mutableListOf<ScannedRecipeReagent>()
+                if (reagentsArr != null) {
+                    for (k in 0 until reagentsArr.length()) {
+                        val rObj = reagentsArr.optJSONObject(k) ?: continue
+                        val rId = rObj.optInt("id", 0).coerceAtLeast(0)
+                        val matName = rObj.optString("name", "")
+                        val count = rObj.optInt("count", 1).coerceAtLeast(1)
+                        if (rId > 0 || matName.isNotBlank()) {
+                            reagents += ScannedRecipeReagent(id = rId, name = matName, count = count)
+                        }
+                    }
+                }
+                val minMade = eObj.optInt("minMade", 1).coerceAtLeast(1)
+                val maxMade = eObj.optInt("maxMade", minMade).coerceAtLeast(minMade)
+                entries += ScannedTradeSkillRecipe(
+                    name = rName,
+                    learned = eObj.optBoolean("learned", false),
+                    difficulty = eObj.optString("difficulty", "unknown"),
+                    craftedItemId = eObj.optInt("craftedItemId", 0).coerceAtLeast(0),
+                    minMade = minMade,
+                    maxMade = maxMade,
+                    reagents = reagents
+                )
+            }
+        }
+        result[profName] = ScannedProfessionRecipes(
+            profession = profName,
+            skill = pObj.optInt("skill", 0),
+            maxSkill = pObj.optInt("maxSkill", 0),
+            scannedAtEpochSec = pObj.optLong("scannedAtEpochSec", 0L),
+            learnedCount = pObj.optInt("learnedCount", entries.count { it.learned }),
+            unlearnedCount = pObj.optInt("unlearnedCount", entries.count { !it.learned }),
+            entries = entries
+        )
+    }
+    return result
+}
+
+internal fun mergeMaterialVerdictObservations(
+    current: Map<String, MaterialVerdictObservation>,
+    incoming: Map<String, MaterialVerdictObservation>
+): Map<String, MaterialVerdictObservation> {
+    val definitive = setOf("KEEP", "SELL")
+    val next = current.toMutableMap()
+    incoming.forEach { (key, obs) ->
+        if (obs.observedAtEpochMs <= 0L || obs.verdictName !in definitive) return@forEach
+        val existing = next[key]
+        when {
+            existing == null -> {
+                next[key] = obs.copy(
+                    previousVerdictName = null,
+                    previousRecipeName = null,
+                    previousObservedAtEpochMs = null
+                )
+            }
+            obs.observedAtEpochMs > existing.observedAtEpochMs -> {
+                next[key] = obs.copy(
+                    previousVerdictName = existing.verdictName,
+                    previousRecipeName = existing.bestRecipeName,
+                    previousObservedAtEpochMs = existing.observedAtEpochMs
+                )
+            }
+        }
+    }
+    return next
+}
+
+private fun encodeMaterialVerdictMemory(map: Map<String, MaterialVerdictObservation>): String {
+    val root = JSONObject()
+    map.forEach { (key, obs) ->
+        root.put(
+            key,
+            JSONObject()
+                .put("verdictName", obs.verdictName)
+                .put("bestRecipeId", obs.bestRecipeId ?: JSONObject.NULL)
+                .put("bestRecipeName", obs.bestRecipeName ?: JSONObject.NULL)
+                .put("markedGainCopper", obs.markedGainCopper ?: JSONObject.NULL)
+                .put("observedAtEpochMs", obs.observedAtEpochMs)
+                .put("previousVerdictName", obs.previousVerdictName ?: JSONObject.NULL)
+                .put("previousRecipeName", obs.previousRecipeName ?: JSONObject.NULL)
+                .put("previousObservedAtEpochMs", obs.previousObservedAtEpochMs ?: JSONObject.NULL)
+        )
+    }
+    return root.toString()
+}
+
+private fun decodeMaterialVerdictMemory(raw: String?): Map<String, MaterialVerdictObservation> {
+    if (raw.isNullOrBlank()) return emptyMap()
+    return runCatching {
+        val root = JSONObject(raw)
+        buildMap {
+            root.keys().forEach { key ->
+                val obj = root.optJSONObject(key) ?: return@forEach
+                val verdictName = obj.optString("verdictName").takeIf { it.isNotBlank() } ?: return@forEach
+                val observed = obj.optLong("observedAtEpochMs", 0L)
+                if (observed <= 0L) return@forEach
+                put(
+                    key,
+                    MaterialVerdictObservation(
+                        verdictName = verdictName,
+                        bestRecipeId = if (obj.isNull("bestRecipeId")) null else obj.optInt("bestRecipeId", 0).takeIf { it > 0 },
+                        bestRecipeName = if (obj.isNull("bestRecipeName")) null else obj.optString("bestRecipeName").takeIf { it.isNotBlank() && it != "null" },
+                        markedGainCopper = if (obj.isNull("markedGainCopper")) null else obj.optLong("markedGainCopper"),
+                        observedAtEpochMs = observed,
+                        previousVerdictName = if (obj.isNull("previousVerdictName")) null else obj.optString("previousVerdictName").takeIf { it.isNotBlank() && it != "null" },
+                        previousRecipeName = if (obj.isNull("previousRecipeName")) null else obj.optString("previousRecipeName").takeIf { it.isNotBlank() && it != "null" },
+                        previousObservedAtEpochMs = if (obj.isNull("previousObservedAtEpochMs")) null else obj.optLong("previousObservedAtEpochMs", 0L).takeIf { it > 0L }
+                    )
+                )
+            }
+        }
+    }.getOrDefault(emptyMap())
+}
+
+internal fun encodeGuildSnapshotJson(snap: GuildSnapshot): JSONObject {
+    val membersArr = JSONArray()
+    snap.members.forEach { m ->
+        membersArr.put(
+            JSONObject()
+                .put("characterSlug", m.characterSlug)
+                .put("name", m.name)
+                .put("level", m.level)
+                .put("wowClass", m.wowClass?.name ?: JSONObject.NULL)
+                .put("rankId", m.rankId)
+                .put("rankName", m.rankName ?: JSONObject.NULL)
+                .put("raceName", m.raceName ?: JSONObject.NULL)
+                .put("armoryUrl", m.armoryUrl ?: JSONObject.NULL)
+                .put("isOutdated", m.isOutdated)
+                .put("rosterSpecName", m.rosterSpecName ?: JSONObject.NULL)
+                .put("rosterRoleRaw", m.rosterRoleRaw ?: JSONObject.NULL)
+        )
+    }
+    return JSONObject()
+        .put("guildKey", snap.guildKey)
+        .put("slug", snap.slug)
+        .put("name", snap.name)
+        .put("region", snap.region.code)
+        .put("faction", snap.faction?.name ?: JSONObject.NULL)
+        .put("ruleset", snap.ruleset?.apiName ?: JSONObject.NULL)
+        .put("memberCount", snap.memberCount)
+        .put("members", membersArr)
+        .put("observedAtEpochMs", snap.observedAtEpochMs)
+        .put("guildUrl", snap.guildUrl)
+        .put("isComplete", snap.isComplete)
+        .put("checkedMemberCount", snap.checkedMemberCount)
+}
+
+internal fun decodeGuildSnapshotJson(obj: JSONObject?): GuildSnapshot? {
+    if (obj == null) return null
+    val guildKey = obj.optString("guildKey").takeIf { it.isNotBlank() && it != "null" } ?: return null
+    val slug = obj.optString("slug").takeIf { it.isNotBlank() && it != "null" } ?: return null
+    val name = obj.optString("name").takeIf { it.isNotBlank() && it != "null" } ?: return null
+    val region = WowRegion.fromCode(obj.optString("region"))
+    val faction = if (obj.isNull("faction")) null else obj.optString("faction")
+        .takeIf { it.isNotBlank() && it != "null" }
+        ?.let { runCatching { WowFaction.valueOf(it) }.getOrNull() }
+    val ruleset = if (obj.isNull("ruleset")) null else obj.optString("ruleset")
+        .takeIf { it.isNotBlank() && it != "null" }
+        ?.let { WowRuleset.fromApiName(it) }
+    val members = mutableListOf<GuildRosterMemberSnapshot>()
+    obj.optJSONArray("members")?.let { arr ->
+        for (i in 0 until arr.length()) {
+            val m = arr.optJSONObject(i) ?: continue
+            val mSlug = m.optString("characterSlug").takeIf { it.isNotBlank() && it != "null" } ?: continue
+            val mName = m.optString("name").takeIf { it.isNotBlank() && it != "null" } ?: continue
+            val wowClass = if (m.isNull("wowClass")) null else m.optString("wowClass")
+                .takeIf { it.isNotBlank() && it != "null" }
+                ?.let { runCatching { WowClass.valueOf(it) }.getOrNull() }
+            members += GuildRosterMemberSnapshot(
+                characterSlug = mSlug,
+                name = mName,
+                level = if (m.has("level") && !m.isNull("level")) m.optInt("level", 0).coerceIn(0, 60) else 0,
+                wowClass = wowClass,
+                rankId = if (m.has("rankId") && !m.isNull("rankId")) m.optInt("rankId", -1) else -1,
+                rankName = if (m.isNull("rankName")) null else m.optString("rankName").takeIf { it.isNotBlank() && it != "null" },
+                raceName = if (m.isNull("raceName")) null else m.optString("raceName").takeIf { it.isNotBlank() && it != "null" },
+                armoryUrl = if (m.isNull("armoryUrl")) null else m.optString("armoryUrl").takeIf { it.isNotBlank() && it != "null" },
+                isOutdated = m.optBoolean("isOutdated", false),
+                rosterSpecName = if (m.isNull("rosterSpecName")) null else m.optString("rosterSpecName").takeIf { it.isNotBlank() && it != "null" },
+                rosterRoleRaw = if (m.isNull("rosterRoleRaw")) null else m.optString("rosterRoleRaw").takeIf { it.isNotBlank() && it != "null" }
+            )
+        }
+    }
+    val memberCount = obj.optInt("memberCount", members.size).coerceAtLeast(members.size)
+    val defaultComplete = members.isNotEmpty() && members.size >= memberCount
+    val isComplete = if (obj.has("isComplete") && !obj.isNull("isComplete")) obj.optBoolean("isComplete", defaultComplete) else defaultComplete
+    val checkedMemberCount = if (obj.has("checkedMemberCount") && !obj.isNull("checkedMemberCount")) {
+        obj.optInt("checkedMemberCount", members.size).coerceIn(0, memberCount.coerceAtLeast(members.size))
+    } else {
+        members.size
+    }
+    return GuildSnapshot(
+        guildKey = guildKey,
+        slug = slug,
+        name = name,
+        region = region,
+        faction = faction,
+        ruleset = ruleset,
+        memberCount = memberCount,
+        members = members,
+        observedAtEpochMs = obj.optLong("observedAtEpochMs", 0L),
+        guildUrl = obj.optString("guildUrl").takeIf { it.isNotBlank() && it != "null" }
+            ?: GuildLedger.canonicalGuildUrl(region, slug),
+        isComplete = isComplete,
+        checkedMemberCount = checkedMemberCount
+    )
+}
+
+internal fun encodeFollowedGuildRecord(record: FollowedGuildRecord): JSONObject {
+    val milestonesArr = JSONArray()
+    record.lastMilestones.forEach { m ->
+        milestonesArr.put(
+            JSONObject()
+                .put("kind", m.kind.name)
+                .put("headline", m.headline)
+                .put("detail", m.detail)
+                .put("characterSlug", m.characterSlug ?: JSONObject.NULL)
+                .put("memberName", m.memberName ?: JSONObject.NULL)
+                .put("fromLevel", m.fromLevel ?: JSONObject.NULL)
+                .put("toLevel", m.toLevel ?: JSONObject.NULL)
+                .put("detectedAtMillis", m.detectedAtMillis ?: JSONObject.NULL)
+        )
+    }
+    return JSONObject()
+        .put("guildKey", record.guildKey)
+        .put("slug", record.slug)
+        .put("name", record.name)
+        .put("region", record.region.code)
+        .put("faction", record.faction?.name ?: JSONObject.NULL)
+        .put("ruleset", record.ruleset?.apiName ?: JSONObject.NULL)
+        .put("guildUrl", record.guildUrl)
+        .put("followedAtEpochMs", record.followedAtEpochMs)
+        .put("baseline", record.baseline?.let(::encodeGuildSnapshotJson) ?: JSONObject.NULL)
+        .put("latest", record.latest?.let(::encodeGuildSnapshotJson) ?: JSONObject.NULL)
+        .put("previous", record.previous?.let(::encodeGuildSnapshotJson) ?: JSONObject.NULL)
+        .put("lastCompleteSnapshot", record.lastCompleteSnapshot?.let(::encodeGuildSnapshotJson) ?: JSONObject.NULL)
+        .put("lastCheckedAtEpochMs", record.lastCheckedAtEpochMs ?: JSONObject.NULL)
+        .put("syncCount", record.syncCount)
+        .put("lastMilestones", milestonesArr)
+        .put("lastMilestonesObservedAtEpochMs", record.lastMilestonesObservedAtEpochMs ?: JSONObject.NULL)
+}
+
+internal fun decodeFollowedGuildRecord(raw: String?): FollowedGuildRecord? {
+    if (raw.isNullOrBlank()) return null
+    return runCatching { decodeFollowedGuildRecordJson(JSONObject(raw)) }.getOrNull()
+}
+
+internal fun decodeFollowedGuildRecordJson(obj: JSONObject?): FollowedGuildRecord? {
+    if (obj == null) return null
+    val guildKey = obj.optString("guildKey").takeIf { it.isNotBlank() && it != "null" } ?: return null
+    val slug = obj.optString("slug").takeIf { it.isNotBlank() && it != "null" } ?: return null
+    val name = obj.optString("name").takeIf { it.isNotBlank() && it != "null" } ?: return null
+    val region = WowRegion.fromCode(obj.optString("region"))
+    val faction = if (obj.isNull("faction")) null else obj.optString("faction")
+        .takeIf { it.isNotBlank() && it != "null" }
+        ?.let { runCatching { WowFaction.valueOf(it) }.getOrNull() }
+    val ruleset = if (obj.isNull("ruleset")) null else obj.optString("ruleset")
+        .takeIf { it.isNotBlank() && it != "null" }
+        ?.let { WowRuleset.fromApiName(it) }
+    val milestones = mutableListOf<GuildMilestone>()
+    obj.optJSONArray("lastMilestones")?.let { arr ->
+        for (i in 0 until arr.length()) {
+            val m = arr.optJSONObject(i) ?: continue
+            val kind = runCatching { GuildMilestoneKind.valueOf(m.optString("kind")) }
+                .getOrDefault(GuildMilestoneKind.ROSTER_COUNT)
+            val headline = m.optString("headline").takeIf { it.isNotBlank() && it != "null" } ?: continue
+            milestones += GuildMilestone(
+                kind = kind,
+                headline = headline,
+                detail = m.optString("detail", ""),
+                characterSlug = if (m.isNull("characterSlug")) null else m.optString("characterSlug").takeIf { it.isNotBlank() && it != "null" },
+                memberName = if (m.isNull("memberName")) null else m.optString("memberName").takeIf { it.isNotBlank() && it != "null" },
+                fromLevel = if (m.isNull("fromLevel") || !m.has("fromLevel")) null else m.optInt("fromLevel", 0).takeIf { it > 0 },
+                toLevel = if (m.isNull("toLevel") || !m.has("toLevel")) null else m.optInt("toLevel", 0).takeIf { it > 0 },
+                detectedAtMillis = if (m.isNull("detectedAtMillis") || !m.has("detectedAtMillis")) null
+                else m.optLong("detectedAtMillis", 0L).takeIf { it > 0L }
+            )
+        }
+    }
+    val decodedBaseline = decodeGuildSnapshotJson(obj.optJSONObject("baseline"))
+    val decodedLatest = decodeGuildSnapshotJson(obj.optJSONObject("latest"))
+    val decodedLastComplete = decodeGuildSnapshotJson(obj.optJSONObject("lastCompleteSnapshot"))
+        ?: decodedLatest?.takeIf { it.isComplete }
+        ?: decodedBaseline?.takeIf { it.isComplete }
+    val decodedLastCheckedAt = if (obj.isNull("lastCheckedAtEpochMs")) null
+        else obj.optLong("lastCheckedAtEpochMs", 0L).takeIf { it > 0L }
+    val rawMilestonesObservedAt = if (obj.isNull("lastMilestonesObservedAtEpochMs")) null
+        else obj.optLong("lastMilestonesObservedAtEpochMs", 0L).takeIf { it > 0L }
+    val newestPerEventTs = milestones.mapNotNull { it.detectedAtMillis?.takeIf { ts -> ts > 0L } }.maxOrNull()
+    val decodedMilestonesObservedAt = when {
+        milestones.isEmpty() -> null
+        newestPerEventTs != null -> newestPerEventTs
+        rawMilestonesObservedAt != null -> rawMilestonesObservedAt
+        else -> decodedLastCheckedAt ?: decodedLatest?.observedAtEpochMs?.takeIf { it > 0L }
+    }
+    return FollowedGuildRecord(
+        guildKey = guildKey,
+        slug = slug,
+        name = name,
+        region = region,
+        faction = faction,
+        ruleset = ruleset,
+        guildUrl = obj.optString("guildUrl").takeIf { it.isNotBlank() && it != "null" }
+            ?: GuildLedger.canonicalGuildUrl(region, slug),
+        followedAtEpochMs = obj.optLong("followedAtEpochMs", 0L),
+        baseline = decodedBaseline,
+        latest = decodedLatest,
+        previous = decodeGuildSnapshotJson(obj.optJSONObject("previous")),
+        lastCompleteSnapshot = decodedLastComplete,
+        lastCheckedAtEpochMs = decodedLastCheckedAt,
+        syncCount = obj.optInt("syncCount", 0).coerceAtLeast(0),
+        lastMilestones = milestones,
+        lastMilestonesObservedAtEpochMs = decodedMilestonesObservedAt
+    )
+}
+
+internal fun maxOfNotNull(a: Long?, b: Long?): Long? = when {
+    a == null -> b
+    b == null -> a
+    else -> maxOf(a, b)
+}
+
+internal fun mergeSketchbookMemories(
+    current: List<SketchbookMemoryRecord>,
+    incoming: List<SketchbookMemoryRecord>
+): List<SketchbookMemoryRecord> {
+    val byId = (current + incoming)
+        .filter { it.id.isNotBlank() }
+        .distinctBy { it.id }
+
+    val seenGearKeys = mutableSetOf<String>()
+    val deduped = mutableListOf<SketchbookMemoryRecord>()
+    // Process oldest-first so semantic duplicates keep the earliest observation ("First observed").
+    byId.sortedBy { it.observedAtEpochMs }.forEach { record ->
+        val gearKey = GearSlotHistoryResolver.semanticGearMemoryKey(record)
+        if (gearKey == null) {
+            deduped += record
+        } else if (seenGearKeys.add(gearKey)) {
+            deduped += record
+        }
+    }
+    return deduped
+        .sortedByDescending { it.observedAtEpochMs }
+        .take(120)
+}
+
+internal fun mergeHearthKeepsakes(
+    current: Map<String, HearthKeepsakeRecord>,
+    incoming: Map<String, HearthKeepsakeRecord>
+): Map<String, HearthKeepsakeRecord> {
+    if (incoming.isEmpty()) return current
+    val merged = current.toMutableMap()
+    incoming.forEach { (id, inc) ->
+        if (id.isBlank()) return@forEach
+        val cur = merged[id]
+        when {
+            cur == null -> merged[id] = inc
+            cur.isBaselineSighting && !inc.isBaselineSighting -> merged[id] = inc
+            cur.isBaselineSighting == inc.isBaselineSighting && inc.earnedAtEpochMs > 0L &&
+                (cur.earnedAtEpochMs <= 0L || inc.earnedAtEpochMs < cur.earnedAtEpochMs) -> merged[id] = inc
+        }
+    }
+    return merged
+}
+
+internal fun encodeSketchbookMemories(list: List<SketchbookMemoryRecord>): String {
+    val arr = JSONArray()
+    list.forEach { arr.put(encodeSketchbookMemoryJson(it)) }
+    return arr.toString()
+}
+
+internal fun decodeSketchbookMemories(raw: String?): List<SketchbookMemoryRecord> {
+    if (raw.isNullOrBlank()) return emptyList()
+    return runCatching {
+        val arr = JSONArray(raw)
+        buildList {
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val mem = decodeSketchbookMemoryJson(obj)
+                if (mem.id.isNotBlank()) add(mem)
+            }
+        }
+    }.getOrDefault(emptyList())
+}
+
+internal fun encodeHearthKeepsakes(map: Map<String, HearthKeepsakeRecord>): String {
+    val obj = JSONObject()
+    map.forEach { (id, ks) -> obj.put(id, encodeHearthKeepsakeJson(ks)) }
+    return obj.toString()
+}
+
+internal fun decodeHearthKeepsakes(raw: String?): Map<String, HearthKeepsakeRecord> {
+    if (raw.isNullOrBlank()) return emptyMap()
+    return runCatching {
+        val obj = JSONObject(raw)
+        buildMap {
+            obj.keys().forEach { key ->
+                val ksObj = obj.optJSONObject(key) ?: return@forEach
+                val ks = decodeHearthKeepsakeJson(ksObj) ?: return@forEach
+                if (ks.id.isNotBlank()) put(ks.id, ks)
+            }
+        }
+    }.getOrDefault(emptyMap())
+}

@@ -1,0 +1,2288 @@
+package com.example.ui.components
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.CompareArrows
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.AutoFixHigh
+import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.BookmarkBorder
+import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.filled.Checkroom
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Diamond
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.Gavel
+import androidx.compose.material.icons.filled.Inventory2
+import androidx.compose.material.icons.filled.LocalFlorist
+import androidx.compose.material.icons.filled.Science
+import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import com.example.data.CampfireMemory
+import com.example.data.GearSlotHistoryResolver
+import com.example.data.GearSlotHistorySectionData
+import com.example.domain.CatalogItem
+import com.example.domain.CharacterStats
+import com.example.domain.CraftGoldOpportunity
+import com.example.domain.DropRateBasis
+import com.example.domain.EquippedSlotItem
+import com.example.domain.FarmGoldOpportunity
+import com.example.domain.ForeverCatalog
+import com.example.domain.ForeverCharacter
+import com.example.domain.GearScore
+import com.example.domain.GearSlot
+import com.example.domain.GearSwapExplanation
+import com.example.domain.ItemDisplayResolver
+import com.example.domain.ItemPriceHistoryRecord
+import com.example.domain.ItemRarity
+import com.example.domain.MakeGoldEngine
+import com.example.domain.MarketItemSnapshot
+import com.example.domain.UpgradeCandidateResult
+import com.example.domain.computeRawStatDeltaLines
+import com.example.domain.formatGoldCompact
+import com.example.domain.formatRelativeAge
+import com.example.domain.gainPerGold
+import com.example.ui.MaruUiState
+import com.example.ui.screens.RecipeLearningLink
+import com.example.ui.theme.maruColors
+import com.example.ui.theme.maruTabularFontFamily
+import java.util.Locale
+import kotlin.math.abs
+
+@Immutable
+data class BaseItemFacts(
+    val itemId: Int,
+    val name: String,
+    val slot: GearSlot?,
+    val rarity: ItemRarity,
+    val itemLevel: Int,
+    val requiredLevel: Int,
+    val categoryLabel: String,
+    val sourceLabel: String,
+    val stats: CharacterStats
+)
+
+@Immutable
+data class EquippedInstanceFacts(
+    val slot: GearSlot,
+    val equippedItem: EquippedSlotItem?,
+    val isViewingEquippedItem: Boolean = false
+)
+
+@Immutable
+data class ItemMarketQuoteFacts(
+    val minBuyoutCopper: Long?,
+    val marketPoolLabel: String,
+    val observedAtEpochMs: Long?,
+    val quoteAgeLabel: String,
+    val quantity: Int? = null,
+    val isOfflineOrCached: Boolean = false,
+    val sourceLabel: String = "AHledger",
+    val marketAvg7dCopper: Long? = null,
+    val vendorPriceCopper: Long? = null,
+    val historyCoverage: com.example.domain.PriceHistoryCoverage = com.example.domain.PriceHistoryCoverage.UNKNOWN,
+    val bidCopper: Long? = null,
+    val hasObservedBuyout: Boolean = minBuyoutCopper != null && minBuyoutCopper > 0L
+)
+
+data class ItemRecipeContext(
+    val heading: String = "Crafting & recipes",
+    val verdictLabel: String? = null,
+    val coverageLabel: String? = null,
+    val recipes: List<CraftGoldOpportunity> = emptyList(),
+    val unpricedRows: List<List<String>> = emptyList(),
+    val pinnedRecipeIds: Set<Int> = emptySet(),
+    val activeCharacterName: String? = null,
+    val knownRecipeIds: Set<Int> = emptySet(),
+    val onToggleKnownRecipe: ((Int, Boolean) -> Unit)? = null,
+    val onTogglePinCraft: ((CraftGoldOpportunity) -> Unit)? = null,
+    val onOpenCraft: ((CraftGoldOpportunity) -> Unit)? = null,
+    val onFindFarm: ((String) -> Unit)? = null,
+    val onInspectReagent: ((Int) -> Unit)? = null
+)
+
+data class ItemFarmContext(
+    val opportunity: FarmGoldOpportunity,
+    val isPinned: Boolean = false,
+    val onOpenDropTable: (() -> Unit)? = null,
+    val onTogglePinFarm: (() -> Unit)? = null
+)
+
+@Immutable
+data class ItemSwapComparison(
+    val slot: GearSlot,
+    val candidateName: String,
+    val candidateRarity: ItemRarity,
+    val candidateItemLevel: Int,
+    val candidateStats: CharacterStats,
+    val replacedName: String,
+    val replacedRarity: ItemRarity?,
+    val replacedItemLevel: Int?,
+    val replacedStats: CharacterStats?,
+    val removedOffhandName: String? = null,
+    val profileLabel: String,
+    val deltaPoints: Double?,
+    val gainPercent: Double? = null,
+    val equippedScore: Double? = null,
+    val candidateScore: Double? = null,
+    val gainPerGold: Double?,
+    val priceCopper: Long?,
+    val marketPoolLabel: String,
+    val quoteAgeLabel: String?,
+    val scoreNotes: List<String>,
+    val rawStatDeltas: List<String> = emptyList(),
+    val weightedContributions: List<Pair<String, Double>> = emptyList(),
+    val mainReason: String? = null,
+    val scoringAssumptions: String? = null,
+    val sketchMemoryHeader: SketchbookGearMemoryHeader? = null
+)
+
+@Immutable
+data class SketchbookGearMemoryHeader(
+    val characterName: String,
+    val slotLabel: String,
+    val transitionLine: String,
+    val observedAtEpochMs: Long,
+    val dryReaction: String?,
+    val currentMemoryId: String
+)
+
+data class MaruItemSheetData(
+    val baseItem: BaseItemFacts,
+    val equippedInstance: EquippedInstanceFacts?,
+    val marketQuote: ItemMarketQuoteFacts?,
+    val swapComparison: ItemSwapComparison?,
+    val recipeContext: ItemRecipeContext? = null,
+    val farmContext: ItemFarmContext? = null,
+    val priceHistory: ItemPriceHistoryRecord? = null,
+    val referenceNowMs: Long = System.currentTimeMillis(),
+    val showPriceHistory: Boolean = false,
+    val slotHistory: GearSlotHistorySectionData? = null
+)
+
+/**
+ * Shared offline base-item index used across Campfire, Gear, Armory, Gold, Crafting, and Market
+ * so every screen resolves the same canonical identity, rarity, category/slot, and static facts.
+ */
+object HearthItemCatalogIndex {
+    val gearById: Map<Int, CatalogItem> by lazy {
+        ForeverCatalog.gearCatalog.associateBy { it.itemId }
+    }
+
+    val marketCatalogById: Map<Int, ForeverCatalog.MarketCatalogEntry> by lazy {
+        ForeverCatalog.trackedMarketItems.associateBy { it.itemId }
+    }
+
+    fun resolveBaseItemFacts(
+        itemId: Int,
+        fallbackName: String = "",
+        fallbackSlot: GearSlot? = null,
+        fallbackRarity: ItemRarity? = null,
+        fallbackCategory: String = "",
+        fallbackItemLevel: Int = 0,
+        fallbackRequiredLevel: Int = 0,
+        fallbackSource: String = "",
+        fallbackStats: CharacterStats = CharacterStats(),
+        marketItem: MarketItemSnapshot? = null
+    ): BaseItemFacts {
+        val gear = gearById[itemId]
+        val marketCatalog = marketCatalogById[itemId]
+        val resolvedSlot = gear?.slot ?: fallbackSlot
+        val resolvedName = ItemDisplayResolver.resolve(
+            itemId = itemId,
+            rawName = fallbackName,
+            marketItems = marketItem?.let { mapOf(itemId to it) } ?: emptyMap()
+        ).displayName
+        val resolvedRarity = gear?.rarity
+            ?: marketCatalog?.rarity
+            ?: fallbackRarity
+            ?: marketItem?.rarity
+            ?: ItemRarity.COMMON
+        val resolvedCategory = when {
+            resolvedSlot != null -> itemCategoryLabel(resolvedSlot, resolvedName)
+            !marketCatalog?.category.isNullOrBlank() -> marketCatalog.category
+            fallbackCategory.isNotBlank() -> fallbackCategory
+            !marketItem?.category.isNullOrBlank() -> marketItem.category
+            else -> "Item"
+        }
+        val resolvedSource = when {
+            gear != null && gear.sourceLocation.isNotBlank() -> gear.sourceLocation
+            fallbackSource.isNotBlank() -> fallbackSource
+            marketCatalog != null -> "${marketCatalog.category} · Forever catalog"
+            !marketItem?.sourceLabel.isNullOrBlank() -> marketItem!!.sourceLabel
+            else -> "Offline catalog"
+        }
+        val resolvedStats = if (fallbackStats != CharacterStats()) {
+            fallbackStats
+        } else {
+            gear?.stats ?: CharacterStats()
+        }
+        val resolvedItemLevel = fallbackItemLevel.takeIf { it > 0 } ?: gear?.itemLevel ?: 0
+        val resolvedReqLevel = fallbackRequiredLevel.takeIf { it > 0 } ?: gear?.requiredLevel ?: 0
+        return BaseItemFacts(
+            itemId = itemId,
+            name = resolvedName,
+            slot = resolvedSlot,
+            rarity = resolvedRarity,
+            itemLevel = resolvedItemLevel,
+            requiredLevel = resolvedReqLevel,
+            categoryLabel = resolvedCategory,
+            sourceLabel = resolvedSource,
+            stats = resolvedStats
+        )
+    }
+}
+
+@Composable
+fun itemRarityColor(rarity: ItemRarity): Color {
+    val colors = MaterialTheme.maruColors
+    return when (rarity) {
+        ItemRarity.COMMON -> colors.rarityCommon
+        ItemRarity.UNCOMMON -> colors.rarityUncommon
+        ItemRarity.RARE -> colors.rarityRare
+        ItemRarity.EPIC -> colors.rarityEpic
+        ItemRarity.LEGENDARY -> colors.rarityLegendary
+    }
+}
+
+fun itemRarityLabel(rarity: ItemRarity): String = when (rarity) {
+    ItemRarity.COMMON -> "Common"
+    ItemRarity.UNCOMMON -> "Uncommon"
+    ItemRarity.RARE -> "Rare"
+    ItemRarity.EPIC -> "Epic"
+    ItemRarity.LEGENDARY -> "Legendary"
+}
+
+fun itemCategoryIcon(
+    slot: GearSlot?,
+    itemName: String = "",
+    category: String = ""
+): ImageVector = when (slot) {
+    GearSlot.RANGED -> Icons.Filled.AutoFixHigh
+    GearSlot.MAIN_HAND -> Icons.Filled.Gavel
+    GearSlot.OFF_HAND -> Icons.Filled.Shield
+    GearSlot.FINGER1, GearSlot.FINGER2, GearSlot.NECK -> Icons.Filled.Diamond
+    GearSlot.TRINKET1, GearSlot.TRINKET2 -> Icons.Filled.AutoAwesome
+    null -> {
+        val lowerName = itemName.lowercase()
+        val lowerCat = category.lowercase()
+        when {
+            lowerCat.contains("enchant") || lowerName.contains("enchant") || lowerName.startsWith("formula:") ->
+                Icons.Filled.AutoAwesome
+            lowerCat.contains("consumable") || lowerName.contains("potion") || lowerName.contains("elixir") ||
+                lowerName.contains("flask") || lowerName.contains("vial") || lowerName.contains("oil") ->
+                Icons.Filled.Science
+            lowerName.contains("lotus") || lowerName.contains("herb") || lowerName.contains("leaf") ||
+                lowerName.contains("bloom") || lowerName.contains("grass") || lowerName.contains("weed") ||
+                lowerName.contains("mushroom") || lowerName.contains("moss") || lowerName.contains("sage") ||
+                lowerName.contains("thorn") || lowerName.contains("kelp") || lowerName.contains("root") ->
+                Icons.Filled.LocalFlorist
+            lowerCat.contains("craft") || lowerName.startsWith("transmute:") || lowerName.startsWith("recipe:") ->
+                Icons.Filled.Build
+            lowerCat.contains("gear") || lowerCat.contains("boe") ->
+                Icons.Filled.Checkroom
+            else -> Icons.Filled.Inventory2
+        }
+    }
+    else -> if (itemName.contains("wand", ignoreCase = true) || itemName.contains("zauberstab", ignoreCase = true)) {
+        Icons.Filled.AutoFixHigh
+    } else {
+        Icons.Filled.Checkroom
+    }
+}
+
+fun itemCategoryLabel(
+    slot: GearSlot?,
+    itemName: String = "",
+    category: String = ""
+): String = when (slot) {
+    GearSlot.RANGED -> if (
+        itemName.contains("wand", ignoreCase = true) ||
+        itemName.contains("zauberstab", ignoreCase = true) ||
+        itemName.contains("finger", ignoreCase = true)
+    ) "Ranged · Wand" else "Ranged"
+    GearSlot.MAIN_HAND -> "Weapon · Main Hand"
+    GearSlot.OFF_HAND -> "Off Hand"
+    GearSlot.FINGER1, GearSlot.FINGER2 -> "Jewelry · Ring"
+    GearSlot.NECK -> "Jewelry · Neck"
+    GearSlot.TRINKET1, GearSlot.TRINKET2 -> "Relic · Trinket"
+    null -> category.ifBlank { "Item" }
+    else -> "Armor · ${slot.label}"
+}
+
+/**
+ * Shared quality-framed item icon badge used identically across Campfire, Gear (AH upgrades),
+ * Armory equipped gear, Gold, Crafting, Market, and the native offline Item Sheet.
+ */
+@Composable
+fun HearthItemIcon(
+    slot: GearSlot?,
+    rarity: ItemRarity,
+    itemName: String = "",
+    category: String = "",
+    size: Dp = 44.dp,
+    modifier: Modifier = Modifier
+) {
+    val qualityColor = itemRarityColor(rarity)
+    val shape = RoundedCornerShape(11.dp)
+    Box(
+        modifier = modifier
+            .size(size)
+            .clip(shape)
+            .background(qualityColor.copy(alpha = 0.14f))
+            .border(1.5.dp, qualityColor.copy(alpha = 0.82f), shape),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            imageVector = itemCategoryIcon(slot, itemName, category),
+            contentDescription = "${itemRarityLabel(rarity)} ${slot?.label ?: category.ifBlank { "Item" }}",
+            tint = qualityColor,
+            modifier = Modifier.size(size * 0.52f)
+        )
+    }
+}
+
+/**
+ * Shared responsive item header row used across Campfire, Gear, Gold, Market, and the Item Sheet.
+ * Automatically moves the price and market/quote age below the item name when space is tight
+ * (narrow phone width, enlarged system text, or long localized item names).
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun HearthItemSummaryRow(
+    name: String,
+    slot: GearSlot?,
+    rarity: ItemRarity,
+    subtitle: String,
+    modifier: Modifier = Modifier,
+    category: String = "",
+    priceCopper: Long? = null,
+    marketLabel: String? = null,
+    quoteAgeLabel: String? = null,
+    pointsDeltaLabel: String? = null,
+    sourceLabel: String? = null,
+    inventoryLocation: ItemInventoryLocation? = null,
+    iconSize: Dp = 44.dp
+) {
+    val qualityColor = itemRarityColor(rarity)
+    val fontScale = LocalDensity.current.fontScale
+
+    BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
+        val hasPriceBlock = (priceCopper != null) || !marketLabel.isNullOrBlank() || !quoteAgeLabel.isNullOrBlank()
+        val stackPriceBelow = hasPriceBlock && (
+            maxWidth < 290.dp ||
+                fontScale >= 1.2f ||
+                name.length > 26
+            )
+
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.Top,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                HearthItemIcon(
+                    slot = slot,
+                    rarity = rarity,
+                    itemName = name,
+                    category = category,
+                    size = iconSize
+                )
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    Text(
+                        text = name,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = qualityColor,
+                        maxLines = if (stackPriceBelow) 4 else 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.testTag("hearth_item_name")
+                    )
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        HearthMetaPill(
+                            text = itemRarityLabel(rarity),
+                            tint = qualityColor
+                        )
+                        val kindPill = slot?.label ?: category.takeIf { it.isNotBlank() }
+                        if (!kindPill.isNullOrBlank()) {
+                            HearthMetaPill(
+                                text = kindPill,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        if (!sourceLabel.isNullOrBlank()) {
+                            SourceIconBadge(
+                                sourceLabel = sourceLabel,
+                                iconSize = 15.dp,
+                                modifier = Modifier.align(Alignment.CenterVertically)
+                            )
+                        }
+                        if (inventoryLocation != null) {
+                            InventoryLocationIcon(
+                                location = inventoryLocation,
+                                iconSize = 15.dp,
+                                modifier = Modifier.align(Alignment.CenterVertically)
+                            )
+                        }
+                        if (!pointsDeltaLabel.isNullOrBlank()) {
+                            TrendDeltaBadge(
+                                deltaText = pointsDeltaLabel,
+                                isPositive = !pointsDeltaLabel.trimStart().startsWith("-")
+                            )
+                        }
+                    }
+                }
+                if (hasPriceBlock && !stackPriceBelow) {
+                    ItemPriceAndQuoteBlock(
+                        priceCopper = priceCopper,
+                        marketLabel = marketLabel,
+                        quoteAgeLabel = quoteAgeLabel,
+                        stackedBelow = false
+                    )
+                }
+            }
+
+            if (hasPriceBlock && stackPriceBelow) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                    border = BorderStroke(1.dp, MaterialTheme.maruColors.cardBorder),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("hearth_item_price_below")
+                ) {
+                    ItemPriceAndQuoteBlock(
+                        priceCopper = priceCopper,
+                        marketLabel = marketLabel,
+                        quoteAgeLabel = quoteAgeLabel,
+                        stackedBelow = true,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ItemPriceAndQuoteBlock(
+    priceCopper: Long?,
+    marketLabel: String?,
+    quoteAgeLabel: String?,
+    stackedBelow: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val marketMeta = listOfNotNull(
+        marketLabel?.takeIf { it.isNotBlank() },
+        quoteAgeLabel?.takeIf { it.isNotBlank() }
+    ).joinToString(" · ")
+
+    if (stackedBelow) {
+        FlowRow(
+            modifier = modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            if (priceCopper != null && priceCopper > 0L) {
+                WowCurrencyText(copper = priceCopper)
+            } else {
+                Text(
+                    text = "No saved quote",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.maruColors.mutedText
+                )
+            }
+            if (marketMeta.isNotBlank()) {
+                Text(
+                    text = marketMeta,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    } else {
+        Column(
+            modifier = modifier,
+            horizontalAlignment = Alignment.End,
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            if (priceCopper != null && priceCopper > 0L) {
+                WowCurrencyText(copper = priceCopper)
+            }
+            if (!marketLabel.isNullOrBlank()) {
+                Text(
+                    text = marketLabel,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1
+                )
+            }
+            if (!quoteAgeLabel.isNullOrBlank()) {
+                Text(
+                    text = quoteAgeLabel,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.maruColors.mutedText,
+                    maxLines = 1
+                )
+            }
+        }
+    }
+}
+
+@Composable
+internal fun HearthMetaPill(
+    text: String,
+    tint: Color,
+    containerColor: Color = tint.copy(alpha = 0.12f),
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        shape = RoundedCornerShape(999.dp),
+        color = containerColor,
+        modifier = modifier
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelSmall,
+            color = tint,
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+        )
+    }
+}
+
+/**
+ * Native offline Item Sheet separating Base Item Facts, Equipped Instance, Market Quote &
+ * Price History, Crafting/Recipe context, and Farm context — with a separate Compare action when
+ * a swap comparison applies.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun MaruItemDetailSheet(
+    data: MaruItemSheetData,
+    initialShowCompare: Boolean = false,
+    onDismiss: () -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var showCompare by remember(data.baseItem.itemId, initialShowCompare) {
+        mutableStateOf(initialShowCompare && data.swapComparison != null)
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = MaterialTheme.colorScheme.surface
+    ) {
+        BackHandler(enabled = showCompare) {
+            showCompare = false
+        }
+        MaruItemDetailSheetContent(
+            data = data,
+            showCompare = showCompare,
+            onToggleCompare = { showCompare = it },
+            onClose = onDismiss
+        )
+    }
+}
+
+@Composable
+fun MaruItemDetailSheetContent(
+    data: MaruItemSheetData,
+    showCompare: Boolean,
+    onToggleCompare: (Boolean) -> Unit,
+    onClose: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val scrollState = rememberScrollState()
+    LaunchedEffect(showCompare, data.baseItem.itemId) {
+        scrollState.scrollTo(0)
+    }
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .verticalScroll(scrollState)
+            .navigationBarsPadding()
+            .padding(horizontal = 20.dp, vertical = 6.dp)
+            .testTag("maru_offline_item_sheet"),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        if (showCompare && data.swapComparison != null) {
+            SwapComparisonSheetBody(
+                comparison = data.swapComparison,
+                slotHistory = data.slotHistory,
+                onBackToItem = { onToggleCompare(false) },
+                onClose = onClose
+            )
+        } else {
+            // Shared item identity header + close icon
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.Top,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Box(modifier = Modifier.weight(1f)) {
+                    HearthItemSummaryRow(
+                        name = data.baseItem.name,
+                        slot = data.baseItem.slot,
+                        rarity = data.baseItem.rarity,
+                        category = data.baseItem.categoryLabel,
+                        subtitle = buildString {
+                            append(data.baseItem.categoryLabel)
+                            if (data.baseItem.itemLevel > 0) append(" · ilvl ${data.baseItem.itemLevel}")
+                            if (data.baseItem.requiredLevel > 0) append(" · Req Lv ${data.baseItem.requiredLevel}")
+                        },
+                        sourceLabel = data.baseItem.sourceLabel.takeIf { it.isNotBlank() },
+                        inventoryLocation = if (data.equippedInstance?.isViewingEquippedItem == true) {
+                            ItemInventoryLocation.EQUIPPED
+                        } else null,
+                        iconSize = 48.dp
+                    )
+                }
+                IconButton(
+                    onClick = onClose,
+                    modifier = Modifier.testTag("close_analytics_sheet")
+                ) {
+                    Icon(Icons.Filled.Close, contentDescription = "Close item sheet")
+                }
+            }
+
+            // 1. Base Item Facts (strictly static item properties, never mixed with enchants or quotes)
+            LedgerFactCard(
+                title = "Base item facts",
+                subtitle = buildList {
+                    if (data.baseItem.sourceLabel.isNotBlank()) add(data.baseItem.sourceLabel)
+                    if (data.baseItem.itemId > 0) add("ID #${data.baseItem.itemId}")
+                }.joinToString(" · "),
+                modifier = Modifier.testTag("item_sheet_base_facts")
+            ) {
+                val statLines = data.baseItem.slot?.let { formatItemStatLines(data.baseItem.stats, it) }.orEmpty()
+                if (statLines.isNotEmpty()) {
+                    statLines.forEach { statLine ->
+                        Text(
+                            text = statLine,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                } else if (data.baseItem.slot != null) {
+                    Text(
+                        text = "Fixed base stat breakdown unavailable offline.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                } else {
+                    Text(
+                        text = "${itemRarityLabel(data.baseItem.rarity)} · ${data.baseItem.categoryLabel}",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+            }
+
+            // 2. Equipped Instance (character-specific worn slot + enchant)
+            data.equippedInstance?.let { instance ->
+                LedgerFactCard(
+                    title = if (instance.isViewingEquippedItem) "Equipped instance" else "Currently equipped (${instance.slot.label})",
+                    subtitle = "Character slot state · separate from base item",
+                    modifier = Modifier.testTag("item_sheet_equipped_instance")
+                ) {
+                    val worn = instance.equippedItem
+                    if (worn == null) {
+                        Text(
+                            text = "Empty ${instance.slot.label} slot",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    } else {
+                        val resolvedWorn = ItemDisplayResolver.resolve(worn.itemId, worn.name)
+                        Text(
+                            text = resolvedWorn.displayName,
+                            style = MaterialTheme.typography.titleSmall,
+                            color = itemRarityColor(worn.rarity),
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        resolvedWorn.importedSubtitle?.let { subtitle ->
+                            Text(
+                                text = subtitle,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.maruColors.mutedText,
+                                modifier = Modifier.testTag("item_sheet_imported_name")
+                            )
+                        }
+                        val meta = buildList {
+                            if (worn.itemLevel > 0) add("ilvl ${worn.itemLevel}")
+                            add(itemRarityLabel(worn.rarity))
+                        }.joinToString(" · ")
+                        Text(
+                            text = meta,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            text = if (!worn.enchantName.isNullOrBlank()) {
+                                "Enchant: ${worn.enchantName}"
+                            } else {
+                                "Enchant: none recorded"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (!worn.enchantName.isNullOrBlank()) {
+                                MaterialTheme.maruColors.arcaneBlue
+                            } else {
+                                MaterialTheme.maruColors.mutedText
+                            }
+                        )
+                    }
+                }
+            }
+
+            // 3. Market Quote & Stock-Quote Price History
+            data.marketQuote?.let { quote ->
+                MarketQuoteAndHistoryCard(
+                    quote = quote,
+                    priceHistory = data.priceHistory,
+                    referenceNowMs = data.referenceNowMs,
+                    showPriceHistory = data.showPriceHistory || data.priceHistory != null
+                )
+            }
+
+            // 4. Contextual Crafting / Recipe Actions (when opened from Crafting, Materials, or related item)
+            data.recipeContext?.let { recipeCtx ->
+                RecipeContextCard(
+                    context = recipeCtx,
+                    itemName = data.baseItem.name,
+                    onCloseSheet = onClose
+                )
+            }
+
+            // 5. Contextual Farm / Drop Source (when opened from Farms or related item)
+            data.farmContext?.let { farmCtx ->
+                FarmContextCard(context = farmCtx)
+            }
+
+            // Separate Compare action + Close
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (data.swapComparison != null) {
+                    Button(
+                        onClick = { onToggleCompare(true) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("item_sheet_compare_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.CompareArrows,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Compare")
+                    }
+                }
+                OutlinedButton(
+                    onClick = onClose,
+                    modifier = Modifier
+                        .then(if (data.swapComparison == null) Modifier.fillMaxWidth() else Modifier)
+                        .heightIn(min = 48.dp)
+                        .testTag("item_sheet_close_button")
+                ) {
+                    Text("Close")
+                }
+            }
+
+            // 6. Compact Slot history beneath current item stats and primary actions
+            data.slotHistory
+                ?.takeIf { it.entries.isNotEmpty() }
+                ?.let { history ->
+                    SlotHistoryCard(slotHistory = history)
+                }
+        }
+
+        Spacer(modifier = Modifier.height(12.dp))
+    }
+}
+
+@Composable
+private fun SlotHistoryCard(
+    slotHistory: GearSlotHistorySectionData,
+    modifier: Modifier = Modifier
+) {
+    val configuration = LocalConfiguration.current
+    val locale = remember(configuration) {
+        configuration.locales.takeIf { !it.isEmpty }?.get(0) ?: Locale.getDefault()
+    }
+    var expanded by remember(slotHistory.characterKey, slotHistory.slot, slotHistory.entries.size) {
+        mutableStateOf(false)
+    }
+    val latest = slotHistory.entries.first()
+    val olderEntries = slotHistory.entries.drop(1)
+
+    LedgerFactCard(
+        title = "Slot history",
+        subtitle = slotHistory.slotGroupLabel,
+        modifier = modifier.testTag("item_sheet_slot_history")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("slot_history_entry_0"),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Text(
+                text = latest.transitionLine,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Medium,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            latest.firstObservedLabel(locale)?.let { observedText ->
+                Text(
+                    text = observedText,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+
+        if (olderEntries.isNotEmpty()) {
+            if (expanded) {
+                olderEntries.forEachIndexed { idx, entry ->
+                    HorizontalDivider(color = MaterialTheme.maruColors.cardBorder.copy(alpha = 0.55f))
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("slot_history_entry_${idx + 1}"),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Text(
+                            text = entry.transitionLine,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        entry.firstObservedLabel(locale)?.let { observedText ->
+                            Text(
+                                text = observedText,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            }
+
+            val toggleLabel = if (expanded) {
+                "Hide earlier changes"
+            } else if (olderEntries.size == 1) {
+                "Show 1 earlier change"
+            } else {
+                "Show ${olderEntries.size} earlier changes"
+            }
+            TextButton(
+                onClick = { expanded = !expanded },
+                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp),
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("slot_history_expand_button")
+            ) {
+                Text(
+                    text = toggleLabel,
+                    style = MaterialTheme.typography.labelLarge
+                )
+                Spacer(modifier = Modifier.width(4.dp))
+                Icon(
+                    imageVector = if (expanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                    contentDescription = toggleLabel,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SketchbookMemoryDetailCard(
+    header: SketchbookGearMemoryHeader,
+    slotHistory: GearSlotHistorySectionData?,
+    modifier: Modifier = Modifier
+) {
+    val configuration = LocalConfiguration.current
+    val locale = remember(configuration) {
+        configuration.locales.takeIf { !it.isEmpty }?.get(0) ?: Locale.getDefault()
+    }
+    var showSlotHistory by remember(header.currentMemoryId) { mutableStateOf(false) }
+    val firstObservedText = remember(header.observedAtEpochMs, locale) {
+        GearSlotHistoryResolver.formatFirstObserved(header.observedAtEpochMs, locale)
+    }
+    val hasAdditionalSlotChanges = slotHistory != null && slotHistory.entries.size > 1
+
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.50f),
+        border = BorderStroke(1.dp, MaterialTheme.maruColors.cardBorder),
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("sketch_memory_detail_header")
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Text(
+                text = "${header.characterName} · ${header.slotLabel}",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.primary,
+                fontWeight = FontWeight.SemiBold
+            )
+            Text(
+                text = header.transitionLine,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.testTag("sketch_detail_transition_line")
+            )
+            if (!firstObservedText.isNullOrBlank()) {
+                Text(
+                    text = firstObservedText,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.testTag("sketch_detail_first_observed")
+                )
+            }
+            if (!header.dryReaction.isNullOrBlank()) {
+                HorizontalDivider(color = MaterialTheme.maruColors.cardBorder.copy(alpha = 0.55f))
+                Text(
+                    text = header.dryReaction,
+                    style = MaterialTheme.typography.bodySmall,
+                    fontStyle = FontStyle.Italic,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.testTag("sketch_detail_maru_reaction")
+                )
+            }
+            if (slotHistory != null && slotHistory.entries.size > 1) {
+                TextButton(
+                    onClick = { showSlotHistory = !showSlotHistory },
+                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp),
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("sketch_detail_view_slot_history_button")
+                ) {
+                    Text(
+                        text = if (showSlotHistory) "Hide slot history" else "View slot history",
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Icon(
+                        imageVector = if (showSlotHistory) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                        contentDescription = if (showSlotHistory) "Hide slot history" else "View slot history",
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+                if (showSlotHistory) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("sketch_detail_slot_history_list"),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        slotHistory.entries.forEachIndexed { idx, entry ->
+                            HorizontalDivider(color = MaterialTheme.maruColors.cardBorder.copy(alpha = 0.55f))
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("sketch_detail_slot_history_entry_$idx"),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                val isCurrentEntry = entry.sourceMemoryId == header.currentMemoryId
+                                Text(
+                                    text = entry.transitionLine,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = if (isCurrentEntry) FontWeight.SemiBold else FontWeight.Normal,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                entry.firstObservedLabel(locale)?.let { observedText ->
+                                    Text(
+                                        text = if (isCurrentEntry) "$observedText · This memory" else observedText,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = if (isCurrentEntry) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MarketQuoteAndHistoryCard(
+    quote: ItemMarketQuoteFacts,
+    priceHistory: ItemPriceHistoryRecord?,
+    referenceNowMs: Long,
+    showPriceHistory: Boolean
+) {
+    LedgerFactCard(
+        title = "Market quote",
+        subtitle = "${quote.marketPoolLabel} · ${quote.sourceLabel}",
+        modifier = Modifier.testTag("item_sheet_market_quote")
+    ) {
+        val hasQuote = quote.hasObservedBuyout && quote.minBuyoutCopper != null && quote.minBuyoutCopper > 0L
+        val bidOnly = !hasQuote && quote.bidCopper != null && quote.bidCopper > 0L
+        // The history section owns the latest-price headline when shown; avoid a duplicate price row.
+        val headlineInHistory = showPriceHistory && hasQuote
+        if (hasQuote) {
+            if (!headlineInHistory) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                WowCurrencyText(copper = quote.minBuyoutCopper!!)
+                Text(
+                    text = quote.quoteAgeLabel,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = if (quote.isOfflineOrCached) {
+                        MaterialTheme.maruColors.volatilityAmber
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    }
+                )
+            }
+            }
+            val extra = buildList {
+                quote.marketAvg7dCopper?.takeIf { it > 0L }?.let { add("7d avg ${formatGoldCompact(it)}") }
+                quote.quantity?.takeIf { it > 0 }?.let { add("$it listed") }
+                quote.bidCopper?.takeIf { it > 0L }?.let { add("Current bid ${formatGoldCompact(it)} (no buyout now)") }
+                if (quote.isOfflineOrCached) add("Offline cached snapshot")
+                if (headlineInHistory && quote.quoteAgeLabel.isNotBlank()) add(quote.quoteAgeLabel)
+            }.joinToString(" · ")
+            if (extra.isNotBlank()) {
+                Text(
+                    text = extra,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        } else if (bidOnly) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                WowCurrencyText(copper = quote.bidCopper!!)
+                Text(
+                    text = "Bid only · no buyout",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.maruColors.volatilityAmber
+                )
+            }
+            val bidMeta = buildList {
+                quote.quantity?.takeIf { it > 0 }?.let { add("$it listed") }
+                if (quote.quoteAgeLabel.isNotBlank()) add(quote.quoteAgeLabel)
+                quote.marketAvg7dCopper?.takeIf { it > 0L }?.let { add("7d avg ${formatGoldCompact(it)}") }
+            }.joinToString(" · ")
+            if (bidMeta.isNotBlank()) {
+                Text(
+                    text = bidMeta,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        } else {
+            Text(
+                text = "No saved auction quote for ${quote.marketPoolLabel}.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        quote.vendorPriceCopper?.let { vendorCopper ->
+            Text(
+                text = "NPC vendor price · ${formatGoldCompact(vendorCopper)} (stocked reagent)",
+                style = MaterialTheme.typography.bodySmall,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.maruColors.dealGreen,
+                modifier = Modifier.testTag("item_sheet_vendor_price")
+            )
+        }
+        if (showPriceHistory) {
+            HorizontalDivider(color = MaterialTheme.maruColors.cardBorder.copy(alpha = 0.6f))
+            ItemPriceHistorySection(
+                history = priceHistory,
+                fallbackPriceCopper = quote.minBuyoutCopper.takeIf { quote.hasObservedBuyout },
+                fallbackObservedAtEpochMs = quote.observedAtEpochMs.takeIf { quote.hasObservedBuyout },
+                fallbackMarketLabel = quote.marketPoolLabel,
+                referenceNowMs = referenceNowMs,
+                coverage = quote.historyCoverage
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun RecipeContextCard(
+    context: ItemRecipeContext,
+    itemName: String,
+    onCloseSheet: () -> Unit
+) {
+    val sub = listOfNotNull(
+        context.verdictLabel?.takeIf { it.isNotBlank() },
+        context.coverageLabel?.takeIf { it.isNotBlank() }
+    ).joinToString(" · ").ifBlank { "Crafting & reagent breakdown" }
+
+    LedgerFactCard(
+        title = context.heading,
+        subtitle = sub,
+        modifier = Modifier.testTag("item_sheet_recipe_context")
+    ) {
+        if (context.verdictLabel == "Needs AH quote") {
+            MakeGoldEngine.formatMissingQuoteHint(context.recipes)?.let { missingHint ->
+                Text(
+                    text = missingHint,
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.testTag("material_missing_quote_detail")
+                )
+            }
+        }
+        if (context.recipes.isEmpty() && context.unpricedRows.isEmpty()) {
+            Text(
+                text = "No matching recipe found for $itemName in the selected professions.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+
+        context.recipes.take(4).forEachIndexed { idx, recipe ->
+            if (idx > 0) HorizontalDivider(color = MaterialTheme.maruColors.cardBorder.copy(alpha = 0.55f))
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = recipe.spec.name,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.weight(1f, fill = false)
+                            )
+                            if (recipe.shouldShowUnlearnedBadge) {
+                                Surface(
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = MaterialTheme.maruColors.volatilityAmberContainer.copy(alpha = 0.85f),
+                                    border = BorderStroke(
+                                        0.75.dp,
+                                        MaterialTheme.maruColors.volatilityAmber.copy(alpha = 0.5f)
+                                    ),
+                                    modifier = Modifier.testTag("item_sheet_unlearned_badge_${recipe.spec.finishedItemId}")
+                                ) {
+                                    Text(
+                                        text = "Unlearned",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.maruColors.volatilityAmber,
+                                        maxLines = 1,
+                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
+                        }
+                        Text(
+                            text = "${recipe.spec.profession} ${recipe.spec.requiredSkill ?: "?"} · ${
+                                recipe.outputPerBatch?.let { "Yields ${it}x/batch" } ?: "Yield unconfirmed"
+                            }",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    RecipeLearningLink(recipe.spec.name)
+                }
+
+                val profitText = when {
+                    recipe.markedGain != null -> {
+                        val sign = if (recipe.markedGain > 0L) "+" else ""
+                        "Craft vs selling marked inputs: $sign${formatGoldCompact(recipe.markedGain)} per craft"
+                    }
+                    recipe.estimatedEconomicMarginCopper != null -> {
+                        val sign = if (recipe.estimatedEconomicMarginCopper > 0L) "+" else ""
+                        "Profit per craft: $sign${formatGoldCompact(recipe.estimatedEconomicMarginCopper)} · margin ${"%.1f".format(recipe.marginPercent)}%"
+                    }
+                    else -> MakeGoldEngine.formatMissingQuoteHint(recipe)
+                        ?: recipe.pricingStatusNote
+                        ?: "Missing ingredient or output quote."
+                }
+
+                Text(
+                    text = profitText,
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+
+                recipe.reagents.forEach { mat ->
+                    val marked = mat.ownedQty > 0
+                    val unitPrice = if (marked) (mat.auctionUnit ?: mat.unitBuyoutCopper) else mat.unitBuyoutCopper
+                    val priceText = unitPrice?.let { "${formatGoldCompact(it)} ea" } ?: "Missing (#${mat.itemId})"
+                    val sourceTag = if (marked) "bank" else mat.buySource
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .then(
+                                if (context.onInspectReagent != null) {
+                                    Modifier.clickable { context.onInspectReagent.invoke(mat.itemId) }
+                                } else Modifier
+                            )
+                            .padding(vertical = 2.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "• ${mat.requiredQty}× ${mat.itemName} ($sourceTag)",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Text(
+                            text = priceText,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (context.onInspectReagent != null) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            }
+                        )
+                    }
+                }
+
+                val breakdownParts = buildList {
+                    recipe.cashOutlayNowCopper?.let { add("Purchases per craft · ${formatGoldCompact(it)}") }
+                    recipe.ahFeeCopper?.let { add("Auction fee (5%) · ${formatGoldCompact(it)}") }
+                    recipe.estimatedNetProceedsCopper?.let { add("Proceeds after fee · ${formatGoldCompact(it)}") }
+                    (recipe.markedMarginPercent ?: recipe.marginPercent)?.let {
+                        add("Margin · ${"%.1f".format(Locale.US, it)}%")
+                    }
+                }
+                if (breakdownParts.isNotEmpty()) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("item_sheet_recipe_math_${recipe.spec.finishedItemId}"),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        breakdownParts.forEach { line ->
+                            Text(
+                                text = line,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    if (context.onToggleKnownRecipe != null && !context.activeCharacterName.isNullOrBlank()) {
+                        val isKnown = recipe.spec.finishedItemId in context.knownRecipeIds
+                        if (isKnown) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text(
+                                    text = "Known by ${context.activeCharacterName}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.maruColors.dealGreen,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.testTag("known_by_label_${recipe.spec.finishedItemId}")
+                                )
+                                TextButton(
+                                    onClick = { context.onToggleKnownRecipe.invoke(recipe.spec.finishedItemId, false) },
+                                    modifier = Modifier.testTag("undo_known_recipe_btn_${recipe.spec.finishedItemId}")
+                                ) {
+                                    Text("Undo")
+                                }
+                            }
+                        } else {
+                            OutlinedButton(
+                                onClick = { context.onToggleKnownRecipe.invoke(recipe.spec.finishedItemId, true) },
+                                modifier = Modifier.testTag("know_recipe_btn_${recipe.spec.finishedItemId}")
+                            ) {
+                                Text("I know this recipe")
+                            }
+                        }
+                    }
+                    if (context.onTogglePinCraft != null) {
+                        val isPinned = recipe.spec.finishedItemId in context.pinnedRecipeIds
+                        OutlinedButton(
+                            onClick = { context.onTogglePinCraft.invoke(recipe) },
+                            modifier = Modifier.testTag("item_sheet_pin_craft_${recipe.spec.finishedItemId}")
+                        ) {
+                            Icon(
+                                imageVector = if (isPinned) Icons.Filled.Bookmark else Icons.Filled.BookmarkBorder,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = if (isPinned) "Pinned" else "Save snapshot",
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    }
+                    if (context.onOpenCraft != null) {
+                        TextButton(
+                            onClick = {
+                                onCloseSheet()
+                                context.onOpenCraft.invoke(recipe)
+                            },
+                            modifier = Modifier.testTag("item_sheet_open_craft_${recipe.spec.finishedItemId}")
+                        ) {
+                            Text("Open in Craft")
+                        }
+                    }
+                }
+            }
+        }
+
+        if (context.unpricedRows.isNotEmpty()) {
+            HorizontalDivider(color = MaterialTheme.maruColors.cardBorder.copy(alpha = 0.55f))
+            Text(
+                text = "Additional recipe book entries (${context.unpricedRows.size})",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            context.unpricedRows.take(5).forEach { row ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = row.getOrElse(1) { "" },
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = row.lastOrNull().orEmpty(),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.maruColors.mutedText
+                        )
+                    }
+                    RecipeLearningLink(row.getOrElse(1) { "" })
+                }
+            }
+        }
+
+        if (context.onFindFarm != null) {
+            TextButton(
+                onClick = {
+                    onCloseSheet()
+                    context.onFindFarm.invoke(itemName)
+                },
+                modifier = Modifier.testTag("item_sheet_find_farm_button")
+            ) {
+                Text("Find a farm")
+            }
+        }
+    }
+}
+
+@Composable
+private fun FarmContextCard(context: ItemFarmContext) {
+    val opp = context.opportunity
+    val obs = opp.dropObservation
+    LedgerFactCard(
+        title = "Farming source",
+        subtitle = "${obs.sourceName} (${opp.spec.sourceKind.label}) · ${obs.zone}",
+        modifier = Modifier.testTag("item_sheet_farm_context")
+    ) {
+        Text(
+            text = "Drop chance: ${MakeGoldEngine.formatDropChanceSummary(obs)}",
+            style = MaterialTheme.typography.bodySmall,
+            fontWeight = FontWeight.SemiBold,
+            color = when (obs.basis) {
+                DropRateBasis.FOREVER_OBSERVED -> MaterialTheme.maruColors.dealGreen
+                DropRateBasis.CLASSIC_ERA_FALLBACK -> MaterialTheme.maruColors.volatilityAmber
+                DropRateBasis.FOREVER_UNKNOWN -> MaterialTheme.colorScheme.onSurface
+            }
+        )
+        Text(
+            text = "Sales demand: ${opp.demand.evidenceSummary}",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Text(
+            text = "Requirements: ${opp.readinessReason}",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            if (context.onOpenDropTable != null) {
+                OutlinedButton(
+                    onClick = context.onOpenDropTable,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("item_sheet_view_drop_table")
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Drop table")
+                }
+            }
+            if (context.onTogglePinFarm != null) {
+                Button(
+                    onClick = context.onTogglePinFarm,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("item_sheet_pin_farm")
+                ) {
+                    Icon(
+                        imageVector = if (context.isPinned) Icons.Filled.Bookmark else Icons.Filled.BookmarkBorder,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = if (context.isPinned) "Pinned" else "Save snapshot",
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SwapComparisonSheetBody(
+    comparison: ItemSwapComparison,
+    slotHistory: GearSlotHistorySectionData? = null,
+    onBackToItem: () -> Unit,
+    onClose: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("item_sheet_compare_view"),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            TextButton(
+                onClick = onBackToItem,
+                modifier = Modifier.testTag("item_sheet_back_to_item")
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                    contentDescription = "Back to item details",
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(4.dp))
+                Text("Item facts")
+            }
+            Text(
+                text = if (comparison.sketchMemoryHeader != null) "Memory detail" else "Swap comparison",
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            IconButton(
+                onClick = onClose,
+                modifier = Modifier.testTag("item_sheet_close_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Close,
+                    contentDescription = "Close comparison"
+                )
+            }
+        }
+
+        comparison.sketchMemoryHeader?.let { header ->
+            SketchbookMemoryDetailCard(
+                header = header,
+                slotHistory = slotHistory
+            )
+        }
+
+        // Verdict header card
+        Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    text = comparison.profileLabel,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    val pctText = comparison.gainPercent?.let { GearScore.formatGainPercentBadge(it) }
+                    val deltaText = comparison.deltaPoints?.let { "%+.2f pts".format(it) } ?: "Score unavailable"
+                    val headlineText = if (pctText != null && comparison.deltaPoints != null) {
+                        "$pctText ($deltaText)"
+                    } else {
+                        deltaText
+                    }
+                    Text(
+                        text = headlineText,
+                        style = MaterialTheme.typography.titleLarge.copy(fontFamily = maruTabularFontFamily()),
+                        fontWeight = FontWeight.Bold,
+                        color = when {
+                            comparison.deltaPoints == null -> MaterialTheme.maruColors.mutedText
+                            comparison.deltaPoints > 0.05 -> MaterialTheme.maruColors.dealGreen
+                            comparison.deltaPoints < -0.05 -> MaterialTheme.maruColors.alertRed
+                            else -> MaterialTheme.colorScheme.onSurface
+                        },
+                        modifier = Modifier.testTag("compare_score_headline")
+                    )
+                    comparison.gainPerGold?.let { gpg ->
+                        val label = if (gpg < 0.01) "<0.01 pts/g" else "${"%.2f".format(gpg)} pts/g"
+                        HearthMetaPill(
+                            text = label,
+                            tint = MaterialTheme.colorScheme.secondary
+                        )
+                    }
+                }
+                if (comparison.equippedScore != null && comparison.candidateScore != null) {
+                    Text(
+                        text = "Equipped ${"%.1f".format(Locale.US, comparison.equippedScore)} pts → Candidate ${"%.1f".format(Locale.US, comparison.candidateScore)} pts",
+                        style = MaterialTheme.typography.labelMedium.copy(fontFamily = maruTabularFontFamily()),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.testTag("compare_score_breakdown")
+                    )
+                }
+                if (!comparison.mainReason.isNullOrBlank()) {
+                    Text(
+                        text = comparison.mainReason,
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.testTag("compare_main_reason")
+                    )
+                }
+                if (comparison.priceCopper != null && comparison.priceCopper > 0L) {
+                    val quoteLine = buildList {
+                        add(formatGoldCompact(comparison.priceCopper))
+                        add(comparison.marketPoolLabel)
+                        comparison.quoteAgeLabel?.takeIf { it.isNotBlank() }?.let { add(it) }
+                    }.joinToString(" · ")
+                    Text(
+                        text = quoteLine,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+
+        // 1. Pure raw stat changes (never mixed with point weights)
+        LedgerFactCard(
+            title = "Raw stat changes",
+            subtitle = "Pure item stat deltas (without point weights)",
+            modifier = Modifier.testTag("compare_raw_stat_deltas")
+        ) {
+            if (comparison.rawStatDeltas.isEmpty()) {
+                Text(
+                    text = "No fixed stat delta between these items.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            } else {
+                comparison.rawStatDeltas.forEach { rawLine ->
+                    Text(
+                        text = rawLine,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+            }
+        }
+
+        // 2. Weighted point contributions (separate from raw stat numbers)
+        LedgerFactCard(
+            title = "Weighted point contributions",
+            subtitle = comparison.scoringAssumptions ?: "Relative fixed-stat points (not combat DPS/HPS)",
+            modifier = Modifier.testTag("compare_weighted_contributions")
+        ) {
+            if (comparison.weightedContributions.isNotEmpty()) {
+                comparison.weightedContributions.forEach { (statName, pts) ->
+                    val sign = if (pts >= 0.0) "+" else ""
+                    Text(
+                        text = "$sign${String.format(Locale.US, "%.1f", pts)} pts · $statName",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = when {
+                            pts > 0.05 -> MaterialTheme.maruColors.dealGreen
+                            pts < -0.05 -> MaterialTheme.maruColors.alertRed
+                            else -> MaterialTheme.colorScheme.onSurface
+                        }
+                    )
+                }
+                comparison.deltaPoints?.let { total ->
+                    Text(
+                        text = "Net total · ${"%+.2f".format(Locale.US, total)} pts",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+            } else if (comparison.scoreNotes.isNotEmpty()) {
+                comparison.scoreNotes.forEach { note ->
+                    Text(
+                        text = "• $note",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+            } else {
+                Text(
+                    text = "No weighted point breakdown recorded.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+
+        // Exact swap: Candidate vs Replaced
+        LedgerFactCard(
+            title = "Equipping (${comparison.slot.label})",
+            subtitle = if (comparison.candidateItemLevel > 0) "ilvl ${comparison.candidateItemLevel}" else null
+        ) {
+            Text(
+                text = comparison.candidateName,
+                style = MaterialTheme.typography.titleSmall,
+                color = itemRarityColor(comparison.candidateRarity),
+                fontWeight = FontWeight.SemiBold
+            )
+            val lines = formatItemStatLines(comparison.candidateStats, comparison.slot)
+            if (lines.isNotEmpty()) {
+                Text(
+                    text = lines.joinToString(" · "),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+
+        LedgerFactCard(
+            title = "Replacing (${comparison.slot.label})",
+            subtitle = comparison.replacedItemLevel?.takeIf { it > 0 }?.let { "ilvl $it" }
+        ) {
+            Text(
+                text = comparison.replacedName,
+                style = MaterialTheme.typography.titleSmall,
+                color = comparison.replacedRarity?.let { itemRarityColor(it) }
+                    ?: MaterialTheme.colorScheme.onSurfaceVariant,
+                fontWeight = FontWeight.SemiBold
+            )
+            comparison.replacedStats?.let { stats ->
+                val lines = formatItemStatLines(stats, comparison.slot)
+                if (lines.isNotEmpty()) {
+                    Text(
+                        text = lines.joinToString(" · "),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+            if (!comparison.removedOffhandName.isNullOrBlank()) {
+                Text(
+                    text = "Also unequipping Off Hand: ${comparison.removedOffhandName}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.maruColors.volatilityAmber
+                )
+            }
+        }
+
+        OutlinedButton(
+            onClick = onClose,
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+        ) {
+            Text("Close")
+        }
+    }
+}
+
+@Composable
+private fun LedgerFactCard(
+    title: String,
+    modifier: Modifier = Modifier,
+    subtitle: String? = null,
+    content: @Composable () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f),
+        border = BorderStroke(1.dp, MaterialTheme.maruColors.cardBorder),
+        modifier = modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.primary,
+                fontWeight = FontWeight.SemiBold
+            )
+            if (!subtitle.isNullOrBlank()) {
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.maruColors.mutedText
+                )
+            }
+            HorizontalDivider(color = MaterialTheme.maruColors.cardBorder.copy(alpha = 0.65f))
+            content()
+        }
+    }
+}
+
+fun formatItemStatLines(stats: CharacterStats, slot: GearSlot): List<String> = buildList {
+    if (stats.weaponDps > 0.05) {
+        val label = if (slot == GearSlot.RANGED) "Wand / Ranged DPS" else "Weapon DPS"
+        add("${"%.1f".format(stats.weaponDps)} $label")
+    }
+    fun addIntStat(value: Double, label: String) {
+        if (abs(value) >= 0.05) {
+            val formatted = if (abs(value - value.toInt()) < 0.05) "%+d".format(value.toInt()) else "%+.1f".format(value)
+            add("$formatted $label")
+        }
+    }
+    addIntStat(stats.strength, "Strength")
+    addIntStat(stats.agility, "Agility")
+    addIntStat(stats.stamina, "Stamina")
+    addIntStat(stats.intellect, "Intellect")
+    addIntStat(stats.spirit, "Spirit")
+    addIntStat(stats.attackPower, "Attack Power")
+    addIntStat(stats.spellPower, "Spell Power")
+    addIntStat(stats.healingPower, "Healing Power")
+    if (abs(stats.hitPct) >= 0.05) add("${"%+.1f".format(stats.hitPct)}% Hit")
+    if (abs(stats.critPct) >= 0.05) add("${"%+.1f".format(stats.critPct)}% Crit")
+    if (abs(stats.hastePct) >= 0.05) add("${"%+.1f".format(stats.hastePct)}% Haste")
+    addIntStat(stats.mp5, "MP5")
+    if (stats.armor >= 1.0) add("${stats.armor.toInt()} Armor")
+}
+
+private fun buildSwapMainReason(
+    explanation: GearSwapExplanation?,
+    replacedName: String,
+    profileLabel: String,
+    isSoon: Boolean = false,
+    requiredLevel: Int = 0
+): String {
+    if (explanation == null) {
+        return "Hit rating is unavailable for a hit-dependent swap against $replacedName."
+    }
+    val prefix = if (isSoon && requiredLevel > 0) "Usable at level $requiredLevel. " else ""
+    val strongest = explanation.statBreakdown.firstOrNull()
+    return when {
+        explanation.totalDeltaPoints < -0.05 && strongest != null -> {
+            val sSign = if (strongest.second >= 0.0) "+" else ""
+            "${prefix}Downgrade vs $replacedName (${sSign}${"%.1f".format(Locale.US, strongest.second)} pts from ${strongest.first})."
+        }
+        strongest != null -> {
+            val sSign = if (strongest.second >= 0.0) "+" else ""
+            "${prefix}Strongest driver vs $replacedName: $sSign${"%.1f".format(Locale.US, strongest.second)} pts from ${strongest.first}."
+        }
+        explanation.ignoredWandDpsDelta != null -> {
+            "${prefix}${explanation.summaryLine}."
+        }
+        else -> "${prefix}No weighted stat difference against $replacedName under $profileLabel."
+    }
+}
+
+/**
+ * Builds [MaruItemSheetData] for an AH Gear upgrade candidate (used identically by Campfire
+ * "Find me something" and Gear "AH upgrades").
+ */
+internal fun buildUpgradeOfferSheetData(
+    offer: UpgradeCandidateResult,
+    character: ForeverCharacter?,
+    marketPoolLabel: String,
+    observedAtEpochMs: Long?,
+    profileLabel: String,
+    marketItem: MarketItemSnapshot? = null,
+    isOfflineOrCached: Boolean = false,
+    scorer: GearScore? = null,
+    currentHit: Double? = null,
+    priceHistory: ItemPriceHistoryRecord? = null,
+    showPriceHistory: Boolean = priceHistory != null,
+    nowMs: Long = System.currentTimeMillis()
+): MaruItemSheetData {
+    val item = offer.item
+    val base = HearthItemCatalogIndex.resolveBaseItemFacts(
+        itemId = item.itemId,
+        fallbackName = item.name,
+        fallbackSlot = item.slot,
+        fallbackRarity = item.rarity,
+        fallbackItemLevel = item.itemLevel,
+        fallbackRequiredLevel = item.requiredLevel,
+        fallbackSource = item.sourceLocation.ifBlank { "Auction House" },
+        fallbackStats = item.stats,
+        marketItem = marketItem
+    )
+    val equipped = character?.equippedItems?.firstOrNull { it.slot == item.slot }
+    val quoteTs = observedAtEpochMs?.takeIf { it > 0L } ?: marketItem?.observedAtEpochMs
+    val quoteAge = if (quoteTs != null && quoteTs > 0L) {
+        if (isOfflineOrCached) "Cached · ${formatRelativeAge(quoteTs, nowMs)}" else formatRelativeAge(quoteTs, nowMs)
+    } else {
+        "Quote age unknown"
+    }
+    val notes = offer.longevityLabel
+        .lineSequence()
+        .map { it.trim() }
+        .filter { it.isNotBlank() }
+        .toList()
+    val removedOffhand = notes
+        .firstOrNull { it.startsWith("Also removes ", ignoreCase = true) }
+        ?.removePrefix("Also removes ")
+        ?.trim()
+    val replacedName = equipped?.let { ItemDisplayResolver.displayName(it) }
+        ?: ItemDisplayResolver.displayName(0, offer.currentItemName)
+    val oldStats = equipped?.stats ?: CharacterStats()
+    val rawStatDeltas = computeRawStatDeltaLines(oldStats, base.stats, item.slot)
+    val liveExplanation = scorer?.explainSwap(
+        old = oldStats,
+        new = base.stats,
+        currentHit = currentHit,
+        slot = item.slot
+    )
+    val resolvedDelta = liveExplanation?.totalDeltaPoints ?: offer.metricDelta
+    val resolvedEquippedScore = when {
+        equipped != null && liveExplanation != null -> liveExplanation.equippedScore
+        offer.equippedScore > 0.0 -> offer.equippedScore
+        else -> liveExplanation?.equippedScore ?: offer.equippedScore
+    }
+    val resolvedCandidateScore = when {
+        equipped != null && liveExplanation != null -> liveExplanation.candidateScore
+        offer.candidateScore != 0.0 || offer.equippedScore > 0.0 -> offer.candidateScore
+        else -> liveExplanation?.candidateScore ?: resolvedDelta
+    }
+    val resolvedGainPercent = when {
+        equipped != null && liveExplanation != null -> liveExplanation.gainPercent
+        offer.gainPercent != 0.0 || offer.equippedScore > 0.0 -> offer.gainPercent
+        liveExplanation != null -> liveExplanation.gainPercent
+        else -> GearScore.computeGainPercent(resolvedEquippedScore, resolvedCandidateScore)
+    }
+    val resolvedGainPerGold = offer.ahPriceCopper?.takeIf { it > 0L }?.let { copper ->
+        resolvedDelta / (copper / 10_000.0)
+    } ?: offer.gainPerGold
+    val resolvedProfileLabel = scorer?.profile?.displayName ?: profileLabel.ifBlank { "Character gear profile" }
+    val assumptions = character?.let { scorer?.talentDisclosure(it) } ?: scorer?.profile?.assumptionsNote
+    val mainReason = if (liveExplanation != null || scorer != null) {
+        buildSwapMainReason(liveExplanation, replacedName, resolvedProfileLabel)
+    } else {
+        notes.firstOrNull()
+    }
+
+    return MaruItemSheetData(
+        baseItem = base,
+        equippedInstance = EquippedInstanceFacts(
+            slot = item.slot,
+            equippedItem = equipped,
+            isViewingEquippedItem = false
+        ),
+        marketQuote = ItemMarketQuoteFacts(
+            historyCoverage = com.example.domain.priceHistoryCoverage(item.itemId),
+            minBuyoutCopper = offer.ahPriceCopper ?: marketItem?.minBuyoutCopper,
+            marketPoolLabel = marketPoolLabel,
+            observedAtEpochMs = quoteTs,
+            quoteAgeLabel = quoteAge,
+            quantity = marketItem?.quantity,
+            isOfflineOrCached = isOfflineOrCached || marketItem?.isStale == true,
+            sourceLabel = marketItem?.sourceLabel?.takeIf { it.isNotBlank() } ?: "AHledger",
+            marketAvg7dCopper = marketItem?.marketAvg7dCopper
+        ),
+        swapComparison = ItemSwapComparison(
+            slot = item.slot,
+            candidateName = base.name,
+            candidateRarity = base.rarity,
+            candidateItemLevel = base.itemLevel,
+            candidateStats = base.stats,
+            replacedName = replacedName,
+            replacedRarity = equipped?.rarity,
+            replacedItemLevel = equipped?.itemLevel,
+            replacedStats = equipped?.stats,
+            removedOffhandName = removedOffhand,
+            profileLabel = resolvedProfileLabel,
+            deltaPoints = resolvedDelta,
+            gainPercent = resolvedGainPercent,
+            equippedScore = resolvedEquippedScore,
+            candidateScore = resolvedCandidateScore,
+            gainPerGold = resolvedGainPerGold,
+            priceCopper = offer.ahPriceCopper,
+            marketPoolLabel = marketPoolLabel,
+            quoteAgeLabel = quoteAge,
+            scoreNotes = notes,
+            rawStatDeltas = rawStatDeltas,
+            weightedContributions = liveExplanation?.statBreakdown.orEmpty(),
+            mainReason = mainReason,
+            scoringAssumptions = assumptions
+        ),
+        priceHistory = priceHistory,
+        referenceNowMs = nowMs,
+        showPriceHistory = showPriceHistory
+    )
+}
+
+/**
+ * Builds [MaruItemSheetData] for an equipped item (used by Armory gear sheet and Campfire
+ * "What did I accomplish?" gear milestones).
+ */
+fun buildEquippedItemSheetData(
+    equipped: EquippedSlotItem,
+    replacedItem: EquippedSlotItem? = null,
+    marketPoolLabel: String,
+    marketItem: MarketItemSnapshot? = null,
+    profileLabel: String = "",
+    deltaPoints: Double? = null,
+    scoreNotes: List<String> = emptyList(),
+    recipeContext: ItemRecipeContext? = null,
+    farmContext: ItemFarmContext? = null,
+    priceHistory: ItemPriceHistoryRecord? = null,
+    showPriceHistory: Boolean = priceHistory != null,
+    nowMs: Long = System.currentTimeMillis(),
+    slotHistory: GearSlotHistorySectionData? = null
+): MaruItemSheetData {
+    val base = HearthItemCatalogIndex.resolveBaseItemFacts(
+        itemId = equipped.itemId,
+        fallbackName = equipped.name,
+        fallbackSlot = equipped.slot,
+        fallbackRarity = equipped.rarity,
+        fallbackItemLevel = equipped.itemLevel,
+        fallbackSource = "Equipped character gear",
+        fallbackStats = equipped.stats,
+        marketItem = marketItem
+    )
+    val quoteTs = marketItem?.observedAtEpochMs
+    val quoteAge = if (quoteTs != null && quoteTs > 0L) formatRelativeAge(quoteTs, nowMs) else "No saved quote"
+    return MaruItemSheetData(
+        baseItem = base,
+        equippedInstance = EquippedInstanceFacts(
+            slot = equipped.slot,
+            equippedItem = equipped,
+            isViewingEquippedItem = true
+        ),
+        marketQuote = ItemMarketQuoteFacts(
+            historyCoverage = com.example.domain.priceHistoryCoverage(equipped.itemId),
+            minBuyoutCopper = marketItem?.takeIf { it.hasObservedQuote }?.minBuyoutCopper,
+            marketPoolLabel = marketPoolLabel,
+            observedAtEpochMs = quoteTs,
+            quoteAgeLabel = quoteAge,
+            quantity = marketItem?.quantity,
+            isOfflineOrCached = marketItem?.isStale == true,
+            sourceLabel = marketItem?.sourceLabel ?: "AHledger",
+            marketAvg7dCopper = marketItem?.takeIf { it.hasObservedQuote }?.marketAvg7dCopper,
+            bidCopper = marketItem?.bidCopper,
+            hasObservedBuyout = marketItem?.hasObservedQuote == true
+        ),
+        swapComparison = if (replacedItem != null || scoreNotes.isNotEmpty() || deltaPoints != null) {
+            ItemSwapComparison(
+                slot = equipped.slot,
+                candidateName = base.name,
+                candidateRarity = base.rarity,
+                candidateItemLevel = base.itemLevel,
+                candidateStats = base.stats,
+                replacedName = replacedItem?.let { ItemDisplayResolver.displayName(it) } ?: "Previously unrecorded",
+                replacedRarity = replacedItem?.rarity,
+                replacedItemLevel = replacedItem?.itemLevel,
+                replacedStats = replacedItem?.stats,
+                profileLabel = profileLabel.ifBlank { "Relative gear score" },
+                deltaPoints = deltaPoints,
+                gainPerGold = null,
+                priceCopper = null,
+                marketPoolLabel = marketPoolLabel,
+                quoteAgeLabel = null,
+                scoreNotes = scoreNotes
+            )
+        } else null,
+        recipeContext = recipeContext,
+        farmContext = farmContext,
+        priceHistory = priceHistory,
+        referenceNowMs = nowMs,
+        showPriceHistory = showPriceHistory,
+        slotHistory = slotHistory
+    )
+}
+
+/**
+ * Unified offline item sheet builder shared across Market, Gold (Farms, Crafting, Materials, Pinned),
+ * Quick Price Check, and Armory. Resolves canonical base identity via [HearthItemCatalogIndex] and
+ * layers contextual equipped stats, observed price history, crafting recipes, or farm drop facts.
+ */
+fun buildUnifiedItemSheetData(
+    itemId: Int,
+    uiState: MaruUiState,
+    fallbackName: String = "",
+    fallbackCategory: String = "",
+    focusCraft: CraftGoldOpportunity? = null,
+    focusFarm: FarmGoldOpportunity? = null,
+    recipeContextOverride: ItemRecipeContext? = null,
+    onTogglePinCraft: ((CraftGoldOpportunity) -> Unit)? = null,
+    onOpenCraft: ((CraftGoldOpportunity) -> Unit)? = null,
+    onFindFarm: ((String) -> Unit)? = null,
+    onInspectReagent: ((Int) -> Unit)? = null,
+    onOpenDropTable: ((FarmGoldOpportunity) -> Unit)? = null,
+    onTogglePinFarm: ((FarmGoldOpportunity) -> Unit)? = null,
+    onToggleKnownRecipe: ((Int, Boolean) -> Unit)? = null,
+    isOffline: Boolean = false,
+    priceHistory: ItemPriceHistoryRecord? = null,
+    showPriceHistory: Boolean = true,
+    nowMs: Long = System.currentTimeMillis()
+): MaruItemSheetData {
+    val marketItem = uiState.marketItems[itemId]
+    val marketPoolLabel = "${uiState.region.code} ${uiState.ruleset.apiName} · ${uiState.faction.label}"
+    val activeHero = uiState.activeCharacter
+    val wornExact = activeHero?.equippedItems?.firstOrNull { it.itemId == itemId }
+
+    val base = HearthItemCatalogIndex.resolveBaseItemFacts(
+        itemId = itemId,
+        fallbackName = fallbackName.ifBlank {
+            wornExact?.name
+                ?: focusCraft?.spec?.name
+                ?: focusFarm?.spec?.primaryItemName
+                ?: ""
+        },
+        fallbackSlot = wornExact?.slot,
+        fallbackRarity = wornExact?.rarity,
+        fallbackCategory = fallbackCategory,
+        fallbackItemLevel = wornExact?.itemLevel ?: 0,
+        fallbackStats = wornExact?.stats ?: CharacterStats(),
+        marketItem = marketItem
+    )
+
+    val matchingUpgrade = uiState.ahUpgradeScan?.allRankedOffers?.firstOrNull { it.item.itemId == itemId }
+        ?: uiState.ahUpgradeScan?.offers?.firstOrNull { it.item.itemId == itemId }
+
+    val equippedInstance = when {
+        wornExact != null -> EquippedInstanceFacts(
+            slot = wornExact.slot,
+            equippedItem = wornExact,
+            isViewingEquippedItem = true
+        )
+        base.slot != null && activeHero != null -> EquippedInstanceFacts(
+            slot = base.slot,
+            equippedItem = activeHero.equippedItems.firstOrNull { it.slot == base.slot },
+            isViewingEquippedItem = false
+        )
+        else -> null
+    }
+
+    val hasBuyoutQuote = marketItem?.hasObservedQuote == true || matchingUpgrade?.ahPriceCopper != null
+    val isBidOnly = marketItem?.isBidOnlyListing == true
+    val quoteTs = marketItem?.observedAtEpochMs ?: uiState.marketLastSyncedMs.takeIf { it > 0L }
+    val quoteAge = when {
+        hasBuyoutQuote && quoteTs != null && quoteTs > 0L -> {
+            if (isOffline || marketItem?.isStale == true) "Cached · ${formatRelativeAge(quoteTs, nowMs)}"
+            else formatRelativeAge(quoteTs, nowMs)
+        }
+        isBidOnly && quoteTs != null && quoteTs > 0L -> "Bid only · ${formatRelativeAge(quoteTs, nowMs)}"
+        else -> "No saved quote"
+    }
+
+    val marketQuote = ItemMarketQuoteFacts(
+        historyCoverage = com.example.domain.priceHistoryCoverage(itemId),
+        minBuyoutCopper = marketItem?.takeIf { it.hasObservedQuote }?.minBuyoutCopper
+            ?: matchingUpgrade?.ahPriceCopper,
+        marketPoolLabel = marketPoolLabel,
+        observedAtEpochMs = quoteTs,
+        quoteAgeLabel = quoteAge,
+        quantity = marketItem?.quantity,
+        isOfflineOrCached = isOffline || marketItem?.isStale == true,
+        sourceLabel = marketItem?.sourceLabel?.takeIf { it.isNotBlank() } ?: "AHledger",
+        marketAvg7dCopper = marketItem?.takeIf { it.hasObservedQuote }?.marketAvg7dCopper,
+        vendorPriceCopper = MakeGoldEngine.vendorPriceFor(itemId),
+        bidCopper = marketItem?.bidCopper,
+        hasObservedBuyout = hasBuyoutQuote
+    )
+
+    val pinnedItemIds = uiState.pinnedGoldPlans.map { it.targetItemId }.toSet()
+    val relatedRecipes = rememberOrComputeRelatedRecipes(itemId, focusCraft, uiState.craftGoldOpportunities)
+    val recipeCtx = recipeContextOverride ?: if (relatedRecipes.isNotEmpty()) {
+        val isCraftedOutput = relatedRecipes.any { it.spec.finishedItemId == itemId }
+        ItemRecipeContext(
+            heading = if (isCraftedOutput) "Crafting recipe" else "Used in crafting",
+            recipes = relatedRecipes,
+            pinnedRecipeIds = pinnedItemIds,
+            activeCharacterName = activeHero?.name,
+            knownRecipeIds = uiState.activeProfessionProfile?.knownRecipeIds.orEmpty(),
+            onToggleKnownRecipe = onToggleKnownRecipe,
+            onTogglePinCraft = onTogglePinCraft,
+            onOpenCraft = onOpenCraft,
+            onFindFarm = onFindFarm,
+            onInspectReagent = onInspectReagent
+        )
+    } else null
+
+    val resolvedFarm = focusFarm ?: uiState.farmGoldOpportunities.firstOrNull { it.spec.primaryItemId == itemId }
+    val farmCtx = resolvedFarm?.let { farmOpp ->
+        val legacyId = "farm_${farmOpp.spec.farmId}_${farmOpp.region.code}_${farmOpp.ruleset.apiName}"
+        val isPinned = uiState.pinnedGoldPlans.any {
+            it.id == "${activeHero?.id.orEmpty()}_$legacyId" || it.id == legacyId
+        }
+        ItemFarmContext(
+            opportunity = farmOpp,
+            isPinned = isPinned,
+            onOpenDropTable = onOpenDropTable?.let { cb -> { cb(farmOpp) } },
+            onTogglePinFarm = onTogglePinFarm?.let { cb -> { cb(farmOpp) } }
+        )
+    }
+
+    val swapComparison = matchingUpgrade?.let { offer ->
+        buildUpgradeOfferSheetData(
+            offer = offer,
+            character = activeHero,
+            marketPoolLabel = marketPoolLabel,
+            observedAtEpochMs = uiState.ahUpgradeScan?.observed,
+            profileLabel = uiState.ahUpgradeScan?.profileLabel.orEmpty(),
+            marketItem = marketItem,
+            isOfflineOrCached = isOffline,
+            nowMs = nowMs
+        ).swapComparison
+    }
+
+    val slotHistory = if (wornExact != null && activeHero != null) {
+        val activeKey = CampfireMemory.key(activeHero)
+        GearSlotHistoryResolver.resolveForCharacterSlot(
+            character = activeHero,
+            slot = wornExact.slot,
+            sketchbookMemories = uiState.sketchbookMemories,
+            campfireMemory = uiState.campfireMemoriesByKey[activeKey] ?: uiState.campfireMemory,
+            marketItems = uiState.marketItems
+        )
+    } else null
+
+    return MaruItemSheetData(
+        baseItem = base,
+        equippedInstance = equippedInstance,
+        marketQuote = marketQuote,
+        swapComparison = swapComparison,
+        recipeContext = recipeCtx,
+        farmContext = farmCtx,
+        priceHistory = priceHistory,
+        referenceNowMs = nowMs,
+        showPriceHistory = showPriceHistory,
+        slotHistory = slotHistory
+    )
+}
+
+private fun rememberOrComputeRelatedRecipes(
+    itemId: Int,
+    focusCraft: CraftGoldOpportunity?,
+    allCrafts: List<CraftGoldOpportunity>
+): List<CraftGoldOpportunity> {
+    val matching = allCrafts.filter { opp ->
+        opp.spec.finishedItemId == itemId || opp.reagents.any { it.itemId == itemId }
+    }
+    return if (focusCraft != null) {
+        (listOf(focusCraft) + matching.filterNot { it.spec.finishedItemId == focusCraft.spec.finishedItemId })
+    } else {
+        matching
+    }
+}

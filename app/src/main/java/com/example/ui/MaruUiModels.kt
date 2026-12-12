@@ -1,0 +1,197 @@
+package com.example.ui
+
+import com.example.data.ArmoryCharacterSearchCandidate
+import com.example.data.ArmoryGuildSearchCandidate
+import com.example.data.ArmoryProfilePreview
+import com.example.data.CampfireSync
+import com.example.data.CloudBackupMetadata
+import com.example.data.FollowedGuildRecord
+import com.example.data.GuildRosterMemberSnapshot
+import com.example.data.MarketRefreshDiagnostics
+import com.example.data.MaruBridgeLinkMetadata
+import com.example.data.SavedArmoryProfileRecord
+import com.example.domain.AppearanceSettings
+import com.example.domain.CharacterPlayIntent
+import com.example.domain.CharacterProfessionProfile
+import com.example.domain.CraftGoldOpportunity
+import com.example.domain.CraftVsBuyMargin
+import com.example.domain.DownrankSpellRow
+import com.example.domain.FarmGoldOpportunity
+import com.example.domain.ForeverCharacter
+import com.example.domain.ItemPriceHistoryRecord
+import com.example.domain.MakeGoldFilterState
+import com.example.domain.MarketItemSnapshot
+import com.example.domain.PinnedGoldPlan
+import com.example.domain.ProfessionCostSummary
+import com.example.domain.ResetTimerInfo
+import com.example.domain.SimConfig
+import com.example.domain.SimProfileDoc
+import com.example.domain.SimResult
+import com.example.domain.WowFaction
+import com.example.domain.WowRegion
+import com.example.domain.WowRuleset
+
+enum class MaruTab(val route: String, val label: String) {
+    CAMPFIRE("campfire", "Campfire"),
+    MAKE_GOLD("make_gold", "Gold"),
+    ARMORY("armory", "Armory"),
+    SIM("sim", "Gear"),
+    GUILD("guild", "Guild")
+}
+
+data class CraftJumpTarget(
+    val recipeId: Int,
+    val recipeName: String,
+    val isTransmute: Boolean,
+    val nonce: Long
+)
+
+data class MaruUiState(
+    val selectedTab: MaruTab = MaruTab.CAMPFIRE,
+    val region: WowRegion = WowRegion.EU,
+    val ruleset: WowRuleset = WowRuleset.Normal,
+    val faction: WowFaction = WowFaction.HORDE,
+    val characters: List<ForeverCharacter> = emptyList(),
+    val activeCharacter: ForeverCharacter? = null,
+    val mainCharacterId: String? = null,
+    val simProfiles: List<SimProfileDoc> = emptyList(),
+    val simConfig: SimConfig = SimConfig(),
+    val activePlayIntent: CharacterPlayIntent = CharacterPlayIntent.AUTO,
+    val simResult: SimResult? = null,
+    val downrankRows: List<DownrankSpellRow> = emptyList(),
+    val marketItems: Map<Int, MarketItemSnapshot> = emptyMap(),
+    val marketSourceSummary: String = "Loading Forever AH…",
+    val marketLastSyncedMs: Long = 0L,
+    val isLiveMarketApi: Boolean = false,
+    val isRefreshingMarket: Boolean = false,
+    val marketDiagnostics: MarketRefreshDiagnostics? = null,
+    val craftVsBuyMargins: List<CraftVsBuyMargin> = emptyList(),
+    val selectedProfession: String = "Engineering",
+    val profFromSkill: Int = 1,
+    val profToSkill: Int = 300,
+    val professionCost: ProfessionCostSummary? = null,
+    val resetTimers: List<ResetTimerInfo> = emptyList(),
+    val sessionSummary: CampfireSync? = null,
+    val syncKey: String? = null,
+    val syncingKeys: Set<String> = emptySet(),
+    val activeSyncStep: String? = null,
+    val campfireMemory: com.example.data.CampfireMemory? = null,
+    val campfireMemoriesByKey: Map<String, com.example.data.CampfireMemory> = emptyMap(),
+    val savedArmoryProfile: SavedArmoryProfileRecord? = null,
+    val armoryPreview: ArmoryProfilePreview? = null,
+    val isPreviewingArmoryUrl: Boolean = false,
+    val armoryPreviewError: String? = null,
+    val armoryPreviewErrorUrl: String? = null,
+    val isRefreshingSavedArmory: Boolean = false,
+    val armoryRefreshError: String? = null,
+    val quickPriceSheetOpen: Boolean = false,
+    val inspectingMarketItemId: Int? = null,
+    val inspectedItemHistory: ItemPriceHistoryRecord? = null,
+    val marketHistoryRevision: Long = 0L,
+    val settingsSheetOpen: Boolean = false,
+    val enchantReminders: Boolean = true,
+    val levelingSelection: Set<String>? = null,
+    val appearance: AppearanceSettings = AppearanceSettings(),
+    val activeProfessionProfile: CharacterProfessionProfile? = null,
+    val makeGoldFilter: MakeGoldFilterState = MakeGoldFilterState(),
+    val pendingCraftJump: CraftJumpTarget? = null,
+    val farmGoldOpportunities: List<FarmGoldOpportunity> = emptyList(),
+    val craftGoldOpportunities: List<CraftGoldOpportunity> = emptyList(),
+    val pinnedGoldPlans: List<PinnedGoldPlan> = emptyList(),
+    val signedInGoogleUid: String? = null,
+    val cloudBackupMetadata: CloudBackupMetadata = CloudBackupMetadata(),
+    val isCloudBackupBusy: Boolean = false,
+    val cloudBackupStatus: String? = null,
+    val cloudBackupError: String? = null,
+    val isPhoneTransferBusy: Boolean = false,
+    val phoneTransferStatus: String? = null,
+    val phoneTransferError: String? = null,
+    val maruBridgeLink: MaruBridgeLinkMetadata? = null,
+    val isSyncingMaruBridge: Boolean = false,
+    val ahUpgradeScan: com.example.data.UpgradeScanResult? = null,
+    val isAhUpgradeScanFromFullIndex: Boolean = false,
+    val isScanningAhUpgrades: Boolean = false,
+    val ahUpgradeScanError: String? = null,
+    val ignoredFindItemIds: Set<Int> = emptySet(),
+    val campfireGearFinds: List<com.example.domain.UpgradeCandidateResult> = emptyList(),
+    val activeCampfireFindIndex: Int = 0,
+    val latestNewAhUpgradeMs: Long? = null,
+    val armorySearchRegion: WowRegion = WowRegion.EU,
+    val armorySearchQuery: String = "",
+    val armorySearchResults: List<ArmoryCharacterSearchCandidate> = emptyList(),
+    val isSearchingArmoryCharacters: Boolean = false,
+    val armorySearchError: String? = null,
+    val armorySearchHasRun: Boolean = false,
+    val guildSearchRegion: WowRegion = WowRegion.EU,
+    val guildSearchQuery: String = "",
+    val guildSearchResults: List<ArmoryGuildSearchCandidate> = emptyList(),
+    val isSearchingGuilds: Boolean = false,
+    val guildSearchError: String? = null,
+    val guildSearchHasRun: Boolean = false,
+    val followedGuilds: List<FollowedGuildRecord> = emptyList(),
+    val savedArmoryProfiles: Map<String, SavedArmoryProfileRecord> = emptyMap(),
+    val allProfessionProfiles: Map<String, CharacterProfessionProfile> = emptyMap(),
+    val guildMemberPlanningNotes: Map<String, com.example.data.GuildMemberPlanningNote> = emptyMap(),
+    val guildPairings: Map<String, com.example.data.GuildCharacterPairing> = emptyMap(),
+    val cachedGuildMemberProfiles: Map<String, com.example.data.CachedGuildMemberProfile> = emptyMap(),
+    val selectedManualGuildKey: String? = null,
+    val syncingGuildKey: String? = null,
+    val guildSyncError: String? = null,
+    val isRefreshingGuildProfiles: Boolean = false,
+    val guildProfileRefreshStatus: String? = null,
+    val guildRefreshByKey: Map<String, GuildRosterRefreshProgress> = emptyMap(),
+    val inspectedGuildmate: GuildmateInspectionState? = null,
+    val materialVerdictMemory: Map<String, com.example.data.MaterialVerdictObservation> = emptyMap(),
+    val characterHearthBaselines: Map<String, com.example.data.CharacterHearthBaseline> = emptyMap(),
+    val sketchbookMemories: List<com.example.data.SketchbookMemoryRecord> = emptyList(),
+    val hearthKeepsakes: Map<String, com.example.data.HearthKeepsakeRecord> = emptyMap(),
+    val acknowledgedArrivalKeys: Set<String> = emptySet(),
+    val lastSeenGuildEventKey: String? = null,
+    val lastAppOpenEpochMs: Long? = null,
+    val previousSessionOpenEpochMs: Long? = null,
+    val maruGreetingHistory: com.example.data.MaruGreetingMemory = com.example.data.MaruGreetingMemory(),
+    val deliberateQuietSyncToken: String? = null,
+    val pinnedCampfireGreeting: CampfirePinnedGreeting? = null,
+    val statusMessage: String? = null,
+    val errorBanner: String? = null
+)
+
+data class CampfirePinnedGreeting(
+    val characterKey: String,
+    val selection: com.example.data.MaruGreetingSelection,
+    val recordKey: String,
+    val appliedSyncToken: String? = null
+)
+
+data class GuildRosterRefreshProgress(
+    val isRefreshing: Boolean = false,
+    val isRosterPhase: Boolean = false,
+    val checkedCount: Int = 0,
+    val totalCount: Int = 0,
+    val statusSummary: String? = null,
+    val syncError: String? = null,
+    val unavailableMemberKeys: Set<String> = emptySet()
+) {
+    val actionLabel: String?
+        get() = when {
+            !isRefreshing -> null
+            isRosterPhase -> "Refreshing roster…"
+            totalCount > 0 -> {
+                val step = (checkedCount + 1).coerceAtMost(totalCount)
+                "Checking $step of $totalCount…"
+            }
+            else -> "Refreshing roster details…"
+        }
+}
+
+data class GuildmateInspectionState(
+    val member: GuildRosterMemberSnapshot,
+    val guildName: String,
+    val region: WowRegion,
+    val isLoading: Boolean = false,
+    val preview: ArmoryProfilePreview? = null,
+    val cachedProfile: com.example.data.CachedGuildMemberProfile? = null,
+    val errorMessage: String? = null,
+    val profileUnavailableNote: String? = null,
+    val rosterObservedAtMs: Long = 0L
+)

@@ -1,0 +1,6 @@
+{
+  "name": "Maru",
+  "description": "Proactive second-screen World of Warcraft: Forever companion guided by Maru the Shiba Inu with Armory lookup, on-device dynamic stat-weight sim, Next-10 upgrades, and interactive AH charts.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

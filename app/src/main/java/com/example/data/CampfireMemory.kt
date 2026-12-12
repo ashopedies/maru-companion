@@ -1,0 +1,398 @@
+package com.example.data
+
+import com.example.domain.*
+
+enum class CampfireDestinationKind {
+    NONE,
+    VIEW_GEAR,
+    VIEW_CRAFT
+}
+
+/**
+ * Exact resolved item replacement pairing an [incoming] equipped item with the TRUE [outgoing]
+ * item it replaced. For paired slots (rings and trinkets), retained items are matched across
+ * the pair first so `[A, B] -> [B, C]` always resolves as `C` replacing `A` (never `B`),
+ * `[A, B] -> [B, A]` resolves to zero changes, and `[A, A] -> [A, C]` preserves duplicate counts.
+ */
+data class ResolvedGearChange(
+    val incoming: EquippedSlotItem,
+    val outgoing: EquippedSlotItem?
+)
+
+data class GearChangeRoleVerdict(
+    val role: GearScoreRole,
+    val roleLabel: String,
+    val deltaPoints: Double?,
+    val breakdown: List<Pair<String, Double>>,
+    val unavailableReason: String?
+)
+
+data class GearChangeEvaluation(
+    val primaryVerdict: GearChangeRoleVerdict,
+    val alternateVerdict: GearChangeRoleVerdict?,
+    val unknownRole: Boolean,
+    val rolesDisagree: Boolean,
+    val talentDisclosure: String?
+)
+
+data class CampfireMemory(
+    val latest: ForeverCharacter,
+    val previous: ForeverCharacter?,
+    val observed: Long,
+    val armoryUrl: String? = null
+) {
+    /**
+     * Newly equipped items paired with the exact item each replaced.
+     * Matches retained items across paired ring/trinket slots first (exact instance, then by
+     * `itemId` preserving duplicate counts), and ignores slots absent from [previous] so
+     * incomplete snapshots never manufacture false milestones.
+     */
+    fun resolvedChanges(): List<ResolvedGearChange> {
+        val old = previous ?: return emptyList()
+        val oldItems = old.equippedItems.filter { it.itemId > 0 }
+        val newItems = latest.equippedItems.filter { it.itemId > 0 }
+        if (oldItems.isEmpty() || newItems.isEmpty()) return emptyList()
+
+        val recordedSlots = oldItems.map { it.slot }.toSet()
+        val result = mutableListOf<ResolvedGearChange>()
+
+        val pairedGroups = listOf(
+            setOf(GearSlot.FINGER1, GearSlot.FINGER2),
+            setOf(GearSlot.TRINKET1, GearSlot.TRINKET2)
+        )
+        val pairedSlots = pairedGroups.flatten().toSet()
+
+        // 1. Paired slots (rings, trinkets): match retained items across the pair first
+        for (pair in pairedGroups) {
+            val oldPool = oldItems.filter { it.slot in pair }.toMutableList()
+            val newPool = newItems.filter { it.slot in pair && it.slot in recordedSlots }.toMutableList()
+            if (oldPool.isEmpty() || newPool.isEmpty()) continue
+
+            // Pass 1: cancel exact-instance matches (same itemId, enchant, and stats)
+            val newIterExact = newPool.iterator()
+            while (newIterExact.hasNext()) {
+                val cand = newIterExact.next()
+                val matchIdx = oldPool.indexOfFirst { prev ->
+                    prev.itemId == cand.itemId &&
+                        prev.enchantName == cand.enchantName &&
+                        prev.stats == cand.stats
+                }
+                if (matchIdx >= 0) {
+                    oldPool.removeAt(matchIdx)
+                    newIterExact.remove()
+                }
+            }
+
+            // Pass 2: cancel retained items by itemId (preserving duplicate counts: [A,A] -> [A,C] leaves A -> C)
+            val newIterId = newPool.iterator()
+            while (newIterId.hasNext()) {
+                val cand = newIterId.next()
+                val matchIdx = oldPool.indexOfFirst { prev -> prev.itemId == cand.itemId }
+                if (matchIdx >= 0) {
+                    oldPool.removeAt(matchIdx)
+                    newIterId.remove()
+                }
+            }
+
+            // Pair remaining incoming items with their true outgoing items (prefer same slot, else remaining in pair)
+            val remainingOld = oldPool.toMutableList()
+            val remainingNew = newPool.sortedBy { it.slot.ordinal }
+            for (incoming in remainingNew) {
+                val sameSlotIdx = remainingOld.indexOfFirst { it.slot == incoming.slot }
+                val outgoing = when {
+                    sameSlotIdx >= 0 -> remainingOld.removeAt(sameSlotIdx)
+                    remainingOld.isNotEmpty() -> remainingOld.removeAt(0)
+                    else -> null
+                }
+                result += ResolvedGearChange(incoming = incoming, outgoing = outgoing)
+            }
+        }
+
+        // 2. Non-paired slots: match directly by slot
+        val oldBySlot = oldItems.filter { it.slot !in pairedSlots }.associateBy { it.slot }
+        for (incoming in newItems.filter { it.slot !in pairedSlots && it.slot in recordedSlots }) {
+            val outgoing = oldBySlot[incoming.slot]
+            if (outgoing != null && outgoing.itemId != incoming.itemId) {
+                result += ResolvedGearChange(incoming = incoming, outgoing = outgoing)
+            }
+        }
+
+        return result.sortedBy { if (it.incoming.slot == GearSlot.MAIN_HAND) -1 else it.incoming.slot.ordinal }
+    }
+
+    /**
+     * Newly equipped items compared against [previous].
+     * Uses paired-slot matching so moving the same ring/trinket between slots never manufactures
+     * a false gear milestone.
+     */
+    val changes: List<EquippedSlotItem>
+        get() = resolvedChanges().map { it.incoming }
+
+    val levelGain: Pair<Int, Int>?
+        get() {
+            val old = previous ?: return null
+            return if (latest.level > old.level) old.level to latest.level else null
+        }
+
+    /**
+     * Evaluates a SINGLE [ResolvedGearChange] strictly like-for-like (`change.outgoing` vs `change.incoming`)
+     * so a single-item card in a multi-item sync never claims combined points from another slot.
+     */
+    fun evaluateSingleChange(
+        change: ResolvedGearChange,
+        config: SimConfig,
+        intent: CharacterPlayIntent = CharacterPlayIntent.AUTO,
+        savedProfile: SavedArmoryProfileRecord? = null
+    ): GearChangeEvaluation = evaluateChangesList(
+        resolved = listOf(change),
+        config = config,
+        intent = intent,
+        savedProfile = savedProfile
+    )
+
+    /**
+     * Evaluates every confirmed gear change independently so multi-item syncs show each item's
+     * own replacement and own relative score delta.
+     */
+    fun evaluateEachChange(
+        config: SimConfig,
+        intent: CharacterPlayIntent = CharacterPlayIntent.AUTO,
+        savedProfile: SavedArmoryProfileRecord? = null
+    ): List<Pair<ResolvedGearChange, GearChangeEvaluation>> =
+        resolvedChanges().map { change ->
+            change to evaluateSingleChange(change, config, intent, savedProfile)
+        }
+
+    /**
+     * Evaluates confirmed gear changes strictly like-for-like using relative [GearScore] points
+     * (never claimed DPS, HPS, or mana saved). Uses [resolvedChanges] so paired ring/trinket swaps
+     * compare against the TRUE replaced item, never the shifted retained item.
+     */
+    fun evaluateGearChanges(
+        config: SimConfig,
+        intent: CharacterPlayIntent = CharacterPlayIntent.AUTO,
+        savedProfile: SavedArmoryProfileRecord? = null
+    ): GearChangeEvaluation? {
+        if (previous == null) return null
+        val resolved = resolvedChanges()
+        if (resolved.isEmpty()) return null
+        return evaluateChangesList(resolved, config, intent, savedProfile)
+    }
+
+    private fun evaluateChangesList(
+        resolved: List<ResolvedGearChange>,
+        config: SimConfig,
+        intent: CharacterPlayIntent,
+        savedProfile: SavedArmoryProfileRecord?
+    ): GearChangeEvaluation {
+        val matchingSaved = matchingScoreProfile(latest, savedProfile)
+        val talentsAvailable = !matchingSaved?.talentTrees.isNullOrEmpty()
+        val ranks = matchingSaved?.talentTrees.orEmpty().flatMap { it.talents }.associate { it.id to it.rank }
+        val currentHit = matchingSaved?.reportedStats?.hitPct
+
+        val statsMissing = resolved.any { change ->
+            val oldItem = change.outgoing
+            change.incoming.stats == CharacterStats() || (oldItem != null && oldItem.stats == CharacterStats())
+        }
+        val oldStats = resolved.fold(CharacterStats()) { acc, change ->
+            acc + (change.outgoing?.stats ?: CharacterStats())
+        }
+        val newStats = resolved.fold(CharacterStats()) { acc, change ->
+            acc + change.incoming.stats
+        }
+
+        val roles = GearScore.resolveRoles(latest, intent)
+        val unknownPriest = GearScore.isUnknownPriestRole(latest, intent)
+        val singleArrivalSlot = resolved.singleOrNull()?.incoming?.slot
+
+        fun scoreRole(role: GearScoreRole): Pair<GearScore, GearChangeRoleVerdict> {
+            val scorer = GearScore.forRole(latest, config, role, ranks, talentsAvailable)
+            val label = role.displayLabel(latest.wowClass)
+            if (statsMissing) {
+                return scorer to GearChangeRoleVerdict(
+                    role = role,
+                    roleLabel = label,
+                    deltaPoints = null,
+                    breakdown = emptyList(),
+                    unavailableReason = "Item stat breakdown unavailable in Armory snapshot"
+                )
+            }
+            val breakdown = scorer.compare(oldStats, newStats, currentHit, slot = singleArrivalSlot)
+            if (breakdown == null) {
+                return scorer to GearChangeRoleVerdict(
+                    role = role,
+                    roleLabel = label,
+                    deltaPoints = null,
+                    breakdown = emptyList(),
+                    unavailableReason = "Current hit % unavailable for hit-cap comparison"
+                )
+            }
+            return scorer to GearChangeRoleVerdict(
+                role = role,
+                roleLabel = label,
+                deltaPoints = breakdown.sumOf { it.second },
+                breakdown = breakdown,
+                unavailableReason = null
+            )
+        }
+
+        val (primaryScorer, primaryVerdict) = scoreRole(roles.first())
+        val altRole: GearScoreRole? = when {
+            roles.size > 1 -> roles[1]
+            latest.wowClass == WowClass.PRIEST && intent == CharacterPlayIntent.AUTO -> {
+                if (roles.first() == GearScoreRole.HEALER) GearScoreRole.CASTER else GearScoreRole.HEALER
+            }
+            else -> null
+        }
+        val altVerdict = altRole?.let { scoreRole(it).second }
+        val pDelta = primaryVerdict.deltaPoints
+        val aDelta = altVerdict?.deltaPoints
+        val disagree = pDelta != null && aDelta != null &&
+            ((pDelta > 0.05 && aDelta < -0.05) || (pDelta < -0.05 && aDelta > 0.05))
+
+        return GearChangeEvaluation(
+            primaryVerdict = primaryVerdict,
+            alternateVerdict = altVerdict,
+            unknownRole = unknownPriest,
+            rolesDisagree = disagree,
+            talentDisclosure = primaryScorer.talentDisclosure(latest)
+        )
+    }
+
+    fun gearDps(config: SimConfig): Double? {
+        val before = previous ?: return null
+        if (SimEngine.resolveMetricUnit(latest) != "DPS" || changes.isEmpty() ||
+            latest.spec.isBlank() || latest.baseStats == CharacterStats() ||
+            before.equippedItems.map { it.slot }.toSet() != latest.equippedItems.map { it.slot }.toSet() ||
+            (before.equippedItems + latest.equippedItems).any { it.stats == CharacterStats() }
+        ) return null
+        fun score(hero: ForeverCharacter) = SimEngine.evaluateCombatModel(
+            hero,
+            SimEngine.aggregateStats(hero, config, null, null),
+            config
+        )
+        return score(latest) - score(latest.copy(equippedItems = before.equippedItems))
+    }
+
+    companion object {
+        fun key(hero: ForeverCharacter) = listOf(
+            hero.id, hero.region.name, hero.ruleset.name,
+            hero.faction.name, hero.name.lowercase()
+        ).joinToString("|")
+    }
+}
+
+/**
+ * Returns true when [incoming] appears to be a truncated/partial equipment response compared against
+ * a previously observed fuller loadout in [previous], so we preserve the reliable baseline across
+ * `Full -> Partial -> Full+1` fetches without fabricating or losing milestones.
+ */
+internal fun isPartialEquipmentSnapshot(
+    previous: ForeverCharacter,
+    incoming: ForeverCharacter
+): Boolean {
+    val oldCount = previous.equippedItems.count { it.itemId > 0 }
+    val newCount = incoming.equippedItems.count { it.itemId > 0 }
+    if (newCount == 0) return true
+    if (oldCount >= 6 && newCount < (oldCount + 1) / 2) return true
+    return false
+}
+
+internal fun Map<String, CampfireMemory>.observe(record: SavedArmoryProfileRecord?): Map<String, CampfireMemory> {
+    val hero = record?.cachedCharacter ?: return this
+    val time = record.lastSuccessfulImportMs ?: return this
+    if (hero.id.isBlank() || hero.equippedItems.none { it.itemId > 0 }) return this
+    if (record.missingFields.any { it.contains("Equipment", ignoreCase = true) }) return this
+    val key = CampfireMemory.key(hero)
+    val old = this[key]
+    if (old != null && time <= old.observed) return this
+    if (old != null && hero.level < old.latest.level) return this
+    if (old != null && isPartialEquipmentSnapshot(old.latest, hero)) return this
+    return this + (key to CampfireMemory(hero, old?.latest, time, record.armoryUrl))
+}
+
+enum class SyncSourceOutcome {
+    NOT_ATTEMPTED,
+    SUCCEEDED_CHANGED,
+    SUCCEEDED_UNCHANGED,
+    FAILED,
+    INCOMPLETE,
+    STALE_IGNORED,
+    BASELINE_SAVED
+}
+
+data class CampfireSync(
+    val gear: ForeverCharacter? = null,
+    val marketTime: Long = 0,
+    val margins: Map<String, Long> = emptyMap(),
+    val lines: List<String> = emptyList(),
+    val checked: Long = 0,
+    val gearObserved: Long = 0,
+    val marketPool: String? = null,
+    val scoringProfileKey: String? = null,
+    val hasNewResult: Boolean = false,
+    val destinationKind: CampfireDestinationKind = CampfireDestinationKind.NONE,
+    val destinationSlot: GearSlot? = null,
+    val destinationRecipeId: Int? = null,
+    val destinationRecipeName: String? = null,
+    val destinationIsTransmute: Boolean = false,
+    val destinationRecipeGain: Long? = null,
+    val reactionLine: String? = null,
+    val previousGear: ForeverCharacter? = null,
+    val armoryOutcome: SyncSourceOutcome = SyncSourceOutcome.NOT_ATTEMPTED,
+    val guildOutcome: SyncSourceOutcome = SyncSourceOutcome.NOT_ATTEMPTED,
+    val marketOutcome: SyncSourceOutcome = SyncSourceOutcome.NOT_ATTEMPTED
+)
+
+fun formatCraftVerdictComparison(markedGain: Long): String {
+    return when {
+        markedGain < 0L -> "Selling the materials earns ${formatGoldCompact(kotlin.math.abs(markedGain))} more per batch."
+        markedGain > 0L -> "Crafting earns ${formatGoldCompact(markedGain)} more per batch."
+        else -> "Crafting and selling materials break even."
+    }
+}
+
+fun resolveCraftVerdict(summary: CampfireSync?): String? {
+    if (summary == null) return null
+    if (summary.destinationRecipeGain != null) {
+        return formatCraftVerdictComparison(summary.destinationRecipeGain)
+    }
+    for (line in summary.lines) {
+        if (line.startsWith("Selling the materials earns") || line.startsWith("Crafting earns")) {
+            return line
+        }
+    }
+    for (line in summary.lines) {
+        if (line.contains("beats")) {
+            val amountPart = line.substringAfterLast("by ").trim().removeSuffix("/batch").removeSuffix(".")
+            val isSelling = line.contains("Sell") || line.contains("selling")
+            val cleanAmount = amountPart.trim()
+            return if (isSelling) {
+                "Selling the materials earns $cleanAmount more per batch."
+            } else {
+                "Crafting earns $cleanAmount more per batch."
+            }
+        }
+    }
+    return summary.lines.firstOrNull { it.contains("more per batch") }
+        ?: summary.lines.firstOrNull()
+}
+
+internal fun marketPoolKey(region: WowRegion, ruleset: WowRuleset, faction: WowFaction): String =
+    "${region.code}|${ruleset.apiName}|${faction.name}"
+
+/**
+ * Comparable craft comparison key requiring the same market, recipe, output yield,
+ * and owned-vs-purchased reagent treatment before reporting a sell/craft flip.
+ */
+internal fun CraftGoldOpportunity.comparisonKey(faction: WowFaction? = null): String {
+    val market = "${region.code}|${ruleset.apiName}|${faction?.name ?: "*"}"
+    val yieldQty = outputPerBatch ?: 0
+    val inputs = reagents
+        .sortedBy { it.itemId }
+        .joinToString(",") { r ->
+            val mode = if (r.ownedQty > 0) "owned" else "buy"
+            "${r.itemId}:${r.requiredQty}:$mode:${r.buySource}"
+        }
+    return "$market|${spec.finishedItemId}|y=$yieldQty|$inputs"
+}

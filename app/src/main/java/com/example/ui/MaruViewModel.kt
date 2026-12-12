@@ -1,0 +1,1019 @@
+package com.example.ui
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.data.AhLedgerMarket
+import com.example.data.ArmoryCharacterSearchResult
+import com.example.data.ArmoryFetchResult
+import com.example.data.ArmoryGuildSearchResult
+import com.example.data.AuctionUpgradeScan
+import com.example.data.BlizzardApiClient
+import com.example.data.CampfireMemory
+import com.example.data.CloudBackupAndMigrationManager
+import com.example.data.FollowedGuildRecord
+import com.example.data.ForeverArmoryLinkClient
+import com.example.data.ForeverArmorySearchAndGuildClient
+import com.example.data.GuildFetchResult
+import com.example.data.GuildLedger
+import com.example.data.GuildMemberOwner
+import com.example.data.GuildPlanningRole
+import com.example.data.GuildRosterMemberSnapshot
+import com.example.data.InMemoryPersonalStore
+import com.example.data.DEFAULT_MARUBRIDGE_AUTO_SYNC_THROTTLE_MS
+import com.example.data.MarketFetchBundle
+import com.example.data.MaruBridgeAutoSyncOutcome
+import com.example.data.MaruBridgeDocumentReader
+import com.example.data.MaruBridgeLuaParser
+import com.example.data.MaruBridgeParseResult
+import com.example.data.MaruRepository
+import com.example.data.MaterialVerdictObservation
+import com.example.data.PersonalLocalState
+import com.example.data.PersonalStore
+import com.example.data.SaddlebagAndNewsClient
+import com.example.data.SavedArmoryProfileRecord
+import com.example.data.UpgradeScanResult
+import com.example.data.WowheadReagentLookupClient
+import com.example.data.effectiveRosterMainId
+import com.example.data.filterCampfireGearFinds
+import com.example.data.local.InMemoryMarketHistoryStore
+import com.example.data.local.MarketHistoryStore
+import com.example.data.matchingScoreProfile
+import com.example.data.orderRosterCharacters
+import com.example.data.scoreCatalogAhGearOffers
+import com.example.domain.CatalogItem
+import com.example.domain.CharacterPlayIntent
+import com.example.domain.CharacterProfessionEntry
+import com.example.domain.CraftGoldOpportunity
+import com.example.domain.FarmGoldOpportunity
+import com.example.domain.FightStyle
+import com.example.domain.ForeverCatalog
+import com.example.domain.ForeverCharacter
+import com.example.domain.GearSlot
+import com.example.domain.ItemPriceHistoryRecord
+import com.example.domain.MakeGoldEngine
+import com.example.domain.MakeGoldFilterState
+import com.example.domain.MarketItemSnapshot
+import com.example.domain.MaruFontChoice
+import com.example.domain.ProactiveSynthesizer
+import com.example.domain.ResetTimerInfo
+import com.example.domain.SimConfig
+import com.example.domain.SimEngine
+import com.example.domain.SimProfileDoc
+import com.example.domain.SimResult
+import com.example.domain.UpgradeActivity
+import com.example.domain.UserPreferences
+import com.example.domain.WowClass
+import com.example.domain.WowFaction
+import com.example.domain.WowRegion
+import com.example.domain.WowRuleset
+import com.example.domain.professionKey
+import com.example.ui.controllers.ArmoryCharacterController
+import com.example.ui.controllers.BackupTransferController
+import com.example.ui.controllers.CampfireController
+import com.example.ui.controllers.GearSimController
+import com.example.ui.controllers.GoldController
+import com.example.ui.controllers.GuildController
+import com.example.ui.controllers.LocalWorkspaceState
+import com.example.ui.controllers.MarketAndNewsState
+import com.example.ui.controllers.PersonalComputedBundle
+import com.example.ui.controllers.PersonalGoldAndSimInputs
+import com.example.ui.controllers.SyncedWorkspaceBundle
+import com.example.ui.controllers.defaultSimPreset
+import com.google.firebase.firestore.FirebaseFirestoreException
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.channelFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+class MaruViewModel(
+    private val repository: MaruRepository,
+    private val marketClient: SaddlebagAndNewsClient,
+    private val currentUserId: String = "local",
+    private val personalStore: PersonalStore = InMemoryPersonalStore(),
+    private val armoryLinkClient: ForeverArmoryLinkClient = ForeverArmoryLinkClient(),
+    private val armorySearchAndGuildClient: ForeverArmorySearchAndGuildClient = ForeverArmorySearchAndGuildClient(),
+    private val blizzardApiClient: BlizzardApiClient = BlizzardApiClient(),
+    private val cloudBackupManager: CloudBackupAndMigrationManager? = null,
+    initialSignedInUid: String? = null,
+    private val simulateFn: (
+        ForeverCharacter,
+        SimConfig,
+        Map<Int, MarketItemSnapshot>,
+        GearSlot?,
+        CatalogItem?
+    ) -> SimResult = SimEngine::simulate,
+    private val clockMillis: () -> Long = System::currentTimeMillis,
+    private val tickIntervalMs: Long = 30_000L,
+    private val autoFetchOnInit: Boolean = true,
+    private val ledger: AhLedgerMarket? = null,
+    private val marketLoader: (suspend (WowRegion, WowRuleset, WowFaction, Boolean) -> MarketFetchBundle)? = null,
+    private val upgradeScanner: AuctionUpgradeScan? = null,
+    private val upgradeScanRunner: (suspend (ForeverCharacter, SimConfig, Boolean, SavedArmoryProfileRecord?, CharacterPlayIntent) -> UpgradeScanResult?)? = null,
+    private val characterSearcher: (suspend (WowRegion, String) -> ArmoryCharacterSearchResult)? = null,
+    private val guildSearcher: (suspend (WowRegion, String) -> ArmoryGuildSearchResult)? = null,
+    private val guildFetcher: (suspend (WowRegion, String, String?) -> GuildFetchResult)? = null,
+    private val guildProfileFetcher: (suspend (String) -> ArmoryFetchResult)? = null,
+    private val marketHistoryStore: MarketHistoryStore = InMemoryMarketHistoryStore(),
+    private val wowheadReagentLookupClient: WowheadReagentLookupClient = WowheadReagentLookupClient(),
+    private val maruBridgeReader: MaruBridgeDocumentReader? = null,
+    private val maruBridgeLuaParser: (String) -> MaruBridgeParseResult = MaruBridgeLuaParser::parse,
+    private val maruBridgeAutoSyncThrottleMs: Long = DEFAULT_MARUBRIDGE_AUTO_SYNC_THROTTLE_MS
+) : ViewModel() {
+
+    internal fun currentClockMillis(): Long = clockMillis()
+
+    private val localState = MutableStateFlow(LocalWorkspaceState())
+    private val localActiveCharOverride = MutableStateFlow<String?>(null)
+    private val firestoreError = MutableStateFlow<String?>(null)
+    private val settingsSheetOpenFlow = MutableStateFlow(false)
+    private val previousAppOpenEpochMs: Long? = personalStore.state.value.lastAppOpenEpochMs
+    private var lastAutoFetchedPool: Triple<WowRegion, WowRuleset, WowFaction>? = null
+    internal var personalDomainEvalCount: Int = 0
+        private set
+
+    private val preferencesFlow: StateFlow<UserPreferences?> = repository.observePreferences(currentUserId)
+        .unwrapRepositoryErrors()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+
+    private val charactersFlow: StateFlow<List<ForeverCharacter>> = repository.observeCharacters(currentUserId)
+        .unwrapRepositoryErrors()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    private val simProfilesFlow: StateFlow<List<SimProfileDoc>> = repository.observeSimProfiles(currentUserId)
+        .unwrapRepositoryErrors()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    private val savedArmoryProfilesFlow: Flow<Triple<SavedArmoryProfileRecord?, Map<String, SavedArmoryProfileRecord>, Pair<String?, List<String>>>> =
+        personalStore.state
+            .map { Triple(it.savedArmoryProfile, it.savedArmoryProfiles, it.mainCharacterId to it.characterOrder) }
+            .distinctUntilChanged()
+
+    private val goldController: GoldController = GoldController(
+        scope = viewModelScope,
+        personalStore = personalStore,
+        marketClient = marketClient,
+        ledger = ledger,
+        marketLoader = marketLoader,
+        marketHistoryStore = marketHistoryStore,
+        wowheadReagentLookupClient = wowheadReagentLookupClient,
+        clockMillis = clockMillis,
+        localState = localState,
+        preferencesFlow = preferencesFlow,
+        uiStateProvider = { uiState.value },
+        onObserveHeroProfessionsAndBank = { hero, entries, ownedMaterials, nowMs ->
+            observeHeroProfessionsAndBankInternal(hero, entries, ownedMaterials, nowMs)
+        },
+        maruBridgeReader = maruBridgeReader,
+        maruBridgeLuaParser = maruBridgeLuaParser,
+        maruBridgeAutoSyncThrottleMs = maruBridgeAutoSyncThrottleMs
+    )
+
+    private val gearSimController: GearSimController = GearSimController(
+        scope = viewModelScope,
+        personalStore = personalStore,
+        upgradeScanner = upgradeScanner,
+        upgradeScanRunner = upgradeScanRunner,
+        clockMillis = clockMillis,
+        localState = localState,
+        uiStateProvider = { uiState.value }
+    )
+
+    private val guildController: GuildController = GuildController(
+        scope = viewModelScope,
+        personalStore = personalStore,
+        armoryLinkClient = armoryLinkClient,
+        armorySearchAndGuildClient = armorySearchAndGuildClient,
+        characterSearcher = characterSearcher,
+        guildSearcher = guildSearcher,
+        guildFetcher = guildFetcher,
+        guildProfileFetcher = guildProfileFetcher,
+        clockMillis = clockMillis,
+        localState = localState,
+        uiStateProvider = { uiState.value },
+        onPreviewArmoryUrl = { rawUrl -> previewArmoryUrl(rawUrl) },
+        onConfirmSaveArmoryPreview = { confirmSaveArmoryPreview() }
+    )
+
+    private val campfireController: CampfireController = CampfireController(
+        scope = viewModelScope,
+        repository = repository,
+        personalStore = personalStore,
+        armoryLinkClient = armoryLinkClient,
+        ledger = ledger,
+        marketLoader = marketLoader,
+        clockMillis = clockMillis,
+        localState = localState,
+        uiStateProvider = { uiState.value },
+        goldController = goldController,
+        gearSimController = gearSimController,
+        guildController = guildController
+    )
+
+    private val armoryCharacterController: ArmoryCharacterController = ArmoryCharacterController(
+        scope = viewModelScope,
+        repository = repository,
+        personalStore = personalStore,
+        armoryLinkClient = armoryLinkClient,
+        blizzardApiClient = blizzardApiClient,
+        autoFetchOnInit = autoFetchOnInit,
+        clockMillis = clockMillis,
+        localState = localState,
+        localActiveCharOverride = localActiveCharOverride,
+        uiStateProvider = { uiState.value },
+        marketItemsProvider = { goldController.marketAndNews.value.items },
+        onSyncRetrievedArmoryProfessions = { characterId, preview ->
+            campfireController.syncRetrievedArmoryProfessions(characterId, preview)
+        },
+        onPropagateGuildMemberArmoryLevel = { region, slug, preview, observedMs ->
+            guildController.propagateGuildMemberArmoryLevel(region, slug, preview, observedMs)
+        },
+        onCharacterMarketChanged = { selected ->
+            goldController.onCharacterMarketChanged(selected)
+        },
+        onRefreshMarketAndNews = { region, ruleset, faction ->
+            goldController.refreshMarketAndNews(region, ruleset, faction)
+        },
+        onRefreshInspectedItemHistoryIfOpen = { region, ruleset, faction ->
+            goldController.refreshInspectedItemHistoryIfOpen(region, ruleset, faction)
+        }
+    )
+
+    private val backupTransferController: BackupTransferController = BackupTransferController(
+        scope = viewModelScope,
+        repository = repository,
+        personalStore = personalStore,
+        cloudBackupManager = cloudBackupManager,
+        initialSignedInUid = initialSignedInUid,
+        clockMillis = clockMillis,
+        localState = localState,
+        localActiveCharOverride = localActiveCharOverride,
+        uiStateProvider = { uiState.value }
+    )
+
+    private fun observeHeroProfessionsAndBankInternal(
+        hero: ForeverCharacter,
+        entries: List<CharacterProfessionEntry>,
+        ownedMaterials: Map<Int, Int>,
+        nowMs: Long
+    ) {
+        campfireController.observeHeroProfessionsAndBank(hero, entries, ownedMaterials, nowMs)
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val resetTimers: StateFlow<List<ResetTimerInfo>> = combine(
+        personalStore.state.map { it.appearance.showResetTimers }.distinctUntilChanged(),
+        preferencesFlow.map { WowRegion.fromCode(it?.defaultRegion) }.distinctUntilChanged()
+    ) { showTimers, region -> showTimers to region }
+        .flatMapLatest { (showTimers, region) ->
+            if (!showTimers) {
+                flowOf(emptyList())
+            } else {
+                flow {
+                    emit(marketClient.computeResetTimers(region, clockMillis()))
+                    if (tickIntervalMs > 0L) {
+                        while (true) {
+                            delay(tickIntervalMs)
+                            emit(marketClient.computeResetTimers(region, clockMillis()))
+                        }
+                    }
+                }
+            }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    private val autoFetchSideEffectFlow: Flow<Unit> = if (!autoFetchOnInit) {
+        emptyFlow()
+    } else {
+        combine(preferencesFlow, savedArmoryProfilesFlow) { prefs, savedPair ->
+            val known = savedPair.second.values.firstOrNull { it.cachedCharacter != null }?.cachedCharacter
+                ?: savedPair.first?.cachedCharacter
+            val region = WowRegion.entries.find { it.code.equals(prefs?.defaultRegion, true) }
+            val ruleset = WowRuleset.entries.find {
+                it.apiName.equals(prefs?.defaultRuleset, true) || it.name.equals(prefs?.defaultRuleset, true)
+            }
+            val faction = WowFaction.entries.find { it.name.equals(prefs?.defaultFaction, true) }
+            if (region != null && ruleset != null && faction != null) Triple(region, ruleset, faction)
+            else if (prefs == null && known != null) Triple(known.region, known.ruleset, known.faction) else null
+        }.distinctUntilChanged().onEach { pool ->
+            if (pool != null && pool != lastAutoFetchedPool) {
+                lastAutoFetchedPool = pool
+                goldController.refreshMarketAndNews(pool.first, pool.second, pool.third)
+            }
+        }.map {}
+    }
+
+    private fun <T> Flow<T>.alsoKeepActive(vararg sideFlows: Flow<*>): Flow<T> = channelFlow {
+        val jobs = sideFlows.map { side -> launch { side.collect {} } }
+        try {
+            collect { send(it) }
+        } finally {
+            jobs.forEach { it.cancel() }
+        }
+    }
+
+    private val syncedWorkspaceFlow = combine(
+        preferencesFlow,
+        charactersFlow.onEach { guildController.clearOwnedGuildPairings(it) },
+        simProfilesFlow,
+        localActiveCharOverride
+    ) { prefs, chars, sims, activeOverride ->
+        SyncedWorkspaceBundle(prefs, chars, sims, activeOverride)
+    }
+
+    // Expensive workspace computation intentionally excludes resetTimersFlow and appearance/filter
+    // overlays so 1-second ticks and UI-only settings toggles never rerun SimEngine.simulate.
+    private val workspaceStateFlow: Flow<MaruUiState> = combine(
+        syncedWorkspaceFlow,
+        savedArmoryProfilesFlow,
+        localState,
+        goldController.marketAndNews,
+        firestoreError
+    ) { workspaceData, savedArmoryTriple, local, received, repoError ->
+        val (legacySavedArmory, savedArmoryMap, rosterOrderMeta) = savedArmoryTriple
+        val (pinnedMainId, savedOrder) = rosterOrderMeta
+        val fallbackSavedChar = savedArmoryMap.values.firstOrNull { it.cachedCharacter != null }?.cachedCharacter
+            ?: legacySavedArmory?.cachedCharacter
+        val region = workspaceData.prefs?.let { WowRegion.fromCode(it.defaultRegion) } ?: fallbackSavedChar?.region ?: WowRegion.EU
+        val ruleset = workspaceData.prefs?.let { WowRuleset.fromApiName(it.defaultRuleset) } ?: fallbackSavedChar?.ruleset ?: WowRuleset.Normal
+        val faction = workspaceData.prefs?.let { WowFaction.fromRaw(it.defaultFaction) } ?: fallbackSavedChar?.faction ?: WowFaction.HORDE
+
+        val market = if (received.pool == null || received.pool == Triple(region, ruleset, faction)) received else MarketAndNewsState()
+
+        // Include offline Armory cached characters when repository does not yet hold them
+        val existingIds = workspaceData.characters.map { it.id }.toSet()
+        val cachedExtras = (savedArmoryMap.values + listOfNotNull(legacySavedArmory))
+            .mapNotNull { it.cachedCharacter }
+            .distinctBy { it.id }
+            .filter { it.id.isNotBlank() && it.id !in existingIds }
+        val unorderedCharacters = workspaceData.characters + cachedExtras
+        val effectiveCharacters = orderRosterCharacters(
+            characters = unorderedCharacters,
+            mainCharacterId = pinnedMainId,
+            characterOrder = savedOrder
+        )
+        val effectiveMainId = effectiveRosterMainId(
+            characters = effectiveCharacters,
+            mainCharacterId = pinnedMainId,
+            characterOrder = savedOrder
+        )
+
+        val chosenCharId = workspaceData.activeOverride ?: workspaceData.prefs?.activeCharacterId
+        val activeChar = effectiveCharacters.firstOrNull { it.id == chosenCharId }
+            ?: effectiveCharacters.firstOrNull()
+
+        val config = local.characterConfigs[activeChar?.id] ?: defaultSimPreset(activeChar != null && activeChar.level < 60)
+
+        val simResult = activeChar?.let { char ->
+            simulateFn(char, config, market.items, null, null)
+        }
+
+        val craftMargins = ProactiveSynthesizer.computeCraftVsBuyMargins(
+            marketMap = market.items,
+            region = region,
+            ruleset = ruleset
+        )
+        val profCost = ProactiveSynthesizer.computeProfessionCost(
+            professionName = local.selectedProfession,
+            fromSkill = local.profFromSkill,
+            toSkill = local.profToSkill,
+            marketMap = market.items,
+            region = region,
+            ruleset = ruleset
+        )
+
+        MaruUiState(
+            selectedTab = local.selectedTab,
+            region = region,
+            ruleset = ruleset,
+            faction = faction,
+            characters = effectiveCharacters,
+            activeCharacter = activeChar,
+            mainCharacterId = effectiveMainId,
+            simProfiles = workspaceData.simProfiles,
+            simConfig = config,
+            simResult = simResult,
+            downrankRows = emptyList(),
+            marketItems = market.items,
+            marketSourceSummary = market.sourceSummary,
+            marketLastSyncedMs = market.lastSyncedMs,
+            isLiveMarketApi = market.isLiveApi,
+            isRefreshingMarket = market.isRefreshing,
+            marketDiagnostics = market.diagnostics,
+            craftVsBuyMargins = craftMargins,
+            selectedProfession = local.selectedProfession,
+            profFromSkill = local.profFromSkill,
+            profToSkill = local.profToSkill,
+            professionCost = profCost,
+            resetTimers = emptyList(),
+            savedArmoryProfile = null,
+            armoryPreview = local.armoryPreview,
+            isPreviewingArmoryUrl = local.isPreviewingArmoryUrl,
+            armoryPreviewError = local.armoryPreviewError,
+            armoryPreviewErrorUrl = local.armoryPreviewErrorUrl,
+            syncKey = activeChar?.let { CampfireMemory.key(it) }?.takeIf { it in local.syncingKeys },
+            syncingKeys = local.syncingKeys,
+            activeSyncStep = activeChar?.let { local.syncStepByKey[CampfireMemory.key(it)] },
+            isRefreshingSavedArmory = local.isRefreshingSavedArmory,
+            armoryRefreshError = local.armoryRefreshError,
+            quickPriceSheetOpen = local.quickPriceSheetOpen,
+            inspectingMarketItemId = local.inspectingMarketItemId,
+            pendingCraftJump = local.pendingCraftJump,
+            isSyncingMaruBridge = local.isSyncingMaruBridge,
+            statusMessage = local.statusMessage,
+            errorBanner = local.errorBanner ?: repoError
+        )
+    }
+
+    // Heavy domain computation (Make Gold + downrank table) runs only when workspace/market/
+    // professions/armory/play-intent inputs actually change — NOT on filter, sheet, or appearance toggles.
+    private val personalDomainFlow: Flow<PersonalComputedBundle> = combine(
+        workspaceStateFlow,
+        MakeGoldEngine.catalogVersionFlow,
+        personalStore.state.map {
+            PersonalGoldAndSimInputs(
+                professionProfiles = it.professionProfiles,
+                cachedFarmDrops = it.cachedFarmDrops,
+                wowheadReagentLookups = it.wowheadReagentLookups,
+                levelingSelections = it.levelingSelections,
+                savedArmoryProfile = it.savedArmoryProfile,
+                savedArmoryProfiles = it.savedArmoryProfiles,
+                playIntents = it.playIntents
+            )
+        }.distinctUntilChanged()
+    ) { workspace, _, inputs ->
+        personalDomainEvalCount += 1
+        val activeChar = workspace.activeCharacter
+        val activeProfile = activeChar?.let { inputs.professionProfiles[it.id] }
+        val farmOpps = MakeGoldEngine.evaluateFarms(
+            character = activeChar,
+            profile = activeProfile,
+            marketMap = workspace.marketItems,
+            region = workspace.region,
+            ruleset = workspace.ruleset,
+            cachedDropObservations = inputs.cachedFarmDrops
+        ).filter { opportunity ->
+            val required = opportunity.spec.requiredProfession
+            if (required == null) opportunity.crossProfessionNote != null
+            else activeProfile?.hasProfession(required) == true
+        }
+        val craftOpps = MakeGoldEngine.evaluateCrafts(
+            character = activeChar,
+            profile = activeProfile,
+            marketMap = if (activeChar != null && activeChar.region == workspace.region && activeChar.ruleset == workspace.ruleset &&
+                activeChar.faction == workspace.faction
+            ) workspace.marketItems else emptyMap(),
+            region = workspace.region,
+            ruleset = workspace.ruleset,
+            specs = MakeGoldEngine.craftSpecs(),
+            nowMs = clockMillis()
+        )
+        val eligibleCrafts = craftOpps.filter { activeProfile?.hasProfession(it.spec.profession) == true }
+        val selected = activeChar?.let { inputs.levelingSelections[it.id] }
+        val allowedRoutes = ForeverCatalog.professionRoutes.filter {
+            activeProfile?.hasProfession(it.name) == true &&
+                (selected == null || professionKey(it.name) in selected)
+        }
+        val route = allowedRoutes.find { it.name == workspace.selectedProfession } ?: allowedRoutes.firstOrNull()
+        val cost = route?.let {
+            if (it.name == workspace.selectedProfession) workspace.professionCost
+            else ProactiveSynthesizer.computeProfessionCost(
+                it.name,
+                workspace.profFromSkill,
+                workspace.profToSkill,
+                workspace.marketItems,
+                workspace.region,
+                workspace.ruleset
+            )
+        }
+        val activeSavedArmory = PersonalLocalState(
+            savedArmoryProfile = inputs.savedArmoryProfile,
+            savedArmoryProfiles = inputs.savedArmoryProfiles
+        ).armoryProfileFor(activeChar)
+        val activeIntent = activeChar?.id?.let { inputs.playIntents[it] } ?: CharacterPlayIntent.AUTO
+        val resolvedDownrankRows = if (activeChar != null) {
+            val gearStats = SimEngine.aggregateStats(
+                activeChar,
+                workspace.simConfig.copy(buffFlags = emptySet()),
+                null,
+                null
+            )
+            val reported = activeSavedArmory?.takeIf {
+                matchingScoreProfile(activeChar, it) != null
+            }?.reportedStats
+            val effectiveStats = gearStats.copy(
+                healingPower = maxOf(gearStats.healingPower, reported?.healingPower?.toDouble() ?: 0.0),
+                spellPower = maxOf(gearStats.spellPower, reported?.spellPower?.toDouble() ?: 0.0)
+            )
+            SimEngine.computeDownrankTable(activeChar, effectiveStats)
+        } else emptyList()
+        PersonalComputedBundle(
+            workspace = workspace,
+            selectedProfession = route?.name.orEmpty(),
+            professionCost = cost,
+            activePlayIntent = activeIntent,
+            downrankRows = resolvedDownrankRows,
+            activeSavedArmory = activeSavedArmory,
+            activeProfile = activeProfile,
+            levelingSelection = selected,
+            farmOpps = farmOpps,
+            eligibleCrafts = eligibleCrafts
+        )
+    }
+
+    // Lightweight UI overlay layer (Make Gold filter, Settings sheet, Appearance, Cloud Backup UI)
+    // sits downstream of personalDomainFlow so UI toggles never re-run MakeGoldEngine or SimEngine.
+    private val personalLayerFlow: Flow<MaruUiState> = combine(
+        personalDomainFlow,
+        personalStore.state,
+        goldController.makeGoldFilterFlow,
+        settingsSheetOpenFlow,
+        backupTransferController.cloudBackupUiFlow
+    ) { computed, personal, goldFilter, settingsOpen, backupUi ->
+        val workspace = computed.workspace
+        val activeChar = workspace.activeCharacter
+        val activeProfile = computed.activeProfile
+        val ignoredFinds = personal.ignoredFindsFor(activeChar?.id)
+        workspace.copy(
+            selectedProfession = computed.selectedProfession,
+            professionCost = computed.professionCost,
+            activePlayIntent = computed.activePlayIntent,
+            downrankRows = computed.downrankRows,
+            enchantReminders = personal.enchantReminders,
+            levelingSelection = computed.levelingSelection,
+            settingsSheetOpen = settingsOpen,
+            sessionSummary = activeChar?.let { personal.syncs[CampfireMemory.key(it)] },
+            campfireMemory = activeChar?.let { personal.campfire[CampfireMemory.key(it)] },
+            campfireMemoriesByKey = personal.campfire,
+            appearance = personal.appearance,
+            savedArmoryProfile = computed.activeSavedArmory,
+            activeProfessionProfile = activeProfile,
+            makeGoldFilter = goldFilter?.takeIf {
+                it.first == goldController.goldScope(activeChar?.id, activeProfile)
+            }?.second ?: MakeGoldFilterState(),
+            farmGoldOpportunities = computed.farmOpps,
+            craftGoldOpportunities = computed.eligibleCrafts,
+            pinnedGoldPlans = personal.pinnedPlans.filter { it.characterId == activeChar?.id || it.characterId == null },
+            ignoredFindItemIds = ignoredFinds,
+            materialVerdictMemory = personal.materialVerdictMemory,
+            characterHearthBaselines = personal.characterHearthBaselines,
+            sketchbookMemories = personal.sketchbookMemories,
+            hearthKeepsakes = personal.hearthKeepsakes,
+            acknowledgedArrivalKeys = personal.acknowledgedArrivalKeys,
+            lastSeenGuildEventKey = personal.lastSeenGuildEventKey,
+            lastAppOpenEpochMs = personal.lastAppOpenEpochMs,
+            previousSessionOpenEpochMs = previousAppOpenEpochMs,
+            maruGreetingHistory = personal.maruGreetingHistory,
+            followedGuilds = personal.followedGuilds.values
+                .sortedWith(compareBy<FollowedGuildRecord> { it.followedAtEpochMs }.thenBy { it.name.lowercase() }),
+            savedArmoryProfiles = personal.savedArmoryProfiles,
+            allProfessionProfiles = personal.professionProfiles,
+            guildMemberPlanningNotes = personal.guildMemberPlanningNotes,
+            guildPairings = personal.guildPairings,
+            cachedGuildMemberProfiles = personal.cachedGuildMemberProfiles,
+            signedInGoogleUid = backupUi.signedInGoogleUid,
+            cloudBackupMetadata = personal.cloudBackup,
+            isCloudBackupBusy = backupUi.isBusy,
+            cloudBackupStatus = backupUi.status,
+            cloudBackupError = backupUi.error,
+            isPhoneTransferBusy = backupUi.isTransferBusy,
+            phoneTransferStatus = backupUi.transferStatus,
+            phoneTransferError = backupUi.transferError,
+            maruBridgeLink = personal.maruBridgeLink
+        )
+    }
+
+    val uiState: StateFlow<MaruUiState> = combine(
+        personalLayerFlow,
+        gearSimController.ahUpgradeScanFlow,
+        guildController.armorySearchAndGuildFlow,
+        combine(
+            goldController.marketHistoryRevisionFlow,
+            goldController.inspectedItemHistoryFlow,
+            campfireController.campfireGreetingSessionFlow
+        ) { rev, hist, greetingSession -> Triple(rev, hist, greetingSession) }
+    ) { state, scanState, guildUi, auxMeta ->
+        val (histRevision, inspectedHistory, greetingSession) = auxMeta
+        val activeChar = state.activeCharacter
+        val scanKey = activeChar?.let { gearSimController.upgradeScanKey(it, state.simConfig, state.activePlayIntent) }
+        val fullScan = scanKey?.let { scanState.scansByKey[it] }
+        val fallbackScan = if (fullScan == null && activeChar != null && state.marketItems.isNotEmpty()) {
+            scoreCatalogAhGearOffers(
+                character = activeChar,
+                config = state.simConfig,
+                saved = state.savedArmoryProfile,
+                intent = state.activePlayIntent,
+                marketItems = state.marketItems,
+                observedFallbackMs = state.marketLastSyncedMs
+            )
+        } else null
+        val effectiveScan = fullScan ?: fallbackScan
+        val finds = filterCampfireGearFinds(
+            scan = effectiveScan,
+            ignoredItemIds = state.ignoredFindItemIds,
+            marketItems = state.marketItems
+        )
+        val rawIndex = activeChar?.let { scanState.findIndexByCharId[it.id] } ?: 0
+        val clampedIndex = if (finds.isEmpty()) 0 else rawIndex.mod(finds.size)
+        val manualGuildKey = guildUi.manualGuildSelectionByCharacterId[activeChar?.id ?: "_none_"]
+        val activeGuildSelection = GuildLedger.resolveActiveGuildSelection(
+            activeCharacter = activeChar,
+            savedArmoryProfile = state.savedArmoryProfile,
+            followedGuilds = state.followedGuilds,
+            fallbackRegion = state.region,
+            manualSelectedGuildKey = manualGuildKey
+        )
+        val scopedGuildKey = activeGuildSelection.resolvedGuild?.guildKey
+            ?: activeGuildSelection.verifiedGuildKey
+        val scopedProgress = scopedGuildKey?.let { guildUi.guildRefreshByKey[it] }
+        state.copy(
+            ahUpgradeScan = effectiveScan,
+            isAhUpgradeScanFromFullIndex = fullScan != null,
+            isScanningAhUpgrades = scanKey != null && scanState.scanningKey == scanKey,
+            ahUpgradeScanError = scanKey?.let { scanState.errorByKey[it] },
+            campfireGearFinds = finds,
+            activeCampfireFindIndex = clampedIndex,
+            latestNewAhUpgradeMs = activeChar?.let { scanState.latestNewUpgradeMsByCharId[it.id] },
+            armorySearchRegion = guildUi.armorySearchRegion,
+            armorySearchQuery = guildUi.armorySearchQuery,
+            armorySearchResults = guildUi.armorySearchResults,
+            isSearchingArmoryCharacters = guildUi.isSearchingArmoryCharacters,
+            armorySearchError = guildUi.armorySearchError,
+            armorySearchHasRun = guildUi.armorySearchHasRun,
+            guildSearchRegion = guildUi.guildSearchRegion,
+            guildSearchQuery = guildUi.guildSearchQuery,
+            guildSearchResults = guildUi.guildSearchResults,
+            isSearchingGuilds = guildUi.isSearchingGuilds,
+            guildSearchError = guildUi.guildSearchError,
+            guildSearchHasRun = guildUi.guildSearchHasRun,
+            syncingGuildKey = guildUi.syncingGuildKeys.firstOrNull { it == scopedGuildKey }
+                ?: guildUi.syncingGuildKeys.firstOrNull(),
+            guildSyncError = scopedProgress?.syncError ?: guildUi.fallbackGuildSyncError,
+            isRefreshingGuildProfiles = scopedProgress?.isRefreshing == true,
+            guildProfileRefreshStatus = scopedProgress?.statusSummary,
+            guildRefreshByKey = guildUi.guildRefreshByKey,
+            inspectedGuildmate = guildUi.inspectedGuildmate,
+            selectedManualGuildKey = manualGuildKey,
+            inspectedItemHistory = inspectedHistory?.takeIf { it.itemId == state.inspectingMarketItemId },
+            marketHistoryRevision = histRevision,
+            deliberateQuietSyncToken = activeChar?.let { greetingSession.deliberateQuietSyncTokenByKey[CampfireMemory.key(it)] },
+            pinnedCampfireGreeting = activeChar?.let { greetingSession.pinnedByKey[CampfireMemory.key(it)] }
+        )
+    }
+        .alsoKeepActive(resetTimers, autoFetchSideEffectFlow)
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = MaruUiState(
+                savedArmoryProfile = personalStore.state.value.armoryProfileFor(null),
+                savedArmoryProfiles = personalStore.state.value.savedArmoryProfiles,
+                allProfessionProfiles = personalStore.state.value.professionProfiles,
+                appearance = personalStore.state.value.appearance,
+                pinnedGoldPlans = personalStore.state.value.pinnedPlans,
+                followedGuilds = personalStore.state.value.followedGuilds.values
+                    .sortedWith(compareBy<FollowedGuildRecord> { it.followedAtEpochMs }.thenBy { it.name.lowercase() }),
+                guildMemberPlanningNotes = personalStore.state.value.guildMemberPlanningNotes,
+                guildPairings = personalStore.state.value.guildPairings,
+                cachedGuildMemberProfiles = personalStore.state.value.cachedGuildMemberProfiles,
+                characterHearthBaselines = personalStore.state.value.characterHearthBaselines,
+                sketchbookMemories = personalStore.state.value.sketchbookMemories,
+                hearthKeepsakes = personalStore.state.value.hearthKeepsakes,
+                acknowledgedArrivalKeys = personalStore.state.value.acknowledgedArrivalKeys,
+                lastSeenGuildEventKey = personalStore.state.value.lastSeenGuildEventKey,
+                lastAppOpenEpochMs = personalStore.state.value.lastAppOpenEpochMs,
+                previousSessionOpenEpochMs = previousAppOpenEpochMs,
+                maruGreetingHistory = personalStore.state.value.maruGreetingHistory,
+                signedInGoogleUid = initialSignedInUid?.takeIf { it.isNotBlank() },
+                cloudBackupMetadata = personalStore.state.value.cloudBackup,
+                maruBridgeLink = personalStore.state.value.maruBridgeLink
+            )
+        )
+
+    init {
+        personalStore.markAppOpened(clockMillis())
+        val existingUid = initialSignedInUid?.takeIf { it.isNotBlank() }
+        if (existingUid != null && cloudBackupManager != null) {
+            backupTransferController.runCloudMigration(existingUid, userInitiated = false)
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Navigation, Appearance & Settings
+    // -------------------------------------------------------------------------
+
+    fun selectTab(tab: MaruTab) {
+        localState.update { it.copy(selectedTab = tab) }
+        if (tab == MaruTab.GUILD) {
+            guildController.markActiveGuildEventSeen()
+        }
+    }
+
+    fun clearStatusMessage() {
+        localState.update { it.copy(statusMessage = null, errorBanner = null) }
+        firestoreError.value = null
+    }
+
+    fun openSettingsSheet(open: Boolean) {
+        settingsSheetOpenFlow.value = open
+    }
+
+    fun setUseClassColor(enabled: Boolean) {
+        personalStore.updateAppearance { it.copy(useClassColor = enabled) }
+    }
+
+    fun setMatchMaruClassLook(enabled: Boolean) {
+        personalStore.updateAppearance { it.copy(matchMaruClassLook = enabled) }
+    }
+
+    fun setDarkTheme(dark: Boolean) {
+        personalStore.updateAppearance { it.copy(darkTheme = dark) }
+    }
+
+    fun setShowResetTimers(enabled: Boolean) {
+        personalStore.updateAppearance { it.copy(showResetTimers = enabled) }
+    }
+
+    fun setAppFontChoice(fontChoice: MaruFontChoice) {
+        personalStore.updateAppearance { it.copy(fontChoice = fontChoice) }
+    }
+
+    // -------------------------------------------------------------------------
+    // Campfire & Hearth Delegation
+    // -------------------------------------------------------------------------
+
+    fun pinCampfireGreeting(pin: CampfirePinnedGreeting) =
+        campfireController.pinCampfireGreeting(pin)
+
+    fun recordMaruGreetingVisible(pin: CampfirePinnedGreeting, epochMs: Long = clockMillis()) =
+        campfireController.recordMaruGreetingVisible(pin, epochMs)
+
+    fun acknowledgeHearthArrival(arrivalKey: String) =
+        campfireController.acknowledgeHearthArrival(arrivalKey)
+
+    fun syncAndCompare() {
+        campfireController.syncAndCompare()
+        goldController.checkLinkedMaruBridgeAutoSync(force = false)
+    }
+
+    // -------------------------------------------------------------------------
+    // Gold, Market, Auctions & Professions Delegation
+    // -------------------------------------------------------------------------
+
+    fun openQuickPriceSheet(open: Boolean) = goldController.openQuickPriceSheet(open)
+
+    fun inspectMarketItem(itemId: Int?) = goldController.inspectMarketItem(itemId)
+
+    suspend fun loadItemPriceHistory(
+        itemId: Int,
+        region: WowRegion = uiState.value.region,
+        ruleset: WowRuleset = uiState.value.ruleset,
+        faction: WowFaction = uiState.value.faction
+    ): ItemPriceHistoryRecord? = goldController.loadItemPriceHistory(itemId, region, ruleset, faction)
+
+    fun updateMakeGoldFilter(transform: (MakeGoldFilterState) -> MakeGoldFilterState) =
+        goldController.updateMakeGoldFilter(transform)
+
+    fun saveCharacterProfessions(
+        characterId: String,
+        professions: List<CharacterProfessionEntry>,
+        knownRecipeIds: Set<Int>,
+        ownedMaterials: Map<Int, Int>
+    ) = goldController.saveCharacterProfessions(characterId, professions, knownRecipeIds, ownedMaterials)
+
+    fun importMaruBridgeLua(rawLua: String): Result<String> =
+        goldController.importMaruBridgeLua(rawLua)
+
+    fun linkAndImportMaruBridgeUri(uriString: String) =
+        goldController.linkAndImportMaruBridgeUri(uriString)
+
+    suspend fun linkAndImportMaruBridgeUriSuspend(uriString: String): Result<String> =
+        goldController.linkAndImportMaruBridgeUriSuspend(uriString)
+
+    fun checkLinkedMaruBridgeAutoSync(force: Boolean = false) =
+        goldController.checkLinkedMaruBridgeAutoSync(force = force)
+
+    suspend fun checkLinkedMaruBridgeAutoSyncSuspend(
+        force: Boolean = false,
+        silent: Boolean = !force
+    ): MaruBridgeAutoSyncOutcome =
+        goldController.checkLinkedMaruBridgeAutoSyncSuspend(force = force, silent = silent)
+
+    fun resolveUnknownScannedMaterials(ownedMaterials: Map<Int, Int>) =
+        goldController.resolveUnknownScannedMaterials(ownedMaterials)
+
+    fun setRecipeKnown(characterId: String, recipeFinishedItemId: Int, known: Boolean) =
+        goldController.setRecipeKnown(characterId, recipeFinishedItemId, known)
+
+    fun recordMaterialVerdicts(observations: Map<String, MaterialVerdictObservation>) =
+        goldController.recordMaterialVerdicts(observations)
+
+    fun pinFarmOpportunity(opp: FarmGoldOpportunity) = goldController.pinFarmOpportunity(opp)
+
+    fun pinCraftOpportunity(opp: CraftGoldOpportunity) = goldController.pinCraftOpportunity(opp)
+
+    fun unpinGoldPlan(planId: String) = goldController.unpinGoldPlan(planId)
+
+    fun openCraftFromCampfire(recipeId: Int, recipeName: String, isTransmute: Boolean) =
+        goldController.openCraftFromCampfire(recipeId, recipeName, isTransmute)
+
+    internal fun mergeMarketItems(
+        existing: Map<Int, MarketItemSnapshot>,
+        incoming: Map<Int, MarketItemSnapshot>,
+        markRetainedStale: Boolean = false
+    ): Map<Int, MarketItemSnapshot> = goldController.mergeMarketItems(existing, incoming, markRetainedStale)
+
+    fun refreshMarketAndNews(
+        region: WowRegion = uiState.value.region,
+        ruleset: WowRuleset = uiState.value.ruleset,
+        faction: WowFaction = uiState.value.faction
+    ) {
+        goldController.refreshMarketAndNews(region, ruleset, faction)
+        goldController.checkLinkedMaruBridgeAutoSync(force = false)
+    }
+
+    fun setLevelingProfession(characterId: String, name: String, enabled: Boolean) =
+        goldController.setLevelingProfession(characterId, name, enabled)
+
+    fun selectProfessionAndRange(profession: String, fromSkill: Int, toSkill: Int) =
+        goldController.selectProfessionAndRange(profession, fromSkill, toSkill)
+
+    // -------------------------------------------------------------------------
+    // Gear, Sim & AH Upgrade Scan Delegation
+    // -------------------------------------------------------------------------
+
+    fun scanAhUpgrades(refresh: Boolean) = gearSimController.scanAhUpgrades(refresh)
+
+    fun advanceCampfireFind() = gearSimController.advanceCampfireFind()
+
+    fun ignoreCampfireFind(itemId: Int) = gearSimController.ignoreCampfireFind(itemId)
+
+    fun clearIgnoredCampfireFinds() = gearSimController.clearIgnoredCampfireFinds()
+
+    fun setPlayIntent(characterId: String, intent: CharacterPlayIntent) =
+        gearSimController.setPlayIntent(characterId, intent)
+
+    fun setLeveling(leveling: Boolean) = gearSimController.setLeveling(leveling)
+
+    fun updateUpgradeFilters(activity: UpgradeActivity, dungeon: String?, gold: Int) =
+        gearSimController.updateUpgradeFilters(activity, dungeon, gold)
+
+    fun updateSimConfig(
+        fightStyle: FightStyle = uiState.value.simConfig.fightStyle,
+        bossLevelDelta: Int = uiState.value.simConfig.bossLevelDelta,
+        fightDurationSec: Int = uiState.value.simConfig.fightDurationSec,
+        toggleBuffFlag: String? = null
+    ) = gearSimController.updateSimConfig(fightStyle, bossLevelDelta, fightDurationSec, toggleBuffFlag)
+
+    fun setEnchantReminders(enabled: Boolean) = gearSimController.setEnchantReminders(enabled)
+
+    // -------------------------------------------------------------------------
+    // Armory & Character Roster Delegation
+    // -------------------------------------------------------------------------
+
+    fun previewArmoryUrl(rawUrl: String) = armoryCharacterController.previewArmoryUrl(rawUrl)
+
+    fun confirmArmoryMarket(rawUrl: String) = armoryCharacterController.confirmArmoryMarket(rawUrl)
+
+    fun confirmSaveArmoryPreview() = armoryCharacterController.confirmSaveArmoryPreview()
+
+    fun saveArmoryLinkOnly(rawUrl: String): Result<Unit> = armoryCharacterController.saveArmoryLinkOnly(rawUrl)
+
+    fun dismissArmoryPreview() = armoryCharacterController.dismissArmoryPreview()
+
+    fun refreshSavedArmoryProfile() = armoryCharacterController.refreshSavedArmoryProfile()
+
+    fun createLocalCharacter(name: String, wowClass: WowClass, level: Int, spec: String) =
+        armoryCharacterController.createLocalCharacter(name, wowClass, level, spec)
+
+    fun updateRegionRulesetFaction(
+        region: WowRegion = uiState.value.region,
+        ruleset: WowRuleset = uiState.value.ruleset,
+        faction: WowFaction = uiState.value.faction
+    ) = armoryCharacterController.updateRegionRulesetFaction(region, ruleset, faction)
+
+    fun selectCharacter(characterId: String) = armoryCharacterController.selectCharacter(characterId)
+
+    fun lookupBlizzardCharacter(name: String, region: WowRegion, ruleset: WowRuleset) =
+        armoryCharacterController.lookupBlizzardCharacter(name, region, ruleset)
+
+    fun importCharacterFromText(rawText: String) = armoryCharacterController.importCharacterFromText(rawText)
+
+    fun setMainCharacter(characterId: String) = armoryCharacterController.setMainCharacter(characterId)
+
+    fun deleteCharacter(characterId: String) = armoryCharacterController.deleteCharacter(characterId)
+
+    // -------------------------------------------------------------------------
+    // Guild & Armory Search Delegation
+    // -------------------------------------------------------------------------
+
+    fun markGuildEventSeen(eventKey: String) = guildController.markGuildEventSeen(eventKey)
+
+    fun searchArmoryCharacters(region: WowRegion, query: String) =
+        guildController.searchArmoryCharacters(region, query)
+
+    fun clearArmoryCharacterSearch() = guildController.clearArmoryCharacterSearch()
+
+    fun searchArmoryGuilds(region: WowRegion, query: String) =
+        guildController.searchArmoryGuilds(region, query)
+
+    fun followAndSyncGuild(region: WowRegion, guildSlugOrName: String, fallbackName: String? = null) =
+        guildController.followAndSyncGuild(region, guildSlugOrName, fallbackName)
+
+    fun syncFollowedGuild(guildKey: String) = guildController.syncFollowedGuild(guildKey)
+
+    fun selectManualGuild(guildKey: String?) = guildController.selectManualGuild(guildKey)
+
+    fun unfollowGuild(guildKey: String) = guildController.unfollowGuild(guildKey)
+
+    fun setGuildMemberPlanningNote(
+        region: WowRegion,
+        characterSlug: String,
+        owner: GuildMemberOwner?,
+        usualRole: GuildPlanningRole?,
+        secondaryRole: GuildPlanningRole?
+    ) = guildController.setGuildMemberPlanningNote(region, characterSlug, owner, usualRole, secondaryRole)
+
+    fun setGuildPairing(
+        guildKey: String,
+        activeCharacterId: String,
+        partnerMemberSlug: String?,
+        nextPlayNote: String
+    ) = guildController.setGuildPairing(guildKey, activeCharacterId, partnerMemberSlug, nextPlayNote)
+
+    fun refreshRosterDetails(
+        guildKey: String,
+        forceRosterRefresh: Boolean = true,
+        forceAllProfiles: Boolean = false
+    ) = guildController.refreshRosterDetails(guildKey, forceRosterRefresh, forceAllProfiles)
+
+    fun refreshGuildMemberProfiles(guildKey: String, forceAll: Boolean = false) =
+        guildController.refreshGuildMemberProfiles(guildKey, forceAll)
+
+    fun inspectGuildmate(member: GuildRosterMemberSnapshot, guildName: String, region: WowRegion) =
+        guildController.inspectGuildmate(member, guildName, region)
+
+    fun dismissGuildmateInspection() = guildController.dismissGuildmateInspection()
+
+    fun addInspectedGuildmateAsCharacter() = guildController.addInspectedGuildmateAsCharacter()
+
+    // -------------------------------------------------------------------------
+    // Cloud Backup & Phone Transfer Delegation
+    // -------------------------------------------------------------------------
+
+    fun onConnectivityRegained() = backupTransferController.onConnectivityRegained()
+
+    fun onGoogleSignedInForBackup(uid: String) = backupTransferController.onGoogleSignedInForBackup(uid)
+
+    fun backupNowToCloud(uidOverride: String? = null) = backupTransferController.backupNowToCloud(uidOverride)
+
+    fun restoreFromGoogle() = backupTransferController.restoreFromGoogle()
+
+    fun disconnectGoogleBackup(onAfterDisconnect: (suspend () -> Unit)? = null) =
+        backupTransferController.disconnectGoogleBackup(onAfterDisconnect)
+
+    suspend fun buildPhoneTransferBundleJson(): Result<String> =
+        backupTransferController.buildPhoneTransferBundleJson()
+
+    fun recordPhoneTransferExportResult(fileName: String?, errorMessage: String?) =
+        backupTransferController.recordPhoneTransferExportResult(fileName, errorMessage)
+
+    fun setPhoneTransferError(message: String) = backupTransferController.setPhoneTransferError(message)
+
+    fun importPhoneTransferBundleJson(rawJson: String) =
+        backupTransferController.importPhoneTransferBundleJson(rawJson)
+
+    suspend fun importPhoneTransferBundleJsonSuspend(rawJson: String): Result<String> =
+        backupTransferController.importPhoneTransferBundleJsonSuspend(rawJson)
+
+    // -------------------------------------------------------------------------
+    // Repository Error Unwrapping
+    // -------------------------------------------------------------------------
+
+    private fun <T> Flow<T>.unwrapRepositoryErrors(): Flow<T> = catch { e ->
+        val firestoreException = generateSequence(e) { it.cause }
+            .filterIsInstance<FirebaseFirestoreException>()
+            .firstOrNull()
+        if (firestoreException != null) {
+            firestoreError.value = "Sync paused: ${firestoreException.code.name}. Local data remains available."
+        } else if (e is CancellationException) {
+            throw e
+        } else {
+            firestoreError.value = e.localizedMessage ?: "Storage interrupted."
+        }
+    }
+}

@@ -1,0 +1,7 @@
+## Interface: 16001
+## Title: Maru Bridge
+## Notes: Scan personal bank materials (/marubank) and trade-skill recipes (/marurecipes) into Maru.
+## Dependencies: Syndicator
+## SavedVariables: MaruBridgeDB
+QR.lua
+Bridge.lua
