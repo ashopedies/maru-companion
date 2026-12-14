@@ -1300,13 +1300,14 @@ class HearthLedgerCampfireTest {
         }
 
         // Fresh guildmate level-up appears visually above the secondary cached craft estimate
-        composeRule.onNode(hasScrollAction()).performScrollToNode(hasTestTag("campfire_guild_moment"))
-        val guildBounds = composeRule.onNodeWithTag("campfire_guild_moment").getUnclippedBoundsInRoot()
         composeRule.onNode(hasScrollAction()).performScrollToNode(hasTestTag("campfire_craft_observation_row"))
-        val craftBounds = composeRule.onNodeWithTag("campfire_craft_observation_row").getUnclippedBoundsInRoot()
+        composeRule.onNodeWithTag("campfire_guild_moment").assertIsDisplayed()
+        composeRule.onNodeWithTag("campfire_craft_observation_row").assertIsDisplayed()
         composeRule.onNodeWithTag("campfire_craft_source_age", useUnmergedTree = true)
             .assertIsDisplayed()
             .assertTextEquals("Cached AH snapshot · 4h ago")
+        val guildBounds = composeRule.onNodeWithTag("campfire_guild_moment").getUnclippedBoundsInRoot()
+        val craftBounds = composeRule.onNodeWithTag("campfire_craft_observation_row").getUnclippedBoundsInRoot()
         assertTrue(
             "Fresh guild progress must appear above cached craft estimate (guildTop=${guildBounds.top}, craftTop=${craftBounds.top})",
             guildBounds.top < craftBounds.top
@@ -1430,7 +1431,9 @@ class HearthLedgerCampfireTest {
         composeRule.onNodeWithTag("item_sheet_recipe_math_13452", useUnmergedTree = true)
             .performScrollTo()
             .assertIsDisplayed()
-            .assertTextContains("Cached AH quote · Last seen 3d ago", substring = true)
+        composeRule.onNodeWithText("Cached AH quote · Last seen 3d ago", substring = true, useUnmergedTree = true)
+            .performScrollTo()
+            .assertIsDisplayed()
     }
 
     @Test
