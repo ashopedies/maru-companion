@@ -27,8 +27,239 @@ permissions:
   contents: read
 
 jobs:
+  check-push-tests:
+    name: Check Main Unit Tests
+    if: github.event_name == 'workflow_dispatch' && (inputs.build_type || 'debug') == 'debug'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      actions: read
+      contents: read
+
+    outputs:
+      run_unit_tests: ${{ steps.check.outputs.run_unit_tests }}
+
+    steps:
+      - name: Check Unit Tests status from push to main
+        id: check
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import sys
+          import time
+          import urllib.error
+          import urllib.parse
+          import urllib.request
+
+          API_URL = os.environ.get("GITHUB_API_URL", "https://api.github.com").rstrip("/")
+          REPO = os.environ["GITHUB_REPOSITORY"]
+          TARGET_SHA = os.environ["GITHUB_SHA"]
+          CURRENT_RUN_ID = str(os.environ.get("GITHUB_RUN_ID", ""))
+          TOKEN = os.environ["GH_TOKEN"]
+          GITHUB_OUTPUT = os.environ.get("GITHUB_OUTPUT", "")
+          STEP_SUMMARY = os.environ.get("GITHUB_STEP_SUMMARY", "")
+
+          POLL_INTERVAL_SECONDS = 15
+          MAX_WAIT_SECONDS = 25 * 60
+          PASS_CONCLUSIONS = {"success"}
+          FAIL_CONCLUSIONS = {"failure", "timed_out", "startup_failure", "action_required"}
+
+          workflow_ref = os.environ.get("GITHUB_WORKFLOW_REF", "")
+          workflow_file = "build-android-apk.yml"
+          if "/.github/workflows/" in workflow_ref:
+              after = workflow_ref.split("/.github/workflows/", 1)[1]
+              parsed_name = after.split("@", 1)[0].strip()
+              if parsed_name:
+                  workflow_file = parsed_name
+
+          def set_output(name: str, value: str) -> None:
+              if GITHUB_OUTPUT:
+                  with open(GITHUB_OUTPUT, "a", encoding="utf-8") as f:
+                      f.write(f"{name}={value}\n")
+
+          def write_summary(lines: list[str]) -> None:
+              if STEP_SUMMARY:
+                  with open(STEP_SUMMARY, "a", encoding="utf-8") as f:
+                      f.write("\n".join(lines) + "\n\n")
+
+          def api_get_json(path_and_query: str) -> dict:
+              url = f"{API_URL}{path_and_query}"
+              headers = {
+                  "Accept": "application/vnd.github+json",
+                  "Authorization": f"Bearer {TOKEN}",
+                  "X-GitHub-Api-Version": "2022-11-28",
+                  "User-Agent": "maru-companion-ci-check/1.0",
+              }
+              last_error = None
+              for attempt in range(4):
+                  req = urllib.request.Request(url, headers=headers)
+                  try:
+                      with urllib.request.urlopen(req, timeout=30) as resp:
+                          return json.loads(resp.read().decode("utf-8"))
+                  except urllib.error.HTTPError as e:
+                      body = e.read().decode("utf-8", errors="replace")
+                      if e.code in (429, 500, 502, 503, 504) and attempt < 3:
+                          retry_after = e.headers.get("Retry-After")
+                          sleep_s = int(retry_after) if (retry_after and retry_after.isdigit()) else (2 ** attempt)
+                          print(f"Transient GitHub API HTTP {e.code} on {path_and_query}; retrying in {sleep_s}s...")
+                          time.sleep(sleep_s)
+                          last_error = e
+                          continue
+                      raise RuntimeError(f"GitHub API request failed ({e.code}) for {path_and_query}: {body}") from e
+                  except urllib.error.URLError as e:
+                      if attempt < 3:
+                          sleep_s = 2 ** attempt
+                          print(f"Network error contacting GitHub API ({e}); retrying in {sleep_s}s...")
+                          time.sleep(sleep_s)
+                          last_error = e
+                          continue
+                      raise RuntimeError(f"Network error contacting GitHub API for {path_and_query}: {e}") from e
+              raise RuntimeError(f"Exhausted retries for {path_and_query}: {last_error}")
+
+          def list_matching_push_runs() -> list[dict]:
+              query = urllib.parse.urlencode({
+                  "head_sha": TARGET_SHA,
+                  "event": "push",
+                  "branch": "main",
+                  "per_page": 50,
+              })
+              encoded_wf = urllib.parse.quote(workflow_file, safe="")
+              data = api_get_json(f"/repos/{REPO}/actions/workflows/{encoded_wf}/runs?{query}")
+              runs = data.get("workflow_runs", [])
+              matching = [
+                  r for r in runs
+                  if isinstance(r, dict)
+                  and r.get("head_sha") == TARGET_SHA
+                  and r.get("event") == "push"
+                  and r.get("head_branch") == "main"
+                  and str(r.get("id", "")) != CURRENT_RUN_ID
+              ]
+              matching.sort(key=lambda r: (r.get("created_at", ""), int(r.get("id", 0))), reverse=True)
+              return matching
+
+          def get_unit_tests_job(run_id: int) -> dict | None:
+              data = api_get_json(f"/repos/{REPO}/actions/runs/{run_id}/jobs?per_page=100")
+              for job in data.get("jobs", []):
+                  if isinstance(job, dict) and job.get("name") == "Unit Tests":
+                      return job
+              return None
+
+          short_sha = TARGET_SHA[:7]
+          print(f"Checking push-to-main Unit Tests results in workflow '{workflow_file}' for commit {short_sha} ({TARGET_SHA})...")
+
+          deadline = time.monotonic() + MAX_WAIT_SECONDS
+          last_wait_note = None
+          waited = False
+
+          while True:
+              runs = list_matching_push_runs()
+              if not runs:
+                  msg = f"No push-to-main run found for commit {short_sha}. Will run Unit Tests first."
+                  print(msg)
+                  set_output("run_unit_tests", "true")
+                  write_summary([
+                      "## Main Unit Tests Check",
+                      f"- **Commit:** `{short_sha}` (`{TARGET_SHA}`)",
+                      "- **Result:** No matching `push` to `main` Unit Tests run found — running **Unit Tests** before building.",
+                  ])
+                  sys.exit(0)
+
+              active_run = None
+              active_job = None
+              non_decisive_notes = []
+
+              for run in runs:
+                  run_id = run["id"]
+                  run_number = run.get("run_number", "?")
+                  run_attempt = run.get("run_attempt", 1)
+                  run_url = run.get("html_url", "")
+                  run_status = run.get("status")
+                  unit_job = get_unit_tests_job(run_id)
+
+                  if run_status != "completed" and (unit_job is None or unit_job.get("status") != "completed"):
+                      active_run = run
+                      active_job = unit_job
+                      break
+
+                  if unit_job is not None and unit_job.get("status") == "completed":
+                      conclusion = unit_job.get("conclusion")
+                      job_url = unit_job.get("html_url") or run_url
+                      if conclusion in PASS_CONCLUSIONS:
+                          action_note = "waited for completion and passed" if waited else "already passed"
+                          print(f"Push-to-main run #{run_number} (attempt {run_attempt}) Unit Tests {action_note}: {job_url}")
+                          set_output("run_unit_tests", "false")
+                          write_summary([
+                              "## Main Unit Tests Check",
+                              f"- **Commit:** `{short_sha}` (`{TARGET_SHA}`)",
+                              f"- **Result:** Push-to-`main` **Unit Tests** {action_note} ([run #{run_number}]({job_url})) — skipping duplicate test run and proceeding directly to **Build APK**.",
+                          ])
+                          sys.exit(0)
+
+                      if conclusion in FAIL_CONCLUSIONS:
+                          print(f"::error::Push-to-main Unit Tests for commit {short_sha} finished with '{conclusion}' ({job_url}). Stopping without building.")
+                          set_output("run_unit_tests", "false")
+                          write_summary([
+                              "## Main Unit Tests Check",
+                              f"- **Commit:** `{short_sha}` (`{TARGET_SHA}`)",
+                              f"- **Result:** Push-to-`main` **Unit Tests** finished with `{conclusion}` ([run #{run_number}]({job_url})) — stopped without building.",
+                          ])
+                          sys.exit(1)
+
+                      non_decisive_notes.append(f"run #{run_number} (`{conclusion}`)")
+                  else:
+                      non_decisive_notes.append(f"run #{run_number} (no Unit Tests job recorded)")
+
+              if active_run is not None:
+                  remaining = deadline - time.monotonic()
+                  if remaining <= 0:
+                      run_url = active_run.get("html_url", "")
+                      print(f"::error::Timed out after {MAX_WAIT_SECONDS // 60} minutes waiting for push-to-main Unit Tests on commit {short_sha} ({run_url}).")
+                      set_output("run_unit_tests", "false")
+                      write_summary([
+                          "## Main Unit Tests Check",
+                          f"- **Commit:** `{short_sha}` (`{TARGET_SHA}`)",
+                          f"- **Result:** Timed out waiting for in-progress push-to-`main` **Unit Tests** ([run #{active_run.get('run_number', '?')}]({run_url})).",
+                      ])
+                      sys.exit(1)
+
+                  job_state = active_job.get("status") if active_job else "pending job creation"
+                  note = (
+                      f"Push-to-main run #{active_run.get('run_number', '?')} "
+                      f"(run status: {active_run.get('status')}, Unit Tests job: {job_state}) "
+                      f"is still running for {short_sha}: {active_run.get('html_url', '')}"
+                  )
+                  if note != last_wait_note:
+                      print(note)
+                      last_wait_note = note
+                  else:
+                      print(f"Still waiting on push-to-main Unit Tests for {short_sha} ({int(remaining)}s remaining)...")
+
+                  waited = True
+                  time.sleep(min(POLL_INTERVAL_SECONDS, max(1, int(remaining))))
+                  continue
+
+              details = ", ".join(non_decisive_notes) if non_decisive_notes else "no completed Unit Tests result"
+              print(f"Existing push-to-main run(s) had no decisive Unit Tests result ({details}). Will run Unit Tests first.")
+              set_output("run_unit_tests", "true")
+              write_summary([
+                  "## Main Unit Tests Check",
+                  f"- **Commit:** `{short_sha}` (`{TARGET_SHA}`)",
+                  f"- **Result:** No passing or failing push-to-`main` **Unit Tests** result exists ({details}) — running **Unit Tests** before building.",
+              ])
+              sys.exit(0)
+          PY
+
   unit-tests:
     name: Unit Tests
+    needs: [check-push-tests]
+    if: >-
+      always() && !cancelled() && (
+        needs.check-push-tests.result == 'skipped' ||
+        (needs.check-push-tests.result == 'success' && needs.check-push-tests.outputs.run_unit_tests == 'true')
+      )
     runs-on: ubuntu-latest
 
     steps:
@@ -114,8 +345,19 @@ jobs:
 
   build-apk:
     name: Build APK
-    needs: [unit-tests]
-    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+    needs: [check-push-tests, unit-tests]
+    if: >-
+      always() && !cancelled() &&
+      (startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch') &&
+      (needs.check-push-tests.result == 'skipped' || needs.check-push-tests.result == 'success') &&
+      (
+        needs.unit-tests.result == 'success' ||
+        (
+          needs.unit-tests.result == 'skipped' &&
+          needs.check-push-tests.result == 'success' &&
+          needs.check-push-tests.outputs.run_unit_tests == 'false'
+        )
+      )
     runs-on: ubuntu-latest
     permissions:
       contents: write

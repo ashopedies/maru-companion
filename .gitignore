@@ -10,12 +10,17 @@ captures/
 
 # IDE & OS
 *.iml
+/.idea/.name
 /.idea/caches
+/.idea/compiler.xml
 /.idea/libraries
+/.idea/migrations.xml
 /.idea/modules.xml
+/.idea/shelf/
 /.idea/workspace.xml
 /.idea/navEditor.xml
 /.idea/assetWizardSettings.xml
+gradle/gradle-daemon-jvm.properties
 .DS_Store
 
 # Local Config & Secrets

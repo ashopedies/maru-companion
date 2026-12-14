@@ -9,7 +9,7 @@ Offline-first Android companion for **World of Warcraft: Forever**, built with K
 ### Installing or Updating on Your Phone (Debug APK)
 
 1. On GitHub, open **Actions → Android CI & Release APK → Run workflow**, choose your branch, keep **`debug`** selected (the default), and click **Run workflow**.
-2. Wait for **Unit Tests** and **Build APK** to finish, then open the completed run's **Summary** tab or **[Releases](https://github.com/ashopedies/maru-companion/releases)**.
+2. Wait for **Build APK** to finish (if **Unit Tests** from a push to `main` already passed for that commit SHA, it proceeds straight to **Build APK**; if still running, it waits for the result), then open the completed run's **Summary** tab or **[Releases](https://github.com/ashopedies/maru-companion/releases)**.
 3. Tap the commit-specific **Direct permanent APK** link:
    - `maru-debug-<short-sha>-run<number>-a<attempt>.apk` (hosted on its own GitHub Release `build-debug-<short-sha>-run<number>-a<attempt>`, so reruns or later builds never overwrite it).
 4. Open the downloaded `.apk` on Android and choose **Update** (do not uninstall first). Before uploading any downloadable debug APK, CI signs it directly with `MARU_DEBUG_KEYSTORE_BASE64` and verifies its signer with `apksigner` (comparing against `MARU_EXPECTED_SIGNING_CERT_SHA256` if configured), listing both **APK File SHA-256** and **Signing Certificate SHA-256** in the run summary and release notes.
@@ -18,7 +18,7 @@ Offline-first Android companion for **World of Warcraft: Forever**, built with K
 
 - **Pull requests to `main`**: Runs **Unit Tests** (`:app:testDebugUnitTest`) and **Debug APK Check** (`:app:assembleDebug` using a disposable CI-only test key; never publishes an APK and never uses `MARU_DEBUG_KEYSTORE_BASE64`).
 - **Pushes to `main`**: Runs **Unit Tests** only.
-- **Manual `Run workflow` (default: `debug`)**: Runs **Unit Tests**, signs directly with persistent key `MARU_DEBUG_KEYSTORE_BASE64`, verifies the built `app-debug.apk` with `apksigner`, and publishes a unique commit-identified debug APK to **GitHub Releases**.
+- **Manual `Run workflow` (default: `debug`)**: Checks the `push`-to-`main` **Unit Tests** result for the exact commit SHA first (reusing a passing result, waiting if still running, stopping on failure, or running **Unit Tests** first if no matching result exists), then signs directly with persistent key `MARU_DEBUG_KEYSTORE_BASE64`, verifies the built `app-debug.apk` with `apksigner`, and publishes a unique commit-identified debug APK to **GitHub Releases**.
 - **`v*` tags**: Builds and publishes the tagged release APK as the latest GitHub Release.
 
 ## Highlights
