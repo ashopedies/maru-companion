@@ -1,6 +1,13 @@
 package com.example.ui.components
 
 import androidx.annotation.DrawableRes
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -47,6 +54,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -61,6 +69,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
@@ -388,8 +397,10 @@ fun ItemPriceHistorySection(
     fallbackMarketLabel: String = "",
     referenceNowMs: Long = System.currentTimeMillis(),
     modifier: Modifier = Modifier,
-    coverage: PriceHistoryCoverage = PriceHistoryCoverage.UNKNOWN
+    coverage: PriceHistoryCoverage = PriceHistoryCoverage.UNKNOWN,
+    hasActiveDealOrSpike: Boolean = false
 ) {
+    val reducedMotion = rememberReducedMotion()
     var selectedPeriod by remember(history?.itemId, fallbackMarketLabel) {
         mutableStateOf(PriceHistoryPeriod.ONE_WEEK)
     }
@@ -619,10 +630,44 @@ fun ItemPriceHistorySection(
                     }
                 }
             } else {
+                val revealAnim = remember(history?.itemId, selectedPeriod, summary.points.size, reducedMotion) {
+                    Animatable(if (reducedMotion) 1f else 0f)
+                }
+                LaunchedEffect(history?.itemId, selectedPeriod, summary.points.size, reducedMotion) {
+                    if (reducedMotion) {
+                        revealAnim.snapTo(1f)
+                    } else {
+                        revealAnim.snapTo(0f)
+                        revealAnim.animateTo(
+                            targetValue = 1f,
+                            animationSpec = tween(durationMillis = 520, easing = FastOutSlowInEasing)
+                        )
+                    }
+                }
+                val latestPulse = if (hasActiveDealOrSpike && !reducedMotion) {
+                    val pulseTransition = rememberInfiniteTransition(label = "sparkline_latest_pulse")
+                    val p by pulseTransition.animateFloat(
+                        initialValue = 0f,
+                        targetValue = 1f,
+                        animationSpec = infiniteRepeatable(
+                            animation = tween(durationMillis = 1400, easing = FastOutSlowInEasing),
+                            repeatMode = RepeatMode.Reverse
+                        ),
+                        label = "sparkline_latest_pulse_val"
+                    )
+                    p
+                } else {
+                    0f
+                }
+                val revealProgress = revealAnim.value.coerceIn(0f, 1f)
                 Canvas(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(148.dp)
+                        .testTag(
+                            if (hasActiveDealOrSpike) "item_price_history_canvas_pulsing"
+                            else "item_price_history_canvas"
+                        )
                         .pointerInput(summary.points, windowStartMs, windowSpanMs) {
                             detectTapGestures { offset ->
                                 inspectedPointEpochMs = pickNearestPoint(
@@ -646,6 +691,7 @@ fun ItemPriceHistorySection(
                     val padV = 18f
                     val plotW = (size.width - padH * 2f).coerceAtLeast(1f)
                     val plotH = (size.height - padV * 2f).coerceAtLeast(1f)
+                    val revealX = padH + plotW * revealProgress
 
                     // Subtle horizontal gridlines (top, middle, bottom)
                     for (g in 0..2) {
@@ -692,34 +738,51 @@ fun ItemPriceHistorySection(
                                 fillPath.close()
                             }
                         }
-                        drawPath(
-                            path = fillPath,
-                            brush = Brush.verticalGradient(
-                                colors = listOf(lineColor.copy(alpha = 0.22f), Color.Transparent),
-                                startY = padV,
-                                endY = padV + plotH
+                        clipRect(
+                            left = 0f,
+                            top = 0f,
+                            right = if (revealProgress >= 0.999f) size.width else revealX,
+                            bottom = size.height
+                        ) {
+                            drawPath(
+                                path = fillPath,
+                                brush = Brush.verticalGradient(
+                                    colors = listOf(lineColor.copy(alpha = 0.22f), Color.Transparent),
+                                    startY = padV,
+                                    endY = padV + plotH
+                                )
                             )
-                        )
-                        drawPath(
-                            path = linePath,
-                            color = lineColor,
-                            style = Stroke(
-                                width = 4f,
-                                cap = StrokeCap.Round,
-                                join = StrokeJoin.Round
+                            drawPath(
+                                path = linePath,
+                                color = lineColor,
+                                style = Stroke(
+                                    width = 4f,
+                                    cap = StrokeCap.Round,
+                                    join = StrokeJoin.Round
+                                )
                             )
-                        )
+                        }
                     }
 
-                    // Draw visible observation dots
-                    coords.forEach { (pt, pos) ->
+                    // Draw visible observation dots (+ gentle pulse on latest point during deal/spike)
+                    coords.forEachIndexed { idx, (pt, pos) ->
+                        if (revealProgress < 0.999f && pos.x > revealX + 2f) return@forEachIndexed
                         val isSelected = inspectedPointEpochMs == pt.observedAtEpochMs
+                        val isLatest = idx == coords.lastIndex
                         if (isSelected) {
                             drawLine(
                                 color = lineColor.copy(alpha = 0.45f),
                                 start = Offset(pos.x, padV),
                                 end = Offset(pos.x, padV + plotH),
                                 strokeWidth = 2f
+                            )
+                        }
+                        if (isLatest && hasActiveDealOrSpike) {
+                            val haloR = 11f + 5f * latestPulse
+                            drawCircle(
+                                color = lineColor.copy(alpha = (0.34f - 0.18f * latestPulse).coerceIn(0.08f, 0.36f)),
+                                radius = haloR,
+                                center = pos
                             )
                         }
                         val outerR = if (isSelected) 9.5f else 7f
@@ -852,7 +915,8 @@ fun ItemAnalyticsBottomSheet(
                 fallbackObservedAtEpochMs = item.observedAtEpochMs,
                 fallbackMarketLabel = marketLabel,
                 referenceNowMs = referenceNowMs,
-                coverage = com.example.domain.priceHistoryCoverage(item.itemId)
+                coverage = com.example.domain.priceHistoryCoverage(item.itemId),
+                hasActiveDealOrSpike = hasActiveDealOrSpike(item)
             )
 
             Spacer(modifier = Modifier.height(12.dp))

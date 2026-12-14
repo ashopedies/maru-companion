@@ -126,6 +126,7 @@ internal data class PersonalComputedBundle(
     val selectedProfession: String,
     val professionCost: ProfessionCostSummary?,
     val activePlayIntent: CharacterPlayIntent,
+    val simResultOverride: com.example.domain.SimResult? = null,
     val downrankRows: List<DownrankSpellRow>,
     val activeSavedArmory: SavedArmoryProfileRecord?,
     val activeProfile: CharacterProfessionProfile?,

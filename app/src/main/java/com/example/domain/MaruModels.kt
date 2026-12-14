@@ -242,7 +242,8 @@ data class EquippedSlotItem(
     val itemLevel: Int,
     val rarity: ItemRarity,
     val enchantName: String? = null,
-    val stats: CharacterStats = CharacterStats()
+    val stats: CharacterStats = CharacterStats(),
+    val weaponSpeedSec: Double? = null
 ) {
     fun toFirestoreMap(): Map<String, Any> = buildMap {
         put("slot", slot.name)
@@ -252,6 +253,7 @@ data class EquippedSlotItem(
         put("rarity", rarity.name)
         if (!enchantName.isNullOrBlank()) put("enchantName", enchantName)
         put("stats", stats.toFirestoreMap())
+        if (weaponSpeedSec != null && weaponSpeedSec > 0.0) put("weaponSpeedSec", weaponSpeedSec)
     }
 
     companion object {
@@ -264,7 +266,8 @@ data class EquippedSlotItem(
                 itemLevel = (map["itemLevel"] as? Number)?.toInt() ?: 0,
                 rarity = ItemRarity.fromRaw(map["rarity"] as? String),
                 enchantName = map["enchantName"] as? String,
-                stats = CharacterStats.fromMap(map["stats"] as? Map<String, Any?>)
+                stats = CharacterStats.fromMap(map["stats"] as? Map<String, Any?>),
+                weaponSpeedSec = (map["weaponSpeedSec"] as? Number)?.toDouble()?.takeIf { it > 0.0 }
             )
         }
     }
@@ -438,7 +441,9 @@ data class StatCapStatus(
     val capPct: Double,
     val statusText: String,
     val isUnderCap: Boolean,
-    val isOverCap: Boolean
+    val isOverCap: Boolean,
+    val isRawNumber: Boolean = false,
+    val showInCollapsed: Boolean = true
 )
 
 data class StatWeightEntry(
@@ -458,7 +463,8 @@ data class UpgradeCandidateResult(
     val ahPriceCopper: Long?,
     val copperPerDps: Long?,
     val equippedScore: Double = 0.0,
-    val candidateScore: Double = metricDelta
+    val candidateScore: Double = metricDelta,
+    val isRandomSuffixRollEstimate: Boolean = false
 ) {
     val gainPercent: Double get() = pctGain
 }

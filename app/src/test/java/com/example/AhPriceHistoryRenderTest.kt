@@ -176,7 +176,7 @@ internal fun buildRenderTestPriceHistory(nowMs: Long): Pair<MaruUiState, ItemPri
 
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-@Config(sdk = [36], qualifiers = "w360dp-h780dp-xhdpi")
+@Config(sdk = [34], qualifiers = "w360dp-h780dp-xhdpi")
 class AhPriceHistoryRenderTest {
 
     @get:Rule
@@ -261,7 +261,7 @@ class AhPriceHistoryRenderTest {
 
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-@Config(sdk = [36], qualifiers = "w320dp-h720dp-xhdpi", fontScale = 1.5f)
+@Config(sdk = [34], qualifiers = "w320dp-h720dp-xhdpi", fontScale = 1.5f)
 class AhPriceHistoryNarrowFontScaleRenderTest {
 
     @get:Rule

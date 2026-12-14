@@ -58,8 +58,10 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -78,6 +80,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
@@ -563,7 +566,11 @@ internal fun MaruCompanionShell(viewModel: MaruViewModel) {
                                             onLoadItemPriceHistory = viewModel::loadItemPriceHistory,
                                             onImportMaruBridgeLua = { viewModel.importMaruBridgeLua(it) },
                                             onLinkMaruBridgeUri = { viewModel.linkAndImportMaruBridgeUri(it) },
-                                            onSyncLinkedMaruBridgeNow = { viewModel.checkLinkedMaruBridgeAutoSync(force = true) }
+                                            onSyncLinkedMaruBridgeNow = { viewModel.checkLinkedMaruBridgeAutoSync(force = true) },
+                                            onSelectRadarSensitivity = viewModel::setMarketAlertSensitivity,
+                                            onTogglePinRadarItem = viewModel::togglePinnedMarketAlertItem,
+                                            onSnoozeRadarItem = { viewModel.snoozeMarketAlertItem(it) },
+                                            onClearRadarSnoozes = viewModel::clearMarketAlertSnoozes
                                         )
 
                                         MaruTab.ARMORY -> ArmoryScreen(
@@ -604,6 +611,7 @@ internal fun MaruCompanionShell(viewModel: MaruViewModel) {
                                             },
                                             onScanAhUpgrades = viewModel::scanAhUpgrades,
                                             onLoadItemPriceHistory = viewModel::loadItemPriceHistory,
+                                            onToggleWatchItem = viewModel::togglePinnedMarketAlertItem,
                                             listState = simListState
                                         )
 
@@ -762,6 +770,67 @@ internal fun MaruCompanionShell(viewModel: MaruViewModel) {
 
             // Appearance & Optional Google Backup Settings Sheet
             if (uiState.settingsSheetOpen) {
+                val settingsActiveChar = uiState.activeCharacter
+                val settingsGuildSelection = com.example.data.GuildLedger.resolveActiveGuildSelection(
+                    activeCharacter = settingsActiveChar,
+                    savedArmoryProfile = uiState.savedArmoryProfile,
+                    followedGuilds = uiState.followedGuilds,
+                    fallbackRegion = uiState.region,
+                    manualSelectedGuildKey = uiState.selectedManualGuildKey
+                )
+                val settingsGuild = settingsGuildSelection.resolvedGuild
+                val settingsGuildKey = settingsGuild?.guildKey ?: uiState.selectedManualGuildKey ?: uiState.followedGuilds.firstOrNull()?.guildKey
+                val settingsActiveSlug = remember(settingsActiveChar?.name) {
+                    settingsActiveChar?.name?.let { com.example.data.GuildLedger.slugify(it) }
+                }
+                val settingsResolvedMembers: List<com.example.data.ResolvedGuildMember> = remember(
+                    settingsGuild,
+                    settingsActiveChar?.id,
+                    settingsActiveChar?.name,
+                    settingsActiveSlug,
+                    uiState.savedArmoryProfiles,
+                    uiState.allProfessionProfiles,
+                    uiState.cachedGuildMemberProfiles,
+                    uiState.guildMemberPlanningNotes
+                ) {
+                    settingsGuild?.let { g ->
+                        com.example.data.GuildPlanning.resolveGuildMembers(
+                            guild = g,
+                            activeCharacterId = settingsActiveChar?.id,
+                            activeCharacterName = settingsActiveChar?.name,
+                            activeCharacterSlug = settingsActiveSlug,
+                            savedArmoryProfiles = uiState.savedArmoryProfiles,
+                            professionProfiles = uiState.allProfessionProfiles,
+                            cachedMemberProfiles = uiState.cachedGuildMemberProfiles,
+                            planningNotes = uiState.guildMemberPlanningNotes
+                        )
+                    }.orEmpty()
+                }
+                val settingsOwnedSlugs = remember(settingsResolvedMembers, settingsGuild?.region, uiState.characters) {
+                    settingsResolvedMembers.filter { resolved ->
+                        resolved.isOwnActiveCharacter || com.example.data.GuildPlanning.isOwnedCharacterMatch(
+                            memberName = resolved.member.name,
+                            memberSlug = resolved.member.normalizedSlug,
+                            guildRegion = settingsGuild?.region,
+                            ownedCharacters = uiState.characters
+                        )
+                    }.mapTo(mutableSetOf()) { it.member.normalizedSlug }
+                }
+                val settingsPairing = if (settingsGuildKey != null && settingsActiveChar != null) {
+                    uiState.guildPairings[com.example.data.GuildPlanning.pairingKey(settingsGuildKey, settingsActiveChar.id)]
+                } else null
+                val settingsPairedMember = remember(settingsPairing, settingsResolvedMembers, settingsOwnedSlugs) {
+                    val partnerSlug = settingsPairing?.partnerMemberSlug?.lowercase(java.util.Locale.ROOT)
+                    if (partnerSlug != null && partnerSlug !in settingsOwnedSlugs) {
+                        settingsResolvedMembers.firstOrNull { it.member.normalizedSlug == partnerSlug }
+                    } else null
+                }
+                val settingsCandidates = remember(settingsResolvedMembers, settingsOwnedSlugs) {
+                    settingsResolvedMembers.filterNot {
+                        it.isOwnActiveCharacter || it.member.normalizedSlug in settingsOwnedSlugs
+                    }
+                }
+
                 SettingsBottomSheet(
                     enchantReminders = uiState.enchantReminders,
                     onEnchantReminders = viewModel::setEnchantReminders,
@@ -811,12 +880,16 @@ internal fun MaruCompanionShell(viewModel: MaruViewModel) {
                         importTransferLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
                     },
                     followedGuilds = uiState.followedGuilds,
-                    activeGuildKey = uiState.selectedManualGuildKey
-                        ?: uiState.followedGuilds.firstOrNull()?.guildKey,
+                    activeGuildKey = settingsGuildKey,
                     onSelectGuild = viewModel::selectManualGuild,
                     onSearchGuilds = viewModel::searchArmoryGuilds,
                     onFollowGuild = viewModel::followAndSyncGuild,
                     onUnfollowGuild = viewModel::unfollowGuild,
+                    activeCharacterId = settingsActiveChar?.id,
+                    activePairing = settingsPairing,
+                    pairedMember = settingsPairedMember,
+                    partnerCandidates = settingsCandidates,
+                    onSetGuildPairing = viewModel::setGuildPairing,
                     guildSearchResults = uiState.guildSearchResults,
                     isSearchingGuilds = uiState.isSearchingGuilds,
                     guildSearchError = uiState.guildSearchError,
@@ -1169,21 +1242,79 @@ internal fun MaruTab.icon(): ImageVector = when (this) {
     MaruTab.GUILD -> com.example.ui.components.MaruNavIcons.Guild
 }
 
+internal data class MaruNavSelectionPalette(
+    val indicatorColor: Color,
+    val selectedIconColor: Color,
+    val selectedTextColor: Color,
+    val unselectedIconColor: Color,
+    val unselectedTextColor: Color
+)
+
+/**
+ * Class-color-independent, high-luminance-contrast selection palette for both BottomBar and SideRail.
+ * Reads distinctly in dark mode, light mode, and grayscale regardless of active character class color.
+ */
+internal fun maruNavSelectionPalette(isDarkSurface: Boolean): MaruNavSelectionPalette =
+    if (isDarkSurface) {
+        MaruNavSelectionPalette(
+            indicatorColor = Color(0xFFF3E8DA),
+            selectedIconColor = Color(0xFF1A1510),
+            selectedTextColor = Color(0xFFF7EFE5),
+            unselectedIconColor = Color(0xFFA6988A),
+            unselectedTextColor = Color(0xFFA6988A)
+        )
+    } else {
+        MaruNavSelectionPalette(
+            indicatorColor = Color(0xFF261E17),
+            selectedIconColor = Color(0xFFFFFBF5),
+            selectedTextColor = Color(0xFF1C1610),
+            unselectedIconColor = Color(0xFF6B5F54),
+            unselectedTextColor = Color(0xFF6B5F54)
+        )
+    }
+
 @Composable
-private fun MaruBottomBar(
+private fun MaruNavTabLabel(
+    label: String,
+    selected: Boolean
+) {
+    Text(
+        text = label,
+        style = MaterialTheme.typography.labelMedium,
+        fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.Medium,
+        maxLines = 1,
+        softWrap = false,
+        overflow = TextOverflow.Ellipsis
+    )
+}
+
+@Composable
+internal fun MaruBottomBar(
     selectedTab: MaruTab,
     onSelectTab: (MaruTab) -> Unit
 ) {
+    val isDarkSurface = MaterialTheme.colorScheme.surface.luminance() <= 0.5f
+    val palette = maruNavSelectionPalette(isDarkSurface)
+    val itemColors = NavigationBarItemDefaults.colors(
+        selectedIconColor = palette.selectedIconColor,
+        selectedTextColor = palette.selectedTextColor,
+        indicatorColor = palette.indicatorColor,
+        unselectedIconColor = palette.unselectedIconColor,
+        unselectedTextColor = palette.unselectedTextColor
+    )
     NavigationBar(
         containerColor = MaterialTheme.colorScheme.surface,
         tonalElevation = 4.dp
     ) {
         MaruTab.entries.filter { it != MaruTab.ARMORY }.forEach { tab ->
+            val isSelected = selectedTab == tab
             NavigationBarItem(
-                selected = selectedTab == tab,
+                selected = isSelected,
                 onClick = { onSelectTab(tab) },
-                icon = { Icon(tab.icon(), contentDescription = tab.label) },
-                label = { Text(tab.label) },
+                icon = { Icon(tab.icon(), contentDescription = null) },
+                label = { MaruNavTabLabel(label = tab.label, selected = isSelected) },
+                alwaysShowLabel = true,
+                colors = itemColors,
                 modifier = Modifier.testTag("nav_tab_${tab.route}")
             )
         }
@@ -1191,10 +1322,19 @@ private fun MaruBottomBar(
 }
 
 @Composable
-private fun MaruSideRail(
+internal fun MaruSideRail(
     selectedTab: MaruTab,
     onSelectTab: (MaruTab) -> Unit
 ) {
+    val isDarkSurface = MaterialTheme.colorScheme.surface.luminance() <= 0.5f
+    val palette = maruNavSelectionPalette(isDarkSurface)
+    val itemColors = NavigationRailItemDefaults.colors(
+        selectedIconColor = palette.selectedIconColor,
+        selectedTextColor = palette.selectedTextColor,
+        indicatorColor = palette.indicatorColor,
+        unselectedIconColor = palette.unselectedIconColor,
+        unselectedTextColor = palette.unselectedTextColor
+    )
     NavigationRail(
         containerColor = MaterialTheme.colorScheme.surface,
         modifier = Modifier
@@ -1203,11 +1343,14 @@ private fun MaruSideRail(
     ) {
         Spacer(modifier = Modifier.height(12.dp))
         MaruTab.entries.filter { it != MaruTab.ARMORY }.forEach { tab ->
+            val isSelected = selectedTab == tab
             NavigationRailItem(
-                selected = selectedTab == tab,
+                selected = isSelected,
                 onClick = { onSelectTab(tab) },
-                icon = { Icon(tab.icon(), contentDescription = tab.label) },
-                label = { Text(tab.label) },
+                icon = { Icon(tab.icon(), contentDescription = null) },
+                label = { MaruNavTabLabel(label = tab.label, selected = isSelected) },
+                alwaysShowLabel = true,
+                colors = itemColors,
                 modifier = Modifier.testTag("rail_tab_${tab.route}")
             )
         }

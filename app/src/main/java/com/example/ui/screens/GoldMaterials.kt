@@ -24,6 +24,7 @@ import com.example.domain.formatGoldCompact
 import com.example.ui.components.CraftGainMicroValue
 import com.example.ui.components.RecipeStatusIcon
 import com.example.ui.theme.maruColors
+import com.example.ui.theme.maruTabularFontFamily
 
 internal enum class MaterialOrder(val label: String) {
     RECOMMENDED("Recommended"), GAIN("Extra gold per craft"), MARGIN("Margin %"), NAME("Name")
@@ -88,6 +89,39 @@ internal fun materialStatusLabel(row: MaterialDecision, showVerdict: Boolean): S
 
 internal fun missingQuoteDetailLabel(row: MaterialDecision): String? =
     com.example.domain.MakeGoldEngine.formatMissingQuoteHint(row.recipes)
+
+internal fun materialDecisionSummary(row: MaterialDecision): String {
+    val best = row.best
+    val cachedAge = best?.cachedFallbackAgeLabel
+    val staleCue = when {
+        !cachedAge.isNullOrBlank() -> " · $cachedAge"
+        best?.isStale == true -> " · Stale quote"
+        else -> ""
+    }
+    return when (row.verdict) {
+        MaterialVerdict.KEEP -> {
+            val gain = best?.markedGain
+            if (best != null && gain != null && gain > 0L) {
+                "Craft ${best.spec.name} for ${formatGoldCompact(gain)} more$staleCue"
+            } else {
+                "Craft ${best?.spec?.name.orEmpty()}$staleCue".trim()
+            }
+        }
+        MaterialVerdict.SELL -> "Sell the materials$staleCue"
+        MaterialVerdict.CLOSE -> {
+            val recipe = best?.spec?.name
+            if (!recipe.isNullOrBlank()) "Break even on $recipe — compare$staleCue"
+            else "Break even — compare$staleCue"
+        }
+        MaterialVerdict.UNKNOWN -> when {
+            row.totalCount == 0 || row.isSkillGatedOnly -> materialStatusLabel(row, showVerdict = false)
+            best != null && best.outputPerBatch == null -> "Missing output yield · ${best.spec.name}"
+            best != null && best.finishedUnitBuyoutCopper == null -> "Missing output price · ${best.spec.name}"
+            best != null && best.reagents.any { it.unitBuyoutCopper == null } -> "Missing reagent price · ${best.spec.name}"
+            else -> materialStatusLabel(row, showVerdict = false)
+        }
+    }
+}
 
 internal data class MaterialDecision(
     val id: Int,
@@ -370,12 +404,18 @@ private fun MaterialRow(
                     text = base.name,
                     fontWeight = FontWeight.SemiBold,
                     color = com.example.ui.components.itemRarityColor(base.rarity),
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
             },
             supportingContent = {
-                val statusLabel = materialStatusLabel(row, showVerdict)
+                val decisionLine = materialDecisionSummary(row)
+                val decisionColor = when (row.verdict) {
+                    MaterialVerdict.KEEP -> MaterialTheme.maruColors.dealGreen
+                    MaterialVerdict.SELL -> MaterialTheme.colorScheme.onSurface
+                    MaterialVerdict.CLOSE -> MaterialTheme.colorScheme.onSurfaceVariant
+                    MaterialVerdict.UNKNOWN -> MaterialTheme.colorScheme.onSurfaceVariant
+                }
                 if (best != null) {
                     val recipeStatus = if (best.shouldShowUnlearnedBadge) {
                         RecipeStatus.Unlearned
@@ -396,16 +436,23 @@ private fun MaterialRow(
                             }
                         )
                         Text(
-                            text = statusLabel,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            text = decisionLine,
+                            style = MaterialTheme.typography.bodySmall.copy(fontFamily = maruTabularFontFamily()),
+                            fontWeight = if (row.verdict == MaterialVerdict.KEEP || row.verdict == MaterialVerdict.SELL) FontWeight.Medium else FontWeight.Normal,
+                            color = decisionColor,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.testTag("material_decision_${row.id}")
                         )
                     }
                 } else {
                     Text(
-                        text = statusLabel,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        text = decisionLine,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = decisionColor,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.testTag("material_decision_${row.id}")
                     )
                 }
             },
@@ -418,7 +465,7 @@ private fun MaterialRow(
                         if (showMargin && best.markedMarginPercent != null) {
                             Text(
                                 text = "%.1f%%".format(best.markedMarginPercent),
-                                style = MaterialTheme.typography.labelSmall,
+                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = maruTabularFontFamily()),
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }

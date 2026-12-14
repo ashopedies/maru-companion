@@ -38,6 +38,12 @@ interface MarketHistoryStore {
         priceMeasure: PriceMeasure = PriceMeasure.LOWEST_UNIT_BUYOUT
     ): Map<Int, MarketLatestQuoteRecord> = emptyMap()
 
+    suspend fun loadMarketHistories(
+        marketKey: String,
+        minObservedAtEpochMs: Long,
+        priceMeasure: PriceMeasure = PriceMeasure.LOWEST_UNIT_BUYOUT
+    ): Map<Int, ItemPriceHistoryRecord> = emptyMap()
+
     companion object {
         val RETENTION_WINDOW_MS: Long = TimeUnit.DAYS.toMillis(35)
     }
@@ -123,6 +129,35 @@ class RoomMarketHistoryStore(
     ): Map<Int, MarketLatestQuoteRecord> = withContext(Dispatchers.IO) {
         dao.getRecentLatestMarketQuotes(marketKey, priceMeasure.id, minObservedAtEpochMs)
             .associate { it.itemId to it.toDomain() }
+    }
+
+    override suspend fun loadMarketHistories(
+        marketKey: String,
+        minObservedAtEpochMs: Long,
+        priceMeasure: PriceMeasure
+    ): Map<Int, ItemPriceHistoryRecord> = withContext(Dispatchers.IO) {
+        val rows = dao.getRecentMarketObservations(marketKey, priceMeasure.id, minObservedAtEpochMs)
+        if (rows.isEmpty()) return@withContext emptyMap()
+        val latestByItem = dao.getRecentLatestMarketQuotes(marketKey, priceMeasure.id, minObservedAtEpochMs)
+            .associate { it.itemId to it.toDomain() }
+        rows.groupBy { it.itemId }.mapValues { (itemId, itemRows) ->
+            val latest = latestByItem[itemId]
+            ItemPriceHistoryRecord(
+                marketKey = marketKey,
+                marketLabel = latest?.marketLabel ?: marketKey,
+                itemId = itemId,
+                priceMeasure = priceMeasure,
+                latestQuote = latest,
+                observations = itemRows.map {
+                    HistoricalPricePoint(
+                        observedAtEpochMs = it.observedAtEpochMs,
+                        snapshotKey = it.snapshotKey,
+                        unitPriceCopper = it.unitPriceCopper,
+                        listedQuantity = it.listedQuantity
+                    )
+                }
+            )
+        }
     }
 }
 
@@ -213,5 +248,29 @@ class InMemoryMarketHistoryStore : MarketHistoryStore {
                     it.unitPriceCopper > 0L
             }
             .associateBy { it.itemId }
+    }
+
+    override suspend fun loadMarketHistories(
+        marketKey: String,
+        minObservedAtEpochMs: Long,
+        priceMeasure: PriceMeasure
+    ): Map<Int, ItemPriceHistoryRecord> = synchronized(lock) {
+        val result = LinkedHashMap<Int, ItemPriceHistoryRecord>()
+        pointsByKey.forEach { (compositeKey, points) ->
+            val (keyMarket, itemId, measureId) = compositeKey
+            if (keyMarket != marketKey || measureId != priceMeasure.id) return@forEach
+            val filtered = points.filter { it.observedAtEpochMs >= minObservedAtEpochMs && it.unitPriceCopper > 0L }
+            if (filtered.isEmpty()) return@forEach
+            val latest = latestByKey[compositeKey]
+            result[itemId] = ItemPriceHistoryRecord(
+                marketKey = marketKey,
+                marketLabel = latest?.marketLabel ?: marketKey,
+                itemId = itemId,
+                priceMeasure = priceMeasure,
+                latestQuote = latest,
+                observations = filtered
+            )
+        }
+        result
     }
 }

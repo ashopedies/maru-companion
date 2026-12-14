@@ -17,6 +17,8 @@ import com.example.domain.GearSlot
 import com.example.domain.GoldPlanKind
 import com.example.domain.ItemDisplayResolver
 import com.example.domain.ItemRarity
+import com.example.domain.MarketAlertSensitivity
+import com.example.domain.MarketRadarPreferences
 import com.example.domain.MaruFontChoice
 import com.example.domain.PinnedGoldPlan
 import com.example.domain.ScannedProfessionRecipes
@@ -108,7 +110,8 @@ data class PersonalLocalState(
     val lastAppOpenEpochMs: Long? = null,
     val maruGreetingHistory: MaruGreetingMemory = MaruGreetingMemory(),
     val cloudBackup: CloudBackupMetadata = CloudBackupMetadata(),
-    val maruBridgeLink: MaruBridgeLinkMetadata? = null
+    val maruBridgeLink: MaruBridgeLinkMetadata? = null,
+    val marketRadar: MarketRadarPreferences = MarketRadarPreferences()
 ) {
     /**
      * Resolves the Armory profile belonging specifically to [character], never returning
@@ -226,6 +229,7 @@ interface PersonalStore {
     fun mergeTransferPersonalState(incoming: PersonalLocalState) {}
     fun updateCloudBackupMetadata(transform: (CloudBackupMetadata) -> CloudBackupMetadata)
     fun saveMaruBridgeLink(metadata: MaruBridgeLinkMetadata?) {}
+    fun updateMarketRadar(transform: (MarketRadarPreferences) -> MarketRadarPreferences) {}
 }
 
 private fun migrateInitialState(initial: PersonalLocalState): PersonalLocalState {
@@ -537,6 +541,10 @@ class InMemoryPersonalStore(
 
     override fun saveMaruBridgeLink(metadata: MaruBridgeLinkMetadata?) {
         _state.update { cur -> cur.copy(maruBridgeLink = metadata) }
+    }
+
+    override fun updateMarketRadar(transform: (MarketRadarPreferences) -> MarketRadarPreferences) {
+        _state.update { cur -> cur.copy(marketRadar = transform(cur.marketRadar)) }
     }
 }
 
@@ -1017,6 +1025,7 @@ class SharedPreferencesPersonalStore(
         else editor.putString(KEY_LAST_SEEN_GUILD_EVENT_KEY, state.lastSeenGuildEventKey)
         state.lastAppOpenEpochMs?.let { editor.putLong(KEY_LAST_APP_OPEN_MS, it) }
         editor.putString(KEY_MARU_GREETING_HISTORY, encodeMaruGreetingMemoryJson(state.maruGreetingHistory).toString())
+        editor.putString(KEY_MARKET_RADAR_PREFS, encodeMarketRadarPreferences(state.marketRadar))
         editor.apply()
     }
 
@@ -1037,6 +1046,14 @@ class SharedPreferencesPersonalStore(
             editor.putString(KEY_MARUBRIDGE_LINK_META, encodeMaruBridgeLinkMetadata(metadata))
         }
         editor.apply()
+    }
+
+    override fun updateMarketRadar(transform: (MarketRadarPreferences) -> MarketRadarPreferences) {
+        val updated = transform(_state.value.marketRadar)
+        _state.update { cur -> cur.copy(marketRadar = updated) }
+        prefs.edit()
+            .putString(KEY_MARKET_RADAR_PREFS, encodeMarketRadarPreferences(updated))
+            .apply()
     }
 
     private fun loadFromPrefs(): PersonalLocalState {
@@ -1277,7 +1294,8 @@ class SharedPreferencesPersonalStore(
             mainCharacterId = savedMainId,
             characterOrder = savedOrder,
             cloudBackup = decodeCloudBackupMetadata(prefs.getString(KEY_CLOUD_BACKUP_META, null)),
-            maruBridgeLink = decodeMaruBridgeLinkMetadata(prefs.getString(KEY_MARUBRIDGE_LINK_META, null))
+            maruBridgeLink = decodeMaruBridgeLinkMetadata(prefs.getString(KEY_MARUBRIDGE_LINK_META, null)),
+            marketRadar = decodeMarketRadarPreferences(prefs.getString(KEY_MARKET_RADAR_PREFS, null))
         )
     }
 
@@ -1775,6 +1793,8 @@ class SharedPreferencesPersonalStore(
         .put("persistableGrantHeld", meta.persistableGrantHeld)
         .put("consecutiveFailures", meta.consecutiveFailures)
         .put("needsReselection", meta.needsReselection)
+        .put("lastRadarAlertCount", meta.lastRadarAlertCount)
+        .put("lastRadarSummary", meta.lastRadarSummary ?: JSONObject.NULL)
         .toString()
 
     private fun decodeMaruBridgeLinkMetadata(raw: String?): MaruBridgeLinkMetadata? {
@@ -1795,9 +1815,56 @@ class SharedPreferencesPersonalStore(
                 else obj.optLong("lastSyncedAtEpochMs", 0L).takeIf { it > 0L },
                 persistableGrantHeld = obj.optBoolean("persistableGrantHeld", true),
                 consecutiveFailures = obj.optInt("consecutiveFailures", 0).coerceAtLeast(0),
-                needsReselection = obj.optBoolean("needsReselection", false)
+                needsReselection = obj.optBoolean("needsReselection", false),
+                lastRadarAlertCount = obj.optInt("lastRadarAlertCount", 0).coerceAtLeast(0),
+                lastRadarSummary = if (obj.isNull("lastRadarSummary")) null
+                else obj.optString("lastRadarSummary").takeIf { it.isNotBlank() && it != "null" }
             )
         }.getOrNull()
+    }
+
+    private fun encodeMarketRadarPreferences(prefsModel: MarketRadarPreferences): String {
+        val pinnedArr = JSONArray()
+        prefsModel.pinnedItemIds.filter { it > 0 }.sorted().forEach { pinnedArr.put(it) }
+        val snoozedObj = JSONObject()
+        prefsModel.snoozedUntilByItemId.forEach { (itemId, untilMs) ->
+            if (itemId > 0 && untilMs > 0L) snoozedObj.put(itemId.toString(), untilMs)
+        }
+        return JSONObject()
+            .put("sensitivity", prefsModel.sensitivity.storageKey)
+            .put("pinnedItemIds", pinnedArr)
+            .put("snoozedUntilByItemId", snoozedObj)
+            .toString()
+    }
+
+    private fun decodeMarketRadarPreferences(raw: String?): MarketRadarPreferences {
+        if (raw.isNullOrBlank()) return MarketRadarPreferences()
+        return runCatching {
+            val obj = JSONObject(raw)
+            val sensitivity = MarketAlertSensitivity.fromStorageKey(obj.optString("sensitivity"))
+            val pinned = mutableSetOf<Int>()
+            obj.optJSONArray("pinnedItemIds")?.let { arr ->
+                for (i in 0 until arr.length()) {
+                    val id = arr.optInt(i, 0)
+                    if (id > 0) pinned += id
+                }
+            }
+            val snoozed = mutableMapOf<Int, Long>()
+            obj.optJSONObject("snoozedUntilByItemId")?.let { mapObj ->
+                val keys = mapObj.keys()
+                while (keys.hasNext()) {
+                    val k = keys.next()
+                    val id = k.toIntOrNull()?.takeIf { it > 0 } ?: continue
+                    val until = mapObj.optLong(k, 0L)
+                    if (until > 0L) snoozed[id] = until
+                }
+            }
+            MarketRadarPreferences(
+                sensitivity = sensitivity,
+                pinnedItemIds = pinned,
+                snoozedUntilByItemId = snoozed
+            )
+        }.getOrDefault(MarketRadarPreferences())
     }
 
     private fun encodeCampfireSync(sync: CampfireSync): JSONObject =
@@ -1874,6 +1941,7 @@ class SharedPreferencesPersonalStore(
         private const val KEY_SAVED_ARMORY_PROFILE = "saved_armory_profile_json"
         private const val KEY_CLOUD_BACKUP_META = "cloud_backup_metadata_json"
         private const val KEY_MARUBRIDGE_LINK_META = "marubridge_link_metadata_json"
+        private const val KEY_MARKET_RADAR_PREFS = "market_radar_prefs_json"
         private const val KEY_MAIN_CHARACTER_ID = "roster_main_character_id"
         private const val KEY_CHARACTER_ORDER = "roster_character_order_json"
         private const val PREFIX_ARMORY_PROFILE_V2 = "armory.profile.v2."

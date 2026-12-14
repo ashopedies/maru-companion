@@ -113,7 +113,7 @@ import java.util.concurrent.atomic.AtomicInteger
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [36], qualifiers = "w360dp-h780dp-xhdpi")
+@Config(sdk = [34], qualifiers = "w360dp-h780dp-xhdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class GuildOneTapAndOfflineSketchbookTest {
 
@@ -601,9 +601,9 @@ class GuildOneTapAndOfflineSketchbookTest {
         composeRule.onNodeWithTag("guild_prof_holder_enchanting_tali-novice")
             .assertTextContains("Skill unknown", substring = true)
 
-        // Scroll to roster controls -> check unified Refresh roster details + result summary + row honesty labels
+        // Scroll to roster controls -> check unified Refresh specs & professions + result summary + row honesty labels
         composeRule.onNodeWithTag("guild_screen_list").performScrollToKey("guild_roster_controls")
-        composeRule.onNodeWithTag("guild_refresh_details_btn").assertTextContains("Refresh roster details")
+        composeRule.onNodeWithTag("guild_refresh_details_btn").assertTextContains("Refresh specs & professions")
         composeRule.onNodeWithTag("guild_profile_refresh_status").assertTextContains("1 profile updated · 1 unavailable.")
 
         composeRule.onNodeWithTag("guild_screen_list").performScrollToKey("kora-heilt")
@@ -786,14 +786,17 @@ class GuildOneTapAndOfflineSketchbookTest {
             composeRule.onNodeWithTag("nav_tab_guild").performClick()
             composeRule.waitForIdle()
 
-            composeRule.onNodeWithTag("guild_pair_change_btn").assertTextContains("Choose partner").performClick()
+            composeRule.onNodeWithTag("guild_header_more_btn").performClick()
+            composeRule.onNodeWithTag("guild_change_partner_menu_item").assertTextContains("Choose partner").performClick()
             composeRule.waitForIdle()
             composeRule.onNodeWithText("Choose a guildmate to play with").assertIsDisplayed()
             composeRule.onNodeWithTag("guild_pair_option_kora-heilt").performClick()
             composeRule.waitForIdle()
 
-            composeRule.onNodeWithTag("guild_pair_headline").assertTextContains("Playing with Kora Heilt")
-            composeRule.onNodeWithTag("guild_pair_change_btn").assertTextContains("Change partner")
+            composeRule.onNodeWithTag("guild_pair_headline", useUnmergedTree = true).assertTextContains("Playing with Kora Heilt")
+            composeRule.onNodeWithTag("guild_header_more_btn").performClick()
+            composeRule.onNodeWithTag("guild_change_partner_menu_item").assertTextContains("Change partner")
+            composeRule.onNodeWithTag("guild_header_more_btn").performClick()
             composeRule.onNodeWithTag("guild_professions_section").assertIsDisplayed()
 
             // Zero "Next time we play" UI anywhere
@@ -805,12 +808,13 @@ class GuildOneTapAndOfflineSketchbookTest {
             // Switch to Drug -> Drug has his own independent pairing
             vm1.selectCharacter(drug.id)
             composeRule.waitForIdle()
-            composeRule.onNodeWithTag("guild_pair_change_btn").assertTextContains("Choose partner").performClick()
+            composeRule.onNodeWithTag("guild_header_more_btn").performClick()
+            composeRule.onNodeWithTag("guild_change_partner_menu_item").assertTextContains("Choose partner").performClick()
             composeRule.waitForIdle()
             composeRule.onNodeWithText("Choose a guildmate to play with").assertIsDisplayed()
             composeRule.onNodeWithTag("guild_pair_option_tali-novice").performClick()
             composeRule.waitForIdle()
-            composeRule.onNodeWithTag("guild_pair_headline").assertTextContains("Playing with Tali Novice")
+            composeRule.onNodeWithTag("guild_pair_headline", useUnmergedTree = true).assertTextContains("Playing with Tali Novice")
         } finally {
             viewModelStore.clear()
         }
@@ -923,6 +927,7 @@ class GuildOneTapAndOfflineSketchbookTest {
         composeRule.onNodeWithTag("campfire_maru_quiet_sleep", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithTag("campfire_arrival_greeting", useUnmergedTree = true).assertDoesNotExist()
         composeRule.onNodeWithTag("campfire_maru_tap_target").performClick()
+        composeRule.waitForIdle()
         composeRule.mainClock.advanceTimeBy(300L)
         composeRule.mainClock.advanceTimeByFrame()
         composeRule.onNodeWithTag("campfire_maru_quiet_peek", useUnmergedTree = true).assertIsDisplayed()
@@ -1057,7 +1062,7 @@ class GuildOneTapAndOfflineSketchbookTest {
             }
         }
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("guild_pair_headline").assertTextContains("Playing with Kora Heilt")
+        composeRule.onNodeWithTag("guild_pair_headline", useUnmergedTree = true).assertTextContains("Playing with Kora Heilt")
         composeRule.onNodeWithTag("guild_professions_section").assertIsDisplayed()
         composeRule.onNodeWithTag("guild_screen_list").performScrollToKey("guild_roster_controls")
         composeRule.onNodeWithTag("guild_refresh_details_btn").assertTextContains("Checking 2 of 4…")

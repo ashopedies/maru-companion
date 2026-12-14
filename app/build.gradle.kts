@@ -27,24 +27,50 @@ android {
   // and updating Android apps in AI Studio.
   signingConfigs {
     create("release") {
-      val keystorePath = System.getenv("KEYSTORE_PATH") ?: "${rootDir}/my-upload-key.jks"
-      storeFile = file(keystorePath)
-      storePassword = System.getenv("STORE_PASSWORD")
-      keyAlias = "upload"
-      keyPassword = System.getenv("KEY_PASSWORD")
+      val envKeystorePath = System.getenv("KEYSTORE_PATH")?.takeIf { it.isNotBlank() }
+      val debugSigningFile = file("${projectDir}/debug-signing.keystore")
+      val uploadKeystore = file("${rootDir}/my-upload-key.jks")
+      val rootDebugKeystore = file("${rootDir}/debug.keystore")
+      val resolvedStoreFile = when {
+        envKeystorePath != null -> file(envKeystorePath)
+        debugSigningFile.exists() -> debugSigningFile
+        uploadKeystore.exists() -> uploadKeystore
+        else -> rootDebugKeystore
+      }
+      val usesDebugKeystore = resolvedStoreFile.name.endsWith(".keystore")
+      storeFile = resolvedStoreFile
+      storePassword = System.getenv("STORE_PASSWORD")?.takeIf { it.isNotBlank() }
+        ?: if (usesDebugKeystore) "android" else null
+      keyAlias = System.getenv("KEY_ALIAS")?.takeIf { it.isNotBlank() }
+        ?: if (usesDebugKeystore) "androiddebugkey" else "upload"
+      keyPassword = System.getenv("KEY_PASSWORD")?.takeIf { it.isNotBlank() }
+        ?: if (usesDebugKeystore) "android" else null
+      enableV1Signing = true
+      enableV2Signing = true
+      enableV3Signing = true
     }
     create("debugConfig") {
-      storeFile = file("${rootDir}/debug.keystore")
-      storePassword = "android"
-      keyAlias = "androiddebugkey"
-      keyPassword = "android"
+      val envKeystorePath = System.getenv("KEYSTORE_PATH")?.takeIf { it.isNotBlank() }
+      val debugSigningFile = file("${projectDir}/debug-signing.keystore")
+      storeFile = when {
+        envKeystorePath != null -> file(envKeystorePath)
+        debugSigningFile.exists() -> debugSigningFile
+        else -> file("${rootDir}/debug.keystore")
+      }
+      storePassword = System.getenv("STORE_PASSWORD")?.takeIf { it.isNotBlank() } ?: "android"
+      keyAlias = System.getenv("KEY_ALIAS")?.takeIf { it.isNotBlank() } ?: "androiddebugkey"
+      keyPassword = System.getenv("KEY_PASSWORD")?.takeIf { it.isNotBlank() } ?: "android"
+      enableV1Signing = true
+      enableV2Signing = true
+      enableV3Signing = true
     }
   }
 
   buildTypes {
     release {
       isCrunchPngs = false
-      isMinifyEnabled = false
+      isMinifyEnabled = true
+      isShrinkResources = true
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
       // Do not remove or modify this signingConfig assignment. It is necessary for Android apps in
       // AI Studio.

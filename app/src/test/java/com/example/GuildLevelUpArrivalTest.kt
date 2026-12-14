@@ -13,11 +13,16 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ApplicationProvider
+import com.example.data.ArmoryProfessionSnapshot
+import com.example.data.CachedGuildMemberProfile
 import com.example.data.FollowedGuildRecord
 import com.example.data.GuildFetchResult
 import com.example.data.GuildLedger
+import com.example.data.GuildPlanning
 import com.example.data.GuildRosterMemberSnapshot
 import com.example.data.GuildSnapshot
 import com.example.data.MaruRepository
@@ -51,7 +56,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [36], qualifiers = "w360dp-h780dp-xxhdpi")
+@Config(sdk = [34], qualifiers = "w360dp-h780dp-xxhdpi")
 class GuildLevelUpArrivalTest {
 
     @get:Rule
@@ -244,10 +249,10 @@ class GuildLevelUpArrivalTest {
         composeRule.onNodeWithTag("guild_latest_level_up").assertTextEquals("Elorah Dahna reached Lv 21 · 20 → 21")
         val header = composeRule.onNodeWithTag("guild_header_card").getUnclippedBoundsInRoot()
         val row = composeRule.onNodeWithTag("guild_latest_level_up").getUnclippedBoundsInRoot()
-        val pair = composeRule.onNodeWithTag("guild_pair_card").getUnclippedBoundsInRoot()
-        assertTrue("level-up sits below the pair", row.top >= pair.bottom)
-        assertTrue("and below the header", row.top >= header.bottom)
+        assertTrue("level-up sits below the header", row.top >= header.bottom)
         assertTrue("and high on a phone screen", row.bottom.value < 520f)
+        composeRule.onAllNodesWithTag("guild_pair_card").assertCountEquals(0)
+        composeRule.onAllNodesWithTag("guild_active_partner_chip").assertCountEquals(0)
         capture("guild_levelup_360dp.png")
     }
 
@@ -333,6 +338,144 @@ class GuildLevelUpArrivalTest {
         }
         composeRule.waitForIdle()
         composeRule.onAllNodesWithTag("campfire_guild_moment").assertCountEquals(0)
+    }
+
+    @Test
+    fun levelUpShortcut_withMultipleEventsAndOffscreenActivity_landsDirectlyOnObservationStatus() {
+        val extraBefore = listOf(
+            member("bram", "Bram", 34, WowClass.WARRIOR),
+            member("mira", "Mira", 48, WowClass.PRIEST),
+            member("torin", "Torin", 52, WowClass.HUNTER),
+            member("sable", "Sable", 44, WowClass.ROGUE),
+            member("orin", "Orin", 55, WowClass.MAGE),
+            member("kela", "Kela", 41, WowClass.WARLOCK),
+            member("fenn", "Fenn", 39, WowClass.PALADIN),
+            member("talia", "Talia", 50, WowClass.SHAMAN)
+        )
+        val extraAfter = extraBefore.map { m ->
+            if (m.normalizedSlug == "bram") m.copy(level = 35) else m
+        }
+        val rec = record(
+            snapshot(t0, elorah = 20, memberCount = 10, extra = extraBefore),
+            snapshot(t0 + 5_000L, elorah = 21, memberCount = 10, extra = extraAfter)
+        )
+        assertTrue(
+            "Fixture must contain >1 milestone so shortcut promises recent guild activity",
+            rec.recentMilestones(t0 + 60_000L).size > 1
+        )
+
+        // Populate a full set of guild professions so "Our professions" pushes guild_observation_status
+        // well beyond the phone viewport (and far beyond the old 700px fallback).
+        val cachedProfiles = listOf(
+            "elorah-dahna" to listOf("Alchemy" to 225, "Herbalism" to 240),
+            "bram" to listOf("Blacksmithing" to 215, "Mining" to 230),
+            "mira" to listOf("Enchanting" to 275, "Tailoring" to 260),
+            "torin" to listOf("Engineering" to 280, "Leatherworking" to 245),
+            "sable" to listOf("Skinning" to 300, "Alchemy" to 210),
+            "orin" to listOf("Alchemy" to 290, "Tailoring" to 295),
+            "kela" to listOf("Alchemy" to 260, "Enchanting" to 250),
+            "fenn" to listOf("Alchemy" to 205, "Blacksmithing" to 240),
+            "talia" to listOf("Alchemy" to 270, "Leatherworking" to 275)
+        ).associate { (slug, profs) ->
+            val key = GuildPlanning.memberKey(WowRegion.EU, slug)
+            val m = rec.latest!!.members.first { it.normalizedSlug == slug }
+            key to CachedGuildMemberProfile(
+                memberKey = key,
+                characterSlug = slug,
+                region = WowRegion.EU,
+                name = m.name,
+                level = m.level,
+                wowClass = m.wowClass,
+                professions = profs.map { (pName, skill) ->
+                    ArmoryProfessionSnapshot(
+                        name = pName,
+                        skillPoints = skill,
+                        maxSkillPoints = 300,
+                        isPrimary = true
+                    )
+                },
+                lastCheckedAtEpochMs = t0 + 10_000L
+            )
+        }
+
+        val inspectedMembers = mutableListOf<String>()
+        val stateWithTallProfessions = uiState(rec).copy(
+            cachedGuildMemberProfiles = cachedProfiles,
+            guildSyncError = "Showing cached roster while Armory is unreachable."
+        )
+
+        composeRule.setContent {
+            MaruTheme {
+                GuildScreen(
+                    uiState = stateWithTallProfessions,
+                    searchQuery = "",
+                    onSearchQueryChange = {},
+                    nearLevelOnly = false,
+                    onNearLevelOnlyChange = {},
+                    onFollowGuild = { _, _, _ -> },
+                    onSyncGuild = {},
+                    onSelectManualGuild = {},
+                    onInspectGuildmate = { member, _, _ -> inspectedMembers.add(member.name) },
+                    onOpenArmory = {},
+                    isOfflineOverride = false,
+                    nowMs = t0 + 60_000L
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Expand Alchemy (6 holders) to push guild_observation_status even further off-screen.
+        composeRule.onNodeWithTag("guild_prof_row_alchemy").performClick()
+        composeRule.waitForIdle()
+
+        // Confirm guild_observation_status / Confirmed changes is genuinely off-screen before tapping.
+        val initiallyComposed = composeRule.onAllNodesWithTag("guild_milestones_section").fetchSemanticsNodes().size
+        if (initiallyComposed > 0) {
+            composeRule.onNodeWithTag("guild_milestones_section").assertIsNotDisplayed()
+        }
+
+        // User taps the level-up shortcut (no direct LazyColumn scrolling in the test).
+        composeRule.onNodeWithTag("guild_latest_level_up").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+
+        // Must land directly on the confirmed recent guild activity section without opening a profile.
+        composeRule.onNodeWithTag("guild_observation_status").assertIsDisplayed()
+        composeRule.onNodeWithTag("guild_milestones_section").assertIsDisplayed()
+        composeRule.onNodeWithTag("guild_milestones_header").assertIsDisplayed()
+        composeRule.onNodeWithTag("guild_milestone_0").assertIsDisplayed()
+        assertEquals("Multi-event shortcut should scroll to activity, not open a member profile", 0, inspectedMembers.size)
+    }
+
+    @Test
+    fun levelUpShortcut_withSingleEvent_preservesDirectProfileInspection() {
+        val rec = record(snapshot(t0, 20), snapshot(t0 + 5_000L, 21))
+        assertEquals(1, rec.recentMilestones(t0 + 60_000L).size)
+        val inspectedMembers = mutableListOf<String>()
+
+        composeRule.setContent {
+            MaruTheme {
+                GuildScreen(
+                    uiState = uiState(rec),
+                    searchQuery = "",
+                    onSearchQueryChange = {},
+                    nearLevelOnly = false,
+                    onNearLevelOnlyChange = {},
+                    onFollowGuild = { _, _, _ -> },
+                    onSyncGuild = {},
+                    onSelectManualGuild = {},
+                    onInspectGuildmate = { member, _, _ -> inspectedMembers.add(member.name) },
+                    onOpenArmory = {},
+                    isOfflineOverride = false,
+                    nowMs = t0 + 60_000L
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("guild_latest_level_up").assertIsDisplayed().performClick()
+        composeRule.waitForIdle()
+
+        assertEquals(listOf("Elorah Dahna"), inspectedMembers)
     }
 
     private fun capture(name: String) {

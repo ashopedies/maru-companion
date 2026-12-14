@@ -23,7 +23,11 @@ data class CatalogItem(
     val expectedOutscaleLevel: Int,
     val stats: CharacterStats,
     val outdoorQuest: Boolean = false,
-    val dungeonQuest: Boolean = false
+    val dungeonQuest: Boolean = false,
+    val weaponType: WeaponType? = null,
+    val armorType: ArmorType? = null,
+    val weaponSpeedSec: Double? = null,
+    val isTwoHanded: Boolean = false
 )
 
 data class CatalogEnchant(
@@ -90,279 +94,322 @@ object ForeverCatalog {
         // Forever outdoor quest rewards. Use the quest level as a conservative route threshold.
         CatalogItem(9633, "Jangdor's Handcrafted Boots", GearSlot.FEET, 45, 46, ItemRarity.UNCOMMON,
             ItemAcquireType.QUEST, "Feralas", "The Mark of Quality", WowFaction.HORDE, allMelee, 54,
-            CharacterStats(armor = 84.0, agility = 11.0, stamina = 6.0), outdoorQuest = true),
+            CharacterStats(armor = 84.0, agility = 11.0, stamina = 6.0), outdoorQuest = true, armorType = ArmorType.LEATHER),
         CatalogItem(9630, "Pratt's Handcrafted Boots", GearSlot.FEET, 45, 46, ItemRarity.UNCOMMON,
             ItemAcquireType.QUEST, "Feralas", "The Mark of Quality", WowFaction.ALLIANCE, allMelee, 54,
-            CharacterStats(armor = 84.0, agility = 11.0, stamina = 6.0), outdoorQuest = true),
+            CharacterStats(armor = 84.0, agility = 11.0, stamina = 6.0), outdoorQuest = true, armorType = ArmorType.LEATHER),
         CatalogItem(275043, "Bloodmaster's Ring", GearSlot.FINGER1, 45, 45, ItemRarity.RARE,
             ItemAcquireType.QUEST, "Riverglades", "Bloodmaster's Ring", WowFaction.HORDE, allClasses, 54,
-            CharacterStats(spellPower = 9.0, intellect = 6.0, stamina = 7.0), outdoorQuest = true),
+            CharacterStats(spellPower = 9.0, intellect = 6.0, stamina = 7.0), outdoorQuest = true, armorType = ArmorType.MISC),
         CatalogItem(274915, "Sacristan Band", GearSlot.FINGER1, 38, 38, ItemRarity.UNCOMMON,
             ItemAcquireType.QUEST, "Riverglades", "In Memoriam", WowFaction.ALLIANCE, allClasses, 49,
-            CharacterStats(healingPower = 6.0, spellPower = 2.0, stamina = 7.0), outdoorQuest = true),
+            CharacterStats(healingPower = 6.0, spellPower = 2.0, stamina = 7.0), outdoorQuest = true, armorType = ArmorType.MISC),
         CatalogItem(11917, "Shizzle's Nozzle Wiper", GearSlot.WRIST, 55, 51, ItemRarity.UNCOMMON,
             ItemAcquireType.QUEST, "Un'Goro Crater", "Shizzle's Flyer", suitableClasses = allClasses,
             expectedOutscaleLevel = 58, stats = CharacterStats(armor = 31.0, intellect = 12.0, stamina = 3.0, spirit = 3.0),
-            outdoorQuest = true),
+            outdoorQuest = true, armorType = ArmorType.CLOTH),
         // Priest / Mage / Warlock Wands (Ranged)
         CatalogItem(
             itemId = 11288, name = "Greater Magic Wand", slot = GearSlot.RANGED, itemLevel = 18, requiredLevel = 13,
             rarity = ItemRarity.UNCOMMON, acquireType = ItemAcquireType.CRAFTED, sourceLocation = "Enchanting / Auction House",
             bossOrQuestName = "Crafted BoE (Enchanting 70)", suitableClasses = setOf(WowClass.PRIEST, WowClass.MAGE, WowClass.WARLOCK),
-            expectedOutscaleLevel = 24, stats = CharacterStats(weaponDps = 17.5)
+            expectedOutscaleLevel = 24, stats = CharacterStats(weaponDps = 17.5),
+            weaponType = WeaponType.WAND, weaponSpeedSec = 1.60
         ),
         CatalogItem(
             itemId = 7001, name = "Gravestone Scepter", slot = GearSlot.RANGED, itemLevel = 24, requiredLevel = 18,
             rarity = ItemRarity.RARE, acquireType = ItemAcquireType.QUEST, sourceLocation = "Blackfathom Deeps", dungeonQuest = true,
             bossOrQuestName = "Blackfathom Villainy", suitableClasses = setOf(WowClass.PRIEST, WowClass.MAGE, WowClass.WARLOCK),
-            expectedOutscaleLevel = 34, stats = CharacterStats(weaponDps = 29.0, spellPower = 5.0)
+            expectedOutscaleLevel = 34, stats = CharacterStats(weaponDps = 29.0, spellPower = 5.0),
+            weaponType = WeaponType.WAND, weaponSpeedSec = 1.50
         ),
         CatalogItem(
             itemId = 13938, name = "Bonecreeper Stylus", slot = GearSlot.RANGED, itemLevel = 62, requiredLevel = 57,
             rarity = ItemRarity.RARE, acquireType = ItemAcquireType.DUNGEON, sourceLocation = "Scholomance",
             bossOrQuestName = "Darkmaster Gandling", suitableClasses = setOf(WowClass.PRIEST, WowClass.MAGE, WowClass.WARLOCK),
-            expectedOutscaleLevel = 62, stats = CharacterStats(weaponDps = 47.2, intellect = 4.0, spellPower = 11.0)
+            expectedOutscaleLevel = 62, stats = CharacterStats(weaponDps = 47.2, intellect = 4.0, spellPower = 11.0),
+            weaponType = WeaponType.WAND, weaponSpeedSec = 1.50
         ),
         CatalogItem(
             itemId = 19927, name = "Mar'li's Touch", slot = GearSlot.RANGED, itemLevel = 68, requiredLevel = 60,
             rarity = ItemRarity.EPIC, acquireType = ItemAcquireType.RAID, sourceLocation = "Zul'Gurub",
             bossOrQuestName = "High Priestess Mar'li", suitableClasses = setOf(WowClass.PRIEST, WowClass.MAGE, WowClass.WARLOCK),
-            expectedOutscaleLevel = 65, stats = CharacterStats(weaponDps = 52.0, intellect = 5.0, spirit = 5.0, spellPower = 11.0, healingPower = 11.0, mp5 = 6.0)
+            expectedOutscaleLevel = 65, stats = CharacterStats(weaponDps = 52.0, intellect = 5.0, spirit = 5.0, spellPower = 11.0, healingPower = 11.0, mp5 = 6.0),
+            weaponType = WeaponType.WAND, weaponSpeedSec = 1.50
         ),
         CatalogItem(
             itemId = 10399, name = "Blackened Defias Armor", slot = GearSlot.CHEST, itemLevel = 24, requiredLevel = 19,
             rarity = ItemRarity.RARE, acquireType = ItemAcquireType.DUNGEON, sourceLocation = "The Deadmines",
             bossOrQuestName = "Edwin VanCleef", suitableClasses = setOf(WowClass.ROGUE, WowClass.HUNTER, WowClass.DRUID, WowClass.SHAMAN),
-            expectedOutscaleLevel = 34, stats = CharacterStats(strength = 4.0, agility = 11.0, stamina = 4.0, armor = 112.0)
+            expectedOutscaleLevel = 34, stats = CharacterStats(strength = 4.0, agility = 11.0, stamina = 4.0, armor = 112.0),
+            armorType = ArmorType.LEATHER
         ),
         CatalogItem(
             itemId = 6414, name = "Seal of Sylvanas", slot = GearSlot.FINGER1, itemLevel = 26, requiredLevel = 20,
             rarity = ItemRarity.RARE, acquireType = ItemAcquireType.QUEST, sourceLocation = "Shadowfang Keep", dungeonQuest = true,
             bossOrQuestName = "Arugal Must Die (Horde)", factionOnly = WowFaction.HORDE, suitableClasses = allClasses,
-            expectedOutscaleLevel = 42, stats = CharacterStats(strength = 3.0, stamina = 8.0, intellect = 3.0)
+            expectedOutscaleLevel = 42, stats = CharacterStats(strength = 3.0, stamina = 8.0, intellect = 3.0),
+            armorType = ArmorType.MISC
         ),
         CatalogItem(
             itemId = 6975, name = "Whirlwind Axe", slot = GearSlot.MAIN_HAND, itemLevel = 40, requiredLevel = 30,
             rarity = ItemRarity.RARE, acquireType = ItemAcquireType.QUEST, sourceLocation = "Hillsbrad Foothills",
             bossOrQuestName = "Cyclonian (Warrior)", suitableClasses = setOf(WowClass.WARRIOR),
-            expectedOutscaleLevel = 48, stats = CharacterStats(strength = 15.0, stamina = 14.0, weaponDps = 35.6)
+            expectedOutscaleLevel = 48, stats = CharacterStats(strength = 15.0, stamina = 14.0, weaponDps = 35.6),
+            weaponType = WeaponType.TWO_HAND_AXE, weaponSpeedSec = 3.60, isTwoHanded = true
         ),
         CatalogItem(
             itemId = 7717, name = "Ravager", slot = GearSlot.MAIN_HAND, itemLevel = 42, requiredLevel = 37,
             rarity = ItemRarity.RARE, acquireType = ItemAcquireType.DUNGEON, sourceLocation = "Scarlet Monastery Armory",
             bossOrQuestName = "Herod", suitableClasses = setOf(WowClass.WARRIOR, WowClass.PALADIN, WowClass.SHAMAN),
-            expectedOutscaleLevel = 51, stats = CharacterStats(strength = 12.0, critPct = 1.0, weaponDps = 37.9)
+            expectedOutscaleLevel = 51, stats = CharacterStats(strength = 12.0, critPct = 1.0, weaponDps = 37.9),
+            weaponType = WeaponType.TWO_HAND_AXE, weaponSpeedSec = 3.70, isTwoHanded = true
         ),
         CatalogItem(
             itemId = 7719, name = "Raging Berserker's Helm", slot = GearSlot.HEAD, itemLevel = 42, requiredLevel = 37,
             rarity = ItemRarity.RARE, acquireType = ItemAcquireType.DUNGEON, sourceLocation = "Scarlet Monastery Armory",
             bossOrQuestName = "Herod", suitableClasses = setOf(WowClass.WARRIOR, WowClass.PALADIN, WowClass.SHAMAN, WowClass.HUNTER),
-            expectedOutscaleLevel = 54, stats = CharacterStats(strength = 10.0, stamina = 10.0, critPct = 1.0, armor = 264.0)
+            expectedOutscaleLevel = 54, stats = CharacterStats(strength = 10.0, stamina = 10.0, critPct = 1.0, armor = 264.0),
+            armorType = ArmorType.MAIL
         ),
         CatalogItem(
             itemId = 7720, name = "Whitemane's Chapeau", slot = GearSlot.HEAD, itemLevel = 44, requiredLevel = 39,
             rarity = ItemRarity.RARE, acquireType = ItemAcquireType.DUNGEON, sourceLocation = "Scarlet Monastery Cathedral",
             bossOrQuestName = "High Inquisitor Whitemane", suitableClasses = allCasters + allHealers,
-            expectedOutscaleLevel = 55, stats = CharacterStats(intellect = 14.0, stamina = 14.0, spirit = 14.0, spellPower = 12.0, healingPower = 18.0)
+            expectedOutscaleLevel = 55, stats = CharacterStats(intellect = 14.0, stamina = 14.0, spirit = 14.0, spellPower = 12.0, healingPower = 18.0),
+            armorType = ArmorType.CLOTH
         ),
         CatalogItem(
             itemId = 7721, name = "Hand of Righteousness", slot = GearSlot.MAIN_HAND, itemLevel = 44, requiredLevel = 39,
             rarity = ItemRarity.RARE, acquireType = ItemAcquireType.DUNGEON, sourceLocation = "Scarlet Monastery Cathedral",
             bossOrQuestName = "High Inquisitor Whitemane", suitableClasses = allHealers,
-            expectedOutscaleLevel = 54, stats = CharacterStats(intellect = 6.0, spirit = 6.0, healingPower = 24.0, mp5 = 4.0)
+            expectedOutscaleLevel = 54, stats = CharacterStats(intellect = 6.0, spirit = 6.0, healingPower = 24.0, mp5 = 4.0),
+            weaponType = WeaponType.ONE_HAND_MACE, weaponSpeedSec = 2.40
         ),
         CatalogItem(
             itemId = 10744, name = "Axe of the Ebon Drake", slot = GearSlot.MAIN_HAND, itemLevel = 51, requiredLevel = 52,
             rarity = ItemRarity.UNCOMMON, acquireType = ItemAcquireType.QUEST, sourceLocation = "Searing Gorge",
             bossOrQuestName = "Set Them Ablaze! (elite)", suitableClasses = setOf(WowClass.WARRIOR, WowClass.SHAMAN, WowClass.PALADIN, WowClass.HUNTER),
-            expectedOutscaleLevel = 57, stats = CharacterStats(strength = 9.0, weaponDps = 30.3)
+            expectedOutscaleLevel = 57, stats = CharacterStats(strength = 9.0, weaponDps = 30.3),
+            weaponType = WeaponType.ONE_HAND_AXE, weaponSpeedSec = 2.70
         ),
         CatalogItem(
             itemId = 17705, name = "Thrash Blade", slot = GearSlot.MAIN_HAND, itemLevel = 50, requiredLevel = 45,
             rarity = ItemRarity.RARE, acquireType = ItemAcquireType.QUEST, sourceLocation = "Maraudon", dungeonQuest = true,
             bossOrQuestName = "Corruption of Earth and Seed", suitableClasses = setOf(WowClass.WARRIOR, WowClass.ROGUE, WowClass.HUNTER),
-            expectedOutscaleLevel = 60, stats = CharacterStats(attackPower = 24.0, hitPct = 1.0, weaponDps = 41.8)
+            expectedOutscaleLevel = 60, stats = CharacterStats(attackPower = 24.0, hitPct = 1.0, weaponDps = 41.8),
+            weaponType = WeaponType.ONE_HAND_SWORD, weaponSpeedSec = 2.70
         ),
         CatalogItem(
             itemId = 17713, name = "Blackstone Ring", slot = GearSlot.FINGER2, itemLevel = 54, requiredLevel = 49,
             rarity = ItemRarity.RARE, acquireType = ItemAcquireType.DUNGEON, sourceLocation = "Maraudon",
             bossOrQuestName = "Princess Theradras", suitableClasses = allMelee,
-            expectedOutscaleLevel = 60, stats = CharacterStats(stamina = 6.0, attackPower = 20.0, hitPct = 1.0)
+            expectedOutscaleLevel = 60, stats = CharacterStats(stamina = 6.0, attackPower = 20.0, hitPct = 1.0),
+            armorType = ArmorType.MISC
         ),
         CatalogItem(
             itemId = 10574, name = "Corpseshroud", slot = GearSlot.BACK, itemLevel = 50, requiredLevel = 45,
             rarity = ItemRarity.RARE, acquireType = ItemAcquireType.DUNGEON, sourceLocation = "Zul'Farrak",
             bossOrQuestName = "Antu'sul", suitableClasses = allCasters + allHealers,
-            expectedOutscaleLevel = 58, stats = CharacterStats(intellect = 10.0, spirit = 7.0, spellPower = 14.0, healingPower = 14.0)
+            expectedOutscaleLevel = 58, stats = CharacterStats(intellect = 10.0, spirit = 7.0, spellPower = 14.0, healingPower = 14.0),
+            armorType = ArmorType.CLOTH
         ),
         CatalogItem(
             itemId = 13103, name = "Pads of the Venom Spider", slot = GearSlot.SHOULDERS, itemLevel = 38, requiredLevel = 33,
             rarity = ItemRarity.RARE, acquireType = ItemAcquireType.AH_BOE, sourceLocation = "World drop",
             bossOrQuestName = "Twilight Raider / Freshwater Crocolisk", suitableClasses = allClasses,
-            expectedOutscaleLevel = 45, stats = CharacterStats(armor = 41.0, spirit = 6.0, stamina = 12.0)
+            expectedOutscaleLevel = 45, stats = CharacterStats(armor = 41.0, spirit = 6.0, stamina = 12.0),
+            armorType = ArmorType.CLOTH
         ),
         // Level 52-60 Pre-Raid & Raid Upgrades
         CatalogItem(
             itemId = 12640, name = "Lionheart Helm", slot = GearSlot.HEAD, itemLevel = 61, requiredLevel = 56,
             rarity = ItemRarity.EPIC, acquireType = ItemAcquireType.AH_BOE, sourceLocation = "Auction House / Blacksmithing",
             bossOrQuestName = "Crafted BoE", suitableClasses = setOf(WowClass.WARRIOR, WowClass.PALADIN),
-            expectedOutscaleLevel = 65, stats = CharacterStats(strength = 18.0, hitPct = 2.0, critPct = 2.0, armor = 565.0)
+            expectedOutscaleLevel = 65, stats = CharacterStats(strength = 18.0, hitPct = 2.0, critPct = 2.0, armor = 565.0),
+            armorType = ArmorType.PLATE
         ),
         CatalogItem(
             itemId = 15063, name = "Devilsaur Gauntlets", slot = GearSlot.HANDS, itemLevel = 58, requiredLevel = 53,
             rarity = ItemRarity.RARE, acquireType = ItemAcquireType.AH_BOE, sourceLocation = "Auction House / Leatherworking",
             bossOrQuestName = "Crafted BoE", suitableClasses = setOf(WowClass.WARRIOR, WowClass.ROGUE, WowClass.HUNTER, WowClass.DRUID, WowClass.SHAMAN),
-            expectedOutscaleLevel = 62, stats = CharacterStats(stamina = 9.0, attackPower = 28.0, critPct = 1.0, hitPct = 1.0)
+            expectedOutscaleLevel = 62, stats = CharacterStats(stamina = 9.0, attackPower = 28.0, critPct = 1.0, hitPct = 1.0),
+            armorType = ArmorType.LEATHER
         ),
         CatalogItem(
             itemId = 15062, name = "Devilsaur Leggings", slot = GearSlot.LEGS, itemLevel = 60, requiredLevel = 55,
             rarity = ItemRarity.RARE, acquireType = ItemAcquireType.AH_BOE, sourceLocation = "Auction House / Leatherworking",
             bossOrQuestName = "Crafted BoE", suitableClasses = setOf(WowClass.WARRIOR, WowClass.ROGUE, WowClass.HUNTER, WowClass.DRUID, WowClass.SHAMAN),
-            expectedOutscaleLevel = 62, stats = CharacterStats(stamina = 12.0, attackPower = 46.0, critPct = 1.0, hitPct = 1.0)
+            expectedOutscaleLevel = 62, stats = CharacterStats(stamina = 12.0, attackPower = 46.0, critPct = 1.0, hitPct = 1.0),
+            armorType = ArmorType.LEATHER
         ),
         CatalogItem(
             itemId = 11815, name = "Hand of Justice", slot = GearSlot.TRINKET1, itemLevel = 58, requiredLevel = 53,
             rarity = ItemRarity.RARE, acquireType = ItemAcquireType.DUNGEON, sourceLocation = "Blackrock Depths",
             bossOrQuestName = "Emperor Dagran Thaurissan", suitableClasses = allMelee,
-            expectedOutscaleLevel = 64, stats = CharacterStats(attackPower = 38.0, hastePct = 2.0)
+            expectedOutscaleLevel = 64, stats = CharacterStats(attackPower = 38.0, hastePct = 2.0),
+            armorType = ArmorType.MISC
         ),
         CatalogItem(
             itemId = 11726, name = "Savage Gladiator Chain", slot = GearSlot.CHEST, itemLevel = 57, requiredLevel = 52,
             rarity = ItemRarity.EPIC, acquireType = ItemAcquireType.DUNGEON, sourceLocation = "Blackrock Depths",
             bossOrQuestName = "Gorosh the Dervish (Arena)", suitableClasses = setOf(WowClass.WARRIOR, WowClass.HUNTER, WowClass.SHAMAN),
-            expectedOutscaleLevel = 65, stats = CharacterStats(strength = 13.0, agility = 14.0, stamina = 13.0, critPct = 2.0, armor = 369.0)
+            expectedOutscaleLevel = 65, stats = CharacterStats(strength = 13.0, agility = 14.0, stamina = 13.0, critPct = 2.0, armor = 369.0),
+            armorType = ArmorType.MAIL
         ),
         CatalogItem(
             itemId = 13404, name = "Mask of the Unforgiven", slot = GearSlot.HEAD, itemLevel = 57, requiredLevel = 52,
             rarity = ItemRarity.RARE, acquireType = ItemAcquireType.DUNGEON, sourceLocation = "Stratholme Live",
             bossOrQuestName = "The Unforgiven", suitableClasses = setOf(WowClass.WARRIOR, WowClass.ROGUE, WowClass.HUNTER, WowClass.DRUID, WowClass.SHAMAN),
-            expectedOutscaleLevel = 61, stats = CharacterStats(stamina = 12.0, hitPct = 2.0, critPct = 1.0)
+            expectedOutscaleLevel = 61, stats = CharacterStats(stamina = 12.0, hitPct = 2.0, critPct = 1.0),
+            armorType = ArmorType.LEATHER
         ),
         CatalogItem(
             itemId = 13340, name = "Cape of the Black Baron", slot = GearSlot.BACK, itemLevel = 63, requiredLevel = 58,
             rarity = ItemRarity.RARE, acquireType = ItemAcquireType.DUNGEON, sourceLocation = "Stratholme Undead",
             bossOrQuestName = "Baron Rivendare", suitableClasses = allMelee,
-            expectedOutscaleLevel = 63, stats = CharacterStats(agility = 15.0, attackPower = 20.0)
+            expectedOutscaleLevel = 63, stats = CharacterStats(agility = 15.0, attackPower = 20.0),
+            armorType = ArmorType.CLOTH
         ),
         CatalogItem(
             itemId = 13346, name = "Robes of the Exalted", slot = GearSlot.CHEST, itemLevel = 63, requiredLevel = 58,
             rarity = ItemRarity.RARE, acquireType = ItemAcquireType.DUNGEON, sourceLocation = "Stratholme Undead",
             bossOrQuestName = "Baron Rivendare", suitableClasses = allHealers,
-            expectedOutscaleLevel = 64, stats = CharacterStats(intellect = 5.0, spirit = 11.0, healingPower = 68.0)
+            expectedOutscaleLevel = 64, stats = CharacterStats(intellect = 5.0, spirit = 11.0, healingPower = 68.0),
+            armorType = ArmorType.CLOTH
         ),
         CatalogItem(
             itemId = 13385, name = "Tome of Knowledge", slot = GearSlot.OFF_HAND, itemLevel = 61, requiredLevel = 56,
             rarity = ItemRarity.RARE, acquireType = ItemAcquireType.DUNGEON, sourceLocation = "Stratholme Live",
             bossOrQuestName = "Archivist Galford", suitableClasses = allCasters + allHealers,
-            expectedOutscaleLevel = 62, stats = CharacterStats(intellect = 8.0, stamina = 8.0, spirit = 8.0, spellPower = 18.0, healingPower = 24.0)
+            expectedOutscaleLevel = 62, stats = CharacterStats(intellect = 8.0, stamina = 8.0, spirit = 8.0, spellPower = 18.0, healingPower = 24.0),
+            weaponType = WeaponType.HELD_IN_OFF_HAND
         ),
         CatalogItem(
             itemId = 13397, name = "Stoneskin Gargoyle Cape", slot = GearSlot.BACK, itemLevel = 61, requiredLevel = 56,
             rarity = ItemRarity.RARE, acquireType = ItemAcquireType.DUNGEON, sourceLocation = "Stratholme Undead",
             bossOrQuestName = "Stonespine", suitableClasses = allMelee,
-            expectedOutscaleLevel = 61, stats = CharacterStats(strength = 7.0, agility = 8.0, stamina = 14.0, armor = 120.0)
+            expectedOutscaleLevel = 61, stats = CharacterStats(strength = 7.0, agility = 8.0, stamina = 14.0, armor = 120.0),
+            armorType = ArmorType.CLOTH
         ),
         CatalogItem(
             itemId = 12940, name = "Dal'Rend's Sacred Charge", slot = GearSlot.MAIN_HAND, itemLevel = 63, requiredLevel = 58,
             rarity = ItemRarity.RARE, acquireType = ItemAcquireType.DUNGEON, sourceLocation = "Upper Blackrock Spire",
             bossOrQuestName = "Warchief Rend Blackhand", suitableClasses = setOf(WowClass.WARRIOR, WowClass.ROGUE, WowClass.HUNTER),
-            expectedOutscaleLevel = 63, stats = CharacterStats(strength = 4.0, critPct = 1.0, attackPower = 25.0, weaponDps = 45.9)
+            expectedOutscaleLevel = 63, stats = CharacterStats(strength = 4.0, critPct = 1.0, attackPower = 25.0, weaponDps = 45.9),
+            weaponType = WeaponType.ONE_HAND_SWORD, weaponSpeedSec = 2.80
         ),
         CatalogItem(
             itemId = 12927, name = "Truestrike Shoulders", slot = GearSlot.SHOULDERS, itemLevel = 61, requiredLevel = 55,
             rarity = ItemRarity.RARE, acquireType = ItemAcquireType.DUNGEON, sourceLocation = "Upper Blackrock Spire",
             bossOrQuestName = "Pyroguard Emberseer", suitableClasses = allMelee,
-            expectedOutscaleLevel = 63, stats = CharacterStats(attackPower = 24.0, hitPct = 2.0)
+            expectedOutscaleLevel = 63, stats = CharacterStats(attackPower = 24.0, hitPct = 2.0),
+            armorType = ArmorType.LEATHER
         ),
         CatalogItem(
             itemId = 12930, name = "Briarwood Reed", slot = GearSlot.TRINKET1, itemLevel = 60, requiredLevel = 55,
             rarity = ItemRarity.RARE, acquireType = ItemAcquireType.DUNGEON, sourceLocation = "Upper Blackrock Spire",
             bossOrQuestName = "Jed Runewatcher", suitableClasses = allCasters + allHealers,
-            expectedOutscaleLevel = 63, stats = CharacterStats(spellPower = 29.0, healingPower = 29.0)
+            expectedOutscaleLevel = 63, stats = CharacterStats(spellPower = 29.0, healingPower = 29.0),
+            armorType = ArmorType.MISC
         ),
         CatalogItem(
             itemId = 13965, name = "Blackhand's Breadth", slot = GearSlot.TRINKET2, itemLevel = 60, requiredLevel = 55,
             rarity = ItemRarity.RARE, acquireType = ItemAcquireType.QUEST, sourceLocation = "Upper Blackrock Spire", dungeonQuest = true,
             bossOrQuestName = "For The Horde! (Horde)", factionOnly = WowFaction.HORDE, suitableClasses = allMelee,
-            expectedOutscaleLevel = 64, stats = CharacterStats(critPct = 2.0, attackPower = 12.0)
+            expectedOutscaleLevel = 64, stats = CharacterStats(critPct = 2.0, attackPower = 12.0),
+            armorType = ArmorType.MISC
         ),
         CatalogItem(
             itemId = 13968, name = "Eye of the Beast", slot = GearSlot.TRINKET2, itemLevel = 60, requiredLevel = 55,
             rarity = ItemRarity.RARE, acquireType = ItemAcquireType.QUEST, sourceLocation = "Upper Blackrock Spire", dungeonQuest = true,
             bossOrQuestName = "For The Horde! (Horde)", factionOnly = WowFaction.HORDE, suitableClasses = allCasters + allHealers,
-            expectedOutscaleLevel = 63, stats = CharacterStats(critPct = 2.0, spellPower = 14.0)
+            expectedOutscaleLevel = 63, stats = CharacterStats(critPct = 2.0, spellPower = 14.0),
+            armorType = ArmorType.MISC
         ),
         CatalogItem(
             itemId = 14152, name = "Robe of the Archmage", slot = GearSlot.CHEST, itemLevel = 62, requiredLevel = 57,
             rarity = ItemRarity.EPIC, acquireType = ItemAcquireType.CRAFTED, sourceLocation = "Tailoring",
             bossOrQuestName = "Pattern: Robe of the Archmage", suitableClasses = setOf(WowClass.MAGE),
-            expectedOutscaleLevel = 65, stats = CharacterStats(intellect = 12.0, spellPower = 40.0, critPct = 1.0)
+            expectedOutscaleLevel = 65, stats = CharacterStats(intellect = 12.0, spellPower = 40.0, critPct = 1.0),
+            armorType = ArmorType.CLOTH
         ),
         CatalogItem(
             itemId = 14551, name = "Edgemaster's Handguards", slot = GearSlot.HANDS, itemLevel = 49, requiredLevel = 44,
             rarity = ItemRarity.EPIC, acquireType = ItemAcquireType.AH_BOE, sourceLocation = "Auction House",
             bossOrQuestName = "World BoE Drop", suitableClasses = setOf(WowClass.WARRIOR),
-            expectedOutscaleLevel = 65, stats = CharacterStats(hitPct = 3.0, critPct = 1.5, attackPower = 30.0)
+            expectedOutscaleLevel = 65, stats = CharacterStats(hitPct = 3.0, critPct = 1.5, attackPower = 30.0),
+            armorType = ArmorType.MAIL
         ),
         CatalogItem(
             itemId = 1447, name = "Ring of Saviors", slot = GearSlot.FINGER1, itemLevel = 56, requiredLevel = 51,
             rarity = ItemRarity.RARE, acquireType = ItemAcquireType.AH_BOE, sourceLocation = "Auction House",
             bossOrQuestName = "World BoE Drop", suitableClasses = allMelee,
-            expectedOutscaleLevel = 61, stats = CharacterStats(strength = 8.0, agility = 8.0, hitPct = 1.0)
+            expectedOutscaleLevel = 61, stats = CharacterStats(strength = 8.0, agility = 8.0, hitPct = 1.0),
+            armorType = ArmorType.MISC
         ),
         CatalogItem(
             itemId = 13001, name = "Maiden's Circle", slot = GearSlot.FINGER1, itemLevel = 60, requiredLevel = 55,
             rarity = ItemRarity.RARE, acquireType = ItemAcquireType.AH_BOE, sourceLocation = "Auction House",
             bossOrQuestName = "World BoE Drop", suitableClasses = allCasters + allHealers,
-            expectedOutscaleLevel = 63, stats = CharacterStats(intellect = 7.0, spirit = 6.0, spellPower = 18.0, healingPower = 18.0, critPct = 1.0)
+            expectedOutscaleLevel = 63, stats = CharacterStats(intellect = 7.0, spirit = 6.0, spellPower = 18.0, healingPower = 18.0, critPct = 1.0),
+            armorType = ArmorType.MISC
         ),
         CatalogItem(
             itemId = 18609, name = "Ban'thok Sash", slot = GearSlot.WAIST, itemLevel = 54, requiredLevel = 49,
             rarity = ItemRarity.RARE, acquireType = ItemAcquireType.DUNGEON, sourceLocation = "Blackrock Depths",
             bossOrQuestName = "Ok'thor the Breaker (Arena)", suitableClasses = allCasters,
-            expectedOutscaleLevel = 62, stats = CharacterStats(intellect = 11.0, stamina = 10.0, spellPower = 12.0, hitPct = 1.0)
+            expectedOutscaleLevel = 62, stats = CharacterStats(intellect = 11.0, stamina = 10.0, spellPower = 12.0, hitPct = 1.0),
+            armorType = ArmorType.CLOTH
         ),
         CatalogItem(
             itemId = 13954, name = "Verdant Footpads", slot = GearSlot.FEET, itemLevel = 59, requiredLevel = 54,
             rarity = ItemRarity.RARE, acquireType = ItemAcquireType.DUNGEON, sourceLocation = "Scholomance",
             bossOrQuestName = "Rattlegore", suitableClasses = allHealers,
-            expectedOutscaleLevel = 62, stats = CharacterStats(intellect = 10.0, stamina = 10.0, healingPower = 35.0)
+            expectedOutscaleLevel = 62, stats = CharacterStats(intellect = 10.0, stamina = 10.0, healingPower = 35.0),
+            armorType = ArmorType.LEATHER
         ),
         CatalogItem(
             itemId = 13969, name = "Loomguard Armbraces", slot = GearSlot.WRIST, itemLevel = 60, requiredLevel = 55,
             rarity = ItemRarity.RARE, acquireType = ItemAcquireType.DUNGEON, sourceLocation = "Scholomance",
             bossOrQuestName = "Kirtonos the Herald", suitableClasses = allHealers,
-            expectedOutscaleLevel = 63, stats = CharacterStats(intellect = 7.0, healingPower = 31.0, mp5 = 3.0)
+            expectedOutscaleLevel = 63, stats = CharacterStats(intellect = 7.0, healingPower = 31.0, mp5 = 3.0),
+            armorType = ArmorType.MAIL
         ),
         CatalogItem(
             itemId = 18404, name = "Onyxia Tooth Pendant", slot = GearSlot.NECK, itemLevel = 74, requiredLevel = 60,
             rarity = ItemRarity.EPIC, acquireType = ItemAcquireType.RAID, sourceLocation = "Onyxia's Lair",
             bossOrQuestName = "Onyxia (Head Quest)", suitableClasses = allMelee,
-            expectedOutscaleLevel = 65, stats = CharacterStats(agility = 12.0, stamina = 9.0, hitPct = 1.0, critPct = 1.0)
+            expectedOutscaleLevel = 65, stats = CharacterStats(agility = 12.0, stamina = 9.0, hitPct = 1.0, critPct = 1.0),
+            armorType = ArmorType.MISC
         ),
         CatalogItem(
             itemId = 18821, name = "Quick Strike Ring", slot = GearSlot.FINGER2, itemLevel = 67, requiredLevel = 60,
             rarity = ItemRarity.EPIC, acquireType = ItemAcquireType.RAID, sourceLocation = "Molten Core",
             bossOrQuestName = "Molten Core Bosses", suitableClasses = allMelee,
-            expectedOutscaleLevel = 65, stats = CharacterStats(strength = 5.0, stamina = 8.0, attackPower = 30.0, critPct = 1.0)
+            expectedOutscaleLevel = 65, stats = CharacterStats(strength = 5.0, stamina = 8.0, attackPower = 30.0, critPct = 1.0),
+            armorType = ArmorType.MISC
         ),
         CatalogItem(
             itemId = 18814, name = "Choker of the Fire Lord", slot = GearSlot.NECK, itemLevel = 78, requiredLevel = 60,
             rarity = ItemRarity.EPIC, acquireType = ItemAcquireType.RAID, sourceLocation = "Molten Core",
             bossOrQuestName = "Ragnaros", suitableClasses = allCasters,
-            expectedOutscaleLevel = 65, stats = CharacterStats(intellect = 7.0, stamina = 7.0, spellPower = 34.0)
+            expectedOutscaleLevel = 65, stats = CharacterStats(intellect = 7.0, stamina = 7.0, spellPower = 34.0),
+            armorType = ArmorType.MISC
         ),
         CatalogItem(
             itemId = 17103, name = "Azuresong Mageblade", slot = GearSlot.MAIN_HAND, itemLevel = 71, requiredLevel = 60,
             rarity = ItemRarity.EPIC, acquireType = ItemAcquireType.RAID, sourceLocation = "Molten Core",
             bossOrQuestName = "Golemagg the Incinerator", suitableClasses = allCasters,
-            expectedOutscaleLevel = 65, stats = CharacterStats(intellect = 12.0, stamina = 7.0, spellPower = 40.0, critPct = 1.0)
+            expectedOutscaleLevel = 65, stats = CharacterStats(intellect = 12.0, stamina = 7.0, spellPower = 40.0, critPct = 1.0),
+            weaponType = WeaponType.ONE_HAND_SWORD, weaponSpeedSec = 1.80
         ),
         CatalogItem(
             itemId = 18842, name = "Staff of Dominance", slot = GearSlot.MAIN_HAND, itemLevel = 70, requiredLevel = 60,
             rarity = ItemRarity.EPIC, acquireType = ItemAcquireType.RAID, sourceLocation = "Molten Core",
             bossOrQuestName = "Golemagg the Incinerator", suitableClasses = allCasters + allHealers,
-            expectedOutscaleLevel = 65, stats = CharacterStats(intellect = 37.0, stamina = 16.0, spirit = 14.0, spellPower = 40.0, healingPower = 40.0, critPct = 1.0)
+            expectedOutscaleLevel = 65, stats = CharacterStats(intellect = 37.0, stamina = 16.0, spirit = 14.0, spellPower = 40.0, healingPower = 40.0, critPct = 1.0),
+            weaponType = WeaponType.STAFF, weaponSpeedSec = 2.90, isTwoHanded = true
         )
     )
 
@@ -732,6 +779,32 @@ object ForeverCatalog {
         SpellRankSpec("Healing Touch", WowClass.DRUID, true, 9, 630, 3.5, 1545.0, 50),
         SpellRankSpec("Healing Touch", WowClass.DRUID, true, 10, 755, 3.5, 1946.0, 56),
         SpellRankSpec("Healing Touch", WowClass.DRUID, true, 11, 840, 3.5, 2332.0, 60),
+        SpellRankSpec("Rejuvenation", WowClass.DRUID, true, 1, 25, 1.5, 32.0, 4),
+        SpellRankSpec("Rejuvenation", WowClass.DRUID, true, 2, 40, 1.5, 56.0, 10),
+        SpellRankSpec("Rejuvenation", WowClass.DRUID, true, 3, 75, 1.5, 116.0, 16),
+        SpellRankSpec("Rejuvenation", WowClass.DRUID, true, 4, 105, 1.5, 180.0, 22),
+        SpellRankSpec("Rejuvenation", WowClass.DRUID, true, 5, 135, 1.5, 244.0, 28),
+        SpellRankSpec("Rejuvenation", WowClass.DRUID, true, 6, 160, 1.5, 304.0, 34),
+        SpellRankSpec("Rejuvenation", WowClass.DRUID, true, 7, 195, 1.5, 388.0, 40),
+        SpellRankSpec("Rejuvenation", WowClass.DRUID, true, 8, 235, 1.5, 488.0, 46),
+        SpellRankSpec("Rejuvenation", WowClass.DRUID, true, 9, 280, 1.5, 608.0, 52),
+        SpellRankSpec("Rejuvenation", WowClass.DRUID, true, 10, 335, 1.5, 756.0, 58),
+        SpellRankSpec("Rejuvenation", WowClass.DRUID, true, 11, 360, 1.5, 888.0, 60),
+        SpellRankSpec("Wrath", WowClass.DRUID, false, 1, 20, 1.5, 15.0, 1),
+        SpellRankSpec("Wrath", WowClass.DRUID, false, 2, 35, 1.7, 32.0, 6),
+        SpellRankSpec("Wrath", WowClass.DRUID, false, 3, 55, 2.0, 55.0, 14),
+        SpellRankSpec("Wrath", WowClass.DRUID, false, 4, 70, 2.0, 79.0, 22),
+        SpellRankSpec("Wrath", WowClass.DRUID, false, 5, 100, 2.0, 118.0, 30),
+        SpellRankSpec("Wrath", WowClass.DRUID, false, 6, 125, 2.0, 160.0, 38),
+        SpellRankSpec("Wrath", WowClass.DRUID, false, 7, 155, 2.0, 211.0, 46),
+        SpellRankSpec("Wrath", WowClass.DRUID, false, 8, 180, 2.0, 265.0, 54),
+        SpellRankSpec("Starfire", WowClass.DRUID, false, 1, 95, 3.5, 107.0, 20),
+        SpellRankSpec("Starfire", WowClass.DRUID, false, 2, 135, 3.5, 163.0, 26),
+        SpellRankSpec("Starfire", WowClass.DRUID, false, 3, 180, 3.5, 233.0, 34),
+        SpellRankSpec("Starfire", WowClass.DRUID, false, 4, 230, 3.5, 319.0, 42),
+        SpellRankSpec("Starfire", WowClass.DRUID, false, 5, 275, 3.5, 412.0, 50),
+        SpellRankSpec("Starfire", WowClass.DRUID, false, 6, 315, 3.5, 500.0, 58),
+        SpellRankSpec("Starfire", WowClass.DRUID, false, 7, 340, 3.5, 546.0, 60),
         SpellRankSpec("Healing Wave", WowClass.SHAMAN, true, 1, 25, 1.5, 41.0, 1),
         SpellRankSpec("Healing Wave", WowClass.SHAMAN, true, 2, 45, 2.0, 76.0, 6),
         SpellRankSpec("Healing Wave", WowClass.SHAMAN, true, 3, 80, 2.5, 138.0, 12),

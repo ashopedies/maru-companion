@@ -4,7 +4,6 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -57,6 +56,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import com.example.ui.components.GuildPartnerPickerBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -90,6 +90,8 @@ import androidx.compose.ui.unit.dp
 import com.example.data.ActiveGuildSelection
 import com.example.data.FollowedGuildRecord
 import com.example.data.GuildCharacterPairing
+import com.example.data.GuildHallSceneResolver
+import com.example.data.GuildHallSceneState
 import com.example.data.GuildLedger
 import com.example.data.GuildMemberOwner
 import com.example.data.GuildPlanning
@@ -101,7 +103,10 @@ import com.example.data.ResolvedGuildMember
 import com.example.domain.WowRegion
 import com.example.domain.formatRelativeAge
 import com.example.ui.MaruUiState
+import com.example.ui.components.GuildHallSceneCard
+import com.example.ui.components.HearthInkStampBadge
 import com.example.ui.components.MaruMascotResolver
+import com.example.ui.components.rememberReducedMotion
 import com.example.ui.theme.maruTabularFontFamily
 import com.example.ui.theme.maruColors
 import com.example.ui.theme.wowClassBorderAccent
@@ -132,6 +137,7 @@ fun GuildScreen(
 ) {
     val context = LocalContext.current
     val isOffline = isOfflineOverride ?: rememberIsDeviceOffline(context)
+    val reducedMotion = rememberReducedMotion()
     val activeHero = uiState.activeCharacter
     val currentNowMs = nowMs ?: remember(
         activeHero?.id,
@@ -237,12 +243,34 @@ fun GuildScreen(
             ?.takeIf { it !in ownedMemberSlugs }
             ?.let { resolvedBySlug[it] }
     }
+    val candidateMembers = remember(resolvedMembers, ownedMemberSlugs) {
+        resolvedMembers.filterNot {
+            it.isOwnActiveCharacter || it.member.normalizedSlug in ownedMemberSlugs
+        }
+    }
+    var partnerPickerOpen by rememberSaveable(guild?.guildKey, activeHero?.id) { mutableStateOf(false) }
     val activeResolvedSelf = remember(resolvedMembers) {
         resolvedMembers.firstOrNull { it.isOwnActiveCharacter }
     }
 
     val professionDirectory = remember(resolvedMembers) {
         GuildPlanning.buildProfessionDirectory(resolvedMembers)
+    }
+
+    val guildHallSceneState = remember(
+        reconciledGuild,
+        resolvedMembers,
+        uiState.characters,
+        uiState.syncingGuildKey,
+        currentNowMs
+    ) {
+        GuildHallSceneResolver.resolve(
+            guild = reconciledGuild,
+            resolvedMembers = resolvedMembers,
+            ownedCharacters = uiState.characters,
+            isSyncingGuild = guild != null && uiState.syncingGuildKey == guild.guildKey,
+            nowMs = currentNowMs
+        )
     }
 
     val filteredRoster = remember(reconciledLatest, searchQuery, nearLevelOnly, activeLevel, activeHero?.name, activeSlug) {
@@ -308,19 +336,30 @@ fun GuildScreen(
         )
     }
 
+    val hasSyncError = !uiState.guildSyncError.isNullOrBlank()
+    val latestLevelUp = guild?.let { GuildLedger.latestGuildmateLevelUp(it, currentNowMs, activeHero?.name) }
+    val observationStatusIndex = guildObservationStatusItemIndex(
+        hasSyncError = hasSyncError,
+        hasPairedMember = pairedMember != null,
+        hasLatestLevelUp = latestLevelUp != null,
+        hasProfessionsCard = latest != null
+    )
+
     LazyColumn(
         state = listState,
         modifier = Modifier
             .fillMaxSize()
             .testTag("guild_screen_list"),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        // 1. Compact Guild Header: guild name, market context, last check, refresh & Find/Follow toggle
+        // 1. Unified Guild Hall Hero & Header Card: painterly Maru war-table scene + guild meta & actions
         item(key = "guild_header") {
             GuildScreenHeaderCard(
                 selection = selection,
                 guild = reconciledGuild,
+                guildHallSceneState = guildHallSceneState,
+                reducedMotion = reducedMotion,
                 marketContextLabel = marketContextLabel,
                 isOffline = isOffline,
                 isSyncingGuild = guild != null && uiState.syncingGuildKey == guild.guildKey,
@@ -328,6 +367,9 @@ fun GuildScreen(
                 followedGuilds = uiState.followedGuilds,
                 showGuildSearch = showGuildSearch,
                 onToggleGuildSearch = { showGuildSearch = !showGuildSearch },
+                hasPartner = pairedMember != null,
+                canChangePartner = activeHero != null && candidateMembers.isNotEmpty(),
+                onOpenPartnerPicker = { partnerPickerOpen = true },
                 onRefreshGuild = { guild?.let { onSyncGuild(it.guildKey) } },
                 onRequestUnfollowGuild = { guild?.let { guildPendingUnfollow = it } },
                 onSelectManualGuild = onSelectManualGuild,
@@ -390,31 +432,66 @@ fun GuildScreen(
                 )
             }
         } else {
-            // 4. Compact Selected Pair Row (remembered per active character)
-            if (activeHero != null && resolvedMembers.isNotEmpty()) {
+            // 4. Subtle, understated single-line clickable partner chip (tapping opens partner profile directly)
+            if (pairedMember != null) {
                 item(key = "guild_selected_pair") {
-                    GuildSelectedPairCard(
-                        guildKey = guild.guildKey,
-                        activeCharacterId = activeHero.id,
-                        activeCharacterName = activeHero.name,
-                        activeResolvedSelf = activeResolvedSelf,
-                        pairing = activePairing,
-                        pairedMember = pairedMember,
-                        candidateMembers = resolvedMembers.filterNot {
-                            it.isOwnActiveCharacter || it.member.normalizedSlug in ownedMemberSlugs
-                        },
-                        onSavePairing = { partnerSlug, note ->
-                            onSetGuildPairing(guild.guildKey, activeHero.id, partnerSlug, note)
-                        },
-                        onInspectPartner = { partner ->
-                            onInspectGuildmate(partner.member, guild.name, guild.region)
+                    Surface(
+                        onClick = { onInspectGuildmate(pairedMember.member, guild.name, guild.region) },
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                        border = BorderStroke(1.dp, MaterialTheme.maruColors.cardBorder),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("guild_active_partner_chip")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Handshake,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = "Playing with ${pairedMember.member.name}",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.testTag("guild_pair_headline")
+                                )
+                                Text(
+                                    text = "(${pairedMember.member.displayLevel} · ${pairedMember.compactSpecAndRoleLine})",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.testTag("guild_pair_detail")
+                                )
+                            }
+                            Icon(
+                                imageVector = Icons.Filled.ChevronRight,
+                                contentDescription = "View partner profile",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(16.dp)
+                            )
                         }
-                    )
+                    }
                 }
             }
 
             // 4b. Newest confirmed guildmate level-up: one compact line just below the pair
-            val latestLevelUp = GuildLedger.latestGuildmateLevelUp(guild, currentNowMs, activeHero?.name)
             if (latestLevelUp != null) {
                 item(key = "guild_latest_level_up") {
                     val hasLongerList = guild.recentMilestones(currentNowMs).size > 1
@@ -423,10 +500,11 @@ fun GuildScreen(
                         onClick = {
                             if (hasLongerList) {
                                 levelUpScope.launch {
-                                    val target = listState.layoutInfo.visibleItemsInfo
+                                    val targetIndex = listState.layoutInfo.visibleItemsInfo
                                         .firstOrNull { it.key == "guild_observation_status" }
-                                    if (target != null) listState.animateScrollToItem(target.index)
-                                    else listState.animateScrollBy(700f)
+                                        ?.index
+                                        ?: observationStatusIndex
+                                    listState.animateScrollToItem(targetIndex)
                                 }
                             } else if (linked != null) {
                                 onInspectGuildmate(linked, guild.name, guild.region)
@@ -445,10 +523,16 @@ fun GuildScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            com.example.ui.components.MilestoneTrophyIcon(
-                                iconSize = 16.dp,
-                                modifier = Modifier.testTag("guild_latest_level_up_trophy")
-                            )
+                            HearthInkStampBadge(
+                                stampKey = latestLevelUp.activityLine,
+                                reducedMotion = reducedMotion,
+                                modifier = Modifier.testTag("guild_latest_level_up_ink_stamp")
+                            ) {
+                                com.example.ui.components.MilestoneTrophyIcon(
+                                    iconSize = 16.dp,
+                                    modifier = Modifier.testTag("guild_latest_level_up_trophy")
+                                )
+                            }
                             Text(
                                 text = latestLevelUp.activityLine,
                                 style = MaterialTheme.typography.titleSmall,
@@ -495,7 +579,10 @@ fun GuildScreen(
             val recentMilestones = guild.recentMilestones(currentNowMs)
             val hasMilestones = recentMilestones.isNotEmpty()
             item(key = "guild_observation_status") {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(
+                    modifier = Modifier.testTag("guild_observation_status"),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     if (latest != null && latest.isPartialRoster) {
                         Surface(
                             shape = RoundedCornerShape(10.dp),
@@ -530,14 +617,13 @@ fun GuildScreen(
                                     .testTag("guild_milestones_section")
                             ) {
                                 Column(
-                                    modifier = Modifier.padding(14.dp),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
                                     Text(
-                                        text = "CONFIRMED CHANGES",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.primary,
-                                        fontWeight = FontWeight.SemiBold,
+                                        text = "Confirmed changes",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = MaterialTheme.colorScheme.onSurface,
                                         modifier = Modifier.testTag("guild_milestones_header")
                                     )
                                     recentMilestones.forEachIndexed { idx, milestone ->
@@ -564,14 +650,20 @@ fun GuildScreen(
                                                 .testTag("guild_milestone_$idx")
                                         ) {
                                             Row(
-                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                                                 verticalAlignment = Alignment.CenterVertically,
                                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                                             ) {
-                                                com.example.ui.components.MilestoneTrophyIcon(
-                                                    iconSize = 16.dp,
-                                                    modifier = Modifier.testTag("guild_milestone_trophy_$idx")
-                                                )
+                                                HearthInkStampBadge(
+                                                    stampKey = "${milestone.headline}|${eventObservedAt ?: 0L}",
+                                                    reducedMotion = reducedMotion,
+                                                    modifier = Modifier.testTag("guild_milestone_ink_stamp_$idx")
+                                                ) {
+                                                    com.example.ui.components.MilestoneTrophyIcon(
+                                                        iconSize = 16.dp,
+                                                        modifier = Modifier.testTag("guild_milestone_trophy_$idx")
+                                                    )
+                                                }
                                                 Column(
                                                     modifier = Modifier.weight(1f),
                                                     verticalArrangement = Arrangement.spacedBy(2.dp)
@@ -643,10 +735,12 @@ fun GuildScreen(
             val guildRefresh = uiState.guildRefreshByKey[guild.guildKey]
             val isRefreshingDetails = guildRefresh?.isRefreshing ?: uiState.isRefreshingGuildProfiles
             val refreshButtonLabel = guildRefresh?.actionLabel
-                ?: if (isRefreshingDetails) "Checking…" else "Refresh roster details"
+                ?: if (isRefreshingDetails) "Checking…" else "Refresh specs & professions"
             val refreshStatusSummary = guildRefresh?.statusSummary?.takeUnless { isRefreshingDetails && it == refreshButtonLabel }
                 ?: if (!isRefreshingDetails) uiState.guildProfileRefreshStatus else null
             val unavailableMemberKeys = guildRefresh?.unavailableMemberKeys.orEmpty()
+            val checkedProfilesCount = resolvedMembers.count { it.hasProfileData }
+            val totalProfilesCount = resolvedMembers.size
 
             if (latest != null && filteredRoster != null) {
                 item(key = "guild_roster_controls") {
@@ -657,10 +751,10 @@ fun GuildScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = "GUILD ROSTER & ROLES",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.primary,
-                                fontWeight = FontWeight.SemiBold
+                                text = "Roster and roles",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.testTag("guild_roster_header")
                             )
                             Text(
                                 text = if (selectedRoleFilter != null) {
@@ -675,31 +769,52 @@ fun GuildScreen(
                             )
                         }
 
-                        OutlinedButton(
-                            onClick = { onRefreshGuildProfiles(guild.guildKey) },
-                            enabled = !isRefreshingDetails && !isOffline,
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 48.dp)
-                                .testTag("guild_refresh_details_btn")
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            if (isRefreshingDetails) {
-                                CircularProgressIndicator(
-                                    strokeWidth = 2.dp,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text(refreshButtonLabel)
-                            } else {
-                                Icon(
-                                    imageVector = Icons.Filled.Sync,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text(if (isOffline) "Offline · Cached roster" else "Refresh roster details")
+                            OutlinedButton(
+                                onClick = { onRefreshGuildProfiles(guild.guildKey) },
+                                enabled = !isRefreshingDetails && !isOffline,
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                modifier = Modifier
+                                    .heightIn(min = 40.dp)
+                                    .testTag("guild_refresh_details_btn")
+                            ) {
+                                if (isRefreshingDetails) {
+                                    CircularProgressIndicator(
+                                        strokeWidth = 2.dp,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(refreshButtonLabel, style = MaterialTheme.typography.labelMedium)
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Filled.Sync,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = if (isOffline) "Offline · Cached roster" else "Refresh specs & professions",
+                                        style = MaterialTheme.typography.labelMedium
+                                    )
+                                }
                             }
+                            val coverageText = when {
+                                isRefreshingDetails && guildRefresh != null && guildRefresh.totalCount > 0 ->
+                                    "${guildRefresh.checkedCount} of ${guildRefresh.totalCount} profiles checked"
+                                else -> "$checkedProfilesCount of $totalProfilesCount profiles checked"
+                            }
+                            Text(
+                                text = coverageText,
+                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = maruTabularFontFamily()),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier
+                                    .align(Alignment.CenterVertically)
+                                    .testTag("guild_profile_coverage")
+                            )
                         }
 
                         val inlineError = if (!isRefreshingDetails && refreshStatusSummary.isNullOrBlank()) {
@@ -1019,280 +1134,21 @@ fun GuildScreen(
             }
         }
     }
-}
 
-@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
-@Composable
-private fun GuildSelectedPairCard(
-    guildKey: String,
-    activeCharacterId: String,
-    activeCharacterName: String,
-    activeResolvedSelf: ResolvedGuildMember?,
-    pairing: GuildCharacterPairing?,
-    pairedMember: ResolvedGuildMember?,
-    candidateMembers: List<ResolvedGuildMember>,
-    onSavePairing: (partnerSlug: String?, nextPlayNote: String) -> Unit,
-    onInspectPartner: (ResolvedGuildMember) -> Unit
-) {
-    var pickerOpen by rememberSaveable(guildKey, activeCharacterId) { mutableStateOf(false) }
-    var partnerSearchQuery by remember(guildKey, activeCharacterId) { mutableStateOf("") }
-    val shortActiveName = remember(activeCharacterName) {
-        activeCharacterName.trim().substringBefore(' ').ifBlank { activeCharacterName }
-    }
-
-    val sortedCandidates = remember(candidateMembers) {
-        candidateMembers.sortedWith(
-            compareByDescending<ResolvedGuildMember> { it.owner == GuildMemberOwner.FRIEND }
-                .thenByDescending { it.member.level }
-                .thenBy { it.member.name.lowercase(Locale.ROOT) }
+    if (partnerPickerOpen && guild != null && activeHero != null) {
+        GuildPartnerPickerBottomSheet(
+            candidateMembers = candidateMembers,
+            pairedMember = pairedMember,
+            onDismiss = { partnerPickerOpen = false },
+            onSelectPartner = { partnerSlug ->
+                onSetGuildPairing(
+                    guild.guildKey,
+                    activeHero.id,
+                    partnerSlug,
+                    activePairing?.nextPlayNote.orEmpty()
+                )
+            }
         )
-    }
-    val filteredCandidates = remember(sortedCandidates, partnerSearchQuery) {
-        val q = partnerSearchQuery.trim()
-        if (q.isBlank()) sortedCandidates
-        else sortedCandidates.filter {
-            it.member.name.contains(q, ignoreCase = true) ||
-                it.compactSpecAndRoleLine.contains(q, ignoreCase = true)
-        }
-    }
-
-    if (pickerOpen) {
-        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-        ModalBottomSheet(
-            onDismissRequest = { pickerOpen = false },
-            sheetState = sheetState,
-            containerColor = MaterialTheme.colorScheme.surface
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .navigationBarsPadding()
-                    .padding(horizontal = 18.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "Choose a guildmate to play with",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.primary,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("guild_pair_picker_title")
-                    )
-                    IconButton(onClick = { pickerOpen = false }) {
-                        Icon(Icons.Filled.Close, contentDescription = "Close guildmate picker")
-                    }
-                }
-
-                OutlinedTextField(
-                    value = partnerSearchQuery,
-                    onValueChange = { partnerSearchQuery = it },
-                    placeholder = { Text("Search guildmates…") },
-                    leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
-                    trailingIcon = if (partnerSearchQuery.isNotEmpty()) {
-                        {
-                            IconButton(onClick = { partnerSearchQuery = "" }) {
-                                Icon(Icons.Filled.Close, contentDescription = "Clear partner search")
-                            }
-                        }
-                    } else null,
-                    singleLine = true,
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("guild_pair_search_input")
-                )
-
-                LazyColumn(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 360.dp)
-                        .testTag("guild_pair_picker_list"),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    items(filteredCandidates, key = { it.memberKey }) { candidate ->
-                        val isSelected = pairedMember?.memberKey == candidate.memberKey
-                        val ownerSuffix = candidate.owner?.let { " · ${it.label}" }.orEmpty()
-                        Surface(
-                            onClick = {
-                                onSavePairing(
-                                    if (isSelected) null else candidate.member.normalizedSlug,
-                                    pairing?.nextPlayNote.orEmpty()
-                                )
-                                partnerSearchQuery = ""
-                                pickerOpen = false
-                            },
-                            shape = RoundedCornerShape(12.dp),
-                            color = if (isSelected) {
-                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
-                            } else {
-                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
-                            },
-                            border = BorderStroke(
-                                width = if (isSelected) 1.5.dp else 1.dp,
-                                color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.maruColors.cardBorder
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 52.dp)
-                                .testTag("guild_pair_option_${candidate.member.normalizedSlug}")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Column(
-                                    modifier = Modifier.weight(1f),
-                                    verticalArrangement = Arrangement.spacedBy(2.dp)
-                                ) {
-                                    Text(
-                                        text = "${candidate.member.name} (${candidate.member.displayLevel}$ownerSuffix)",
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                    Text(
-                                        text = candidate.compactSpecAndRoleLine,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                                if (isSelected) {
-                                    Icon(
-                                        imageVector = Icons.Filled.Check,
-                                        contentDescription = "Selected partner",
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
-                            }
-                        }
-                    }
-                    if (filteredCandidates.isEmpty()) {
-                        item(key = "guild_pair_search_empty") {
-                            Text(
-                                text = "No guildmates match \"$partnerSearchQuery\".",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(vertical = 8.dp)
-                            )
-                        }
-                    }
-                }
-
-                if (pairedMember != null) {
-                    OutlinedButton(
-                        onClick = {
-                            onSavePairing(null, pairing?.nextPlayNote.orEmpty())
-                            partnerSearchQuery = ""
-                            pickerOpen = false
-                        },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 48.dp)
-                            .testTag("guild_pair_clear_btn")
-                    ) {
-                        Text("Clear partner")
-                    }
-                }
-            }
-        }
-    }
-
-    Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.maruColors.cardBorder),
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("guild_pair_card")
-    ) {
-        Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            // Compact selected pair row
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.Handshake,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(18.dp)
-                )
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
-                ) {
-                    val partnerHeadline = if (pairedMember != null) {
-                        "Playing with ${pairedMember.member.name}"
-                    } else {
-                        "$shortActiveName · No partner picked"
-                    }
-                    Text(
-                        text = partnerHeadline,
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.testTag("guild_pair_headline")
-                    )
-                    val pairDetail = when {
-                        pairedMember != null -> {
-                            val selfRole = activeResolvedSelf?.localUsualRole?.label
-                                ?: activeResolvedSelf?.sourceRole?.label
-                                ?: activeResolvedSelf?.inferredRole?.label
-                            val partnerSummary = pairedMember.compactSpecAndRoleLine
-                            if (selfRole != null) "$shortActiveName: $selfRole · Partner: $partnerSummary" else partnerSummary
-                        }
-                        else -> "Choose a guildmate to play with $shortActiveName."
-                    }
-                    Text(
-                        text = pairDetail,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.testTag("guild_pair_detail")
-                    )
-                }
-                TextButton(
-                    onClick = { pickerOpen = true },
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                    modifier = Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag("guild_pair_change_btn")
-                ) {
-                    Text(if (pairedMember != null) "Change partner" else "Choose partner")
-                }
-            }
-
-            if (pairedMember != null) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.Start,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    TextButton(
-                        onClick = { onInspectPartner(pairedMember) },
-                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp),
-                        modifier = Modifier.testTag("guild_pair_inspect_partner_btn")
-                    ) {
-                        Text("View ${pairedMember.member.name}'s profile")
-                    }
-                }
-            }
-        }
     }
 }
 
@@ -1315,19 +1171,18 @@ private fun GuildProfessionsCard(
             .testTag("guild_professions_section")
     ) {
         Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             Column(modifier = Modifier.fillMaxWidth()) {
                 Text(
-                    text = "OUR PROFESSIONS",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.primary,
-                    fontWeight = FontWeight.SemiBold
+                    text = "Our professions",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface
                 )
                 Text(
                     text = "${directory.highestSkillLabel} · ${directory.coverageLabel}",
-                    style = MaterialTheme.typography.labelSmall,
+                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = maruTabularFontFamily()),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.testTag("guild_professions_coverage")
                 )
@@ -1336,9 +1191,9 @@ private fun GuildProfessionsCard(
             if (directory.groups.isEmpty()) {
                 Text(
                     text = if (isOffline) {
-                        "No cached guild professions yet. Refresh roster details when back online."
+                        "No cached guild professions yet. Refresh specs & professions when back online."
                     } else {
-                        "No guild professions cached yet. Tap Refresh roster details below to load public Armory professions."
+                        "No guild professions cached yet. Tap Refresh specs & professions below to load public Armory professions."
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1589,12 +1444,17 @@ private fun GuildProfessionGroupRow(
 private fun GuildScreenHeaderCard(
     selection: ActiveGuildSelection,
     guild: FollowedGuildRecord?,
+    guildHallSceneState: GuildHallSceneState,
+    reducedMotion: Boolean,
     marketContextLabel: String,
     isOffline: Boolean,
     isSyncingGuild: Boolean,
     nowMs: Long,
     followedGuilds: List<FollowedGuildRecord>,
     showGuildSearch: Boolean,
+    hasPartner: Boolean = false,
+    canChangePartner: Boolean = false,
+    onOpenPartnerPicker: () -> Unit = {},
     onToggleGuildSearch: () -> Unit,
     onRefreshGuild: () -> Unit,
     onRequestUnfollowGuild: () -> Unit,
@@ -1602,175 +1462,275 @@ private fun GuildScreenHeaderCard(
     onFollowVerifiedGuild: () -> Unit
 ) {
     var actionsMenuExpanded by remember(guild?.guildKey) { mutableStateOf(false) }
+    val headerBorderColor = if (guild != null && guildHallSceneState.isActiveHall) {
+        androidx.compose.ui.graphics.Color(0xFFE8A44C).copy(alpha = 0.45f)
+    } else {
+        MaterialTheme.maruColors.cardBorder
+    }
     Surface(
         shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.maruColors.cardBorder),
+        border = BorderStroke(1.dp, headerBorderColor),
         modifier = Modifier
             .fillMaxWidth()
             .testTag("guild_header_card")
     ) {
-        Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.Groups,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(22.dp)
+        Column(modifier = Modifier.fillMaxWidth()) {
+            if (guild != null) {
+                GuildHallSceneCard(
+                    sceneState = guildHallSceneState,
+                    reducedMotion = reducedMotion,
+                    embedded = true,
+                    bottomOverlayContent = {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.weight(1f),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = guild.name,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = androidx.compose.ui.graphics.Color(0xFFF9EFE1),
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier
+                                        .weight(1f, fill = false)
+                                        .testTag("guild_header_name")
+                                )
+                                if (selection.isManuallySelected) {
+                                    Surface(
+                                        shape = RoundedCornerShape(6.dp),
+                                        color = androidx.compose.ui.graphics.Color(0xFF2B211A).copy(alpha = 0.88f),
+                                        border = BorderStroke(0.75.dp, androidx.compose.ui.graphics.Color(0xFFE8A44C).copy(alpha = 0.55f)),
+                                        modifier = Modifier.testTag("guild_manual_badge")
+                                    ) {
+                                        Text(
+                                            text = "Manually selected",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = androidx.compose.ui.graphics.Color(0xFFFFE09A),
+                                            fontWeight = FontWeight.Medium,
+                                            maxLines = 1,
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                                        )
+                                    }
+                                }
+                            }
+                            Box {
+                                IconButton(
+                                    onClick = { actionsMenuExpanded = true },
+                                    modifier = Modifier
+                                        .size(32.dp)
+                                        .testTag("guild_header_more_btn")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.MoreVert,
+                                        contentDescription = "Guild actions",
+                                        tint = androidx.compose.ui.graphics.Color(0xFFF5EBDC),
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                                DropdownMenu(
+                                    expanded = actionsMenuExpanded,
+                                    onDismissRequest = { actionsMenuExpanded = false }
+                                ) {
+                                    if (canChangePartner) {
+                                        DropdownMenuItem(
+                                            text = { Text(if (hasPartner) "Change partner" else "Choose partner") },
+                                            leadingIcon = {
+                                                Icon(
+                                                    imageVector = Icons.Filled.Handshake,
+                                                    contentDescription = null,
+                                                    tint = MaterialTheme.colorScheme.primary
+                                                )
+                                            },
+                                            onClick = {
+                                                actionsMenuExpanded = false
+                                                onOpenPartnerPicker()
+                                            },
+                                            modifier = Modifier
+                                                .testTag("guild_change_partner_menu_item")
+                                                .testTag("guild_pair_change_btn")
+                                        )
+                                    }
+                                    DropdownMenuItem(
+                                        text = { Text("Unfollow ${guild.name}") },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = Icons.Filled.DeleteOutline,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.error
+                                            )
+                                        },
+                                        onClick = {
+                                            actionsMenuExpanded = false
+                                            onRequestUnfollowGuild()
+                                        },
+                                        modifier = Modifier.testTag("guild_unfollow_menu_item")
+                                    )
+                                }
+                            }
+                        }
+                    }
                 )
 
                 Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
+                    verticalArrangement = Arrangement.spacedBy(3.dp)
                 ) {
+                    val latest = guild.latest
+                    val metaParts = buildList {
+                        add(marketContextLabel)
+                        if (latest != null) {
+                            add("${latest.memberCount} members")
+                            if (latest.maxLevelCount > 0) add("${latest.maxLevelCount} at Lv 60")
+                        }
+                    }
+                    val lastCheckText = guild.lastCheckedAtEpochMs?.let { ts ->
+                        val age = formatRelativeAge(ts, nowMs)
+                        if (isOffline) "Offline · Last checked $age" else "Last checked $age"
+                    } ?: if (isOffline) "Offline · Cached roster" else "Cached roster"
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(0.dp)
+                        ) {
+                            Text(
+                                text = metaParts.joinToString(" · "),
+                                style = MaterialTheme.typography.bodySmall.copy(
+                                    fontSize = androidx.compose.ui.unit.TextUnit(11.5f, androidx.compose.ui.unit.TextUnitType.Sp),
+                                    lineHeight = androidx.compose.ui.unit.TextUnit(14f, androidx.compose.ui.unit.TextUnitType.Sp)
+                                ),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.testTag("guild_header_meta")
+                            )
+                            Text(
+                                text = lastCheckText,
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontSize = androidx.compose.ui.unit.TextUnit(10.5f, androidx.compose.ui.unit.TextUnitType.Sp),
+                                    lineHeight = androidx.compose.ui.unit.TextUnit(13f, androidx.compose.ui.unit.TextUnitType.Sp)
+                                ),
+                                color = MaterialTheme.maruColors.mutedText,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.testTag("guild_last_checked")
+                            )
+                        }
+                        Surface(
+                            onClick = onRefreshGuild,
+                            enabled = !isOffline && !isSyncingGuild,
+                            shape = RoundedCornerShape(999.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            border = BorderStroke(
+                                1.dp,
+                                if (!isOffline && !isSyncingGuild) MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+                                else MaterialTheme.maruColors.cardBorder
+                            ),
+                            modifier = Modifier.testTag("guild_header_refresh_btn")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                if (isSyncingGuild) {
+                                    CircularProgressIndicator(
+                                        strokeWidth = 2.dp,
+                                        modifier = Modifier.size(13.dp)
+                                    )
+                                    Text(
+                                        text = "Syncing…",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Filled.Refresh,
+                                        contentDescription = null,
+                                        tint = if (isOffline) MaterialTheme.maruColors.mutedText else MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Text(
+                                        text = "Sync guild",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = if (isOffline) MaterialTheme.maruColors.mutedText else MaterialTheme.colorScheme.primary,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    if (followedGuilds.size > 1 || (selection.isManuallySelected && selection.verifiedGuildName != null)) {
+                        HorizontalDivider(color = MaterialTheme.maruColors.cardBorder)
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            followedGuilds.forEach { followed ->
+                                val isSelected = followed.guildKey == guild.guildKey
+                                val isVerified = followed.guildKey == selection.verifiedGuildKey
+                                FilterChip(
+                                    selected = isSelected,
+                                    onClick = {
+                                        onSelectManualGuild(if (isVerified) null else followed.guildKey)
+                                    },
+                                    label = {
+                                        Text(text = followed.name)
+                                    },
+                                    modifier = Modifier.testTag("guild_switcher_chip_${followed.slug}")
+                                )
+                            }
+                            if (selection.isManuallySelected && selection.verifiedGuildName != null &&
+                                followedGuilds.none { it.guildKey == selection.verifiedGuildKey }
+                            ) {
+                                OutlinedButton(
+                                    onClick = onFollowVerifiedGuild,
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                    modifier = Modifier.heightIn(min = 40.dp)
+                                ) {
+                                    Text("Follow ${selection.verifiedGuildName}")
+                                }
+                            }
+                        }
+                    }
+                }
+            } else {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Groups,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(22.dp)
+                    )
                     Text(
-                        text = guild?.name ?: "Guild",
+                        text = "Guild",
                         style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.onSurface,
                         fontWeight = FontWeight.Bold,
                         modifier = Modifier.testTag("guild_header_name")
                     )
-                    if (selection.isManuallySelected) {
-                        Surface(
-                            shape = RoundedCornerShape(6.dp),
-                            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f),
-                            modifier = Modifier.testTag("guild_manual_badge")
-                        ) {
-                            Text(
-                                text = "Manually selected",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                fontWeight = FontWeight.Medium,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                            )
-                        }
-                    }
-                }
-
-                if (guild != null) {
-                    IconButton(
-                        onClick = onRefreshGuild,
-                        enabled = !isOffline && !isSyncingGuild,
-                        modifier = Modifier
-                            .size(48.dp)
-                            .testTag("guild_header_refresh_btn")
-                    ) {
-                        if (isSyncingGuild) {
-                            CircularProgressIndicator(
-                                strokeWidth = 2.dp,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        } else {
-                            Icon(
-                                imageVector = Icons.Filled.Refresh,
-                                contentDescription = "Refresh guild",
-                                tint = MaterialTheme.colorScheme.primary
-                            )
-                        }
-                    }
-                    Box {
-                        IconButton(
-                            onClick = { actionsMenuExpanded = true },
-                            modifier = Modifier
-                                .size(48.dp)
-                                .testTag("guild_header_more_btn")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.MoreVert,
-                                contentDescription = "Guild actions",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        DropdownMenu(
-                            expanded = actionsMenuExpanded,
-                            onDismissRequest = { actionsMenuExpanded = false }
-                        ) {
-                            DropdownMenuItem(
-                                text = { Text("Unfollow ${guild.name}") },
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = Icons.Filled.DeleteOutline,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.error
-                                    )
-                                },
-                                onClick = {
-                                    actionsMenuExpanded = false
-                                    onRequestUnfollowGuild()
-                                },
-                                modifier = Modifier.testTag("guild_unfollow_menu_item")
-                            )
-                        }
-                    }
-                }
-            }
-
-            if (guild != null) {
-                val latest = guild.latest
-                val metaParts = buildList {
-                    add(marketContextLabel)
-                    if (latest != null) {
-                        add("${latest.memberCount} members")
-                        if (latest.maxLevelCount > 0) add("${latest.maxLevelCount} at Lv 60")
-                    }
-                }
-                Text(
-                    text = metaParts.joinToString(" · "),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.testTag("guild_header_meta")
-                )
-
-                val lastCheckText = guild.lastCheckedAtEpochMs?.let { ts ->
-                    val age = formatRelativeAge(ts, nowMs)
-                    if (isOffline) "Offline · Last checked $age" else "Last checked $age"
-                } ?: if (isOffline) "Offline · Cached roster" else "Cached roster"
-                Text(
-                    text = lastCheckText,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.maruColors.mutedText,
-                    modifier = Modifier.testTag("guild_last_checked")
-                )
-
-                if (followedGuilds.size > 1 || (selection.isManuallySelected && selection.verifiedGuildName != null)) {
-                    HorizontalDivider(color = MaterialTheme.maruColors.cardBorder)
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        followedGuilds.forEach { followed ->
-                            val isSelected = followed.guildKey == guild.guildKey
-                            val isVerified = followed.guildKey == selection.verifiedGuildKey
-                            FilterChip(
-                                selected = isSelected,
-                                onClick = {
-                                    onSelectManualGuild(if (isVerified) null else followed.guildKey)
-                                },
-                                label = {
-                                    Text(text = followed.name)
-                                },
-                                modifier = Modifier.testTag("guild_switcher_chip_${followed.slug}")
-                            )
-                        }
-                        if (selection.isManuallySelected && selection.verifiedGuildName != null &&
-                            followedGuilds.none { it.guildKey == selection.verifiedGuildKey }
-                        ) {
-                            OutlinedButton(
-                                onClick = onFollowVerifiedGuild,
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                                modifier = Modifier.heightIn(min = 40.dp)
-                            ) {
-                                Text("Follow ${selection.verifiedGuildName}")
-                            }
-                        }
-                    }
                 }
             }
         }
@@ -2332,3 +2292,18 @@ private fun GuildRosterMemberRow(
         }
     }
 }
+
+internal fun guildObservationStatusItemIndex(
+    hasSyncError: Boolean,
+    hasPairedMember: Boolean,
+    hasLatestLevelUp: Boolean,
+    hasProfessionsCard: Boolean
+): Int {
+    var index = 1 // 0: guild_header
+    if (hasSyncError) index++
+    if (hasPairedMember) index++
+    if (hasLatestLevelUp) index++
+    if (hasProfessionsCard) index++
+    return index
+}
+

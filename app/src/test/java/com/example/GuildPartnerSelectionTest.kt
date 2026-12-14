@@ -75,7 +75,7 @@ import java.io.IOException
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [36], qualifiers = "w360dp-h780dp-xhdpi")
+@Config(sdk = [34], qualifiers = "w360dp-h780dp-xhdpi")
 class GuildPartnerSelectionTest {
 
     @get:Rule
@@ -419,8 +419,9 @@ class GuildPartnerSelectionTest {
             composeRule.waitForIdle()
             assertEquals(MaruTab.GUILD, vm1.uiState.value.selectedTab)
 
-            composeRule.onNodeWithTag("guild_pair_headline").assertTextContains("Drug · No partner picked")
-            composeRule.onNodeWithTag("guild_pair_change_btn").assertTextContains("Choose partner").performClick()
+            composeRule.onAllNodesWithTag("guild_active_partner_chip").assertCountEquals(0)
+            composeRule.onNodeWithTag("guild_header_more_btn").performClick()
+            composeRule.onNodeWithTag("guild_change_partner_menu_item").assertTextContains("Choose partner").performClick()
             composeRule.waitForIdle()
 
             composeRule.onNodeWithTag("guild_pair_picker_title").assertTextContains("Choose a guildmate to play with")
@@ -429,8 +430,10 @@ class GuildPartnerSelectionTest {
             composeRule.waitForIdle()
 
             // --- Verify 1: Exact Priest selected, Shaman remains active, personal alt identities untouched ---
-            composeRule.onNodeWithTag("guild_pair_headline").assertTextContains("Playing with Sable Quill")
-            composeRule.onNodeWithTag("guild_pair_change_btn").assertTextContains("Change partner")
+            composeRule.onNodeWithTag("guild_pair_headline", useUnmergedTree = true).assertTextContains("Playing with Sable Quill")
+            composeRule.onNodeWithTag("guild_header_more_btn").performClick()
+            composeRule.onNodeWithTag("guild_change_partner_menu_item").assertTextContains("Change partner")
+            composeRule.onNodeWithTag("guild_header_more_btn").performClick()
 
             val savedPairing = store1.state.value.guildPairings[shamanPairingKey]
             assertNotNull("Expected GuildCharacterPairing persisted for (guild, Shaman)", savedPairing)
@@ -517,8 +520,10 @@ class GuildPartnerSelectionTest {
 
             composeRule.onNodeWithTag("nav_tab_guild").assertIsDisplayed().performClick()
             composeRule.waitForIdle()
-            composeRule.onNodeWithTag("guild_pair_headline").assertTextContains("Playing with Sable Quill")
-            composeRule.onNodeWithTag("guild_pair_change_btn").assertTextContains("Change partner")
+            composeRule.onNodeWithTag("guild_pair_headline", useUnmergedTree = true).assertTextContains("Playing with Sable Quill")
+            composeRule.onNodeWithTag("guild_header_more_btn").performClick()
+            composeRule.onNodeWithTag("guild_change_partner_menu_item").assertTextContains("Change partner")
+            composeRule.onNodeWithTag("guild_header_more_btn").performClick()
             composeRule.onNodeWithTag("guild_screen_list").performScrollToKey(priestSlug)
             composeRule.onNodeWithTag("guild_roster_member_$priestSlug").assertIsDisplayed()
             composeRule.onNodeWithTag("guild_roster_member_$priestSlug").assertTextContains("Paired", substring = true)
@@ -537,7 +542,7 @@ class GuildPartnerSelectionTest {
 
             composeRule.onNodeWithTag("guild_refresh_details_btn")
                 .assertIsDisplayed()
-                .assertTextContains("Refresh roster details")
+                .assertTextContains("Refresh specs & professions")
                 .performClick()
             composeRule.waitForIdle()
             composeRule.waitUntil(3_000) {
@@ -585,8 +590,8 @@ class GuildPartnerSelectionTest {
             composeRule.onNodeWithTag("guild_partial_notice").assertIsDisplayed()
             composeRule.onNodeWithText("Checked 2 of 4 members.").assertIsDisplayed()
             composeRule.onNodeWithTag("guild_screen_list").performScrollToKey("guild_selected_pair")
-            composeRule.onNodeWithTag("guild_pair_headline").assertTextContains("Playing with Sable Quill")
-            composeRule.onNodeWithTag("guild_pair_detail").assertTextContains("Holy Priest", substring = true)
+            composeRule.onNodeWithTag("guild_pair_headline", useUnmergedTree = true).assertTextContains("Playing with Sable Quill")
+            composeRule.onNodeWithTag("guild_pair_detail", useUnmergedTree = true).assertTextContains("Holy Priest", substring = true)
 
             // Shaman is still active and personal alt identities are still identical
             assertEquals(shaman.identity(), vm2.uiState.value.activeCharacter?.identity())
@@ -698,28 +703,30 @@ class GuildPartnerSelectionTest {
             // Pick friend's Priest for Shaman via the Guild picker
             composeRule.onNodeWithTag("nav_tab_guild").performClick()
             composeRule.waitForIdle()
-            composeRule.onNodeWithTag("guild_pair_change_btn").performClick()
+            composeRule.onNodeWithTag("guild_header_more_btn").performClick()
+            composeRule.onNodeWithTag("guild_change_partner_menu_item").performClick()
             composeRule.waitForIdle()
             composeRule.onNodeWithTag("guild_pair_option_$priestSlug").performClick()
             composeRule.waitForIdle()
-            composeRule.onNodeWithTag("guild_pair_headline").assertTextContains("Playing with Sable Quill")
+            composeRule.onNodeWithTag("guild_pair_headline", useUnmergedTree = true).assertTextContains("Playing with Sable Quill")
 
             // Switch active character to saved personal alt -> alt starts with NO partner picked
             vm1.selectCharacter(personalAlt.id)
             composeRule.waitForIdle()
-            composeRule.onNodeWithTag("guild_pair_headline").assertTextContains("Vora · No partner picked")
+            composeRule.onAllNodesWithTag("guild_active_partner_chip").assertCountEquals(0)
 
             // Pick a different guildmate for the personal alt -> Shaman's Priest pairing stays intact
-            composeRule.onNodeWithTag("guild_pair_change_btn").performClick()
+            composeRule.onNodeWithTag("guild_header_more_btn").performClick()
+            composeRule.onNodeWithTag("guild_change_partner_menu_item").performClick()
             composeRule.waitForIdle()
             composeRule.onNodeWithTag("guild_pair_option_$otherGuildmateSlug").performClick()
             composeRule.waitForIdle()
-            composeRule.onNodeWithTag("guild_pair_headline").assertTextContains("Playing with Kora Heilt")
+            composeRule.onNodeWithTag("guild_pair_headline", useUnmergedTree = true).assertTextContains("Playing with Kora Heilt")
 
             // Switch back to Shaman before closing
             vm1.selectCharacter(shaman.id)
             composeRule.waitForIdle()
-            composeRule.onNodeWithTag("guild_pair_headline").assertTextContains("Playing with Sable Quill")
+            composeRule.onNodeWithTag("guild_pair_headline", useUnmergedTree = true).assertTextContains("Playing with Sable Quill")
 
             // Close and reopen offline against same stores
             sessionSlot.value = null
@@ -818,10 +825,8 @@ class GuildPartnerSelectionTest {
             // Open Guild tab and partner picker
             composeRule.onNodeWithTag("nav_tab_guild").performClick()
             composeRule.waitForIdle()
-            composeRule.waitUntil(3_000) {
-                composeRule.onAllNodesWithTag("guild_pair_change_btn").fetchSemanticsNodes().isNotEmpty()
-            }
-            composeRule.onNodeWithTag("guild_pair_change_btn").performClick()
+            composeRule.onNodeWithTag("guild_header_more_btn").performClick()
+            composeRule.onNodeWithTag("guild_change_partner_menu_item").performClick()
             composeRule.waitForIdle()
 
             // Neither active character nor owned alt appears; non-owned guildmate remains pairable
@@ -829,13 +834,15 @@ class GuildPartnerSelectionTest {
             composeRule.onAllNodesWithTag("guild_pair_option_$altSlug").assertCountEquals(0)
             composeRule.onNodeWithTag("guild_pair_option_$friendSlug").assertIsDisplayed()
 
+            // Dismiss picker
+            composeRule.onNodeWithTag("guild_pair_option_$friendSlug").performClick()
+            composeRule.waitForIdle()
+
             // Switch active character to altMage and verify shaman is still excluded
             vm.selectCharacter(altMage.id)
             composeRule.waitForIdle()
-            composeRule.waitUntil(3_000) {
-                composeRule.onAllNodesWithTag("guild_pair_change_btn").fetchSemanticsNodes().isNotEmpty()
-            }
-            composeRule.onNodeWithTag("guild_pair_change_btn").performClick()
+            composeRule.onNodeWithTag("guild_header_more_btn").performClick()
+            composeRule.onNodeWithTag("guild_change_partner_menu_item").performClick()
             composeRule.waitForIdle()
 
             composeRule.onAllNodesWithTag("guild_pair_option_$shamanSlug").assertCountEquals(0)

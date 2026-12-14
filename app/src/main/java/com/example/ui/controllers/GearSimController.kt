@@ -6,6 +6,7 @@ import com.example.data.PersonalStore
 import com.example.data.SavedArmoryProfileRecord
 import com.example.data.UpgradeScanResult
 import com.example.data.scoreCatalogAhGearOffers
+import com.example.data.talentFingerprintOf
 import com.example.domain.CharacterPlayIntent
 import com.example.domain.FightStyle
 import com.example.domain.ForeverCharacter
@@ -36,11 +37,17 @@ internal class GearSimController(
     fun upgradeScanKey(
         character: ForeverCharacter,
         config: SimConfig,
-        intent: CharacterPlayIntent
+        intent: CharacterPlayIntent,
+        savedArmoryProfile: SavedArmoryProfileRecord? = null
     ): String = listOf(
         CampfireMemory.key(character),
         character.level.toString(),
-        GearScore.scoringProfileKey(character, config, intent),
+        GearScore.scoringProfileKey(
+            hero = character,
+            config = config,
+            intent = intent,
+            talentFingerprintOverride = talentFingerprintOf(savedArmoryProfile)
+        ),
         character.equippedItems.joinToString(",") { "${it.slot.name}:${it.itemId}" }
     ).joinToString("|")
 
@@ -86,7 +93,7 @@ internal class GearSimController(
             }
         } ?: return
 
-        val key = upgradeScanKey(activeChar, state.simConfig, state.activePlayIntent)
+        val key = upgradeScanKey(activeChar, state.simConfig, state.activePlayIntent, state.savedArmoryProfile)
         if (!refresh && ahUpgradeScanFlow.value.scansByKey.containsKey(key)) return
         upgradeScanJob?.cancel()
         upgradeScanJob = scope.launch {
@@ -183,7 +190,13 @@ internal class GearSimController(
         val key = CampfireMemory.key(hero)
         val existingSync = personalStore.state.value.syncs[key] ?: return
         val config = localState.value.characterConfigs[characterId] ?: defaultSimPreset(hero.level < 60)
-        val nextProfileKey = GearScore.scoringProfileKey(hero, config, intent)
+        val saved = personalStore.state.value.armoryProfileFor(hero)
+        val nextProfileKey = GearScore.scoringProfileKey(
+            hero = hero,
+            config = config,
+            intent = intent,
+            talentFingerprintOverride = talentFingerprintOf(saved)
+        )
         if (existingSync.scoringProfileKey != nextProfileKey) {
             personalStore.saveCampfireSync(
                 key,

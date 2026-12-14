@@ -16,6 +16,7 @@ import com.example.data.MaruGreetingTrigger
 import com.example.data.MaruRepository
 import com.example.data.PersonalStore
 import com.example.data.SavedArmoryProfileRecord
+import com.example.data.talentFingerprintOf
 import com.example.data.SketchbookMemoryKind
 import com.example.data.SketchbookMemoryRecord
 import com.example.data.SyncSourceOutcome
@@ -248,8 +249,13 @@ internal class CampfireController(
         val config = currentUi.simConfig
         val personal = personalStore.state.value
         val intent = personal.playIntentFor(hero.id)
-        val profileKey = GearScore.scoringProfileKey(hero, config, intent)
         val saved = personal.armoryProfileFor(hero)
+        val profileKey = GearScore.scoringProfileKey(
+            hero = hero,
+            config = config,
+            intent = intent,
+            talentFingerprintOverride = talentFingerprintOf(saved)
+        )
         val url = saved?.armoryUrl ?: personal.campfire[key]?.armoryUrl
         val pool = Triple(hero.region, hero.ruleset, hero.faction)
         val poolStr = marketPoolKey(hero.region, hero.ruleset, hero.faction)

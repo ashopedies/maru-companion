@@ -28,12 +28,15 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.annotation.DrawableRes
+import com.example.R
 import com.example.data.MaterialVerdictObservation
 import com.example.domain.CharacterStats
 import com.example.domain.EquippedSlotItem
 import com.example.domain.GearScore
 import com.example.domain.GearSlot
 import com.example.domain.UpgradeCandidateResult
+import com.example.domain.WowClass
 import com.example.domain.WowFaction
 import com.example.domain.WowRegion
 import com.example.domain.WowRuleset
@@ -44,6 +47,16 @@ import com.example.ui.screens.MaterialVerdict
 import com.example.ui.theme.maruColors
 import java.util.Locale
 import kotlin.math.abs
+
+@DrawableRes
+internal fun resolveObservationBadgeDrawableRes(
+    activeClass: WowClass?,
+    matchClassLook: Boolean
+): Int = when {
+    matchClassLook && activeClass == WowClass.WARRIOR -> R.drawable.img_maru_merchant_warrior_1796561418038
+    matchClassLook && activeClass == WowClass.MAGE -> R.drawable.img_maru_merchant_mage_1796561426886
+    else -> R.drawable.img_maru_anime_merchant_1796557522819
+}
 
 internal data class MaruSingleObservation(
     val id: String,
@@ -238,8 +251,7 @@ internal fun MaruSingleObservationCard(
     modifier: Modifier = Modifier
 ) {
     val mascot = LocalMaruMascot.current
-    val avatarRes = MaruMascotResolver.resolveDrawableRes(
-        scene = MaruMascotScene.AVATAR,
+    val badgeRes = resolveObservationBadgeDrawableRes(
         activeClass = mascot.activeClass,
         matchClassLook = mascot.matchClassLook
     )
@@ -261,13 +273,14 @@ internal fun MaruSingleObservationCard(
         ) {
             Box(
                 modifier = Modifier
-                    .size(26.dp)
+                    .size(28.dp)
                     .clip(CircleShape)
-                    .border(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.55f), CircleShape)
+                    .border(1.25.dp, MaterialTheme.maruColors.coinGold.copy(alpha = 0.72f), CircleShape)
+                    .testTag("observation_merchant_badge")
             ) {
                 Image(
-                    painter = painterResource(avatarRes),
-                    contentDescription = null,
+                    painter = painterResource(badgeRes),
+                    contentDescription = "Quartermaster tip",
                     contentScale = ContentScale.Crop,
                     alignment = Alignment.TopCenter,
                     modifier = Modifier.fillMaxSize()

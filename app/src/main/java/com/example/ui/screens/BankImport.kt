@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -25,9 +26,11 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.domain.ForeverCatalog
 import com.example.domain.ForeverCharacter
@@ -35,8 +38,6 @@ import com.example.domain.MakeGoldEngine
 import com.example.ui.components.MaruCard
 import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
-import java.text.DateFormat
-import java.util.Date
 import java.util.TreeMap
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -297,6 +298,27 @@ internal fun recognizedBankReagentIds(): Set<Int> {
     return inputs + trackedTradeGoods
 }
 
+internal fun formatBankUpdatedLabel(epochMs: Long, nowMs: Long = System.currentTimeMillis()): String {
+    if (epochMs <= 0L) return "Bank not imported yet"
+    val diffMs = (nowMs - epochMs).coerceAtLeast(0L)
+    val mins = diffMs / 60_000L
+    val hours = mins / 60L
+    val days = hours / 24L
+    return when {
+        mins < 1L -> "Bank updated just now"
+        mins == 1L -> "Bank updated 1 minute ago"
+        mins < 60L -> "Bank updated $mins minutes ago"
+        hours == 1L -> "Bank updated 1 hour ago"
+        hours < 24L -> "Bank updated $hours hours ago"
+        days == 1L -> "Bank updated 1 day ago"
+        days < 14L -> "Bank updated $days days ago"
+        else -> {
+            val weeks = days / 7L
+            if (weeks == 1L) "Bank updated 1 week ago" else "Bank updated $weeks weeks ago"
+        }
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun BankImport(
@@ -304,6 +326,8 @@ internal fun BankImport(
     marked: Set<Int>,
     reagentIdsOverride: Set<Int>? = null,
     qrScannerOverride: (((String?) -> Unit) -> Unit)? = null,
+    nowMs: Long = System.currentTimeMillis(),
+    onLastImportedChanged: ((Long) -> Unit)? = null,
     onAdd: (Set<Int>) -> Unit
 ) {
     val context = LocalContext.current
@@ -469,59 +493,44 @@ internal fun BankImport(
         )
     }
 
+    val isCompactReturningState = last != 0L && partialSummary == null
     MaruCard(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 4.dp),
-        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)
+            .testTag(if (isCompactReturningState) "bank_import_compact_card" else "bank_import_full_card"),
+        contentPadding = if (isCompactReturningState) {
+            PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+        } else {
+            PaddingValues(horizontal = 14.dp, vertical = 10.dp)
+        }
     ) {
-        FlowRow(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalArrangement = Arrangement.Center
-        ) {
-            Column(
-                modifier = Modifier
-                    .weight(1f, fill = false)
-                    .padding(start = 0.dp, top = 4.dp, end = 8.dp, bottom = 4.dp),
-                verticalArrangement = Arrangement.spacedBy(2.dp)
-            ) {
-                when {
-                    partialSummary != null -> {
-                        Text(
-                            text = "${partialSummary.scannedCount} of ${partialSummary.total} pages scanned.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.testTag("bank_import_progress")
-                        )
-                        Text(
-                            text = "Remaining page(s): ${partialSummary.missingPageNumbers.joinToString(", ")}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    last != 0L -> {
-                        Text(
-                            "Imported " + DateFormat.getDateTimeInstance().format(Date(last)),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.testTag("bank_import_last_imported")
-                        )
-                    }
-                    else -> {
-                        Text(
-                            "Export bags & bank with /marubank",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            "Scan your /marubank QR code to mark materials in My Materials.",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+        if (isCompactReturningState) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = formatBankUpdatedLabel(last, nowMs),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = 8.dp)
+                            .testTag("bank_import_last_imported")
+                    )
+                    OutlinedButton(
+                        modifier = Modifier
+                            .heightIn(min = 40.dp)
+                            .testTag("bank_import_open_button"),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        onClick = { showImportOptions = true }
+                    ) {
+                        Text("Import")
                     }
                 }
-                if (feedback.isNotEmpty() && partialSummary?.let { "${it.scannedCount} of ${it.total} pages scanned." } != feedback) {
+                if (feedback.isNotEmpty()) {
                     Text(
                         feedback,
                         style = MaterialTheme.typography.bodySmall,
@@ -530,28 +539,76 @@ internal fun BankImport(
                     LaunchedEffect(feedback) { delay(6000); feedback = "" }
                 }
             }
-            if (partialSummary != null) {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        } else {
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalArrangement = Arrangement.Center
+            ) {
+                Column(
+                    modifier = Modifier
+                        .weight(1f, fill = false)
+                        .padding(start = 0.dp, top = 4.dp, end = 8.dp, bottom = 4.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    if (partialSummary != null) {
+                        Text(
+                            text = "${partialSummary.scannedCount} of ${partialSummary.total} pages scanned.",
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.testTag("bank_import_progress")
+                        )
+                        Text(
+                            text = "Remaining page(s): ${partialSummary.missingPageNumbers.joinToString(", ")}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    } else {
+                        Text(
+                            "Export bags & bank with /marubank",
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            "Scan your /marubank QR code to mark materials in My Materials.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    if (feedback.isNotEmpty() && partialSummary?.let { "${it.scannedCount} of ${it.total} pages scanned." } != feedback) {
+                        Text(
+                            feedback,
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.testTag("bank_import_feedback")
+                        )
+                        LaunchedEffect(feedback) { delay(6000); feedback = "" }
+                    }
+                }
+                if (partialSummary != null) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Button(
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("bank_import_continue_button"),
+                            onClick = { showImportOptions = true }
+                        ) { Text("Scan next page") }
+                        TextButton(
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("bank_import_card_cancel_button"),
+                            onClick = ::cancelActiveScan
+                        ) { Text("Cancel") }
+                    }
+                } else {
                     OutlinedButton(
                         modifier = Modifier
                             .heightIn(min = 48.dp)
-                            .testTag("bank_import_continue_button"),
+                            .testTag("bank_import_open_button"),
                         onClick = { showImportOptions = true }
-                    ) { Text("Continue scan") }
-                    TextButton(
-                        modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("bank_import_card_cancel_button"),
-                        onClick = ::cancelActiveScan
-                    ) { Text("Cancel") }
+                    ) { Text("Import bank") }
                 }
-            } else {
-                OutlinedButton(
-                    modifier = Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag("bank_import_open_button"),
-                    onClick = { showImportOptions = true }
-                ) { Text("Import bank") }
             }
         }
     }
@@ -567,12 +624,13 @@ internal fun BankImport(
     val recognized = decoded.ids.intersect(reagents)
     val additions = recognized - marked
     fun importDecoded(linkSource: Boolean) {
-        val nowMs = System.currentTimeMillis()
+        val importEpochMs = System.currentTimeMillis()
         if (additions.isNotEmpty()) onAdd(additions)
-        last = nowMs
+        last = importEpochMs
         val edit = prefs.edit().putLong(character.id, last)
         if (linkSource) edit.putString(identity, character.id)
         edit.apply()
+        onLastImportedChanged?.invoke(last)
         val parts = buildList {
             add(character.name)
             add("${recognized.size} recognized")

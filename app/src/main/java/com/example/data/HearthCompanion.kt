@@ -756,8 +756,7 @@ object HearthCompanion {
             val isWand = change.incoming.slot == GearSlot.RANGED &&
                 hero.wowClass in setOf(WowClass.PRIEST, WowClass.MAGE, WowClass.WARLOCK)
             val headline = if (isWand) {
-                "$shortName replaced ${hero.name.substringBefore(' ')}'s wand"
-                    .replace("${shortName} replaced ${shortName}'s wand", "$shortName finally replaced ${if (hero.wowClass == WowClass.PRIEST) "her" else "a"} wand")
+                "$shortName finally replaced a wand"
             } else {
                 "$shortName equipped $incomingName"
             }

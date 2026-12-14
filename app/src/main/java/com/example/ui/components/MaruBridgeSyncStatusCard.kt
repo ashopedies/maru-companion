@@ -15,6 +15,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.Radar
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.SyncProblem
 import androidx.compose.material3.CircularProgressIndicator
@@ -117,6 +118,30 @@ fun MaruBridgeSyncStatusCard(
                         .weight(1f)
                         .testTag("${testTagPrefix}_sync_status_text")
                 )
+            }
+            val radarSummaryText = link.lastRadarSummary?.takeIf { link.lastRadarAlertCount > 0 && it.isNotBlank() }
+            if (radarSummaryText != null) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Radar,
+                        contentDescription = "Market Radar alerts after sync",
+                        tint = MaterialTheme.maruColors.dealGreen,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Text(
+                        text = radarSummaryText,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.maruColors.dealGreen,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.testTag("${testTagPrefix}_radar_summary_text")
+                    )
+                }
             }
             Row(
                 modifier = Modifier.fillMaxWidth(),

@@ -20,7 +20,9 @@ import com.example.domain.FarmGoldOpportunity
 import com.example.domain.ForeverCharacter
 import com.example.domain.ItemPriceHistoryRecord
 import com.example.domain.MakeGoldFilterState
+import com.example.domain.MarketAlertSummary
 import com.example.domain.MarketItemSnapshot
+import com.example.domain.MarketRadarPreferences
 import com.example.domain.PinnedGoldPlan
 import com.example.domain.ProfessionCostSummary
 import com.example.domain.ResetTimerInfo
@@ -88,6 +90,8 @@ data class MaruUiState(
     val inspectingMarketItemId: Int? = null,
     val inspectedItemHistory: ItemPriceHistoryRecord? = null,
     val marketHistoryRevision: Long = 0L,
+    val marketRadarSummary: MarketAlertSummary = MarketAlertSummary(),
+    val marketRadarPrefs: MarketRadarPreferences = MarketRadarPreferences(),
     val settingsSheetOpen: Boolean = false,
     val enchantReminders: Boolean = true,
     val levelingSelection: Set<String>? = null,
@@ -180,7 +184,7 @@ data class GuildRosterRefreshProgress(
                 val step = (checkedCount + 1).coerceAtMost(totalCount)
                 "Checking $step of $totalCount…"
             }
-            else -> "Refreshing roster details…"
+            else -> "Refreshing specs & professions…"
         }
 }
 

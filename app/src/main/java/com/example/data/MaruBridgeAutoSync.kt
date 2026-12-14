@@ -26,7 +26,9 @@ data class MaruBridgeLinkMetadata(
     val lastSyncedAtEpochMs: Long? = null,
     val persistableGrantHeld: Boolean = true,
     val consecutiveFailures: Int = 0,
-    val needsReselection: Boolean = false
+    val needsReselection: Boolean = false,
+    val lastRadarAlertCount: Int = 0,
+    val lastRadarSummary: String? = null
 ) {
     companion object {
         const val DEFAULT_DISPLAY_NAME = "MaruBridge.lua"

@@ -139,7 +139,8 @@ data class ItemMarketQuoteFacts(
     val vendorPriceCopper: Long? = null,
     val historyCoverage: com.example.domain.PriceHistoryCoverage = com.example.domain.PriceHistoryCoverage.UNKNOWN,
     val bidCopper: Long? = null,
-    val hasObservedBuyout: Boolean = minBuyoutCopper != null && minBuyoutCopper > 0L
+    val hasObservedBuyout: Boolean = minBuyoutCopper != null && minBuyoutCopper > 0L,
+    val hasActiveDealOrSpike: Boolean = false
 )
 
 data class ItemRecipeContext(
@@ -417,6 +418,7 @@ fun HearthItemSummaryRow(
     marketLabel: String? = null,
     quoteAgeLabel: String? = null,
     pointsDeltaLabel: String? = null,
+    isVerifiedPositiveDelta: Boolean? = null,
     sourceLabel: String? = null,
     inventoryLocation: ItemInventoryLocation? = null,
     iconSize: Dp = 44.dp
@@ -493,9 +495,16 @@ fun HearthItemSummaryRow(
                             )
                         }
                         if (!pointsDeltaLabel.isNullOrBlank()) {
+                            val trimmed = pointsDeltaLabel.trim()
+                            val isNegative = trimmed.startsWith("-")
+                            val isZeroOrText = trimmed == "+0%" || trimmed == "0%" || trimmed == "+0.0%" ||
+                                (!trimmed.startsWith("+") && !isNegative)
+                            val positive = isVerifiedPositiveDelta ?: (!isNegative && !isZeroOrText)
+                            val neutral = (!positive && !isNegative) || isZeroOrText
                             TrendDeltaBadge(
                                 deltaText = pointsDeltaLabel,
-                                isPositive = !pointsDeltaLabel.trimStart().startsWith("-")
+                                isPositive = positive,
+                                isNeutral = neutral
                             )
                         }
                     }
@@ -1184,7 +1193,8 @@ private fun MarketQuoteAndHistoryCard(
                 fallbackObservedAtEpochMs = quote.observedAtEpochMs.takeIf { quote.hasObservedBuyout },
                 fallbackMarketLabel = quote.marketPoolLabel,
                 referenceNowMs = referenceNowMs,
-                coverage = quote.historyCoverage
+                coverage = quote.historyCoverage,
+                hasActiveDealOrSpike = quote.hasActiveDealOrSpike
             )
         }
     }
@@ -1692,10 +1702,17 @@ private fun SwapComparisonSheetBody(
                 )
             } else {
                 comparison.rawStatDeltas.forEach { rawLine ->
+                    val trimmed = rawLine.trimStart()
+                    val deltaColor = when {
+                        trimmed.startsWith("+") -> MaterialTheme.maruColors.dealGreen
+                        trimmed.startsWith("-") -> MaterialTheme.maruColors.alertRed
+                        else -> MaterialTheme.colorScheme.onSurface
+                    }
                     Text(
                         text = rawLine,
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurface
+                        fontWeight = if (trimmed.startsWith("+") || trimmed.startsWith("-")) FontWeight.Medium else FontWeight.Normal,
+                        color = deltaColor
                     )
                 }
             }
@@ -1916,6 +1933,10 @@ internal fun buildUpgradeOfferSheetData(
     nowMs: Long = System.currentTimeMillis()
 ): MaruItemSheetData {
     val item = offer.item
+    val isAhOffer = item.acquireType == com.example.domain.ItemAcquireType.AH_BOE ||
+        (offer.ahPriceCopper != null && offer.ahPriceCopper > 0L)
+    val dropMeta = if (!isAhOffer) com.example.domain.GearUpgradeBrowser.resolveDropMeta(item) else null
+    val resolvedSource = dropMeta?.summaryBadge() ?: item.sourceLocation.ifBlank { "Auction House" }
     val base = HearthItemCatalogIndex.resolveBaseItemFacts(
         itemId = item.itemId,
         fallbackName = item.name,
@@ -1923,7 +1944,7 @@ internal fun buildUpgradeOfferSheetData(
         fallbackRarity = item.rarity,
         fallbackItemLevel = item.itemLevel,
         fallbackRequiredLevel = item.requiredLevel,
-        fallbackSource = item.sourceLocation.ifBlank { "Auction House" },
+        fallbackSource = resolvedSource,
         fallbackStats = item.stats,
         marketItem = marketItem
     )
@@ -1934,11 +1955,16 @@ internal fun buildUpgradeOfferSheetData(
     } else {
         "Quote age unknown"
     }
-    val notes = offer.longevityLabel
+    val weaponSpeedNote = if (item.weaponSpeedSec != null && item.weaponSpeedSec > 0.0 && item.stats.weaponDps > 0.05) {
+        "Weapon speed ${String.format(Locale.US, "%.2f", item.weaponSpeedSec)} sec · ${String.format(Locale.US, "%.1f", item.stats.weaponDps)} DPS"
+    } else {
+        null
+    }
+    val notes = (offer.longevityLabel
         .lineSequence()
         .map { it.trim() }
         .filter { it.isNotBlank() }
-        .toList()
+        .toList() + listOfNotNull(weaponSpeedNote)).distinct()
     val removedOffhand = notes
         .firstOrNull { it.startsWith("Also removes ", ignoreCase = true) }
         ?.removePrefix("Also removes ")
@@ -1976,10 +2002,17 @@ internal fun buildUpgradeOfferSheetData(
     val resolvedProfileLabel = scorer?.profile?.displayName ?: profileLabel.ifBlank { "Character gear profile" }
     val assumptions = character?.let { scorer?.talentDisclosure(it) } ?: scorer?.profile?.assumptionsNote
     val mainReason = if (liveExplanation != null || scorer != null) {
-        buildSwapMainReason(liveExplanation, replacedName, resolvedProfileLabel)
+        buildSwapMainReason(
+            explanation = liveExplanation,
+            replacedName = replacedName,
+            profileLabel = resolvedProfileLabel,
+            isSoon = character != null && item.requiredLevel > character.level,
+            requiredLevel = item.requiredLevel
+        )
     } else {
         notes.firstOrNull()
     }
+    val includeMarketQuote = isAhOffer || offer.ahPriceCopper != null || marketItem?.hasObservedQuote == true
 
     return MaruItemSheetData(
         baseItem = base,
@@ -1988,17 +2021,20 @@ internal fun buildUpgradeOfferSheetData(
             equippedItem = equipped,
             isViewingEquippedItem = false
         ),
-        marketQuote = ItemMarketQuoteFacts(
-            historyCoverage = com.example.domain.priceHistoryCoverage(item.itemId),
-            minBuyoutCopper = offer.ahPriceCopper ?: marketItem?.minBuyoutCopper,
-            marketPoolLabel = marketPoolLabel,
-            observedAtEpochMs = quoteTs,
-            quoteAgeLabel = quoteAge,
-            quantity = marketItem?.quantity,
-            isOfflineOrCached = isOfflineOrCached || marketItem?.isStale == true,
-            sourceLabel = marketItem?.sourceLabel?.takeIf { it.isNotBlank() } ?: "AHledger",
-            marketAvg7dCopper = marketItem?.marketAvg7dCopper
-        ),
+        marketQuote = if (includeMarketQuote) {
+            ItemMarketQuoteFacts(
+                historyCoverage = com.example.domain.priceHistoryCoverage(item.itemId),
+                minBuyoutCopper = offer.ahPriceCopper ?: marketItem?.minBuyoutCopper,
+                marketPoolLabel = marketPoolLabel,
+                observedAtEpochMs = quoteTs,
+                quoteAgeLabel = quoteAge,
+                quantity = marketItem?.quantity,
+                isOfflineOrCached = isOfflineOrCached || marketItem?.isStale == true,
+                sourceLabel = marketItem?.sourceLabel?.takeIf { it.isNotBlank() } ?: "AHledger",
+                marketAvg7dCopper = marketItem?.marketAvg7dCopper,
+                hasActiveDealOrSpike = hasActiveDealOrSpike(marketItem)
+            )
+        } else null,
         swapComparison = ItemSwapComparison(
             slot = item.slot,
             candidateName = base.name,
@@ -2018,7 +2054,7 @@ internal fun buildUpgradeOfferSheetData(
             gainPerGold = resolvedGainPerGold,
             priceCopper = offer.ahPriceCopper,
             marketPoolLabel = marketPoolLabel,
-            quoteAgeLabel = quoteAge,
+            quoteAgeLabel = if (includeMarketQuote) quoteAge else dropMeta?.summaryBadge(),
             scoreNotes = notes,
             rawStatDeltas = rawStatDeltas,
             weightedContributions = liveExplanation?.statBreakdown.orEmpty(),
@@ -2080,7 +2116,8 @@ fun buildEquippedItemSheetData(
             sourceLabel = marketItem?.sourceLabel ?: "AHledger",
             marketAvg7dCopper = marketItem?.takeIf { it.hasObservedQuote }?.marketAvg7dCopper,
             bidCopper = marketItem?.bidCopper,
-            hasObservedBuyout = marketItem?.hasObservedQuote == true
+            hasObservedBuyout = marketItem?.hasObservedQuote == true,
+            hasActiveDealOrSpike = hasActiveDealOrSpike(marketItem)
         ),
         swapComparison = if (replacedItem != null || scoreNotes.isNotEmpty() || deltaPoints != null) {
             ItemSwapComparison(
@@ -2199,7 +2236,8 @@ fun buildUnifiedItemSheetData(
         marketAvg7dCopper = marketItem?.takeIf { it.hasObservedQuote }?.marketAvg7dCopper,
         vendorPriceCopper = MakeGoldEngine.vendorPriceFor(itemId),
         bidCopper = marketItem?.bidCopper,
-        hasObservedBuyout = hasBuyoutQuote
+        hasObservedBuyout = hasBuyoutQuote,
+        hasActiveDealOrSpike = hasActiveDealOrSpike(marketItem)
     )
 
     val pinnedItemIds = uiState.pinnedGoldPlans.map { it.targetItemId }.toSet()

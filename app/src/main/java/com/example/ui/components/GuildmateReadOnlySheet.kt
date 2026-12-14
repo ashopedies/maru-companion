@@ -1,7 +1,9 @@
 package com.example.ui.components
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -14,6 +16,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -39,6 +42,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -167,6 +171,7 @@ internal fun GuildmateReadOnlySheetContent(
     }
     val blizzardUpdatedIso = preview?.blizzardLastUpdatedIso ?: cached?.blizzardLastUpdatedIso
     val lastCheckedMs = preview?.fetchedAtEpochMs ?: cached?.lastCheckedAtEpochMs?.takeIf { it > 0L }
+    val reducedMotion = rememberReducedMotion()
 
     Column(
         modifier = Modifier
@@ -230,18 +235,24 @@ internal fun GuildmateReadOnlySheetContent(
                             .testTag("guildmate_sheet_name")
                     )
                     planningNote?.owner?.let { owner ->
-                        Surface(
-                            shape = RoundedCornerShape(6.dp),
-                            color = MaterialTheme.colorScheme.secondaryContainer,
-                            modifier = Modifier.testTag("guildmate_sheet_owner_badge")
+                        HearthInkStampBadge(
+                            stampKey = owner.name,
+                            reducedMotion = reducedMotion,
+                            modifier = Modifier.testTag("guildmate_owner_ink_stamp")
                         ) {
-                            Text(
-                                text = owner.label,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                            )
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = MaterialTheme.colorScheme.secondaryContainer,
+                                modifier = Modifier.testTag("guildmate_sheet_owner_badge")
+                            ) {
+                                Text(
+                                    text = owner.label,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
                         }
                     }
                 }
@@ -286,9 +297,9 @@ internal fun GuildmateReadOnlySheetContent(
                 verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 Text(
-                    text = "ARMORY SPEC & FRESHNESS",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.maruColors.mutedText,
+                    text = "Armory spec and freshness",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     fontWeight = FontWeight.SemiBold
                 )
                 val specLine = when {
@@ -357,8 +368,8 @@ internal fun GuildmateReadOnlySheetContent(
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text(
-                        text = "YOUR LOCAL PLANNING NOTE",
-                        style = MaterialTheme.typography.labelSmall,
+                        text = "Your local planning note",
+                        style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.primary,
                         fontWeight = FontWeight.SemiBold
                     )
@@ -604,9 +615,9 @@ internal fun GuildmateReadOnlySheetContent(
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Text(
-                        text = "PROFESSIONS",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.maruColors.mutedText,
+                        text = "Professions",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                         fontWeight = FontWeight.SemiBold
                     )
                     effectiveProfessions.forEach { prof ->
@@ -634,13 +645,18 @@ internal fun GuildmateReadOnlySheetContent(
                                     )
                                 }
                             }
-                            Text(
-                                text = GuildPlanning.formatProfessionSkill(prof.skillPoints, prof.maxSkillPoints),
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontFamily = maruTabularFontFamily(),
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.primary
-                            )
+                            HearthInkStampBadge(
+                                stampKey = "${prof.name}:${prof.skillPoints}",
+                                reducedMotion = reducedMotion
+                            ) {
+                                Text(
+                                    text = GuildPlanning.formatProfessionSkill(prof.skillPoints, prof.maxSkillPoints),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontFamily = maruTabularFontFamily(),
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
                         }
                     }
                     Text(

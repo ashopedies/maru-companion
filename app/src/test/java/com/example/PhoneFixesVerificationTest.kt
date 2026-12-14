@@ -61,7 +61,7 @@ import org.robolectric.annotation.Config
 import java.io.File
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [36], qualifiers = "w412dp-h915dp-xxhdpi")
+@Config(sdk = [34], qualifiers = "w412dp-h915dp-xxhdpi")
 class PhoneFixesVerificationTest {
 
     @get:Rule
@@ -523,10 +523,12 @@ class PhoneFixesVerificationTest {
             db.execSQL("INSERT INTO items (id, name, quality, quality_name, item_level, required_level, item_class, subclass, inventory_type, slot, strength, stamina, armor) VALUES (70001, 'Verified Mail Hauberk', 3, 'Rare', 48, 43, 'Armor', 'Mail', 5, 'chest', 14, 12, 320)")
             // 2. Missing/blank name in SQLite (unverified item name)
             db.execSQL("INSERT INTO items (id, name, quality, quality_name, item_level, required_level, item_class, subclass, inventory_type, slot, strength, stamina, armor) VALUES (70002, '', 3, 'Rare', 50, 45, 'Armor', 'Mail', 5, 'chest', 22, 18, 350)")
-            // 3. Estimated/unverified row
-            db.execSQL("INSERT INTO items (id, name, quality, quality_name, item_level, required_level, item_class, subclass, inventory_type, slot, strength, estimated) VALUES (70003, 'Estimated Hauberk', 3, 'Rare', 50, 45, 'Armor', 'Mail', 5, 'chest', 25, 1)")
+            // 3. Hidden / unverified DB flag row
+            db.execSQL("INSERT INTO items (id, name, quality, quality_name, item_level, required_level, item_class, subclass, inventory_type, slot, strength, hidden) VALUES (70003, 'Hidden Hauberk', 3, 'Rare', 50, 45, 'Armor', 'Mail', 5, 'chest', 25, 1)")
             // 4. Common white mail armor with zero secondary stats (only armor)
             db.execSQL("INSERT INTO items (id, name, quality, quality_name, item_level, required_level, item_class, subclass, inventory_type, slot, armor) VALUES (70004, 'Plain Vendor Mail', 1, 'Common', 45, 40, 'Armor', 'Mail', 5, 'chest', 280)")
+            // 5. Classic DB2 baseline row marked estimated=1 with real secondary stats
+            db.execSQL("INSERT INTO items (id, name, quality, quality_name, item_level, required_level, item_class, subclass, inventory_type, slot, strength, stamina, estimated) VALUES (70005, 'Classic Estimated Hauberk', 3, 'Rare', 49, 44, 'Armor', 'Mail', 5, 'chest', 12, 10, 1)")
         }
 
         val pool = "forever.normal.horde.eu"
@@ -534,11 +536,12 @@ class PhoneFixesVerificationTest {
         val nowMs = System.currentTimeMillis()
         val observedSec = (nowMs - 300_000L) / 1000L
         val ahlPayload = buildString {
-            appendLine("AHL1|forever/normal/horde/eu|$observedSec|4")
+            appendLine("AHL1|forever/normal/horde/eu|$observedSec|5")
             appendLine("70001:50000:50000:2:::::")
             appendLine("70002:10000:10000:2:::::")
             appendLine("70003:10000:10000:2:::::")
             appendLine("70004:5000:5000:2:::::")
+            appendLine("70005:40000:40000:2:::::")
         }
         store.save(pool, ahlPayload, nowMs)
 
@@ -563,7 +566,10 @@ class PhoneFixesVerificationTest {
         )
 
         assertNotNull(result)
-        assertEquals(listOf("Verified Mail Hauberk"), result!!.offers.map { it.item.name })
+        assertEquals(
+            setOf("Verified Mail Hauberk", "Classic Estimated Hauberk"),
+            result!!.offers.map { it.item.name }.toSet()
+        )
         assertEquals(1, result.skipReasons["Unverified item name"])
         assertEquals(1, result.skipReasons["Unverified item data"])
         assertEquals(1, result.skipReasons["Unverified / common item without stats"])

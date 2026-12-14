@@ -1113,7 +1113,52 @@ object GuildLedger {
             ?.takeIf { it.arrivalKey !in acknowledgedArrivalKeys }
 
     /**
+     * Reconciles a character's effective current level across stored Armory profile data,
+     * Guild roster snapshots, and level-up milestones without regressing unexpectedly.
+     */
+    fun reconcileCharacterLevel(
+        character: ForeverCharacter,
+        followedGuilds: List<FollowedGuildRecord>,
+        savedArmoryProfiles: Map<String, SavedArmoryProfileRecord>
+    ): Int {
+        val charNameLower = character.name.trim().lowercase(Locale.ROOT)
+        val charSlug = slugify(character.name)
+        var maxLevel = character.level.coerceIn(1, 60)
+
+        savedArmoryProfiles[character.id]?.cachedCharacter?.let { saved ->
+            if (saved.level in 1..60 && saved.level > maxLevel) {
+                maxLevel = saved.level
+            }
+        }
+
+        for (guild in followedGuilds) {
+            if (guild.region != character.region) continue
+            val allMembers = (guild.latest?.members.orEmpty() + guild.baseline?.members.orEmpty())
+            for (m in allMembers) {
+                if (m.hasVerifiedLevel && (m.normalizedSlug == charSlug || m.name.trim().lowercase(Locale.ROOT) == charNameLower)) {
+                    if (m.level in 1..60 && m.level > maxLevel) {
+                        maxLevel = m.level
+                    }
+                }
+            }
+            for (milestone in guild.lastMilestones) {
+                if (milestone.kind == GuildMilestoneKind.LEVEL_UP || milestone.kind == GuildMilestoneKind.HIT_MAX_LEVEL) {
+                    if ((milestone.characterSlug == charSlug || milestone.memberName?.trim()?.lowercase(Locale.ROOT) == charNameLower) && milestone.toLevel != null) {
+                        val toLv = milestone.toLevel!!.coerceIn(1, 60)
+                        if (toLv > maxLevel) {
+                            maxLevel = toLv
+                        }
+                    }
+                }
+            }
+        }
+
+        return maxLevel
+    }
+
+    /**
      * Produces the Campfire dated guild-changes summary only when recent guild changes exist
+
      * inside Campfire's automatic retention windows (8h for joins, 24h for level-ups).
      * Each displayed event carries its own individual relative timestamp instead of sharing a
      * single container header timestamp.

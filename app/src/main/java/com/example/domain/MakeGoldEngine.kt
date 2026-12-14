@@ -218,6 +218,66 @@ object MakeGoldEngine {
             confirmedOutputQuantity = 1
         ),
         GoldCraftSpec(
+            finishedItemId = 20748,
+            name = "Brilliant Mana Oil",
+            profession = "Enchanting",
+            requiredSkill = 300,
+            requiresLearnedRecipe = true,
+            recipeSourceHint = "Zandalar Tribe vendor (Rin'wosho)",
+            reagents = listOf(14344 to 2, 8831 to 3, 18256 to 1),
+            confirmedOutputQuantity = 1
+        ),
+        GoldCraftSpec(
+            finishedItemId = 20747,
+            name = "Lesser Mana Oil",
+            profession = "Enchanting",
+            requiredSkill = 250,
+            requiresLearnedRecipe = true,
+            recipeSourceHint = "Silithus / Enchanting supplier",
+            reagents = listOf(11176 to 3, 8831 to 2, 8925 to 1),
+            confirmedOutputQuantity = 1
+        ),
+        GoldCraftSpec(
+            finishedItemId = 20746,
+            name = "Lesser Wizard Oil",
+            profession = "Enchanting",
+            requiredSkill = 200,
+            requiresLearnedRecipe = true,
+            recipeSourceHint = "Enchanting supplier vendor",
+            reagents = listOf(11137 to 3, 17035 to 2, 3372 to 1),
+            confirmedOutputQuantity = 1
+        ),
+        GoldCraftSpec(
+            finishedItemId = 12810,
+            name = "Enchanted Leather",
+            profession = "Enchanting",
+            requiredSkill = 250,
+            requiresLearnedRecipe = false,
+            recipeSourceHint = "Enchanting trainer",
+            reagents = listOf(8170 to 1, 16202 to 1),
+            confirmedOutputQuantity = 1
+        ),
+        GoldCraftSpec(
+            finishedItemId = 11287,
+            name = "Lesser Magic Wand",
+            profession = "Enchanting",
+            requiredSkill = 10,
+            requiresLearnedRecipe = false,
+            recipeSourceHint = "Enchanting trainer",
+            reagents = listOf(4470 to 1, 10938 to 1),
+            confirmedOutputQuantity = 1
+        ),
+        GoldCraftSpec(
+            finishedItemId = 11288,
+            name = "Greater Magic Wand",
+            profession = "Enchanting",
+            requiredSkill = 70,
+            requiresLearnedRecipe = false,
+            recipeSourceHint = "Enchanting trainer",
+            reagents = listOf(4470 to 1, 10939 to 1),
+            confirmedOutputQuantity = 1
+        ),
+        GoldCraftSpec(
             finishedItemId = 18262,
             name = "Elemental Sharpening Stone",
             profession = "Blacksmithing",
@@ -228,6 +288,147 @@ object MakeGoldEngine {
             confirmedOutputQuantity = 1
         ),
         GoldCraftSpec(
+            finishedItemId = 12404,
+            name = "Dense Sharpening Stone",
+            profession = "Blacksmithing",
+            requiredSkill = 250,
+            requiresLearnedRecipe = false,
+            recipeSourceHint = "Blacksmithing trainer",
+            reagents = listOf(12365 to 1),
+            confirmedOutputQuantity = 1
+        ),
+        GoldCraftSpec(
+            finishedItemId = 12643,
+            name = "Dense Weightstone",
+            profession = "Blacksmithing",
+            requiredSkill = 250,
+            requiresLearnedRecipe = false,
+            recipeSourceHint = "Blacksmithing trainer",
+            reagents = listOf(12365 to 1, 14047 to 1),
+            confirmedOutputQuantity = 1
+        ),
+        GoldCraftSpec(
+            finishedItemId = 12644,
+            name = "Dense Grinding Stone",
+            profession = "Blacksmithing",
+            requiredSkill = 250,
+            requiresLearnedRecipe = false,
+            recipeSourceHint = "Blacksmithing trainer",
+            reagents = listOf(12365 to 4),
+            confirmedOutputQuantity = 1
+        ),
+        GoldCraftSpec(
+            finishedItemId = 12645,
+            name = "Thorium Shield Spike",
+            profession = "Blacksmithing",
+            requiredSkill = 275,
+            requiresLearnedRecipe = true,
+            recipeSourceHint = "High-level world drop",
+            reagents = listOf(12359 to 4, 12644 to 4, 7076 to 2),
+            confirmedOutputQuantity = 1
+        ),
+        GoldCraftSpec(
+            finishedItemId = 7969,
+            name = "Mithril Spurs",
+            profession = "Blacksmithing",
+            requiredSkill = 215,
+            requiresLearnedRecipe = true,
+            recipeSourceHint = "Mid-level world drop",
+            reagents = listOf(3860 to 4, 7966 to 3),
+            confirmedOutputQuantity = 1
+        ),
+        GoldCraftSpec(
+            finishedItemId = 15872,
+            name = "Arcanite Skeleton Key",
+            profession = "Blacksmithing",
+            requiredSkill = 275,
+            requiresLearnedRecipe = false,
+            recipeSourceHint = "Blacksmithing trainer",
+            reagents = listOf(12360 to 1, 12644 to 1),
+            confirmedOutputQuantity = 2
+        ),
+        GoldCraftSpec(
+            finishedItemId = 16206,
+            name = "Arcanite Rod",
+            profession = "Blacksmithing",
+            requiredSkill = 275,
+            requiresLearnedRecipe = false,
+            recipeSourceHint = "Blacksmithing trainer",
+            reagents = listOf(12360 to 3, 12644 to 1),
+            confirmedOutputQuantity = 1
+        ),
+        GoldCraftSpec(
+            finishedItemId = 14048,
+            name = "Bolt of Runecloth",
+            profession = "Tailoring",
+            requiredSkill = 250,
+            requiresLearnedRecipe = false,
+            recipeSourceHint = "Tailoring trainer",
+            reagents = listOf(14047 to 5),
+            confirmedOutputQuantity = 1
+        ),
+        GoldCraftSpec(
+            finishedItemId = 14046,
+            name = "Runecloth Bag",
+            profession = "Tailoring",
+            requiredSkill = 260,
+            requiresLearnedRecipe = true,
+            recipeSourceHint = "Winterspring vendor (Qia)",
+            reagents = listOf(14048 to 5, 8170 to 2, 14341 to 1),
+            confirmedOutputQuantity = 1
+        ),
+        GoldCraftSpec(
+            finishedItemId = 14342,
+            name = "Mooncloth",
+            profession = "Tailoring",
+            requiredSkill = 250,
+            requiresLearnedRecipe = true,
+            recipeSourceHint = "Winterspring vendor (Qia)",
+            reagents = listOf(14256 to 2),
+            confirmedOutputQuantity = 1,
+            cooldownMinutes = 5760
+        ),
+        GoldCraftSpec(
+            finishedItemId = 14155,
+            name = "Mooncloth Bag",
+            profession = "Tailoring",
+            requiredSkill = 300,
+            requiresLearnedRecipe = true,
+            recipeSourceHint = "High-level world drop",
+            reagents = listOf(14048 to 4, 14342 to 1, 14341 to 1),
+            confirmedOutputQuantity = 1
+        ),
+        GoldCraftSpec(
+            finishedItemId = 19682,
+            name = "Bloodvine Vest",
+            profession = "Tailoring",
+            requiredSkill = 300,
+            requiresLearnedRecipe = true,
+            recipeSourceHint = "Zandalar Tribe vendor (Rin'wosho)",
+            reagents = listOf(14342 to 3, 19726 to 5, 12804 to 4, 14048 to 4, 14227 to 2),
+            confirmedOutputQuantity = 1
+        ),
+        GoldCraftSpec(
+            finishedItemId = 19683,
+            name = "Bloodvine Leggings",
+            profession = "Tailoring",
+            requiredSkill = 300,
+            requiresLearnedRecipe = true,
+            recipeSourceHint = "Zandalar Tribe vendor (Rin'wosho)",
+            reagents = listOf(14342 to 4, 19726 to 4, 12804 to 4, 14048 to 4, 14227 to 2),
+            confirmedOutputQuantity = 1
+        ),
+        GoldCraftSpec(
+            finishedItemId = 19684,
+            name = "Bloodvine Boots",
+            profession = "Tailoring",
+            requiredSkill = 300,
+            requiresLearnedRecipe = true,
+            recipeSourceHint = "Zandalar Tribe vendor (Rin'wosho)",
+            reagents = listOf(14342 to 3, 19726 to 3, 12810 to 4, 14048 to 4, 14227 to 4),
+            confirmedOutputQuantity = 1
+        ),
+        GoldCraftSpec(
             finishedItemId = 15063,
             name = "Devilsaur Gauntlets",
             profession = "Leatherworking",
@@ -235,6 +436,136 @@ object MakeGoldEngine {
             requiresLearnedRecipe = true,
             recipeSourceHint = "Tribal Leatherworking / Un'Goro drop",
             reagents = listOf(8170 to 30, 15417 to 8, 14341 to 1),
+            confirmedOutputQuantity = 1
+        ),
+        GoldCraftSpec(
+            finishedItemId = 15062,
+            name = "Devilsaur Leggings",
+            profession = "Leatherworking",
+            requiredSkill = 300,
+            requiresLearnedRecipe = true,
+            recipeSourceHint = "Tribal Leatherworking / Un'Goro drop",
+            reagents = listOf(8170 to 30, 15417 to 14, 15407 to 1, 14341 to 1),
+            confirmedOutputQuantity = 1
+        ),
+        GoldCraftSpec(
+            finishedItemId = 15564,
+            name = "Rugged Armor Kit",
+            profession = "Leatherworking",
+            requiredSkill = 250,
+            requiresLearnedRecipe = false,
+            recipeSourceHint = "Leatherworking trainer",
+            reagents = listOf(8170 to 5),
+            confirmedOutputQuantity = 1
+        ),
+        GoldCraftSpec(
+            finishedItemId = 15407,
+            name = "Cured Rugged Hide",
+            profession = "Leatherworking",
+            requiredSkill = 250,
+            requiresLearnedRecipe = false,
+            recipeSourceHint = "Salt Shaker refinement",
+            reagents = listOf(8171 to 1, 15409 to 1),
+            confirmedOutputQuantity = 1
+        ),
+        GoldCraftSpec(
+            finishedItemId = 18510,
+            name = "Hide of the Wild",
+            profession = "Leatherworking",
+            requiredSkill = 300,
+            requiresLearnedRecipe = true,
+            recipeSourceHint = "Dire Maul North (Knot Thimblejack)",
+            reagents = listOf(8170 to 30, 12803 to 12, 7080 to 10, 18512 to 8, 15407 to 3, 14341 to 8),
+            confirmedOutputQuantity = 1
+        ),
+        GoldCraftSpec(
+            finishedItemId = 15088,
+            name = "Wicked Leather Belt",
+            profession = "Leatherworking",
+            requiredSkill = 280,
+            requiresLearnedRecipe = true,
+            recipeSourceHint = "High-level dungeon/world drop",
+            reagents = listOf(8170 to 14, 2325 to 2, 14341 to 2),
+            confirmedOutputQuantity = 1
+        ),
+        GoldCraftSpec(
+            finishedItemId = 4265,
+            name = "Heavy Armor Kit",
+            profession = "Leatherworking",
+            requiredSkill = 150,
+            requiresLearnedRecipe = false,
+            recipeSourceHint = "Leatherworking trainer",
+            reagents = listOf(4234 to 5, 2321 to 1),
+            confirmedOutputQuantity = 1
+        ),
+        GoldCraftSpec(
+            finishedItemId = 10646,
+            name = "Goblin Sapper Charge",
+            profession = "Engineering",
+            requiredSkill = 205,
+            requiresLearnedRecipe = true,
+            recipeSourceHint = "Goblin Engineering trainer",
+            reagents = listOf(4338 to 1, 10505 to 3, 10560 to 1),
+            confirmedOutputQuantity = 1
+        ),
+        GoldCraftSpec(
+            finishedItemId = 18641,
+            name = "Dense Dynamite",
+            profession = "Engineering",
+            requiredSkill = 250,
+            requiresLearnedRecipe = false,
+            recipeSourceHint = "Engineering trainer",
+            reagents = listOf(15992 to 2, 14047 to 3),
+            confirmedOutputQuantity = 2
+        ),
+        GoldCraftSpec(
+            finishedItemId = 15993,
+            name = "Thorium Grenade",
+            profession = "Engineering",
+            requiredSkill = 260,
+            requiresLearnedRecipe = false,
+            recipeSourceHint = "Engineering trainer",
+            reagents = listOf(15994 to 1, 12359 to 3, 15992 to 3, 14047 to 3),
+            confirmedOutputQuantity = 3
+        ),
+        GoldCraftSpec(
+            finishedItemId = 4390,
+            name = "Iron Grenade",
+            profession = "Engineering",
+            requiredSkill = 175,
+            requiresLearnedRecipe = false,
+            recipeSourceHint = "Engineering trainer",
+            reagents = listOf(3575 to 1, 4377 to 1, 4306 to 1),
+            confirmedOutputQuantity = 2
+        ),
+        GoldCraftSpec(
+            finishedItemId = 10548,
+            name = "Sniper Scope",
+            profession = "Engineering",
+            requiredSkill = 240,
+            requiresLearnedRecipe = true,
+            recipeSourceHint = "High-level world drop",
+            reagents = listOf(10559 to 1, 7910 to 1, 6037 to 2),
+            confirmedOutputQuantity = 1
+        ),
+        GoldCraftSpec(
+            finishedItemId = 15997,
+            name = "Thorium Shells",
+            profession = "Engineering",
+            requiredSkill = 285,
+            requiresLearnedRecipe = true,
+            recipeSourceHint = "Engineering schematic drop",
+            reagents = listOf(12359 to 2, 15992 to 1),
+            confirmedOutputQuantity = 200
+        ),
+        GoldCraftSpec(
+            finishedItemId = 18283,
+            name = "Biznicks 247x128 Accurascope",
+            profession = "Engineering",
+            requiredSkill = 300,
+            requiresLearnedRecipe = true,
+            recipeSourceHint = "Molten Core boss drop",
+            reagents = listOf(17011 to 2, 7076 to 2, 16006 to 4, 11371 to 6, 16000 to 1),
             confirmedOutputQuantity = 1
         ),
         GoldCraftSpec(
