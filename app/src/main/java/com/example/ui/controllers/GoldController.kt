@@ -352,29 +352,49 @@ internal class GoldController(
         }
     }
 
+    fun saveCharacterMaterials(
+        characterId: String,
+        ownedMaterials: Map<Int, Int>,
+        presentMaterialIds: Set<Int>
+    ) {
+        val existing = personalStore.state.value.professionProfiles[characterId]
+        saveCharacterProfessions(
+            characterId = characterId,
+            professions = existing?.professions.orEmpty(),
+            knownRecipeIds = existing?.knownRecipeIds.orEmpty(),
+            ownedMaterials = ownedMaterials,
+            presentMaterialIds = presentMaterialIds
+        )
+    }
+
     fun saveCharacterProfessions(
         characterId: String,
         professions: List<CharacterProfessionEntry>,
         knownRecipeIds: Set<Int>,
-        ownedMaterials: Map<Int, Int>
+        ownedMaterials: Map<Int, Int>,
+        presentMaterialIds: Set<Int>? = null
     ) {
         val existing = personalStore.state.value.professionProfiles[characterId]
+        val normalizedOwned = ownedMaterials.filter { (id, qty) -> id > 0 && qty > 0 }
+        val resolvedPresent = (presentMaterialIds ?: existing?.presentMaterialIds.orEmpty())
+            .filterTo(LinkedHashSet()) { it > 0 && it !in normalizedOwned }
         personalStore.saveProfessionProfile(
             CharacterProfessionProfile(
                 characterId = characterId,
                 professions = professions,
                 knownRecipeIds = knownRecipeIds,
-                ownedMaterials = ownedMaterials,
-                scannedRecipes = existing?.scannedRecipes.orEmpty()
+                ownedMaterials = normalizedOwned,
+                scannedRecipes = existing?.scannedRecipes.orEmpty(),
+                presentMaterialIds = resolvedPresent
             )
         )
         val personalNow = personalStore.state.value
         val hero = uiStateProvider().characters.firstOrNull { it.id == characterId }
             ?: personalNow.savedArmoryProfiles[characterId]?.cachedCharacter
         if (hero != null) {
-            onObserveHeroProfessionsAndBank(hero, professions, ownedMaterials, clockMillis())
+            onObserveHeroProfessionsAndBank(hero, professions, normalizedOwned, clockMillis())
         }
-        resolveUnknownScannedMaterials(ownedMaterials)
+        resolveUnknownScannedMaterials(normalizedOwned, resolvedPresent)
         localState.update { it.copy(statusMessage = "Saved professions privately on device.") }
     }
 
@@ -431,6 +451,7 @@ internal class GoldController(
         } else {
             existing?.ownedMaterials.orEmpty() + scan.ownedMaterials
         }
+        val nextPresentMaterials = (existing?.presentMaterialIds.orEmpty() + scan.presentMaterialIds) - nextMaterials.keys
 
         val scannedNames = buildMap<Int, String> {
             scan.recipesByProfession.values.forEach { prof ->
@@ -456,11 +477,12 @@ internal class GoldController(
                 professions = mergedProfs,
                 knownRecipeIds = nextKnownIds,
                 ownedMaterials = nextMaterials,
-                scannedRecipes = mergedScans
+                scannedRecipes = mergedScans,
+                presentMaterialIds = nextPresentMaterials
             )
         )
         onObserveHeroProfessionsAndBank(targetHero, mergedProfs, nextMaterials, clockMillis())
-        resolveUnknownScannedMaterials(nextMaterials)
+        resolveUnknownScannedMaterials(nextMaterials, nextPresentMaterials)
 
         val totalEntries = scan.totalRecipes
         val baseSummary = if (scan.recipesByProfession.isEmpty()) {
@@ -660,17 +682,22 @@ internal class GoldController(
         }
     }
 
-    fun resolveUnknownScannedMaterials(ownedMaterials: Map<Int, Int>) {
+    fun resolveUnknownScannedMaterials(
+        ownedMaterials: Map<Int, Int>,
+        presentMaterialIds: Set<Int> = emptySet()
+    ) {
         val knownLookups = personalStore.state.value.wowheadReagentLookups
-        val unknownIds = ownedMaterials
+        val candidateIds = ownedMaterials
             .asSequence()
-            .filter { (itemId, qty) ->
-                itemId > 0 &&
-                    qty > 0 &&
-                    MakeGoldEngine.recipesForReagent(itemId).isEmpty() &&
+            .filter { (itemId, qty) -> itemId > 0 && qty > 0 }
+            .map { it.key } +
+            presentMaterialIds.asSequence().filter { it > 0 }
+        val unknownIds = candidateIds
+            .distinct()
+            .filter { itemId ->
+                MakeGoldEngine.recipesForReagent(itemId).isEmpty() &&
                     itemId !in knownLookups
             }
-            .map { it.key }
             .toList()
         if (unknownIds.isEmpty()) return
 
@@ -711,7 +738,8 @@ internal class GoldController(
                 professions = existing?.professions.orEmpty(),
                 knownRecipeIds = nextKnown,
                 ownedMaterials = existing?.ownedMaterials.orEmpty(),
-                scannedRecipes = existing?.scannedRecipes.orEmpty()
+                scannedRecipes = existing?.scannedRecipes.orEmpty(),
+                presentMaterialIds = existing?.presentMaterialIds.orEmpty()
             )
         )
     }

@@ -896,6 +896,12 @@ class MaruViewModel(
         ownedMaterials: Map<Int, Int>
     ) = goldController.saveCharacterProfessions(characterId, professions, knownRecipeIds, ownedMaterials)
 
+    fun saveCharacterMaterials(
+        characterId: String,
+        ownedMaterials: Map<Int, Int>,
+        presentMaterialIds: Set<Int>
+    ) = goldController.saveCharacterMaterials(characterId, ownedMaterials, presentMaterialIds)
+
     fun importMaruBridgeLua(rawLua: String): Result<String> =
         goldController.importMaruBridgeLua(rawLua)
 

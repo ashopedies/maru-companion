@@ -1312,12 +1312,20 @@ class SharedPreferencesPersonalStore(
             profile.ownedMaterials.forEach { (itemId, qty) ->
                 if (qty > 0) owned.put(itemId.toString(), qty)
             }
+            val presentArr = JSONArray()
+            profile.presentMaterialIds
+                .filter { it > 0 && (profile.ownedMaterials[it] ?: 0) <= 0 }
+                .sorted()
+                .forEach { presentArr.put(it) }
             arr.put(
                 JSONObject()
                     .put("characterId", profile.characterId)
                     .put("professions", profs)
                     .put("knownRecipeIds", recipes)
                     .put("ownedMaterials", owned)
+                    .apply {
+                        if (presentArr.length() > 0) put("presentMaterialIds", presentArr)
+                    }
                     .put("scannedRecipes", encodeScannedRecipesJson(profile.scannedRecipes))
             )
         }
@@ -1349,19 +1357,40 @@ class SharedPreferencesPersonalStore(
                         if (id > 0) recipes += id
                     }
                 }
-                val ownedObj = obj.optJSONObject("ownedMaterials")
                 val owned = mutableMapOf<Int, Int>()
+                val present = mutableSetOf<Int>()
+                val ownedObj = obj.optJSONObject("ownedMaterials")
                 if (ownedObj != null) {
                     val keys = ownedObj.keys()
                     while (keys.hasNext()) {
                         val k = keys.next()
-                        val id = k.toIntOrNull() ?: continue
-                        val qty = ownedObj.optInt(k, 0)
-                        if (qty > 0) owned[id] = qty
+                        val id = k.toIntOrNull()?.takeIf { it > 0 } ?: continue
+                        val rawVal = ownedObj.opt(k)
+                        if (rawVal is Boolean) {
+                            if (rawVal) present += id
+                        } else {
+                            val qty = ownedObj.optInt(k, 0)
+                            if (qty > 0) owned[id] = qty
+                        }
+                    }
+                } else {
+                    obj.optJSONArray("ownedMaterials")?.let { legacyArr ->
+                        for (j in 0 until legacyArr.length()) {
+                            val id = legacyArr.optInt(j, 0)
+                            if (id > 0) present += id
+                        }
+                    }
+                }
+                listOf("presentMaterialIds", "markedMaterialIds", "markedMaterials").forEach { key ->
+                    obj.optJSONArray(key)?.let { pArr ->
+                        for (j in 0 until pArr.length()) {
+                            val id = pArr.optInt(j, 0)
+                            if (id > 0 && id !in owned) present += id
+                        }
                     }
                 }
                 val scanned = decodeScannedRecipesJson(obj.optJSONObject("scannedRecipes"))
-                result[charId] = CharacterProfessionProfile(charId, profs, recipes, owned, scanned)
+                result[charId] = CharacterProfessionProfile(charId, profs, recipes, owned, scanned, present - owned.keys)
             }
             result
         }.getOrDefault(emptyMap())
@@ -2128,12 +2157,14 @@ internal fun mergePersonalStateIdempotent(
             mergedProfs[charId] = inc
         } else {
             val profMap = (cur.professions + inc.professions).associateBy { it.name.lowercase() }.values.toList()
+            val mergedOwned = cur.ownedMaterials + inc.ownedMaterials
             mergedProfs[charId] = CharacterProfessionProfile(
                 characterId = charId,
                 professions = profMap,
                 knownRecipeIds = cur.knownRecipeIds + inc.knownRecipeIds,
-                ownedMaterials = cur.ownedMaterials + inc.ownedMaterials,
-                scannedRecipes = mergeScannedRecipes(cur.scannedRecipes, inc.scannedRecipes)
+                ownedMaterials = mergedOwned,
+                scannedRecipes = mergeScannedRecipes(cur.scannedRecipes, inc.scannedRecipes),
+                presentMaterialIds = (cur.presentMaterialIds + inc.presentMaterialIds) - mergedOwned.keys
             )
         }
     }

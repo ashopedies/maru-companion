@@ -1140,7 +1140,9 @@ object MakeGoldEngine {
                     ?: catalogNames[matId]
                     ?: ItemDisplayResolver.verifiedEnglishBaseName(matId)
                     ?: "Item #$matId"
-                val ownedQty = if ((profile?.ownedMaterials?.get(matId) ?: 0) > 0) reqQty else 0
+                val exactCount = profile?.exactOwnedCount(matId) ?: 0
+                val ownedQty = exactCount.coerceAtMost(reqQty)
+                val isPresenceOnly = profile?.isMaterialPresentWithoutExactCount(matId) == true
                 val toBuyQty = (reqQty - ownedQty).coerceAtLeast(0)
                 val freshAuctionUnit = matSnap?.takeIf { it.isFreshVerifiedUnitBuyoutFor(region, ruleset) }?.minBuyoutCopper
                 val cachedAuctionUnit = if (freshAuctionUnit == null) {
@@ -1173,7 +1175,8 @@ object MakeGoldEngine {
                     auctionUnit = auctionUnit,
                     buySource = if (useVendor) "Vendor" else "AH",
                     suppliedByProfession = supplier,
-                    listingCount = matSnap?.quantity
+                    listingCount = matSnap?.quantity,
+                    isPresenceOnly = isPresenceOnly
                 )
             }
             val crossProfNote = if (suppliedReagentsByProf.isNotEmpty()) {
@@ -1258,7 +1261,7 @@ object MakeGoldEngine {
                 marked.all { it.auctionUnit != null || vendorPrices[it.itemId] != null }) {
                 val netResale = marked.sumOf {
                     val unitVal = it.auctionUnit ?: requireNotNull(vendorPrices[it.itemId])
-                    val gross = it.requiredQty * unitVal
+                    val gross = it.ownedQty * unitVal
                     gross - (gross * spec.ahFeeRate).roundToLong()
                 }
                 netProceeds - cashOutlay - netResale
@@ -1305,8 +1308,8 @@ object MakeGoldEngine {
                     append("\nExtra from crafting vs selling marked inputs: ${formatGoldCompact(markedGain)} per batch")
                 }
                 val ownedStockSummary = spec.reagents.mapNotNull { (matId, _) ->
-                    val count = profile?.ownedMaterials?.get(matId) ?: 0
-                    if (count > 1) {
+                    val count = profile?.exactOwnedCount(matId) ?: 0
+                    if (count > 0) {
                         val label = reagentBreakdowns.firstOrNull { it.itemId == matId }?.itemName ?: "Item #$matId"
                         "$label ×$count"
                     } else null
@@ -1315,6 +1318,15 @@ object MakeGoldEngine {
                     val craftable = craftableBatchesFromStock(spec, profile?.ownedMaterials.orEmpty())
                     val craftsSuffix = if (craftable > 0) " ($craftable full craft${if (craftable == 1) "" else "s"})" else ""
                     append("\nIn bags & bank: ${ownedStockSummary.joinToString(", ")}$craftsSuffix")
+                }
+                val presenceOnlySummary = spec.reagents.mapNotNull { (matId, _) ->
+                    if (profile?.isMaterialPresentWithoutExactCount(matId) == true) {
+                        val label = reagentBreakdowns.firstOrNull { it.itemId == matId }?.itemName ?: "Item #$matId"
+                        "$label (qty unknown)"
+                    } else null
+                }
+                if (presenceOnlySummary.isNotEmpty()) {
+                    append("\nMarked present (qty unknown): ${presenceOnlySummary.joinToString(", ")}")
                 }
                 if (crossProfNote != null) {
                     append("\nSynergy: $crossProfNote")

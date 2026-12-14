@@ -112,7 +112,8 @@ data class CharacterProfessionProfile(
     val professions: List<CharacterProfessionEntry> = emptyList(),
     val knownRecipeIds: Set<Int> = emptySet(),
     val ownedMaterials: Map<Int, Int> = emptyMap(),
-    val scannedRecipes: Map<String, ScannedProfessionRecipes> = emptyMap()
+    val scannedRecipes: Map<String, ScannedProfessionRecipes> = emptyMap(),
+    val presentMaterialIds: Set<Int> = emptySet()
 ) {
     fun skillFor(professionName: String): Int? =
         professions.firstOrNull { professionKey(it.name) == professionKey(professionName) }?.skillLevel
@@ -123,6 +124,14 @@ data class CharacterProfessionProfile(
         val target = professionKey(professionName)
         return scannedRecipes.entries.firstOrNull { (prof, _) -> professionKey(prof) == target }?.value
     }
+
+    fun exactOwnedCount(itemId: Int): Int = (ownedMaterials[itemId] ?: 0).coerceAtLeast(0)
+
+    fun isMaterialPresentWithoutExactCount(itemId: Int): Boolean =
+        itemId in presentMaterialIds && exactOwnedCount(itemId) == 0
+
+    fun allMarkedMaterialIds(): Set<Int> =
+        ownedMaterials.filterValues { it > 0 }.keys + presentMaterialIds
 }
 
 data class FarmRunLog(
@@ -271,7 +280,8 @@ data class CraftReagentBreakdown(
     val suppliedByProfession: String? = null,
     val buySource: String = "AH",
     val auctionUnit: Long? = unitBuyoutCopper,
-    val listingCount: Int? = null
+    val listingCount: Int? = null,
+    val isPresenceOnly: Boolean = false
 )
 
 data class CraftGoldOpportunity(

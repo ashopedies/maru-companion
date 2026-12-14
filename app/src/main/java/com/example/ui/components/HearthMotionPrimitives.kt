@@ -145,8 +145,15 @@ fun isCraftRecipeMaterialsReady(
 ): Boolean {
     if (opp.reagents.isEmpty()) return false
     return opp.reagents.all { reagent ->
-        val owned = maxOf(reagent.ownedQty, profile?.ownedMaterials?.get(reagent.itemId) ?: 0)
-        reagent.requiredQty > 0 && owned >= reagent.requiredQty
+        if (reagent.requiredQty <= 0) return@all false
+        val profileExact = profile?.exactOwnedCount(reagent.itemId) ?: 0
+        val exactOwned = when {
+            profile != null -> maxOf(if (reagent.isPresenceOnly) 0 else reagent.ownedQty, profileExact)
+            reagent.isPresenceOnly -> 0
+            else -> reagent.ownedQty
+        }
+        exactOwned >= reagent.requiredQty &&
+            (!reagent.isPresenceOnly || profileExact >= reagent.requiredQty)
     }
 }
 

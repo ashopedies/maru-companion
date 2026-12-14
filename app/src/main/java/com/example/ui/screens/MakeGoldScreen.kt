@@ -174,7 +174,8 @@ fun MakeGoldScreen(
     onSelectRadarSensitivity: (MarketAlertSensitivity) -> Unit = {},
     onTogglePinRadarItem: (Int) -> Unit = {},
     onSnoozeRadarItem: (Int) -> Unit = {},
-    onClearRadarSnoozes: () -> Unit = {}
+    onClearRadarSnoozes: () -> Unit = {},
+    onSaveMaterialPresence: ((String, Map<Int, Int>, Set<Int>) -> Unit)? = null
 ) {
     val context = LocalContext.current
     val luaFileLauncher = rememberLauncherForActivityResult(
@@ -231,7 +232,7 @@ fun MakeGoldScreen(
         }
     }
     var editMaterials by remember(activeChar?.id) { mutableStateOf(false) }
-    val markedIds = activeProfile?.ownedMaterials.orEmpty().filterValues { it > 0 }.keys
+    val markedIds = activeProfile?.allMarkedMaterialIds().orEmpty()
     val eligible = remember(uiState.craftGoldOpportunities, activeProfile) {
         uiState.craftGoldOpportunities.filter {
             it.readiness == OpportunityReadiness.READY_NOW &&
@@ -294,8 +295,20 @@ fun MakeGoldScreen(
     }
     if (editMaterials && activeChar != null) {
         MaterialPicker(markedIds, onClose = { editMaterials = false }, onSave = { selected ->
-            onSaveProfessions(activeChar.id, activeProfile?.professions.orEmpty(),
-                activeProfile?.knownRecipeIds.orEmpty(), selected.associateWith { 1 })
+            val retainedOwned = activeProfile?.ownedMaterials.orEmpty()
+                .filterValues { it > 0 }
+                .filterKeys { it in selected }
+            val nextPresent = selected - retainedOwned.keys
+            if (onSaveMaterialPresence != null) {
+                onSaveMaterialPresence(activeChar.id, retainedOwned, nextPresent)
+            } else {
+                onSaveProfessions(
+                    activeChar.id,
+                    activeProfile?.professions.orEmpty(),
+                    activeProfile?.knownRecipeIds.orEmpty(),
+                    retainedOwned
+                )
+            }
             editMaterials = false
         })
     }
@@ -658,12 +671,18 @@ fun MakeGoldScreen(
                             nowMs = nowMs,
                             onLastImportedChanged = { bankLastImportedMs = it }
                         ) { additions ->
-                            onSaveProfessions(
-                                activeChar.id,
-                                activeProfile?.professions.orEmpty(),
-                                activeProfile?.knownRecipeIds.orEmpty(),
-                                additions.associateWith { 1 } + activeProfile?.ownedMaterials.orEmpty().filterValues { it > 0 }
-                            )
+                            val existingOwned = activeProfile?.ownedMaterials.orEmpty().filterValues { it > 0 }
+                            val nextPresent = (activeProfile?.presentMaterialIds.orEmpty() + additions) - existingOwned.keys
+                            if (onSaveMaterialPresence != null) {
+                                onSaveMaterialPresence(activeChar.id, existingOwned, nextPresent)
+                            } else {
+                                onSaveProfessions(
+                                    activeChar.id,
+                                    activeProfile?.professions.orEmpty(),
+                                    activeProfile?.knownRecipeIds.orEmpty(),
+                                    existingOwned
+                                )
+                            }
                         }
                     }
                     if (hasSavedBankSnapshot) {
@@ -1514,7 +1533,12 @@ private fun CraftOpportunityCard(
                 }
             }
             val spend = opp.fullMaterialCostCopper
+            val cashOutlay = opp.cashOutlayNowCopper
             val netProceeds = opp.estimatedNetProceedsCopper
+            val totalOwned = opp.reagents.sumOf { it.ownedQty }
+            val totalToBuy = opp.reagents.sumOf { it.toBuyQty }
+            val hasAnyOwned = totalOwned > 0
+            val hasPresenceOnly = opp.reagents.any { it.isPresenceOnly }
             val hasRowCues = (spend != null && netProceeds != null) || opp.thinSupplyWarning != null || opp.isStale
             if (hasRowCues) {
                 FlowRow(
@@ -1571,6 +1595,29 @@ private fun CraftOpportunityCard(
                         }
                     }
                 }
+            }
+            if (hasAnyOwned || hasPresenceOnly) {
+                val stockSummary = if (hasAnyOwned) {
+                    val outlayText = cashOutlay?.let { " · Cash outlay ${formatGoldCompact(it)}" }.orEmpty()
+                    val presenceNote = if (hasPresenceOnly) " · +present (qty unknown)" else ""
+                    "$totalOwned owned · $totalToBuy to buy$outlayText$presenceNote"
+                } else {
+                    val outlayText = cashOutlay?.let { " · Cash outlay ${formatGoldCompact(it)}" }.orEmpty()
+                    "Present in bank (qty unknown) · $totalToBuy to buy$outlayText"
+                }
+                Text(
+                    text = stockSummary,
+                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = maruTabularFontFamily()),
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (isMaterialsReady) {
+                        MaterialTheme.maruColors.dealGreen
+                    } else if (hasAnyOwned) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    modifier = Modifier.testTag("craft_stock_summary_${opp.spec.finishedItemId}")
+                )
             }
             if (opp.marketAvg7dCopper != null || opp.priceHistoryCopper.size >= 2) {
                 GoldTrendStrip(
@@ -1681,8 +1728,14 @@ private fun CraftOpportunityCard(
                         val priceText = mat.unitBuyoutCopper?.let { formatGoldCompact(it) } ?: "No quote"
                         val sourceLabel = if (mat.buySource == "Vendor") "Vendor (NPC)" else mat.buySource
                         val supplyNote = mat.suppliedByProfession?.let { " · via $it" }.orEmpty()
+                        val stockNote = when {
+                            mat.ownedQty > 0 -> " · ${mat.ownedQty} owned · ${mat.toBuyQty} to buy"
+                            mat.isPresenceOnly -> " · Present (qty unknown) · ${mat.toBuyQty} to buy"
+                            hasAnyOwned || hasPresenceOnly -> " · ${mat.toBuyQty} to buy"
+                            else -> ""
+                        }
                         Text(
-                            text = "• ${mat.requiredQty}x ${mat.itemName} @ $priceText · $sourceLabel$supplyNote",
+                            text = "• ${mat.requiredQty}x ${mat.itemName} @ $priceText · $sourceLabel$supplyNote$stockNote",
                             style = MaterialTheme.typography.bodySmall,
                             fontWeight = if (mat.buySource == "Vendor") FontWeight.SemiBold else FontWeight.Normal,
                             color = if (mat.buySource == "Vendor") {

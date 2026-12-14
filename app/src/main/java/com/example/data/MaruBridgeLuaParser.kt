@@ -18,7 +18,8 @@ data class MaruBridgeCharacterScan(
     val updatedAtEpochSec: Long,
     val recipesByProfession: Map<String, ScannedProfessionRecipes>,
     val professions: List<CharacterProfessionEntry> = emptyList(),
-    val ownedMaterials: Map<Int, Int> = emptyMap()
+    val ownedMaterials: Map<Int, Int> = emptyMap(),
+    val presentMaterialIds: Set<Int> = emptySet()
 ) {
     val totalRecipes: Int
         get() = recipesByProfession.values.sumOf { it.entries.size }
@@ -112,7 +113,10 @@ object MaruBridgeLuaParser {
                 .values
                 .toList()
 
-            val materials = parseMaterials(charTable.table("materials") ?: charTable.table("items"))
+            val (materials, presentMaterials) = parseMaterials(
+                table = charTable.table("materials") ?: charTable.table("items"),
+                presentTable = charTable.table("presentMaterials")
+            )
 
             characters += MaruBridgeCharacterScan(
                 key = charKey,
@@ -123,7 +127,8 @@ object MaruBridgeLuaParser {
                 updatedAtEpochSec = updatedAt,
                 recipesByProfession = recipesByProf,
                 professions = mergedProfessions,
-                ownedMaterials = materials
+                ownedMaterials = materials,
+                presentMaterialIds = presentMaterials - materials.keys
             )
         }
 
@@ -219,26 +224,52 @@ object MaruBridgeLuaParser {
         return out
     }
 
-    private fun parseMaterials(table: LuaValue.Table?): Map<Int, Int> {
-        if (table == null) return emptyMap()
-        val out = linkedMapOf<Int, Int>()
-        for ((k, v) in table.entries()) {
-            when (v) {
-                is LuaValue.Num -> {
-                    val keyId = when (k) {
-                        is LuaKey.NumKey -> k.value.toInt()
-                        is LuaKey.StrKey -> k.value.toIntOrNull() ?: 0
-                    }
-                    if (keyId > 0 && v.value.toInt() > 0) {
-                        out[keyId] = v.value.toInt()
-                    } else if (v.value.toInt() > 0) {
-                        out[v.value.toInt()] = 1
-                    }
+    private fun parseMaterials(
+        table: LuaValue.Table?,
+        presentTable: LuaValue.Table? = null
+    ): Pair<Map<Int, Int>, Set<Int>> {
+        val exact = linkedMapOf<Int, Int>()
+        val present = linkedSetOf<Int>()
+        if (table != null) {
+            for ((k, v) in table.entries()) {
+                val keyId = when (k) {
+                    is LuaKey.NumKey -> k.value.toInt()
+                    is LuaKey.StrKey -> k.value.toIntOrNull() ?: 0
                 }
-                else -> Unit
+                when (v) {
+                    is LuaValue.Num -> {
+                        if (keyId > 0 && v.value.toInt() > 0) {
+                            exact[keyId] = v.value.toInt()
+                        } else if (v.value.toInt() > 0) {
+                            present += v.value.toInt()
+                        }
+                    }
+                    is LuaValue.Bool -> {
+                        if (v.value && keyId > 0) {
+                            present += keyId
+                        }
+                    }
+                    else -> Unit
+                }
             }
         }
-        return out
+        if (presentTable != null) {
+            for ((k, v) in presentTable.entries()) {
+                val keyId = when (k) {
+                    is LuaKey.NumKey -> k.value.toInt()
+                    is LuaKey.StrKey -> k.value.toIntOrNull() ?: 0
+                }
+                when (v) {
+                    is LuaValue.Bool -> if (v.value && keyId > 0) present += keyId
+                    is LuaValue.Num -> {
+                        val id = if (keyId > 0 && v.value.toInt() == 1) keyId else v.value.toInt()
+                        if (id > 0) present += id
+                    }
+                    else -> Unit
+                }
+            }
+        }
+        return exact to (present - exact.keys)
     }
 }
 

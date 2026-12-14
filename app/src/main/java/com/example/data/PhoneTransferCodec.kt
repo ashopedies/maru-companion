@@ -257,6 +257,9 @@ object PhoneTransferCodec {
 
         val profsArr = JSONArray()
         state.professionProfiles.values.forEach { p ->
+            val presentIds = p.presentMaterialIds
+                .filter { it > 0 && (p.ownedMaterials[it] ?: 0) <= 0 }
+                .sorted()
             profsArr.put(
                 JSONObject()
                     .put("characterId", p.characterId)
@@ -271,6 +274,9 @@ object PhoneTransferCodec {
                             if (qty > 0) put(itemId.toString(), qty)
                         }
                     })
+                    .apply {
+                        if (presentIds.isNotEmpty()) put("presentMaterialIds", JSONArray(presentIds))
+                    }
                     .put("scannedRecipes", encodeScannedRecipesJson(p.scannedRecipes))
             )
         }
@@ -485,15 +491,35 @@ object PhoneTransferCodec {
                     }
                 }
                 val owned = mutableMapOf<Int, Int>()
-                pObj.optJSONObject("ownedMaterials")?.let { oObj ->
+                val present = mutableSetOf<Int>()
+                val oObj = pObj.optJSONObject("ownedMaterials")
+                if (oObj != null) {
                     oObj.keys().forEach { k ->
-                        val id = k.toIntOrNull() ?: return@forEach
-                        val qty = oObj.optInt(k, 0)
-                        if (qty > 0) owned[id] = qty
+                        val id = k.toIntOrNull()?.takeIf { it > 0 } ?: return@forEach
+                        val rawVal = oObj.opt(k)
+                        if (rawVal is Boolean) {
+                            if (rawVal) present += id
+                        } else {
+                            val qty = oObj.optInt(k, 0)
+                            if (qty > 0) owned[id] = qty
+                        }
+                    }
+                } else {
+                    pObj.optJSONArray("ownedMaterials")?.let { legacyArr ->
+                        for (j in 0 until legacyArr.length()) {
+                            legacyArr.optInt(j, 0).takeIf { it > 0 }?.let { present += it }
+                        }
+                    }
+                }
+                listOf("presentMaterialIds", "markedMaterialIds", "markedMaterials").forEach { key ->
+                    pObj.optJSONArray(key)?.let { pArr ->
+                        for (j in 0 until pArr.length()) {
+                            pArr.optInt(j, 0).takeIf { it > 0 && it !in owned }?.let { present += it }
+                        }
                     }
                 }
                 val scanned = decodeScannedRecipesJson(pObj.optJSONObject("scannedRecipes"))
-                profs[charId] = CharacterProfessionProfile(charId, entries, recipes, owned, scanned)
+                profs[charId] = CharacterProfessionProfile(charId, entries, recipes, owned, scanned, present - owned.keys)
             }
         }
 

@@ -459,13 +459,21 @@ object HearthCompanion {
     private fun firstWordName(name: String): String =
         name.trim().substringBefore(' ').ifBlank { name.trim().ifBlank { "Hero" } }
 
-    fun computeBankInventoryHash(ownedMaterials: Map<Int, Int>): String? {
+    fun computeBankInventoryHash(
+        ownedMaterials: Map<Int, Int>,
+        presentMaterialIds: Set<Int> = emptySet()
+    ): String? {
         val nonZero = ownedMaterials.entries
             .filter { it.key > 0 && it.value > 0 }
             .sortedBy { it.key }
-        if (nonZero.isEmpty()) return null
-        val payload = nonZero.joinToString(",") { "${it.key}:${it.value}" }
-        val digest = MessageDigest.getInstance("SHA-256").digest(payload.toByteArray(Charsets.UTF_8))
+        val presentOnly = presentMaterialIds
+            .filter { it > 0 && (ownedMaterials[it] ?: 0) <= 0 }
+            .sorted()
+        if (nonZero.isEmpty() && presentOnly.isEmpty()) return null
+        val exactPayload = nonZero.joinToString(",") { "${it.key}:${it.value}" }
+        val presentPayload = if (presentOnly.isEmpty()) "" else "|p:${presentOnly.joinToString(",")}"
+        val digest = MessageDigest.getInstance("SHA-256")
+            .digest((exactPayload + presentPayload).toByteArray(Charsets.UTF_8))
         return digest.joinToString("") { "%02x".format(it) }
     }
 

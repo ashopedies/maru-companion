@@ -554,6 +554,7 @@ internal fun MaruCompanionShell(viewModel: MaruViewModel) {
                                             onUpdateFilter = viewModel::updateMakeGoldFilter,
                                             onRefreshMarket = { viewModel.refreshMarketAndNews() },
                                             onSaveProfessions = viewModel::saveCharacterProfessions,
+                                            onSaveMaterialPresence = viewModel::saveCharacterMaterials,
                                             onPinFarm = viewModel::pinFarmOpportunity,
                                             onPinCraft = viewModel::pinCraftOpportunity,
                                             onUnpinPlan = viewModel::unpinGoldPlan,

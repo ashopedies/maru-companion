@@ -103,11 +103,19 @@ internal fun materialDecisionSummary(row: MaterialDecision): String {
             val gain = best?.markedGain
             if (best != null && gain != null && gain > 0L) {
                 "Craft ${best.spec.name} for ${formatGoldCompact(gain)} more$staleCue"
+            } else if (best != null && row.isPresenceOnly && best.estimatedEconomicMarginCopper != null) {
+                "Craft ${best.spec.name} · qty unknown (batch +${formatGoldCompact(best.estimatedEconomicMarginCopper)})$staleCue"
             } else {
                 "Craft ${best?.spec?.name.orEmpty()}$staleCue".trim()
             }
         }
-        MaterialVerdict.SELL -> "Sell the materials$staleCue"
+        MaterialVerdict.SELL -> {
+            if (row.isPresenceOnly && best?.markedGain == null) {
+                "Sell the materials · qty unknown$staleCue"
+            } else {
+                "Sell the materials$staleCue"
+            }
+        }
         MaterialVerdict.CLOSE -> {
             val recipe = best?.spec?.name
             if (!recipe.isNullOrBlank()) "Break even on $recipe — compare$staleCue"
@@ -131,9 +139,10 @@ internal data class MaterialDecision(
     val verdict: MaterialVerdict,
     val unpriced: List<List<String>>,
     val otherProfessions: List<String> = emptyList(),
-    val isVendorReagent: Boolean = false
+    val isVendorReagent: Boolean = false,
+    val isPresenceOnly: Boolean = false
 ) {
-    val pricedCount get() = recipes.count { it.markedGain != null }
+    val pricedCount get() = recipes.count { it.markedGain != null || (isPresenceOnly && it.estimatedEconomicMarginCopper != null) }
     val totalCount get() = recipes.size + unpriced.size
     val coverage get() = "$pricedCount of $totalCount recipes priced"
     val isSkillGatedOnly: Boolean
@@ -200,11 +209,18 @@ internal fun rankMaterials(ids: Set<Int>, eligible: List<CraftGoldOpportunity>, 
             (key(row[0]) to rKey) !in modeled &&
                 rKey !in scannedRecipeKeysByProf[pKey].orEmpty()
         }
+        val isPresenceOnly = profile?.isMaterialPresentWithoutExactCount(id) == true
         val bestPriced = com.example.domain.MakeGoldEngine.selectBestPricedMaterialRecipe(recipes)
+        val bestEconomicFallback = if (bestPriced == null && isPresenceOnly) {
+            recipes.filter { it.estimatedEconomicMarginCopper != null }
+                .maxByOrNull { it.estimatedEconomicMarginCopper!! }
+        } else null
+        val chosen = bestPriced ?: bestEconomicFallback
+        val chosenGain = chosen?.markedGain ?: if (isPresenceOnly) chosen?.estimatedEconomicMarginCopper else null
         val verdict = when {
-            bestPriced == null -> MaterialVerdict.UNKNOWN
-            (bestPriced.markedGain ?: Long.MIN_VALUE) > bestPriced.closeThreshold -> MaterialVerdict.KEEP
-            bestPriced.markedGain?.let { gain -> gain in -bestPriced.closeThreshold..bestPriced.closeThreshold } == true -> MaterialVerdict.CLOSE
+            chosen == null -> MaterialVerdict.UNKNOWN
+            (chosenGain ?: Long.MIN_VALUE) > chosen.closeThreshold -> MaterialVerdict.KEEP
+            chosenGain?.let { gain -> gain in -chosen.closeThreshold..chosen.closeThreshold } == true -> MaterialVerdict.CLOSE
             else -> MaterialVerdict.SELL
         }
         val reasons = unpriced.map { row ->
@@ -228,11 +244,12 @@ internal fun rankMaterials(ids: Set<Int>, eligible: List<CraftGoldOpportunity>, 
             id = id,
             name = material,
             recipes = recipes,
-            best = bestPriced ?: recipes.firstOrNull(),
+            best = chosen ?: recipes.firstOrNull(),
             verdict = verdict,
             unpriced = reasons,
             otherProfessions = otherProfessions,
-            isVendorReagent = isVendorReagent
+            isVendorReagent = isVendorReagent,
+            isPresenceOnly = isPresenceOnly
         )
     }
 }
@@ -370,7 +387,7 @@ private fun MaterialRow(
 ) {
     var details by rememberSaveable(row.id) { mutableStateOf(false) }
     val best = row.best
-    val gain = best?.markedGain
+    val gain = best?.markedGain ?: if (row.isPresenceOnly) best?.estimatedEconomicMarginCopper else null
     val base = com.example.ui.components.HearthItemCatalogIndex.resolveBaseItemFacts(
         itemId = row.id,
         fallbackName = row.name,
@@ -462,9 +479,10 @@ private fun MaterialRow(
                     val gainTint = if (gain > 0L) MaterialTheme.maruColors.dealGreen else MaterialTheme.colorScheme.primary
                     Column(horizontalAlignment = Alignment.End) {
                         CraftGainMicroValue(gainText = gainText, tint = gainTint)
-                        if (showMargin && best.markedMarginPercent != null) {
+                        val marginPct = best?.markedMarginPercent ?: if (row.isPresenceOnly) best?.marginPercent else null
+                        if (showMargin && marginPct != null) {
                             Text(
-                                text = "%.1f%%".format(best.markedMarginPercent),
+                                text = "%.1f%%".format(marginPct),
                                 style = MaterialTheme.typography.labelSmall.copy(fontFamily = maruTabularFontFamily()),
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -542,8 +560,13 @@ private fun MaterialRow(
                     }
                     recipe.reagents.forEach { mat ->
                         val marked = mat.ownedQty > 0
-                        val price = if (marked) (mat.auctionUnit ?: mat.unitBuyoutCopper) else mat.unitBuyoutCopper
-                        Text("${mat.requiredQty} × ${mat.itemName} · ${if (marked) "bank" else mat.buySource} · " +
+                        val price = if (marked || mat.isPresenceOnly) (mat.auctionUnit ?: mat.unitBuyoutCopper) else mat.unitBuyoutCopper
+                        val sourceNote = when {
+                            marked -> "bank (${mat.ownedQty} owned · ${mat.toBuyQty} to buy)"
+                            mat.isPresenceOnly -> "present (qty unknown · ${mat.toBuyQty} to buy)"
+                            else -> mat.buySource
+                        }
+                        Text("${mat.requiredQty} × ${mat.itemName} · $sourceNote · " +
                             (price?.let { "${formatGoldCompact(it)} each" } ?: "missing price (#${mat.itemId})"))
                     }
                     recipe.cashOutlayNowCopper?.let { Text("Purchases per craft · ${formatGoldCompact(it)}") }

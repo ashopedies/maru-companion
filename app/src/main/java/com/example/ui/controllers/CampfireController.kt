@@ -120,7 +120,8 @@ internal class CampfireController(
                     professions = entries,
                     knownRecipeIds = existing?.knownRecipeIds.orEmpty(),
                     ownedMaterials = existing?.ownedMaterials.orEmpty(),
-                    scannedRecipes = existing?.scannedRecipes.orEmpty()
+                    scannedRecipes = existing?.scannedRecipes.orEmpty(),
+                    presentMaterialIds = existing?.presentMaterialIds.orEmpty()
                 )
             )
         }
@@ -151,18 +152,21 @@ internal class CampfireController(
         var nextBaseline = outcome.updatedBaseline
         val allMemories = outcome.newMemories.toMutableList()
 
-        val bankHash = HearthCompanion.computeBankInventoryHash(ownedMaterials)
+        val existingProfile = personal.professionProfiles[hero.id]
+        val existingPresent = existingProfile?.presentMaterialIds.orEmpty() -
+            ownedMaterials.filterValues { it > 0 }.keys
+        val bankHash = HearthCompanion.computeBankInventoryHash(ownedMaterials, existingPresent)
         if (bankHash != null && bankHash != nextBaseline.lastBankImportHash) {
             val totalCount = ownedMaterials.entries.filter { it.key > 0 && it.value > 0 }.sumOf { it.value }
-            val distinctCount = ownedMaterials.count { it.key > 0 && it.value > 0 }
-            val existingProfile = personal.professionProfiles[hero.id]
+            val distinctCount = (ownedMaterials.filterValues { it > 0 }.keys + existingPresent).count { it > 0 }
             val existingKnown = existingProfile?.knownRecipeIds.orEmpty()
             val profProfile = CharacterProfessionProfile(
                 hero.id,
                 entries,
                 existingKnown,
                 ownedMaterials,
-                existingProfile?.scannedRecipes.orEmpty()
+                existingProfile?.scannedRecipes.orEmpty(),
+                existingPresent
             )
             val currentMarketItems = goldController.marketAndNews.value.items
             val bestCraft = if (currentMarketItems.isNotEmpty() && (existingKnown.isNotEmpty() || profProfile.scannedRecipes.isNotEmpty())) {
@@ -182,7 +186,11 @@ internal class CampfireController(
             } else null
             val gainVal = bestCraft?.markedGain
             val caption = buildString {
-                append("$distinctCount reagent types ($totalCount items) scanned")
+                if (totalCount > 0) {
+                    append("$distinctCount reagent types ($totalCount items) scanned")
+                } else {
+                    append("$distinctCount reagent types marked present")
+                }
                 if (bestCraft != null && gainVal != null) {
                     append(" · ${bestCraft.spec.name}: ${formatCraftVerdictComparison(gainVal)}")
                 }

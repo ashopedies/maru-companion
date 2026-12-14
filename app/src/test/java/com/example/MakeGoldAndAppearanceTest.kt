@@ -9,10 +9,19 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToKey
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.FollowedGuildRecord
-import com.example.ui.components.SettingsBottomSheet
+import com.example.data.MaruBridgeLuaParser
+import com.example.data.MaruTransferBundle
+import com.example.data.PersonalLocalState
+import com.example.data.PhoneTransferCodec
 import com.example.data.SharedPreferencesPersonalStore
+import com.example.data.TransferPreferences
+import com.example.ui.components.SettingsBottomSheet
+import com.example.ui.components.isCraftRecipeMaterialsReady
 import com.example.domain.CharacterProfessionEntry
 import com.example.domain.CharacterProfessionProfile
 import com.example.domain.CharacterSourceType
@@ -209,24 +218,49 @@ class MakeGoldAndAppearanceTest {
             ownedMaterials = emptyMap()
         )
         val ownedTwoProfile = noOwnedProfile.copy(ownedMaterials = mapOf(99011 to 2))
+        val ownedThreeProfile = noOwnedProfile.copy(ownedMaterials = mapOf(99011 to 3))
+        val ownedFiveProfile = noOwnedProfile.copy(ownedMaterials = mapOf(99011 to 5))
 
         val withoutOwned = MakeGoldEngine.evaluateCrafts(mageHero(), noOwnedProfile, market, WowRegion.EU, WowRuleset.PvP, listOf(spec)).single()
-        val withOwned = MakeGoldEngine.evaluateCrafts(mageHero(), ownedTwoProfile, market, WowRegion.EU, WowRuleset.PvP, listOf(spec)).single()
+        val withTwoOwned = MakeGoldEngine.evaluateCrafts(mageHero(), ownedTwoProfile, market, WowRegion.EU, WowRuleset.PvP, listOf(spec)).single()
+        val withThreeOwned = MakeGoldEngine.evaluateCrafts(mageHero(), ownedThreeProfile, market, WowRegion.EU, WowRuleset.PvP, listOf(spec)).single()
+        val withFiveOwned = MakeGoldEngine.evaluateCrafts(mageHero(), ownedFiveProfile, market, WowRegion.EU, WowRuleset.PvP, listOf(spec)).single()
 
-        // Gross = 200c, 5% AH fee = 10c, net proceeds = 190c, full material cost = 150c -> economic margin = +40c in BOTH cases
+        // Gross = 200c, 5% AH fee = 10c, net proceeds = 190c, full material cost = 150c -> economic margin = +40c in ALL cases
         assertEquals(200L, withoutOwned.grossProceedsCopper)
         assertEquals(10L, withoutOwned.ahFeeCopper)
         assertEquals(190L, withoutOwned.estimatedNetProceedsCopper)
         assertEquals(150L, withoutOwned.fullMaterialCostCopper)
         assertEquals(150L, withoutOwned.cashOutlayNowCopper)
         assertEquals(40L, withoutOwned.estimatedEconomicMarginCopper)
+        assertFalse(isCraftRecipeMaterialsReady(withoutOwned, noOwnedProfile))
 
-        // A positive legacy count marks the herb as available for one hypothetical batch.
-        assertEquals(0L, withOwned.cashOutlayNowCopper)
-        assertEquals(48L, withOwned.markedGain)
-        assertEquals(150L, withOwned.fullMaterialCostCopper)
-        assertEquals(40L, withOwned.estimatedEconomicMarginCopper)
-        // Selling the materials nets 142c after the same assumed auction fee.
+        // Partial scanned stock (2 of 3 herbs @ 50c each): 2 owned, 1 to buy, 50c cash outlay, not ready.
+        // Resale of 2 owned herbs nets 100c - 5c AH fee = 95c -> markedGain = 190c - 50c - 95c = 45c.
+        val twoHerbReagent = withTwoOwned.reagents.single()
+        assertEquals(2, twoHerbReagent.ownedQty)
+        assertEquals(1, twoHerbReagent.toBuyQty)
+        assertFalse(twoHerbReagent.isPresenceOnly)
+        assertEquals(50L, withTwoOwned.cashOutlayNowCopper)
+        assertEquals(45L, withTwoOwned.markedGain)
+        assertEquals(150L, withTwoOwned.fullMaterialCostCopper)
+        assertEquals(40L, withTwoOwned.estimatedEconomicMarginCopper)
+        assertFalse(isCraftRecipeMaterialsReady(withTwoOwned, ownedTwoProfile))
+
+        // Full or excess scanned stock (3+ of 3 herbs): 3 owned for the batch, 0 to buy, 0c outlay, ready.
+        // Selling the 3 herbs nets 150c - 8c AH fee = 142c -> markedGain = 190c - 0c - 142c = 48c.
+        listOf(withThreeOwned to ownedThreeProfile, withFiveOwned to ownedFiveProfile).forEach { (craft, prof) ->
+            val reagent = craft.reagents.single()
+            assertEquals(3, reagent.ownedQty)
+            assertEquals(0, reagent.toBuyQty)
+            assertFalse(reagent.isPresenceOnly)
+            assertEquals(0L, craft.cashOutlayNowCopper)
+            assertEquals(48L, craft.markedGain)
+            assertEquals(150L, craft.fullMaterialCostCopper)
+            assertEquals(40L, craft.estimatedEconomicMarginCopper)
+            assertTrue(isCraftRecipeMaterialsReady(craft, prof))
+        }
+
         val staleMarket = market + (99011 to market.getValue(99011).copy(isStale = true))
         val stale = MakeGoldEngine.evaluateCrafts(mageHero(), ownedTwoProfile, staleMarket,
             WowRegion.EU, WowRuleset.PvP, listOf(spec)).single()
@@ -245,8 +279,234 @@ class MakeGoldAndAppearanceTest {
             WowRuleset.PvP, listOf(spec)).single()
         assertEquals(OpportunityReadiness.READY_NOW, craft.readiness)
         assertEquals(11L, craft.estimatedEconomicMarginCopper)
-        assertEquals(15L, craft.markedGain)
+        // Owns 1 of 2 herbs (40c) and buys 1 herb (40c) + 1 vendor vial (4c) = 44c cash outlay.
+        // Net craft proceeds = 95c; net resale of 1 owned herb after 5% AH fee = 38c -> 95 - 44 - 38 = 13c.
+        assertEquals(13L, craft.markedGain)
+        assertEquals(1, craft.reagents.first().ownedQty)
+        assertEquals(1, craft.reagents.first().toBuyQty)
+        assertEquals(44L, craft.cashOutlayNowCopper)
+        assertFalse(isCraftRecipeMaterialsReady(craft, profile))
         assertEquals("Vendor", craft.reagents.last().buySource)
+    }
+
+    @Test
+    fun legacyPresenceOnlyMarkerPreservesPresenceWithoutFakingFullBatchAndSurvivesStorageAndTransfer() {
+        val threeHerbSpec = GoldCraftSpec(
+            finishedItemId = 99010,
+            name = "Batch Elixir",
+            profession = "Alchemy",
+            requiredSkill = 250,
+            requiresLearnedRecipe = false,
+            reagents = listOf(99011 to 3),
+            confirmedOutputQuantity = 2,
+            ahFeeRate = 0.05
+        )
+        val singleHerbSpec = threeHerbSpec.copy(
+            finishedItemId = 99019,
+            name = "Single Herb Draft",
+            reagents = listOf(99011 to 1),
+            confirmedOutputQuantity = 1
+        )
+        val market = mapOf(
+            99010 to verifiedQuote(99010, "Batch Elixir", 100L),
+            99019 to verifiedQuote(99019, "Single Herb Draft", 100L),
+            99011 to verifiedQuote(99011, "Batch Herb", 50L)
+        )
+        val presenceProfile = CharacterProfessionProfile(
+            characterId = "char_mage",
+            professions = listOf(CharacterProfessionEntry("Alchemy", 300)),
+            ownedMaterials = emptyMap(),
+            presentMaterialIds = setOf(99011)
+        )
+
+        val threeHerbCraft = MakeGoldEngine.evaluateCrafts(
+            mageHero(), presenceProfile, market, WowRegion.EU, WowRuleset.PvP, listOf(threeHerbSpec)
+        ).single()
+        val threeHerbReagent = threeHerbCraft.reagents.single()
+        assertEquals(0, threeHerbReagent.ownedQty)
+        assertEquals(3, threeHerbReagent.toBuyQty)
+        assertTrue(threeHerbReagent.isPresenceOnly)
+        assertEquals(150L, threeHerbCraft.cashOutlayNowCopper)
+        assertNull(threeHerbCraft.markedGain)
+        assertEquals(150L, threeHerbCraft.fullMaterialCostCopper)
+        assertEquals(40L, threeHerbCraft.estimatedEconomicMarginCopper)
+        assertFalse(isCraftRecipeMaterialsReady(threeHerbCraft, presenceProfile))
+        assertTrue(threeHerbCraft.calculationSummary.contains("Marked present (qty unknown)"))
+
+        // Even for a 1-herb recipe, presence-only cannot prove quantity >= 1 or mark mats ready.
+        val singleHerbCraft = MakeGoldEngine.evaluateCrafts(
+            mageHero(), presenceProfile, market, WowRegion.EU, WowRuleset.PvP, listOf(singleHerbSpec)
+        ).single()
+        assertEquals(0, singleHerbCraft.reagents.single().ownedQty)
+        assertEquals(1, singleHerbCraft.reagents.single().toBuyQty)
+        assertTrue(singleHerbCraft.reagents.single().isPresenceOnly)
+        assertFalse(isCraftRecipeMaterialsReady(singleHerbCraft, presenceProfile))
+
+        // Legacy SharedPreferences payloads (boolean map + ID array alongside exact counts) decode losslessly.
+        val ctx = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val prefsName = "maru_test_legacy_presence_${System.nanoTime()}"
+        val rawPrefs = ctx.getSharedPreferences(prefsName, android.content.Context.MODE_PRIVATE)
+        rawPrefs.edit()
+            .putString(
+                "character_profession_profiles_json",
+                """
+                [
+                  {
+                    "characterId": "char_mage",
+                    "professions": [{"name": "Alchemy", "skill": 300}],
+                    "knownRecipeIds": [99010],
+                    "ownedMaterials": {"99011": true, "12359": 14}
+                  },
+                  {
+                    "characterId": "char_war",
+                    "professions": [{"name": "Mining", "skill": 300}],
+                    "knownRecipeIds": [],
+                    "ownedMaterials": [7067]
+                  }
+                ]
+                """.trimIndent()
+            )
+            .commit()
+
+        val loadedStore = SharedPreferencesPersonalStore(rawPrefs)
+        val mageLoaded = loadedStore.state.value.professionProfiles["char_mage"]
+        val warLoaded = loadedStore.state.value.professionProfiles["char_war"]
+        assertNotNull(mageLoaded)
+        assertNotNull(warLoaded)
+        assertEquals(mapOf(12359 to 14), mageLoaded!!.ownedMaterials)
+        assertEquals(setOf(99011), mageLoaded.presentMaterialIds)
+        assertEquals(emptyMap<Int, Int>(), warLoaded!!.ownedMaterials)
+        assertEquals(setOf(7067), warLoaded.presentMaterialIds)
+
+        // Round-trip through SharedPreferencesPersonalStore and PhoneTransferCodec preserves both maps.
+        val reopenedStore = SharedPreferencesPersonalStore(
+            ApplicationProvider.getApplicationContext<android.content.Context>()
+                .getSharedPreferences(prefsName, android.content.Context.MODE_PRIVATE)
+        )
+        reopenedStore.saveProfessionProfile(mageLoaded)
+        val bundleJson = PhoneTransferCodec.encodeBundle(
+            MaruTransferBundle(
+                exportedAtEpochMs = 1_700_000_000_000L,
+                preferences = TransferPreferences("EU", "PvP", "HORDE", "char_mage", 1_700_000_000_000L),
+                characters = listOf(mageHero()),
+                simProfiles = emptyList(),
+                personalState = reopenedStore.state.value
+            )
+        )
+        val decodedBundle = PhoneTransferCodec.decodeBundle(bundleJson).getOrThrow()
+        val transferredMage = decodedBundle.personalState.professionProfiles["char_mage"]
+        val transferredWar = decodedBundle.personalState.professionProfiles["char_war"]
+        assertEquals(mapOf(12359 to 14), transferredMage?.ownedMaterials)
+        assertEquals(setOf(99011), transferredMage?.presentMaterialIds)
+        assertEquals(setOf(7067), transferredWar?.presentMaterialIds)
+
+        // Lua scanner keeps exact numeric counts separate from boolean/list presence markers.
+        val luaScan = MaruBridgeLuaParser.parse(
+            """
+            MaruBridgeDB = {
+              ["Marufrost-Nighthaven"] = {
+                region = "EU",
+                name = "Marufrost",
+                faction = "Horde",
+                updatedAt = 1700000000,
+                professions = { ["Alchemy"] = 300 },
+                materials = { [99011] = 2, [99012] = true },
+                presentMaterials = { 99013 }
+              }
+            }
+            """.trimIndent()
+        ).characters.single()
+        assertEquals(mapOf(99011 to 2), luaScan.ownedMaterials)
+        assertEquals(setOf(99012, 99013), luaScan.presentMaterialIds)
+    }
+
+    @Test
+    fun craftCardUiShowsExactPartialOwnedToBuyOutlayReadyBadgeAndLegacyPresence() {
+        val spec = GoldCraftSpec(
+            finishedItemId = 99010,
+            name = "Batch Elixir",
+            profession = "Alchemy",
+            requiredSkill = 250,
+            requiresLearnedRecipe = false,
+            reagents = listOf(99011 to 3),
+            confirmedOutputQuantity = 2,
+            ahFeeRate = 0.05
+        )
+        val market = mapOf(
+            99010 to verifiedQuote(99010, "Batch Elixir", 100L),
+            99011 to verifiedQuote(99011, "Batch Herb", 50L)
+        )
+        val baseProfile = CharacterProfessionProfile(
+            characterId = "char_mage",
+            professions = listOf(CharacterProfessionEntry("Alchemy", 300))
+        )
+        fun stateFor(profile: CharacterProfessionProfile, expandedId: String? = null): MaruUiState {
+            val crafts = MakeGoldEngine.evaluateCrafts(
+                mageHero(), profile, market, WowRegion.EU, WowRuleset.PvP, listOf(spec)
+            )
+            return MaruUiState(
+                region = WowRegion.EU,
+                ruleset = WowRuleset.PvP,
+                activeCharacter = mageHero(),
+                activeProfessionProfile = profile,
+                makeGoldFilter = MakeGoldFilterState(
+                    segment = MakeGoldSegment.CRAFT,
+                    expandedOpportunityId = expandedId
+                ),
+                craftGoldOpportunities = crafts
+            )
+        }
+
+        var currentState by mutableStateOf(
+            stateFor(baseProfile.copy(ownedMaterials = mapOf(99011 to 2)), expandedId = "craft_99010")
+        )
+        composeRule.setContent {
+            MaruTheme {
+                MakeGoldScreen(
+                    uiState = currentState,
+                    onUpdateFilter = {},
+                    onRefreshMarket = {},
+                    onSaveProfessions = { _, _, _, _ -> },
+                    onPinFarm = {},
+                    onPinCraft = {},
+                    onUnpinPlan = {},
+                    onOpenArmory = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // 1) Two scanned out of three: 2 owned, 1 to buy, 50c cash outlay, no Mats ready badge, +40c full margin.
+        composeRule.onNodeWithTag("make_gold_list").performScrollToKey(99010)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("craft_stock_summary_99010", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("2 owned · 1 to buy · Cash outlay 50c", useUnmergedTree = true).assertIsDisplayed()
+        assertTrue(composeRule.onAllNodesWithTag("craft_ready_cue_99010", useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
+        composeRule.onNodeWithText("Craft for 40c more per batch", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("• 3x Batch Herb @ 50c · AH · 2 owned · 1 to buy", useUnmergedTree = true)
+            .performScrollTo()
+            .assertIsDisplayed()
+
+        // 2) Three or more scanned (e.g. 4): 3 owned for the batch, 0 to buy, 0c outlay, Mats ready shown, +40c full margin.
+        currentState = stateFor(baseProfile.copy(ownedMaterials = mapOf(99011 to 4)))
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("make_gold_list").performScrollToKey(99010)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("3 owned · 0 to buy · Cash outlay 0c", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("craft_ready_cue_99010", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Craft for 40c more per batch", useUnmergedTree = true).assertIsDisplayed()
+
+        // 3) Legacy presence-only marker: preserved clearly without zeroing out cash outlay or showing Mats ready.
+        currentState = stateFor(baseProfile.copy(presentMaterialIds = setOf(99011)), expandedId = "craft_99010")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("make_gold_list").performScrollToKey(99010)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Present in bank (qty unknown) · 3 to buy · Cash outlay 1s 50c", useUnmergedTree = true).assertIsDisplayed()
+        assertTrue(composeRule.onAllNodesWithTag("craft_ready_cue_99010", useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
+        composeRule.onNodeWithText("Craft for 40c more per batch", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("• 3x Batch Herb @ 50c · AH · Present (qty unknown) · 3 to buy", useUnmergedTree = true)
+            .performScrollTo()
+            .assertIsDisplayed()
     }
 
     // Acceptance 4: End-to-end sourced farm card for Elemental Earth (7067), ruleset isolation,
