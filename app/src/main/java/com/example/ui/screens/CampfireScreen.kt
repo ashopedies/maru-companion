@@ -40,9 +40,11 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -103,6 +105,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -865,6 +868,16 @@ fun CampfireScreen(
                         summary.destinationKind == CampfireDestinationKind.VIEW_CRAFT &&
                         arrivalVerdict.kind == HearthArrivalKind.BANK_INSIGHT &&
                         arrivalVerdict.memoryLinked == null
+                    val craftSourceAgeLabel = resolveCraftEstimateSourceAgeLabel(
+                        marketTimeMs = summary?.marketTime,
+                        fallbackSyncedMs = uiState.marketLastSyncedMs.takeIf { it > 0L } ?: summary?.checked,
+                        isOffline = isOffline,
+                        isCachedOrStale = isMarketCachedOrStale,
+                        nowMs = currentNowMs
+                    )
+                    // Give fresh guildmate progress visual priority over a cached craft estimate.
+                    val deferCraftBelowGuildMoment = isCraftFlipVerdict && summary != null &&
+                        guildMoment != null && activeHero != null
 
                     when {
                         arrivalVerdict.isQuietCaptionFree -> {
@@ -919,6 +932,11 @@ fun CampfireScreen(
                             }
                         }
 
+                        deferCraftBelowGuildMoment -> {
+                            // Fresh guildmate progress renders immediately below the hero artwork;
+                            // the cached craft estimate follows underneath as secondary context.
+                        }
+
                         isCraftFlipVerdict && summary != null -> {
                             Column(
                                 modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 14.dp)
@@ -932,6 +950,7 @@ fun CampfireScreen(
                                 CampfireCraftObservationRow(
                                     recipeName = craftRecipeName,
                                     verdict = craftVerdict,
+                                    sourceAgeLabel = craftSourceAgeLabel,
                                     onClick = {
                                         arrivalVerdict.arrivalKey?.let(onAcknowledgeArrival)
                                         val id = summary.destinationRecipeId
@@ -1122,6 +1141,7 @@ fun CampfireScreen(
                                     CampfireCraftObservationRow(
                                         recipeName = craftRecipeName,
                                         verdict = craftVerdict,
+                                        sourceAgeLabel = craftSourceAgeLabel,
                                         onClick = {
                                             val id = summary?.destinationRecipeId
                                             if (id != null) {
@@ -1251,6 +1271,46 @@ fun CampfireScreen(
             }
         }
 
+        // 1c. Secondary cached craft estimate when a fresh guildmate level-up took priority above
+        val showSecondaryCraftAfterGuildMoment = summary?.hasNewResult == true &&
+            summary.destinationKind == CampfireDestinationKind.VIEW_CRAFT &&
+            arrivalVerdict.kind == HearthArrivalKind.BANK_INSIGHT &&
+            arrivalVerdict.memoryLinked == null &&
+            guildMoment != null &&
+            activeHero != null
+        if (showSecondaryCraftAfterGuildMoment && summary != null) {
+            item(key = "campfire_secondary_craft_observation") {
+                val craftRecipeName = summary.destinationRecipeName
+                    ?: arrivalVerdict.headline
+                    ?: "Craft recipe"
+                val craftVerdict = resolveCraftVerdict(summary)
+                    ?: arrivalVerdict.detail
+                    ?: "Confirmed market shift."
+                val secondaryCraftSourceAge = resolveCraftEstimateSourceAgeLabel(
+                    marketTimeMs = summary.marketTime,
+                    fallbackSyncedMs = uiState.marketLastSyncedMs.takeIf { it > 0L } ?: summary.checked,
+                    isOffline = isOffline,
+                    isCachedOrStale = isMarketCachedOrStale,
+                    nowMs = currentNowMs
+                )
+                CampfireCraftObservationRow(
+                    recipeName = craftRecipeName,
+                    verdict = craftVerdict,
+                    sourceAgeLabel = secondaryCraftSourceAge,
+                    onClick = {
+                        arrivalVerdict.arrivalKey?.let(onAcknowledgeArrival)
+                        val id = summary.destinationRecipeId
+                        if (id != null) {
+                            onOpenCraft(id, summary.destinationRecipeName.orEmpty(), summary.destinationIsTransmute)
+                        } else {
+                            onOpenGold(MakeGoldSegment.CRAFT)
+                        }
+                    },
+                    modifier = Modifier.testTag("campfire_craft_observation_row")
+                )
+            }
+        }
+
         // 2. Guild Activity Card (unread guild news) or Compact Caught-Up Guild Pill (after viewing)
         val guildChangesSummary = GuildLedger.campfireGuildRowSummary(
             selection = guildSelection,
@@ -1290,49 +1350,180 @@ fun CampfireScreen(
             }
         }
 
-        // 3. Interactive Hearth Prompts: "Find me something", "What did I accomplish?", "Maru's Sketchbook"
+        // 3. Interactive Hearth Prompts: responsive action group with no awkward gap beside Sketchbook
         if (activeHero != null || uiState.sketchbookMemories.isNotEmpty() || hearthKeepsakesList.isNotEmpty()) {
             item(key = "campfire_prompt_controls") {
-                FlowRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                val sketchCount = uiState.sketchbookMemories.size + hearthKeepsakesList.size
+                val sketchLabel = if (sketchCount > 0) "Sketchbook ($sketchCount)" else "Sketchbook"
+                val sketchBadge = if (unseenKeepsakeIds.isNotEmpty()) "New" else null
+                val openSketchbookAction = {
+                    unseenKeepsakesAtSheetOpen = unseenKeepsakeIds
+                    sketchbookOpen = true
+                }
+                BoxWithConstraints(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("campfire_prompt_controls_group")
                 ) {
-                    if (activeHero != null) {
-                        HearthPromptButton(
-                            label = "Find me something",
-                            icon = Icons.Filled.Explore,
-                            selected = activePrompt == CampfirePromptMode.FIND_SOMETHING,
-                            onClick = {
-                                activePrompt = if (activePrompt == CampfirePromptMode.FIND_SOMETHING) null
-                                else CampfirePromptMode.FIND_SOMETHING
-                            },
-                            modifier = Modifier.testTag("campfire_find_something_btn")
-                        )
-                        HearthPromptButton(
-                            label = "What did I accomplish?",
-                            icon = Icons.Filled.History,
-                            selected = activePrompt == CampfirePromptMode.ACCOMPLISHMENTS,
-                            onClick = {
-                                activePrompt = if (activePrompt == CampfirePromptMode.ACCOMPLISHMENTS) null
-                                else CampfirePromptMode.ACCOMPLISHMENTS
-                            },
-                            modifier = Modifier.testTag("campfire_accomplish_btn")
-                        )
+                    val fontScale = LocalDensity.current.fontScale
+                    when {
+                        activeHero == null -> {
+                            HearthPromptButton(
+                                label = sketchLabel,
+                                icon = Icons.Filled.AutoStories,
+                                selected = sketchbookOpen,
+                                badgeText = sketchBadge,
+                                badgeTag = "campfire_sketchbook_new_badge",
+                                onClick = openSketchbookAction,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("campfire_sketchbook_btn")
+                            )
+                        }
+
+                        maxWidth >= 520.dp && fontScale <= 1.15f -> {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(IntrinsicSize.Max),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                HearthPromptButton(
+                                    label = "Find me something",
+                                    icon = Icons.Filled.Explore,
+                                    selected = activePrompt == CampfirePromptMode.FIND_SOMETHING,
+                                    onClick = {
+                                        activePrompt = if (activePrompt == CampfirePromptMode.FIND_SOMETHING) null
+                                        else CampfirePromptMode.FIND_SOMETHING
+                                    },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .fillMaxHeight()
+                                        .testTag("campfire_find_something_btn")
+                                )
+                                HearthPromptButton(
+                                    label = "What did I accomplish?",
+                                    icon = Icons.Filled.History,
+                                    selected = activePrompt == CampfirePromptMode.ACCOMPLISHMENTS,
+                                    onClick = {
+                                        activePrompt = if (activePrompt == CampfirePromptMode.ACCOMPLISHMENTS) null
+                                        else CampfirePromptMode.ACCOMPLISHMENTS
+                                    },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .fillMaxHeight()
+                                        .testTag("campfire_accomplish_btn")
+                                )
+                                HearthPromptButton(
+                                    label = sketchLabel,
+                                    icon = Icons.Filled.AutoStories,
+                                    selected = sketchbookOpen,
+                                    badgeText = sketchBadge,
+                                    badgeTag = "campfire_sketchbook_new_badge",
+                                    onClick = openSketchbookAction,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .fillMaxHeight()
+                                        .testTag("campfire_sketchbook_btn")
+                                )
+                            }
+                        }
+
+                        maxWidth < 260.dp && fontScale >= 1.35f -> {
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                HearthPromptButton(
+                                    label = "Find me something",
+                                    icon = Icons.Filled.Explore,
+                                    selected = activePrompt == CampfirePromptMode.FIND_SOMETHING,
+                                    onClick = {
+                                        activePrompt = if (activePrompt == CampfirePromptMode.FIND_SOMETHING) null
+                                        else CampfirePromptMode.FIND_SOMETHING
+                                    },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("campfire_find_something_btn")
+                                )
+                                HearthPromptButton(
+                                    label = "What did I accomplish?",
+                                    icon = Icons.Filled.History,
+                                    selected = activePrompt == CampfirePromptMode.ACCOMPLISHMENTS,
+                                    onClick = {
+                                        activePrompt = if (activePrompt == CampfirePromptMode.ACCOMPLISHMENTS) null
+                                        else CampfirePromptMode.ACCOMPLISHMENTS
+                                    },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("campfire_accomplish_btn")
+                                )
+                                HearthPromptButton(
+                                    label = sketchLabel,
+                                    icon = Icons.Filled.AutoStories,
+                                    selected = sketchbookOpen,
+                                    badgeText = sketchBadge,
+                                    badgeTag = "campfire_sketchbook_new_badge",
+                                    onClick = openSketchbookAction,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("campfire_sketchbook_btn")
+                                )
+                            }
+                        }
+
+                        else -> {
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(IntrinsicSize.Max),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    HearthPromptButton(
+                                        label = "Find me something",
+                                        icon = Icons.Filled.Explore,
+                                        selected = activePrompt == CampfirePromptMode.FIND_SOMETHING,
+                                        onClick = {
+                                            activePrompt = if (activePrompt == CampfirePromptMode.FIND_SOMETHING) null
+                                            else CampfirePromptMode.FIND_SOMETHING
+                                        },
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .fillMaxHeight()
+                                            .testTag("campfire_find_something_btn")
+                                    )
+                                    HearthPromptButton(
+                                        label = "What did I accomplish?",
+                                        icon = Icons.Filled.History,
+                                        selected = activePrompt == CampfirePromptMode.ACCOMPLISHMENTS,
+                                        onClick = {
+                                            activePrompt = if (activePrompt == CampfirePromptMode.ACCOMPLISHMENTS) null
+                                            else CampfirePromptMode.ACCOMPLISHMENTS
+                                        },
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .fillMaxHeight()
+                                            .testTag("campfire_accomplish_btn")
+                                    )
+                                }
+                                HearthPromptButton(
+                                    label = sketchLabel,
+                                    icon = Icons.Filled.AutoStories,
+                                    selected = sketchbookOpen,
+                                    badgeText = sketchBadge,
+                                    badgeTag = "campfire_sketchbook_new_badge",
+                                    onClick = openSketchbookAction,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("campfire_sketchbook_btn")
+                                )
+                            }
+                        }
                     }
-                    val sketchCount = uiState.sketchbookMemories.size + hearthKeepsakesList.size
-                    HearthPromptButton(
-                        label = if (sketchCount > 0) "Sketchbook ($sketchCount)" else "Sketchbook",
-                        icon = Icons.Filled.AutoStories,
-                        selected = sketchbookOpen,
-                        badgeText = if (unseenKeepsakeIds.isNotEmpty()) "New" else null,
-                        badgeTag = "campfire_sketchbook_new_badge",
-                        onClick = {
-                            unseenKeepsakesAtSheetOpen = unseenKeepsakeIds
-                            sketchbookOpen = true
-                        },
-                        modifier = Modifier.testTag("campfire_sketchbook_btn")
-                    )
                 }
             }
         }
@@ -1506,11 +1697,13 @@ fun CampfireScreen(
                             activeHero = activeHero,
                             topFind = currentFind,
                             totalFinds = activeFinds.size,
+                            totalBeforeIgnore = totalBeforeIgnore,
                             levelGain = levelGain,
                             gearChangeCount = perItemEvaluations.size,
                             hasConfirmedBaseline = hasConfirmedBaseline,
                             marketShortLabel = marketShortLabel,
                             quoteAgeLabel = quoteAgeLabel,
+                            isOffline = isOffline,
                             scorer = activeScorer,
                             currentHit = activeSaved?.reportedStats?.hitPct,
                             highlightedConfirmedEventKind = highlightedProgressEvent,
@@ -1708,12 +1901,37 @@ private fun resolvePrimaryObservation(
     )
 }
 
+internal fun resolveCraftEstimateSourceAgeLabel(
+    marketTimeMs: Long?,
+    fallbackSyncedMs: Long?,
+    isOffline: Boolean,
+    isCachedOrStale: Boolean,
+    nowMs: Long
+): String? {
+    val ts = marketTimeMs?.takeIf { it > 0L }
+        ?: fallbackSyncedMs?.takeIf { it > 0L }
+        ?: return when {
+            isOffline -> "Offline AH snapshot"
+            isCachedOrStale -> "Cached AH snapshot"
+            else -> null
+        }
+    val ageMs = (nowMs - ts).coerceAtLeast(0L)
+    val ageText = formatRelativeAge(ts, nowMs)
+    val source = when {
+        isOffline -> "Offline AH snapshot"
+        isCachedOrStale || ageMs >= 15 * 60_000L -> "Cached AH snapshot"
+        else -> "AH snapshot"
+    }
+    return "$source · $ageText"
+}
+
 @Composable
 internal fun CampfireCraftObservationRow(
     recipeName: String,
     verdict: String,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    sourceAgeLabel: String? = null
 ) {
     Surface(
         onClick = onClick,
@@ -1741,7 +1959,7 @@ internal fun CampfireCraftObservationRow(
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.testTag("campfire_craft_recipe_name")
                 )
@@ -1753,6 +1971,16 @@ internal fun CampfireCraftObservationRow(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.testTag("campfire_craft_verdict")
                 )
+                if (!sourceAgeLabel.isNullOrBlank()) {
+                    Text(
+                        text = sourceAgeLabel,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.maruColors.mutedText,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.testTag("campfire_craft_source_age")
+                    )
+                }
             }
             Spacer(modifier = Modifier.width(8.dp))
             Icon(
@@ -1788,9 +2016,11 @@ private fun HearthPromptButton(
         modifier = modifier.heightIn(min = 48.dp)
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 11.dp, vertical = 11.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)
         ) {
             Icon(
                 imageVector = icon,
@@ -1802,7 +2032,10 @@ private fun HearthPromptButton(
                 text = label,
                 style = MaterialTheme.typography.labelMedium,
                 color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
-                fontWeight = FontWeight.SemiBold
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 2,
+                softWrap = true,
+                overflow = TextOverflow.Ellipsis
             )
             if (!badgeText.isNullOrBlank()) {
                 Surface(
@@ -2682,11 +2915,13 @@ private fun CampfireHearthSnapshotCard(
     activeHero: ForeverCharacter?,
     topFind: UpgradeCandidateResult?,
     totalFinds: Int,
+    totalBeforeIgnore: Int = totalFinds,
     levelGain: Pair<Int, Int>?,
     gearChangeCount: Int,
     hasConfirmedBaseline: Boolean,
     marketShortLabel: String,
     quoteAgeLabel: String?,
+    isOffline: Boolean = false,
     scorer: GearScore? = null,
     currentHit: Double? = null,
     highlightedConfirmedEventKind: HearthArrivalKind? = null,
@@ -2759,11 +2994,20 @@ private fun CampfireHearthSnapshotCard(
                         verticalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
                         Text(
+                            text = "Top verified AH deal",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.testTag("campfire_snapshot_top_find_overline")
+                        )
+                        Text(
                             text = topFind.item.name,
                             style = MaterialTheme.typography.titleSmall,
                             color = topFind.item.rarity.color,
                             fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
+                            maxLines = 2,
                             overflow = TextOverflow.Ellipsis
                         )
                         val countNote = if (totalFinds > 1) " · $totalFinds verified finds" else ""
@@ -2771,7 +3015,7 @@ private fun CampfireHearthSnapshotCard(
                             text = "${topFind.item.slot.label} · Replaces $replacedName$countNote",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
+                            maxLines = 2,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
@@ -2797,25 +3041,45 @@ private fun CampfireHearthSnapshotCard(
                         }
                     }
                 } else {
+                    val hasFinishedScan = activeHero != null && (
+                        uiState.isAhUpgradeScanFromFullIndex ||
+                            (uiState.ahUpgradeScan != null && !uiState.ahUpgradeScan.refreshFailed)
+                        )
+                    val allIgnored = totalBeforeIgnore > 0 && uiState.ignoredFindItemIds.isNotEmpty()
+                    val emptyFindTitle = when {
+                        activeHero == null -> "Gear upgrades"
+                        uiState.isScanningAhUpgrades -> "Scanning for gear upgrades…"
+                        allIgnored -> "All AH upgrades ignored"
+                        hasFinishedScan -> "No verified AH upgrades found"
+                        else -> "Scan for gear upgrades"
+                    }
+                    val emptyFindDetail = when {
+                        activeHero == null -> "Add a character to check verified AH upgrades"
+                        uiState.isScanningAhUpgrades -> "Checking $marketShortLabel listings for ${activeHero.name}"
+                        allIgnored -> "Tap to review or restore ignored finds"
+                        hasFinishedScan -> "Checked $marketShortLabel${quoteAgeLabel?.let { " · $it" }.orEmpty()} · tap to scan again"
+                        isOffline -> "Offline · connect to scan $marketShortLabel listings"
+                        else -> "Check $marketShortLabel listings for ${activeHero.name}"
+                    }
                     Column(
                         modifier = Modifier.weight(1f),
                         verticalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
                         Text(
-                            text = "Top verified AH deal",
+                            text = emptyFindTitle,
                             style = MaterialTheme.typography.titleSmall,
-                            color = MaterialTheme.colorScheme.onSurface
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.testTag("campfire_snapshot_top_find_title")
                         )
                         Text(
-                            text = when {
-                                uiState.isScanningAhUpgrades -> "Checking saved auction snapshot…"
-                                activeHero != null -> "No verified AH upgrades yet · tap to scan ${activeHero.name}"
-                                else -> "Add a character to check verified AH upgrades"
-                            },
+                            text = emptyFindDetail,
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.testTag("campfire_snapshot_top_find_detail")
                         )
                     }
                 }

@@ -105,46 +105,36 @@ private const val BOOKMARK_UNFURL_DURATION_MS = 360
 
 /**
  * Self-contained tactile visual reaction controller for the painterly Guild Hall scene.
- * Tapping any Shiba, the stone hearth, the brass lantern, a legend plaque, or the scene surface
- * drives purely in-scene aligned pose gestures & warm light pulses — never whole-dog rocking,
- * stretching, lifting, navigation, sheets, or WoW links.
+ * - Sleeping hearth Shiba: calm ear-flick pose switch with fixed body, paws & contact shadow.
+ * - White lantern scribe & confirmed guildmate level-ups: quill ink strokes across the open
+ *   Guild Ledger and a single persistent painted silk bookmark while the scribe's face, body,
+ *   and paws stay completely steady.
+ * - Orange map-reader & black-and-tan bench dog: stay still in their resting artwork on tap
+ *   with zero head/body transforms, pose masks, or decorative light sweeps.
+ * - Hearth & brass lantern hotspots: localized warmth strictly at the fireplace / lantern glass.
  *
- * Repeated taps cancel and replace the in-flight gesture for that station rather than queuing.
+ * Repeated taps cancel and replace any in-flight gesture for that station rather than queuing.
  */
 @Stable
 internal class GuildHallSceneReactionState(
     private val scope: CoroutineScope,
     private val reducedMotionProvider: () -> Boolean
 ) {
-    private val slot0PulseAnim = Animatable(0f)
-    private val slot1PulseAnim = Animatable(0f)
-    private val slot2PulseAnim = Animatable(0f)
-    private val hearthDogPulseAnim = Animatable(0f)
     private val hearthFlareAnim = Animatable(0f)
     private val lanternFlareAnim = Animatable(0f)
     private val ledgerStrokeAnim = Animatable(0f)
     private val ledgerBookmarkAnim = Animatable(1f)
 
-    private var slot0Job: Job? = null
-    private var slot1Job: Job? = null
     private var slot2Job: Job? = null
     private var hearthDogJob: Job? = null
     private var hearthFlareJob: Job? = null
     private var lanternFlareJob: Job? = null
     private var levelUpJob: Job? = null
 
-    private var slot0Token = 0
-    private var slot1Token = 0
     private var slot2Token = 0
     private var hearthDogToken = 0
     private var levelUpToken = 0
 
-    var slot0PeakPose by mutableStateOf(false)
-        private set
-    var slot1PeakPose by mutableStateOf(false)
-        private set
-    var slot2PeakPose by mutableStateOf(false)
-        private set
     var hearthEarFlickPose by mutableStateOf(false)
         private set
     var isCelebratingLevelUp by mutableStateOf(false)
@@ -163,15 +153,15 @@ internal class GuildHallSceneReactionState(
         private set
 
     fun snapshot(): GuildHallReactionSnapshot = GuildHallReactionSnapshot(
-        slot0Pulse = slot0PulseAnim.value,
-        slot1Pulse = slot1PulseAnim.value,
-        slot2Pulse = slot2PulseAnim.value,
-        hearthDogPulse = hearthDogPulseAnim.value,
+        slot0Pulse = 0f,
+        slot1Pulse = 0f,
+        slot2Pulse = 0f,
+        hearthDogPulse = 0f,
         hearthFlare = hearthFlareAnim.value,
         lanternFlare = lanternFlareAnim.value,
-        slot0PeakPose = slot0PeakPose,
-        slot1PeakPose = slot1PeakPose,
-        slot2PeakPose = slot2PeakPose,
+        slot0PeakPose = false,
+        slot1PeakPose = false,
+        slot2PeakPose = false,
         hearthEarFlickPose = hearthEarFlickPose,
         ledgerStrokeProgress = ledgerStrokeAnim.value,
         ledgerBookmarkProgress = ledgerBookmarkAnim.value,
@@ -179,9 +169,7 @@ internal class GuildHallSceneReactionState(
     )
 
     fun isSlotHighlighted(slotIndex: Int): Boolean = when (slotIndex) {
-        0 -> slot0PeakPose || slot0PulseAnim.value > 0.02f
-        1 -> slot1PeakPose || slot1PulseAnim.value > 0.02f
-        2 -> slot2PeakPose || slot2PulseAnim.value > 0.02f
+        2 -> ledgerStrokeAnim.value > 0.005f || isCelebratingLevelUp
         else -> false
     }
 
@@ -191,37 +179,11 @@ internal class GuildHallSceneReactionState(
         lastReactionTarget = "anchor_$slotIndex"
         lastReactionSummary = "${anchor.shortName} ${anchor.posture.reactionHint}"
 
-        when (slotIndex) {
-            0 -> {
-                triggerEarGlancePose(
-                    currentJob = slot0Job,
-                    assignJob = { slot0Job = it },
-                    nextToken = { ++slot0Token },
-                    isLatestToken = { it == slot0Token },
-                    setPeak = { slot0PeakPose = it },
-                    pulseAnim = slot0PulseAnim,
-                    holdMs = PEAK_POSE_HOLD_MS
-                )
-                triggerLanternWarmth(peak = 0.50f)
-            }
-
-            1 -> {
-                triggerEarGlancePose(
-                    currentJob = slot1Job,
-                    assignJob = { slot1Job = it },
-                    nextToken = { ++slot1Token },
-                    isLatestToken = { it == slot1Token },
-                    setPeak = { slot1PeakPose = it },
-                    pulseAnim = slot1PulseAnim,
-                    holdMs = PEAK_POSE_HOLD_MS
-                )
-                triggerHearthWarmth(peak = 0.55f)
-            }
-
-            2 -> {
-                triggerScribeWritingGesture()
-                triggerLanternWarmth(peak = 0.82f)
-            }
+        // Map-reader (slot 0) and bench dog (slot 1) remain steady in their resting artwork with no
+        // head/body transforms or decorative light sweeps; scribe (slot 2) writes quill ink strokes
+        // across the open ledger while keeping its face, body, and paws completely steady.
+        if (slotIndex == 2) {
+            triggerScribeWritingGesture()
         }
     }
 
@@ -229,16 +191,7 @@ internal class GuildHallSceneReactionState(
         reactionCount += 1
         lastReactionTarget = "hearth_shiba_${shiba.seat.seatIndex}"
         lastReactionSummary = "${shiba.coat.label} hearth Shiba ${shiba.posture.reactionHint}"
-        triggerEarGlancePose(
-            currentJob = hearthDogJob,
-            assignJob = { hearthDogJob = it },
-            nextToken = { ++hearthDogToken },
-            isLatestToken = { it == hearthDogToken },
-            setPeak = { hearthEarFlickPose = it },
-            pulseAnim = hearthDogPulseAnim,
-            holdMs = HEARTH_EAR_FLICK_HOLD_MS
-        )
-        triggerHearthWarmth(peak = 0.65f)
+        triggerHearthEarFlick(holdMs = HEARTH_EAR_FLICK_HOLD_MS)
     }
 
     /**
@@ -259,13 +212,13 @@ internal class GuildHallSceneReactionState(
 
     /**
      * Calm ambient quill strokes for the white scribe between stretches of stillness when the
-     * hall is active. Skips quietly if a tap or confirmed level-up celebration is already running.
+     * hall is active. Keeps the scribe's face, body, and paws steady while ink strokes animate.
+     * Skips quietly if a tap or confirmed level-up celebration is already running.
      */
     fun triggerAmbientScribeStroke() {
         if (reducedMotionProvider() || slot2Job?.isActive == true || isCelebratingLevelUp) return
         val token = ++slot2Token
         slot2Job = scope.launch {
-            slot2PeakPose = true
             ledgerStrokeAnim.snapTo(0f)
             ledgerStrokeAnim.animateTo(
                 targetValue = 1f,
@@ -273,18 +226,18 @@ internal class GuildHallSceneReactionState(
             )
             if (token == slot2Token) {
                 ledgerStrokeAnim.snapTo(0f)
-                slot2PeakPose = false
             }
         }
     }
 
     /**
      * Runs the one-time confirmed guildmate level-up ledger reaction: two short ink strokes
-     * across the open Guild Ledger (with the scribe attentive if visible, or directly at the
-     * ledger if no scribe is seated), then unfurls and settles the single painted bookmark.
-     * Under reduced motion, immediately settles with the finished bookmark and no stroke animation.
+     * across the open Guild Ledger (keeping the scribe's face, body, and paws steady if visible,
+     * or directly at the ledger if no scribe is seated), then unfurls and settles the single
+     * painted bookmark. Under reduced motion, immediately settles with the finished bookmark and
+     * no stroke animation.
      */
-    fun triggerLevelUpLedgerMark(hasScribe: Boolean) {
+    fun triggerLevelUpLedgerMark(@Suppress("UNUSED_PARAMETER") hasScribe: Boolean) {
         if (reducedMotionProvider()) {
             isCelebratingLevelUp = false
             slot2Job?.cancel()
@@ -300,15 +253,11 @@ internal class GuildHallSceneReactionState(
         levelUpJob?.cancel()
         slot2Job?.cancel()
         val token = ++levelUpToken
-        val scribeToken = ++slot2Token
+        ++slot2Token
         levelUpJob = scope.launch {
             isCelebratingLevelUp = true
-            if (hasScribe) {
-                slot2PeakPose = true
-            }
             ledgerBookmarkAnim.snapTo(0f)
             ledgerStrokeAnim.snapTo(0f)
-            triggerLanternWarmth(peak = 0.85f)
 
             ledgerStrokeAnim.animateTo(
                 targetValue = 1f,
@@ -323,9 +272,6 @@ internal class GuildHallSceneReactionState(
             if (token == levelUpToken) {
                 ledgerStrokeAnim.snapTo(0f)
                 isCelebratingLevelUp = false
-                if (scribeToken == slot2Token) {
-                    slot2PeakPose = false
-                }
             }
         }
     }
@@ -347,54 +293,19 @@ internal class GuildHallSceneReactionState(
     fun triggerSceneSurface() {
         reactionCount += 1
         lastReactionTarget = "scene"
-        lastReactionSummary = "hearth and lantern ripple warmly across the hall"
-        triggerHearthWarmth(peak = 0.55f)
-        triggerLanternWarmth(peak = 0.55f)
+        lastReactionSummary = "guild hall settles quietly in the warm firelight"
     }
 
-    private fun triggerEarGlancePose(
-        currentJob: Job?,
-        assignJob: (Job) -> Unit,
-        nextToken: () -> Int,
-        isLatestToken: (Int) -> Boolean,
-        setPeak: (Boolean) -> Unit,
-        pulseAnim: Animatable<Float, *>,
-        holdMs: Long
-    ) {
-        currentJob?.cancel()
-        val token = nextToken()
-        assignJob(
-            scope.launch {
-                if (reducedMotionProvider()) {
-                    setPeak(true)
-                    pulseAnim.snapTo(0.5f)
-                    delay(REDUCED_MOTION_HOLD_MS)
-                    if (isLatestToken(token)) {
-                        setPeak(false)
-                        pulseAnim.snapTo(0f)
-                    }
-                } else {
-                    // Instant crisp pose switch held ~300-320 ms so the gesture reads cleanly at phone size,
-                    // followed by a gentle glow settle with fixed paws, table, bench, and shadows.
-                    setPeak(true)
-                    pulseAnim.snapTo(0.35f)
-                    pulseAnim.animateTo(
-                        targetValue = 0.65f,
-                        animationSpec = tween(durationMillis = holdMs.toInt(), easing = LinearEasing)
-                    )
-                    if (isLatestToken(token)) {
-                        setPeak(false)
-                    }
-                    pulseAnim.animateTo(
-                        targetValue = 1f,
-                        animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing)
-                    )
-                    if (isLatestToken(token)) {
-                        pulseAnim.snapTo(0f)
-                    }
-                }
+    private fun triggerHearthEarFlick(holdMs: Long) {
+        hearthDogJob?.cancel()
+        val token = ++hearthDogToken
+        hearthDogJob = scope.launch {
+            hearthEarFlickPose = true
+            delay(if (reducedMotionProvider()) REDUCED_MOTION_HOLD_MS else holdMs)
+            if (token == hearthDogToken) {
+                hearthEarFlickPose = false
             }
-        )
+        }
     }
 
     private fun triggerScribeWritingGesture() {
@@ -402,37 +313,15 @@ internal class GuildHallSceneReactionState(
         val token = ++slot2Token
         slot2Job = scope.launch {
             if (reducedMotionProvider()) {
-                slot2PeakPose = true
-                slot2PulseAnim.snapTo(0.5f)
                 delay(REDUCED_MOTION_HOLD_MS)
-                if (token == slot2Token) {
-                    slot2PeakPose = false
-                    slot2PulseAnim.snapTo(0f)
-                }
-            } else {
-                slot2PeakPose = true
-                slot2PulseAnim.snapTo(0.5f)
-                if (!isCelebratingLevelUp) {
+            } else if (!isCelebratingLevelUp) {
+                ledgerStrokeAnim.snapTo(0f)
+                ledgerStrokeAnim.animateTo(
+                    targetValue = 1f,
+                    animationSpec = tween(durationMillis = SCRIBE_STROKES_DURATION_MS, easing = LinearEasing)
+                )
+                if (token == slot2Token && !isCelebratingLevelUp) {
                     ledgerStrokeAnim.snapTo(0f)
-                    ledgerStrokeAnim.animateTo(
-                        targetValue = 1f,
-                        animationSpec = tween(durationMillis = SCRIBE_STROKES_DURATION_MS, easing = LinearEasing)
-                    )
-                } else {
-                    delay(PEAK_POSE_HOLD_MS)
-                }
-                if (token == slot2Token) {
-                    if (!isCelebratingLevelUp) {
-                        ledgerStrokeAnim.snapTo(0f)
-                        slot2PeakPose = false
-                    }
-                    slot2PulseAnim.animateTo(
-                        targetValue = 1f,
-                        animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing)
-                    )
-                    if (token == slot2Token) {
-                        slot2PulseAnim.snapTo(0f)
-                    }
                 }
             }
         }
@@ -748,9 +637,8 @@ fun GuildHallSceneCard(
                                 centerXFraction = backgroundShiba.seat.xFraction,
                                 bottomYFraction = backgroundShiba.seat.yFraction,
                                 heightFraction = backgroundShiba.seat.heightFraction,
-                                ambientTintAlpha = if (isQuietHall) 0.24f else 0.08f,
-                                ambientTintColor = if (isQuietHall) Color(0xFF1A120D) else GuildHallWarmShadow,
-                                pulseProgress = reactionSnapshot.hearthDogPulse,
+                                multiplyTintColor = if (isQuietHall) Color(0xFFC8BEB2) else null,
+                                pulseProgress = 0f,
                                 reducedMotion = effectiveReducedMotion,
                                 testTag = "guild_hall_sprite_hearth"
                             )
@@ -784,21 +672,17 @@ fun GuildHallSceneCard(
                             }
                         }
 
-                        // 4A. Slot 2 (LANTERN_SIDE): Cream-White scribe Shiba behind right edge of war table
+                        // 4A. Slot 2 (LANTERN_SIDE): Cream-White scribe Shiba behind right edge of war table.
+                        // Keeps face, body, and paws steady in resting artwork while quill ink animates on the ledger.
                         if (slot2 != null) {
-                            AlignedPoseSceneSprite(
-                                restingDrawableRes = R.drawable.guild_shiba_lantern_scribe,
-                                peakDrawableRes = R.drawable.guild_shiba_lantern_scribe_peak,
-                                showPeakPose = reactionSnapshot.slot2PeakPose,
+                            PainterlySceneSprite(
+                                drawableRes = R.drawable.guild_shiba_lantern_scribe,
                                 aspectRatio = ASPECT_LANTERN_SCRIBE,
                                 vp = viewport,
                                 centerXFraction = slot2.slot.xFraction,
                                 bottomYFraction = slot2.slot.yFraction,
                                 heightFraction = slot2.slot.heightFraction,
-                                ambientTintAlpha = if (isQuietHall) 0.22f else 0.05f,
-                                ambientTintColor = if (isQuietHall) Color(0xFF1A120D) else GuildHallWarmShadow,
-                                pulseProgress = reactionSnapshot.slot2Pulse,
-                                reducedMotion = effectiveReducedMotion,
+                                multiplyTintColor = if (isQuietHall) Color(0xFFCFC5B8) else null,
                                 testTag = "guild_hall_sprite_slot_2"
                             )
                         }
@@ -811,8 +695,7 @@ fun GuildHallSceneCard(
                             centerXFraction = 0.695f,
                             bottomYFraction = 1.035f,
                             heightFraction = 0.520f,
-                            ambientTintAlpha = if (isQuietHall) 0.18f else 0.02f,
-                            ambientTintColor = Color(0xFF17100A)
+                            multiplyTintColor = if (isQuietHall) Color(0xFFD6CCC0) else null
                         )
 
                         // 4B-2. Foreground Guild Ledger overlay: visible two-stroke quill ink + single painted bookmark
@@ -850,52 +733,31 @@ fun GuildHallSceneCard(
                             )
                         }
 
-                        // 4C. Slot 0 (MAP_TABLE): Red-Orange Shiba over the war map (or solo quiet Maru if empty)
-                        // Pixel-locked paws, shoulders & collar; on tap turns near ear toward viewer & glances up ~320 ms.
-                        AlignedPoseSceneSprite(
-                            restingDrawableRes = R.drawable.guild_shiba_map_study,
-                            peakDrawableRes = R.drawable.guild_shiba_map_study_peak,
-                            showPeakPose = reactionSnapshot.slot0PeakPose,
+                        // 4C. Slot 0 (MAP_TABLE): Red-Orange Shiba over the war map (or solo quiet Maru if empty).
+                        // Uses steady resting artwork with full head silhouette visible and zero tap transforms.
+                        PainterlySceneSprite(
+                            drawableRes = R.drawable.guild_shiba_map_study,
                             aspectRatio = ASPECT_MAP_STUDY,
                             vp = viewport,
                             centerXFraction = GuildHallAnchorSlot.MAP_TABLE.xFraction,
                             bottomYFraction = GuildHallAnchorSlot.MAP_TABLE.yFraction,
                             heightFraction = GuildHallAnchorSlot.MAP_TABLE.heightFraction,
-                            ambientTintAlpha = if (isQuietHall) 0.19f else 0.03f,
-                            ambientTintColor = if (isQuietHall) Color(0xFF1B120C) else GuildHallWarmShadow,
-                            pulseProgress = reactionSnapshot.slot0Pulse,
-                            reducedMotion = effectiveReducedMotion,
+                            multiplyTintColor = if (isQuietHall) Color(0xFFD6CCC0) else null,
                             testTag = "guild_hall_sprite_slot_0"
                         )
 
-                        // 4D. Slot 1 (CRAFT_BENCH): Foreground-left Black-and-Tan Shiba on oak bench
-                        // Pixel-locked bench, totem, quiver & paws; on tap perks near ear with warm hearthlight on gear.
+                        // 4D. Slot 1 (CRAFT_BENCH): Foreground-left Black-and-Tan Shiba on oak bench.
+                        // Uses steady resting artwork with full head silhouette visible and zero tap transforms.
                         if (slot1 != null) {
-                            AlignedPoseSceneSprite(
-                                restingDrawableRes = R.drawable.guild_shiba_bench_tending,
-                                peakDrawableRes = R.drawable.guild_shiba_bench_tending_peak,
-                                showPeakPose = reactionSnapshot.slot1PeakPose,
+                            PainterlySceneSprite(
+                                drawableRes = R.drawable.guild_shiba_bench_tending,
                                 aspectRatio = ASPECT_BENCH_TENDING,
                                 vp = viewport,
                                 centerXFraction = slot1.slot.xFraction,
                                 bottomYFraction = slot1.slot.yFraction,
                                 heightFraction = slot1.slot.heightFraction,
-                                ambientTintAlpha = if (isQuietHall) 0.18f else 0.03f,
-                                ambientTintColor = if (isQuietHall) Color(0xFF1A120C) else GuildHallWarmShadow,
-                                pulseProgress = reactionSnapshot.slot1Pulse,
-                                reducedMotion = effectiveReducedMotion,
+                                multiplyTintColor = if (isQuietHall) Color(0xFFD6CCC0) else null,
                                 testTag = "guild_hall_sprite_slot_1"
-                            )
-                        }
-
-                        // 4E. Subtle class-cued atmospheric prop shimmer (no flat icons or stickers)
-                        Canvas(modifier = Modifier.fillMaxSize()) {
-                            drawGuildHallClassAndLightingRim(
-                                vp = viewport,
-                                sceneState = sceneState,
-                                ambientPhase = ambientPhase,
-                                reducedMotion = freezeAmbientVisuals,
-                                reactions = reactionSnapshot
                             )
                         }
                     }
@@ -994,11 +856,8 @@ fun GuildHallSceneCard(
                             1 -> Quad(0.228f, 0.74f, 0.34f, 0.38f)
                             else -> Quad(0.885f, 0.52f, 0.22f, 0.24f)
                         }
-                        val isAtPeakPose = when (anchor.slot.slotIndex) {
-                            0 -> reactionSnapshot.slot0PeakPose
-                            1 -> reactionSnapshot.slot1PeakPose
-                            else -> reactionSnapshot.slot2PeakPose
-                        }
+                        val isScribeWriting = anchor.slot.slotIndex == 2 &&
+                            (reactionSnapshot.ledgerStrokeProgress > 0.005f || reactionSnapshot.isCelebratingLevelUp)
                         SceneTactileHotspot(
                             vp = viewport,
                             centerXFraction = cx,
@@ -1015,7 +874,10 @@ fun GuildHallSceneCard(
                                         "focused"
                                     }
                                 )
-                                append(if (isAtPeakPose) "|pose:peak" else "|pose:rest")
+                                append("|pose:rest")
+                                if (anchor.slot.slotIndex == 2) {
+                                    append("|writing:$isScribeWriting")
+                                }
                             },
                             onClick = { reactionState.triggerAnchor(anchor) },
                             testTag = "guild_hall_crew_shiba_${anchor.slot.slotIndex}"
@@ -1211,6 +1073,8 @@ fun resolveGuildHallShibaTapTransform(
 /**
  * Positions one pixel-locked static painterly transparent WebP layer within the exact 16:9 viewport
  * of the tavern backdrop without rocking, stretching, or lifting.
+ * Uses [BlendMode.Multiply] for quiet-room dimming so deep ink shadows stay rich and never lift
+ * into brown haze.
  */
 @Composable
 private fun PainterlySceneSprite(
@@ -1220,8 +1084,8 @@ private fun PainterlySceneSprite(
     centerXFraction: Float,
     bottomYFraction: Float,
     heightFraction: Float,
-    ambientTintAlpha: Float = 0f,
-    ambientTintColor: Color = GuildHallWarmShadow
+    multiplyTintColor: Color? = null,
+    testTag: String? = null
 ) {
     val density = LocalDensity.current
     val spriteHeightPx = vp.artHeightPx * heightFraction
@@ -1236,26 +1100,23 @@ private fun PainterlySceneSprite(
         painter = painterResource(drawableRes),
         contentDescription = null,
         contentScale = ContentScale.Fit,
-        colorFilter = if (ambientTintAlpha > 0.005f) {
+        colorFilter = multiplyTintColor?.let {
             ColorFilter.tint(
-                color = ambientTintColor.copy(alpha = ambientTintAlpha),
-                blendMode = BlendMode.SrcAtop
+                color = it,
+                blendMode = BlendMode.Multiply
             )
-        } else {
-            null
         },
         modifier = Modifier
             .offset { IntOffset(leftPx, topPx) }
             .size(width = wDp, height = hDp)
+            .then(if (testTag != null) Modifier.testTag(testTag) else Modifier)
     )
 }
 
 /**
- * Renders a pixel-aligned two-pose Shiba sprite (resting vs peak feature pose) at fixed coordinates.
+ * Renders a pixel-aligned two-pose Shiba sprite (resting vs ear-flick pose) at fixed coordinates.
  * Both painters are preloaded so swapping poses is instantaneous with zero double edges, zero
  * rocking/stretching, zero snout distortion, and zero paw or furniture shift.
- * A subtle grounded reaction anchored at paws/base preserves uniform proportions (scaleX == scaleY)
- * throughout the animation curve.
  */
 @Composable
 private fun AlignedPoseSceneSprite(
@@ -1267,8 +1128,7 @@ private fun AlignedPoseSceneSprite(
     centerXFraction: Float,
     bottomYFraction: Float,
     heightFraction: Float,
-    ambientTintAlpha: Float = 0f,
-    ambientTintColor: Color = GuildHallWarmShadow,
+    multiplyTintColor: Color? = null,
     pulseProgress: Float = 0f,
     reducedMotion: Boolean = false,
     testTag: String? = null
@@ -1294,13 +1154,11 @@ private fun AlignedPoseSceneSprite(
         painter = if (showPeakPose) peakPainter else restingPainter,
         contentDescription = null,
         contentScale = ContentScale.Fit,
-        colorFilter = if (ambientTintAlpha > 0.005f) {
+        colorFilter = multiplyTintColor?.let {
             ColorFilter.tint(
-                color = ambientTintColor.copy(alpha = ambientTintAlpha),
-                blendMode = BlendMode.SrcAtop
+                color = it,
+                blendMode = BlendMode.Multiply
             )
-        } else {
-            null
         },
         modifier = Modifier
             .offset { IntOffset(leftPx, topPx) }

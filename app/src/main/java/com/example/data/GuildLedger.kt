@@ -174,7 +174,7 @@ data class GuildLevelUpEvent(
     val arrivalKey: String
         get() = "guild_level|$guildKey|$characterSlug|$fromLevel|$toLevel"
     val activityLine: String
-        get() = "$memberName reached Lv $toLevel · $fromLevel → $toLevel"
+        get() = "$memberName · $fromLevel → $toLevel"
     val maruLine: String
         get() = "${memberName.trim().substringBefore(' ')} reached Lv $toLevel. Word travels."
     val levelChangeLabel: String

@@ -4,22 +4,28 @@ import android.content.Context
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.assertTextContains
@@ -31,6 +37,12 @@ import androidx.test.core.app.ApplicationProvider
 import com.example.data.CampfireDestinationKind
 import com.example.data.CampfireMemory
 import com.example.data.CampfireSync
+import com.example.data.GuildCharacterPairing
+import com.example.data.GuildLedger
+import com.example.data.GuildPlanning
+import com.example.data.GuildRosterMemberSnapshot
+import com.example.data.GuildSnapshot
+import com.example.data.SavedArmoryProfileRecord
 import com.example.data.formatCraftVerdictComparison
 import com.example.data.MaruRepository
 import com.example.data.SaddlebagAndNewsClient
@@ -56,6 +68,7 @@ import com.example.domain.WowClass
 import com.example.domain.WowFaction
 import com.example.domain.WowRegion
 import com.example.domain.WowRuleset
+import com.example.ui.MaruUiState
 import com.example.ui.MaruViewModel
 import com.example.ui.components.HearthItemSummaryRow
 import com.example.ui.screens.CampfirePreviewSamples
@@ -1067,5 +1080,338 @@ class HearthLedgerCampfireTest {
         vm.setRecipeKnown(shaman.id, profitableRecipe.finishedItemId, false)
         assertFalse(profitableRecipe.finishedItemId in store.state.value.professionProfiles[shaman.id]?.knownRecipeIds.orEmpty())
         db.close()
+    }
+
+    @Test
+    fun campfire_snapshot_hidesTopVerifiedAhDealWhenUnscannedOrEmpty_andShowsWhenDealExists() {
+        val hero = CampfirePreviewSamples.sampleShaman
+        val nowMs = CampfirePreviewSamples.SAMPLE_NOW_MS
+
+        // 1. Unscanned character: must NOT show "Top verified AH deal"; shows clear scan action
+        val unscannedState = CampfirePreviewSamples.quietShamanState().copy(
+            activeCharacter = hero,
+            ahUpgradeScan = null,
+            campfireGearFinds = emptyList(),
+            isAhUpgradeScanFromFullIndex = false
+        )
+        var activeState by androidx.compose.runtime.mutableStateOf(unscannedState)
+        composeRule.setContent {
+            MaruTheme(darkTheme = true) {
+                CampfireScreen(
+                    uiState = activeState,
+                    onNavigateTab = {},
+                    onOpenGold = {},
+                    onOpenCraft = { _, _, _ -> },
+                    onPreviewFixInSim = { _, _ -> },
+                    onInspectMarketItem = {},
+                    onOpenQuickPriceCheck = {},
+                    reducedMotionOverride = true,
+                    nowMs = nowMs
+                )
+            }
+        }
+        composeRule.onNode(hasScrollAction()).performScrollToNode(hasTestTag("campfire_snapshot_top_find"))
+        composeRule.onNodeWithTag("campfire_snapshot_top_find_title", useUnmergedTree = true)
+            .assertIsDisplayed()
+            .assertTextEquals("Scan for gear upgrades")
+        composeRule.onAllNodesWithText("Top verified AH deal", useUnmergedTree = true).assertCountEquals(0)
+
+        // 2. Scan finished with zero verified upgrades: must NOT show "Top verified AH deal"
+        composeRule.runOnIdle {
+            activeState = unscannedState.copy(
+                isAhUpgradeScanFromFullIndex = true,
+                ahUpgradeScan = UpgradeScanResult(
+                    observed = nowMs - 5 * 60_000L,
+                    scored = 12,
+                    positive = 0,
+                    skipReasons = emptyMap(),
+                    offers = emptyList(),
+                    refreshFailed = false,
+                    allRankedOffers = emptyList()
+                )
+            )
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("campfire_snapshot_top_find_title", useUnmergedTree = true)
+            .assertIsDisplayed()
+            .assertTextEquals("No verified AH upgrades found")
+        composeRule.onAllNodesWithText("Top verified AH deal", useUnmergedTree = true).assertCountEquals(0)
+
+        // 3. Verified AH deal present: shows "Top verified AH deal" overline and deal item
+        val dealItem = CatalogItem(
+            itemId = 13006,
+            name = "Mass of McGowan",
+            slot = GearSlot.MAIN_HAND,
+            itemLevel = 57,
+            requiredLevel = 52,
+            rarity = ItemRarity.RARE,
+            acquireType = ItemAcquireType.AH_BOE,
+            sourceLocation = "Auction House",
+            bossOrQuestName = "World Drop",
+            suitableClasses = setOf(WowClass.SHAMAN),
+            expectedOutscaleLevel = 60,
+            stats = CharacterStats(strength = 10.0, stamina = 10.0, weaponDps = 41.2)
+        )
+        val verifiedFind = UpgradeCandidateResult(
+            item = dealItem,
+            currentItemName = "Old Hammer",
+            metricDelta = 28.4,
+            pctGain = 8.0,
+            metricUnit = "pts",
+            longevityLabel = "Weapon DPS +28.40 pts",
+            ahPriceCopper = 450_000L,
+            copperPerDps = null
+        )
+        composeRule.runOnIdle {
+            activeState = activeState.copy(
+                campfireGearFinds = listOf(verifiedFind),
+                activeCampfireFindIndex = 0
+            )
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("campfire_snapshot_top_find_overline", useUnmergedTree = true)
+            .assertIsDisplayed()
+            .assertTextEquals("Top verified AH deal")
+        composeRule.onNodeWithText("Mass of McGowan", useUnmergedTree = true).assertIsDisplayed()
+    }
+
+    @Test
+    fun campfire_craftObservation_showsCachedSnapshotAge_andYieldsPriorityToFreshGuildMoment() {
+        val hero = CampfirePreviewSamples.sampleShaman
+        val nowMs = CampfirePreviewSamples.SAMPLE_NOW_MS
+        val fourHoursAgo = nowMs - 4L * 60L * 60L * 1000L
+
+        val guildKey = GuildLedger.guildKey(WowRegion.EU, "iron-hearth")
+        val beforeSnap = GuildSnapshot(
+            guildKey = guildKey,
+            slug = "iron-hearth",
+            name = "Iron Hearth",
+            region = WowRegion.EU,
+            faction = WowFaction.HORDE,
+            ruleset = WowRuleset.Normal,
+            memberCount = 2,
+            members = listOf(
+                GuildRosterMemberSnapshot("drug", hero.name, hero.level, hero.wowClass, 0, "Leader"),
+                GuildRosterMemberSnapshot("gloria-lewiz", "Gloria Lewiz", 44, WowClass.HUNTER, 1, "Member")
+            ),
+            observedAtEpochMs = nowMs - 2L * 60L * 60L * 1000L,
+            guildUrl = GuildLedger.canonicalGuildUrl(WowRegion.EU, "iron-hearth")
+        )
+        val afterSnap = beforeSnap.copy(
+            members = listOf(
+                GuildRosterMemberSnapshot("drug", hero.name, hero.level, hero.wowClass, 0, "Leader"),
+                GuildRosterMemberSnapshot("gloria-lewiz", "Gloria Lewiz", 45, WowClass.HUNTER, 1, "Member")
+            ),
+            observedAtEpochMs = nowMs - 10 * 60_000L
+        )
+        val guildRecord = GuildLedger.recordSync(GuildLedger.recordSync(null, beforeSnap), afterSnap)
+
+        val syncState = CampfirePreviewSamples.quietShamanState().copy(
+            activeCharacter = hero,
+            marketLastSyncedMs = fourHoursAgo,
+            savedArmoryProfile = SavedArmoryProfileRecord(
+                armoryUrl = GuildLedger.canonicalCharacterUrl(WowRegion.EU, "drug"),
+                locale = "en-us",
+                characterId = hero.id,
+                cachedCharacter = hero,
+                guildName = "Iron Hearth"
+            ),
+            followedGuilds = listOf(guildRecord),
+            sessionSummary = CampfireSync(
+                gear = hero,
+                previousGear = hero,
+                marketTime = fourHoursAgo,
+                checked = fourHoursAgo,
+                gearObserved = nowMs,
+                hasNewResult = true,
+                destinationKind = CampfireDestinationKind.VIEW_CRAFT,
+                destinationRecipeId = 246948,
+                destinationRecipeName = "Distilled Firewater",
+                destinationRecipeGain = -10_100L,
+                lines = listOf("Selling the materials earns 1g 1s more per batch.")
+            )
+        )
+
+        composeRule.setContent {
+            MaruTheme(darkTheme = true) {
+                CampfireScreen(
+                    uiState = syncState,
+                    onNavigateTab = {},
+                    onOpenGold = {},
+                    onOpenCraft = { _, _, _ -> },
+                    onPreviewFixInSim = { _, _ -> },
+                    onInspectMarketItem = {},
+                    onOpenQuickPriceCheck = {},
+                    isOfflineOverride = false,
+                    reducedMotionOverride = true,
+                    nowMs = nowMs
+                )
+            }
+        }
+
+        // Cached craft card shows explicit snapshot source & age
+        composeRule.onNodeWithTag("campfire_craft_source_age", useUnmergedTree = true)
+            .assertIsDisplayed()
+            .assertTextEquals("Cached AH snapshot · 4h ago")
+
+        // Fresh guildmate level-up appears visually above the cached craft estimate
+        val guildBounds = composeRule.onNodeWithTag("campfire_guild_moment").getUnclippedBoundsInRoot()
+        val craftBounds = composeRule.onNodeWithTag("campfire_craft_observation_row").getUnclippedBoundsInRoot()
+        assertTrue(
+            "Fresh guild progress must appear above cached craft estimate (guildTop=${guildBounds.top}, craftTop=${craftBounds.top})",
+            guildBounds.top < craftBounds.top
+        )
+    }
+
+    @Test
+    fun campfire_actionGroup_andGuildPartnerCard_readCleanlyAt130PercentTextScale() {
+        val hero = CampfirePreviewSamples.sampleShaman
+        val nowMs = CampfirePreviewSamples.SAMPLE_NOW_MS
+        val state = CampfirePreviewSamples.quietShamanState().copy(activeCharacter = hero)
+
+        composeRule.setContent {
+            val baseDensity = androidx.compose.ui.platform.LocalDensity.current
+            androidx.compose.runtime.CompositionLocalProvider(
+                androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(
+                    density = baseDensity.density,
+                    fontScale = 1.3f
+                )
+            ) {
+                MaruTheme(darkTheme = true) {
+                    androidx.compose.foundation.layout.Box(
+                        modifier = androidx.compose.ui.Modifier.width(360.dp)
+                    ) {
+                        CampfireScreen(
+                            uiState = state,
+                            onNavigateTab = {},
+                            onOpenGold = {},
+                            onOpenCraft = { _, _, _ -> },
+                            onPreviewFixInSim = { _, _ -> },
+                            onInspectMarketItem = {},
+                            onOpenQuickPriceCheck = {},
+                            reducedMotionOverride = true,
+                            nowMs = nowMs
+                        )
+                    }
+                }
+            }
+        }
+
+        composeRule.onNode(hasScrollAction()).performScrollToNode(hasTestTag("campfire_prompt_controls_group"))
+        val groupBounds = composeRule.onNodeWithTag("campfire_prompt_controls_group").getUnclippedBoundsInRoot()
+        val findBounds = composeRule.onNodeWithTag("campfire_find_something_btn").getUnclippedBoundsInRoot()
+        val accBounds = composeRule.onNodeWithTag("campfire_accomplish_btn").getUnclippedBoundsInRoot()
+        val sketchBounds = composeRule.onNodeWithTag("campfire_sketchbook_btn").getUnclippedBoundsInRoot()
+
+        // Row 1: Find + Accomplish side-by-side with >= 48dp touch height
+        assertTrue("Find me something height >= 48dp", (findBounds.bottom - findBounds.top).value >= 47.5f)
+        assertTrue("What did I accomplish? height >= 48dp", (accBounds.bottom - accBounds.top).value >= 47.5f)
+        assertTrue("Sketchbook height >= 48dp", (sketchBounds.bottom - sketchBounds.top).value >= 47.5f)
+        // Row 2: Sketchbook spans the full action-group width (eliminating empty gap beside it)
+        val groupWidth = (groupBounds.right - groupBounds.left).value
+        val sketchWidth = (sketchBounds.right - sketchBounds.left).value
+        assertTrue(
+            "Sketchbook should span full group width on phone (sketch=$sketchWidth, group=$groupWidth)",
+            sketchWidth >= groupWidth - 2f
+        )
+    }
+
+    @Test
+    fun guild_twoLinePartnerCard_displaysBeastMasteryHunterWithoutClippingAt130PercentTextScale() {
+        val hero = CampfirePreviewSamples.sampleShaman
+        val nowMs = CampfirePreviewSamples.SAMPLE_NOW_MS
+        val guildSlug = "people-centered-violence"
+        val guildKey = GuildLedger.guildKey(WowRegion.EU, guildSlug)
+        val partner = GuildRosterMemberSnapshot(
+            characterSlug = "gloria-lewiz",
+            name = "Gloria Lewiz-Stormsong",
+            level = 45,
+            wowClass = WowClass.HUNTER,
+            rankId = 1,
+            rankName = "Member",
+            rosterSpecName = "Beast Mastery"
+        )
+        val snap = GuildSnapshot(
+            guildKey = guildKey,
+            slug = guildSlug,
+            name = "People Centered Violence",
+            region = WowRegion.EU,
+            faction = WowFaction.HORDE,
+            ruleset = WowRuleset.Normal,
+            memberCount = 2,
+            members = listOf(
+                GuildRosterMemberSnapshot("drug", hero.name, hero.level, hero.wowClass, 0, "Leader"),
+                partner
+            ),
+            observedAtEpochMs = nowMs - 5 * 60_000L,
+            guildUrl = GuildLedger.canonicalGuildUrl(WowRegion.EU, guildSlug)
+        )
+        val guildRecord = GuildLedger.recordSync(null, snap)
+        val pairingKey = GuildPlanning.pairingKey(guildKey, hero.id)
+        val pairing = GuildCharacterPairing(
+            guildKey = guildKey,
+            activeCharacterId = hero.id,
+            partnerMemberSlug = partner.normalizedSlug,
+            updatedAtEpochMs = nowMs
+        )
+        val uiState = MaruUiState(
+            activeCharacter = hero,
+            characters = listOf(hero),
+            savedArmoryProfile = SavedArmoryProfileRecord(
+                armoryUrl = GuildLedger.canonicalCharacterUrl(WowRegion.EU, "drug"),
+                locale = "en-us",
+                characterId = hero.id,
+                cachedCharacter = hero,
+                guildName = "People Centered Violence"
+            ),
+            followedGuilds = listOf(guildRecord),
+            guildPairings = mapOf(pairingKey to pairing)
+        )
+
+        composeRule.setContent {
+            val baseDensity = androidx.compose.ui.platform.LocalDensity.current
+            androidx.compose.runtime.CompositionLocalProvider(
+                androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(
+                    density = baseDensity.density,
+                    fontScale = 1.3f
+                )
+            ) {
+                MaruTheme(darkTheme = true) {
+                    androidx.compose.foundation.layout.Box(
+                        modifier = androidx.compose.ui.Modifier.width(360.dp)
+                    ) {
+                        com.example.ui.screens.GuildScreen(
+                            uiState = uiState,
+                            searchQuery = "",
+                            onSearchQueryChange = {},
+                            nearLevelOnly = false,
+                            onNearLevelOnlyChange = {},
+                            onFollowGuild = { _, _, _ -> },
+                            onSyncGuild = {},
+                            onSelectManualGuild = {},
+                            onInspectGuildmate = { _, _, _ -> },
+                            onOpenArmory = {},
+                            isOfflineOverride = false,
+                            nowMs = nowMs
+                        )
+                    }
+                }
+            }
+        }
+
+        composeRule.onNodeWithTag("guild_active_partner_chip").assertIsDisplayed()
+        composeRule.onNodeWithTag("guild_pair_headline", useUnmergedTree = true)
+            .assertIsDisplayed()
+            .assertTextContains("Playing with Gloria Lewiz-Stormsong", substring = true)
+        composeRule.onNodeWithTag("guild_pair_detail", useUnmergedTree = true)
+            .assertIsDisplayed()
+            .assertTextContains("Beast Mastery Hunter", substring = true)
+        val headlineBounds = composeRule.onNodeWithTag("guild_pair_headline", useUnmergedTree = true).getUnclippedBoundsInRoot()
+        val detailBounds = composeRule.onNodeWithTag("guild_pair_detail", useUnmergedTree = true).getUnclippedBoundsInRoot()
+        assertTrue(
+            "Partner card must stack headline and spec/role on two separate lines",
+            detailBounds.top >= headlineBounds.bottom - 1.dp
+        )
+        composeRule.onNodeWithTag("guild_header_refresh_btn").assertIsDisplayed()
     }
 }

@@ -689,7 +689,7 @@ class MaruVisualPolishTest {
 
         // Golden lantern freshness hue removed from header icon & roster avatars; keep level-up ink-stamp & freshness text
         composeRule.onAllNodesWithTag("guild_header_lantern_glow", useUnmergedTree = true).assertCountEquals(0)
-        composeRule.onNodeWithTag("guild_latest_level_up").assertTextEquals("Elorah Dahna reached Lv 21 · 20 → 21")
+        composeRule.onNodeWithTag("guild_latest_level_up").assertTextEquals("Elorah Dahna · 20 → 21")
         composeRule.onNodeWithTag("guild_latest_level_up_ink_stamp", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithTag("guild_screen_list").performScrollToNode(hasTestTag("guild_roster_member_elorah-dahna"))
         composeRule.onAllNodesWithTag("guild_member_lantern_elorah-dahna", useUnmergedTree = true).assertCountEquals(0)

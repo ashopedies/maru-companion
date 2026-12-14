@@ -7,6 +7,9 @@ import androidx.activity.ComponentActivity
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -191,7 +194,7 @@ class GuildLevelUpArrivalTest {
             snapshot(t0 + 1_000, 21, memberCount = 3).copy(isComplete = false, checkedMemberCount = 2)
         )
         val event = GuildLedger.latestGuildmateLevelUp(partialPresent, now, "Drug")
-        assertEquals("Elorah Dahna reached Lv 21 · 20 → 21", event?.activityLine)
+        assertEquals("Elorah Dahna · 20 → 21", event?.activityLine)
     }
 
     @Test
@@ -218,7 +221,7 @@ class GuildLevelUpArrivalTest {
         syncGuild(vm, store, 2)
         val rec = store.state.value.followedGuilds[guildKey]!!
         val event = GuildLedger.latestGuildmateLevelUp(rec, t0 + 60_000L, "Drug")!!
-        assertEquals("Elorah Dahna reached Lv 21 · 20 → 21", event.activityLine)
+        assertEquals("Elorah Dahna · 20 → 21", event.activityLine)
 
         // Visiting Guild marks the shared "seen" key but must not consume the Campfire reaction.
         store.markGuildEventSeen(GuildLedger.latestGuildEventKey(rec, t0 + 60_000L)!!)
@@ -246,7 +249,15 @@ class GuildLevelUpArrivalTest {
             }
         }
         composeRule.onNodeWithTag("guild_latest_level_up").assertIsDisplayed()
-        composeRule.onNodeWithTag("guild_latest_level_up").assertTextEquals("Elorah Dahna reached Lv 21 · 20 → 21")
+        composeRule.onNodeWithTag("guild_latest_level_up").assertTextEquals("Elorah Dahna · 20 → 21")
+        // Single level-up must not be duplicated in the artwork badge or in a second Confirmed changes card below
+        composeRule.onNodeWithTag("guild_hall_status_text", useUnmergedTree = true)
+            .assert(SemanticsMatcher("distinct hall status") { node ->
+                val text = node.config.getOrNull(androidx.compose.ui.semantics.SemanticsProperties.Text)
+                    ?.joinToString(" ") { it.text }.orEmpty()
+                !text.contains("level-up", ignoreCase = true)
+            })
+        composeRule.onAllNodesWithTag("guild_milestones_section").assertCountEquals(0)
         val header = composeRule.onNodeWithTag("guild_header_card").getUnclippedBoundsInRoot()
         val row = composeRule.onNodeWithTag("guild_latest_level_up").getUnclippedBoundsInRoot()
         assertTrue("level-up sits below the header", row.top >= header.bottom)

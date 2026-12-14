@@ -110,48 +110,54 @@ internal fun DrawScope.drawGuildHallBackgroundAtmosphere(
     val flameWave = if (reducedMotion) 0.5f else (0.5f + 0.5f * sin((ambientPhase * 2.0 + 0.17f) * 2.0 * PI).toFloat())
     val bannerWave = if (reducedMotion) 0.5f else (0.5f + 0.5f * sin((ambientPhase + 0.34f) * 2.0 * PI).toFloat())
 
-    // 1. Time-of-day leaded window wash from top-left window
+    // 1. Subtle localized leaded-window spill from the upper-left casement (never fogging the room center)
     val windowColor = when (sceneState.timeAmbience) {
         GuildHallTimeAmbience.DAWN -> GuildHallDawnPeach
         GuildHallTimeAmbience.LATE_NIGHT,
         GuildHallTimeAmbience.DUSK_EVENING -> GuildHallTwilightBlue
-        GuildHallTimeAmbience.DAY -> Color(0xFFDCC6A4)
+        GuildHallTimeAmbience.DAY -> Color(0xFFD4BE9E)
     }
-    val windowAlpha = (0.09f + sceneState.twilightCoolness * 0.22f).coerceAtMost(0.32f)
+    val windowAlpha = when (sceneState.timeAmbience) {
+        GuildHallTimeAmbience.LATE_NIGHT,
+        GuildHallTimeAmbience.DUSK_EVENING -> (0.07f + sceneState.twilightCoolness * 0.11f).coerceAtMost(0.16f)
+        GuildHallTimeAmbience.DAWN -> 0.08f
+        GuildHallTimeAmbience.DAY -> 0.06f
+    }
     val winCenter = vp.point(0.03f, 0.20f)
+    val winRadius = maxOf(w, h) * 0.23f
     drawCircle(
         brush = Brush.radialGradient(
             colors = listOf(
                 windowColor.copy(alpha = windowAlpha),
-                windowColor.copy(alpha = windowAlpha * 0.35f),
+                windowColor.copy(alpha = windowAlpha * 0.30f),
                 Color.Transparent
             ),
             center = winCenter,
-            radius = maxOf(w, h) * 0.44f
+            radius = winRadius
         ),
-        radius = maxOf(w, h) * 0.44f,
+        radius = winRadius,
         center = winCenter
     )
 
-    // 2. Soft layered painterly flames & glowing coal bed inside the stone hearth arch
+    // 2. Crisp layered painterly flames & glowing coal bed inside the stone hearth arch
     val fireBase = vp.point(0.425f, 0.485f)
     val u = vp.unit()
     val flareBoost = reactions.hearthFlare
-    val activeFactor = if (sceneState.isActiveHall) 1.0f else 0.48f
-    val flameHeight = u * (0.088f * activeFactor + 0.028f * flareBoost + 0.011f * flameWave)
-    val flameSway = if (reducedMotion) 0f else u * 0.007f * sin(ambientPhase * 4.0 * PI).toFloat()
+    val activeFactor = if (sceneState.isActiveHall) 1.0f else 0.55f
+    val flameHeight = u * (0.084f * activeFactor + 0.022f * flareBoost + 0.010f * flameWave)
+    val flameSway = if (reducedMotion) 0f else u * 0.006f * sin(ambientPhase * 4.0 * PI).toFloat()
 
     drawCircle(
         brush = Brush.radialGradient(
             colors = listOf(
-                Color(0xFFFFB85C).copy(alpha = (0.34f * activeFactor + 0.24f * flareBoost).coerceAtMost(0.74f)),
-                Color(0xFFE05A18).copy(alpha = (0.20f * activeFactor + 0.14f * flareBoost).coerceAtMost(0.48f)),
+                Color(0xFFFFB85C).copy(alpha = (0.30f * activeFactor + 0.18f * flareBoost).coerceAtMost(0.58f)),
+                Color(0xFFE05A18).copy(alpha = (0.16f * activeFactor + 0.10f * flareBoost).coerceAtMost(0.36f)),
                 Color.Transparent
             ),
             center = fireBase,
-            radius = u * (0.085f + 0.022f * flareBoost)
+            radius = u * (0.078f + 0.016f * flareBoost)
         ),
-        radius = u * (0.085f + 0.022f * flareBoost),
+        radius = u * (0.078f + 0.016f * flareBoost),
         center = fireBase,
         blendMode = BlendMode.Screen
     )
@@ -174,9 +180,9 @@ internal fun DrawScope.drawGuildHallBackgroundAtmosphere(
         path = outerFlame,
         brush = Brush.verticalGradient(
             colors = listOf(
-                Color(0xFFFFD875).copy(alpha = (0.58f * activeFactor + 0.28f * flareBoost).coerceAtMost(0.92f)),
-                GuildHallAmberFlame.copy(alpha = (0.48f * activeFactor + 0.24f * flareBoost).coerceAtMost(0.84f)),
-                Color(0xFFB83E10).copy(alpha = 0.14f)
+                Color(0xFFFFD875).copy(alpha = (0.54f * activeFactor + 0.22f * flareBoost).coerceAtMost(0.84f)),
+                GuildHallAmberFlame.copy(alpha = (0.44f * activeFactor + 0.20f * flareBoost).coerceAtMost(0.76f)),
+                Color(0xFFB83E10).copy(alpha = 0.12f)
             ),
             startY = fireBase.y - flameHeight,
             endY = fireBase.y
@@ -203,8 +209,8 @@ internal fun DrawScope.drawGuildHallBackgroundAtmosphere(
         path = innerFlame,
         brush = Brush.verticalGradient(
             colors = listOf(
-                Color(0xFFFFF7D4).copy(alpha = (0.64f * activeFactor + 0.24f * flareBoost).coerceAtMost(0.92f)),
-                GuildHallLanternCore.copy(alpha = (0.42f * activeFactor + 0.18f * flareBoost).coerceAtMost(0.76f))
+                Color(0xFFFFF7D4).copy(alpha = (0.58f * activeFactor + 0.20f * flareBoost).coerceAtMost(0.86f)),
+                GuildHallLanternCore.copy(alpha = (0.38f * activeFactor + 0.14f * flareBoost).coerceAtMost(0.68f))
             ),
             startY = fireBase.y - flameHeight * 0.62f,
             endY = fireBase.y
@@ -212,21 +218,21 @@ internal fun DrawScope.drawGuildHallBackgroundAtmosphere(
         blendMode = BlendMode.Screen
     )
 
-    // Warm stone-arch firelight bloom
-    val hearthCenter = vp.point(0.425f, 0.43f)
-    val hearthRadius = maxOf(w, h) * (0.28f + 0.06f * sceneState.ambientWarmth + 0.025f * hearthWave + 0.06f * flareBoost)
+    // Local warm stone-arch firelight pool (restrained radius so timber & stone keep deep Campfire contrast)
+    val hearthCenter = vp.point(0.425f, 0.45f)
+    val hearthRadius = maxOf(w, h) * (0.145f + 0.025f * sceneState.ambientWarmth + 0.012f * hearthWave + 0.032f * flareBoost)
     val hearthAlpha = (
-        0.12f +
-            0.16f * sceneState.ambientWarmth +
-            0.06f * sceneState.sixtyTier.brazierWarmth +
-            0.03f * hearthWave +
-            0.16f * flareBoost
-        ).coerceAtMost(0.48f)
+        0.07f +
+            0.09f * sceneState.ambientWarmth +
+            0.03f * sceneState.sixtyTier.brazierWarmth +
+            0.02f * hearthWave +
+            0.12f * flareBoost
+        ).coerceAtMost(0.32f)
     drawCircle(
         brush = Brush.radialGradient(
             colors = listOf(
                 GuildHallLanternCore.copy(alpha = hearthAlpha),
-                GuildHallAmberFlame.copy(alpha = hearthAlpha * 0.52f),
+                GuildHallAmberFlame.copy(alpha = hearthAlpha * 0.45f),
                 Color.Transparent
             ),
             center = hearthCenter,
@@ -237,17 +243,17 @@ internal fun DrawScope.drawGuildHallBackgroundAtmosphere(
         blendMode = BlendMode.Screen
     )
 
-    // 3. Guild Lv 60 Milestone Banner warm illumination on the back-right stone wall
+    // 3. Subtle Guild Lv 60 Milestone Banner warm illumination on the back-right stone wall
     if (sceneState.sixtyTier != GuildSixtyMilestoneTier.NONE) {
         val bannerX = if (sceneState.isActiveHall) 0.84f else 0.725f
         val bannerCenter = vp.point(bannerX, 0.25f)
-        val bannerRadius = maxOf(w, h) * (0.14f + 0.05f * sceneState.sixtyTier.brazierWarmth)
-        val bannerAlpha = (sceneState.sixtyTier.bannerGlowAlpha * (0.86f + 0.16f * bannerWave)).coerceAtMost(0.36f)
+        val bannerRadius = maxOf(w, h) * (0.10f + 0.03f * sceneState.sixtyTier.brazierWarmth)
+        val bannerAlpha = (sceneState.sixtyTier.bannerGlowAlpha * (0.65f + 0.12f * bannerWave)).coerceAtMost(0.22f)
         drawCircle(
             brush = Brush.radialGradient(
                 colors = listOf(
                     GuildHallLanternCore.copy(alpha = bannerAlpha),
-                    GuildHallGoldRim.copy(alpha = bannerAlpha * 0.48f),
+                    GuildHallGoldRim.copy(alpha = bannerAlpha * 0.40f),
                     Color.Transparent
                 ),
                 center = bannerCenter,
@@ -658,9 +664,10 @@ private fun DrawScope.drawLedgerWritingStrokesAndQuill(
 }
 
 /**
- * Subtle, painterly class-colored ambient rim & prop shimmer aligned to each prominent anchor's
- * work station (zero flat stickers, badges, hearts, or 4-point stars).
+ * Retained hook for mid-ground lighting; decorative station orbs and tap glows are intentionally
+ * omitted so the painted wood, parchment map, ledger, and Shiba silhouettes stay crisp and haze-free.
  */
+@Suppress("UNUSED_PARAMETER")
 internal fun DrawScope.drawGuildHallClassAndLightingRim(
     vp: GuildHallArtViewport,
     sceneState: GuildHallSceneState,
@@ -668,56 +675,13 @@ internal fun DrawScope.drawGuildHallClassAndLightingRim(
     reducedMotion: Boolean,
     reactions: GuildHallReactionSnapshot
 ) {
-    val u = vp.unit()
-    sceneState.anchors.take(GuildHallSceneResolver.MAX_ANCHORS).forEach { anchor ->
-        val spec = anchor.wowClass?.let { GuildHallSceneResolver.propSpecFor(it) }
-        val coreColor = spec?.let { Color(it.coreHex) } ?: GuildHallGoldRim
-        val rimColor = spec?.let { Color(it.rimHex) } ?: GuildHallGoldRim
-        val isEndgame = anchor.propTier == GuildAnchorPropTier.ENDGAME_60
-        val pulse = sin(reactions.pulseForSlot(anchor.slot.slotIndex) * PI).toFloat().coerceIn(0f, 1f)
-        val idleShimmer = if (reducedMotion) {
-            0.5f
-        } else {
-            0.5f + 0.5f * sin((ambientPhase + anchor.slot.slotIndex * 0.31f) * 2.0 * PI).toFloat()
-        }
-
-        // Aim subtle atmospheric glow at each Shiba's in-world prop/task rather than floating in space
-        val propFocus = when (anchor.slot) {
-            GuildHallAnchorSlot.MAP_TABLE -> vp.point(0.675f, 0.720f)       // parchment map & brass compass
-            GuildHallAnchorSlot.CRAFT_BENCH -> vp.point(0.320f, 0.725f)     // carved totem & leather quiver on bench
-            GuildHallAnchorSlot.LANTERN_SIDE -> vp.point(0.835f, 0.785f)    // open guild ledger & lantern edge
-        }
-
-        val baseAlpha = when {
-            isEndgame && sceneState.isActiveHall -> 0.15f
-            isEndgame -> 0.09f
-            sceneState.isActiveHall -> 0.09f
-            else -> 0.05f
-        }
-        val finalAlpha = (baseAlpha + 0.03f * idleShimmer + 0.24f * pulse).coerceAtMost(0.42f)
-        val radius = u * ((if (isEndgame) 0.17f else 0.13f) + 0.07f * pulse)
-
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(
-                    coreColor.copy(alpha = finalAlpha),
-                    rimColor.copy(alpha = finalAlpha * 0.44f),
-                    Color.Transparent
-                ),
-                center = propFocus,
-                radius = radius
-            ),
-            radius = radius,
-            center = propFocus,
-            blendMode = BlendMode.Screen
-        )
-    }
+    // Intentionally empty: painted firelight, brass lantern pool, and ink strokes carry the room.
 }
 
 /**
- * Layer 6: Foreground atmospheric lighting — warm brass lantern candlelight halo, unifying hearth
- * bounce light across the war table & crew, tactile tap glow pulses, rising fireplace embers,
- * slow-drifting golden tavern dust motes, and deep timber vignette matching Campfire depth.
+ * Layer 5: Foreground atmospheric lighting — local brass lantern glass halo, rising hearth embers,
+ * restrained warm dust motes, and deep timber perimeter shadow matching Campfire depth without
+ * washing brown haze across the war table or stations.
  */
 internal fun DrawScope.drawGuildHallForegroundAtmosphere(
     vp: GuildHallArtViewport,
@@ -732,22 +696,21 @@ internal fun DrawScope.drawGuildHallForegroundAtmosphere(
     val u = vp.unit()
 
     val lanternWave = if (reducedMotion) 0.5f else (0.5f + 0.5f * sin((ambientPhase + 0.28f) * 2.0 * PI).toFloat())
-    val hearthWave = if (reducedMotion) 0.5f else (0.5f + 0.5f * sin(ambientPhase * 2.0 * PI).toFloat())
 
-    // 1. Warm brass candle lantern glow centered directly on the painted lantern glass
+    // 1. Local brass candle lantern pool centered tightly on the painted lantern glass
     val lanternPos = vp.point(0.870f, 0.675f)
-    val lanternRadius = maxOf(w, h) * (0.19f + 0.04f * sceneState.syncFreshness + 0.06f * reactions.lanternFlare)
+    val lanternRadius = maxOf(w, h) * (0.105f + 0.018f * sceneState.syncFreshness + 0.028f * reactions.lanternFlare)
     val lanternAlpha = (
-        (if (sceneState.isActiveHall) 0.22f else 0.10f) +
-            0.08f * sceneState.syncFreshness +
-            0.035f * lanternWave +
-            0.22f * reactions.lanternFlare
-        ).coerceAtMost(0.52f)
+        (if (sceneState.isActiveHall) 0.16f else 0.08f) +
+            0.05f * sceneState.syncFreshness +
+            0.025f * lanternWave +
+            0.14f * reactions.lanternFlare
+        ).coerceAtMost(0.34f)
     drawCircle(
         brush = Brush.radialGradient(
             colors = listOf(
                 Color(0xFFFFF4CC).copy(alpha = lanternAlpha),
-                GuildHallGoldRim.copy(alpha = lanternAlpha * 0.46f),
+                GuildHallGoldRim.copy(alpha = lanternAlpha * 0.42f),
                 Color.Transparent
             ),
             center = lanternPos,
@@ -758,86 +721,42 @@ internal fun DrawScope.drawGuildHallForegroundAtmosphere(
         blendMode = BlendMode.Screen
     )
 
-    // 2. Warm unifying hearth + lantern bounce across the war map and working Shibas
-    val tableCenter = vp.point(0.675f, 0.72f)
-    val tableAlpha = (
-        (if (sceneState.isActiveHall) 0.12f else 0.05f) +
-            0.06f * sceneState.ambientWarmth +
-            0.02f * hearthWave +
-            0.08f * maxOf(reactions.lanternFlare, reactions.hearthFlare)
-        ).coerceAtMost(0.28f)
-    drawCircle(
-        brush = Brush.radialGradient(
-            colors = listOf(
-                GuildHallLanternCore.copy(alpha = tableAlpha),
-                GuildHallGoldRim.copy(alpha = tableAlpha * 0.40f),
-                Color.Transparent
-            ),
-            center = tableCenter,
-            radius = maxOf(w, h) * 0.36f
-        ),
-        radius = maxOf(w, h) * 0.36f,
-        center = tableCenter,
-        blendMode = BlendMode.Screen
-    )
-
-    // Warm bounce onto the curled hearth Shiba when tapped
-    val hearthDogPulse = sin(reactions.hearthDogPulse * PI).toFloat().coerceIn(0f, 1f)
-    if (hearthDogPulse > 0.01f) {
-        val rugPos = vp.point(0.492f, 0.595f)
-        val r = u * (0.20f + 0.06f * hearthDogPulse)
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(
-                    GuildHallAmberFlame.copy(alpha = 0.26f * hearthDogPulse),
-                    GuildHallLanternCore.copy(alpha = 0.14f * hearthDogPulse),
-                    Color.Transparent
-                ),
-                center = rugPos,
-                radius = r
-            ),
-            radius = r,
-            center = rugPos,
-            blendMode = BlendMode.Screen
-        )
-    }
-
-    // 3. Soft rising fireplace ember motes inside the stone hearth arch (halo + bright warm core)
+    // 2. Soft rising fireplace ember motes inside the stone hearth arch (halo + bright warm core)
     val emberSeeds = listOf(
-        Triple(-0.020f, 0.00f, 0.011f),
-        Triple(0.006f, 0.34f, 0.009f),
-        Triple(0.022f, 0.68f, 0.008f),
+        Triple(-0.020f, 0.00f, 0.010f),
+        Triple(0.006f, 0.34f, 0.0085f),
+        Triple(0.022f, 0.68f, 0.0075f),
         Triple(-0.008f, 0.51f, 0.007f)
     )
-    val emberBoost = maxOf(reactions.hearthFlare, hearthDogPulse * 0.75f)
+    val emberBoost = reactions.hearthFlare
     val emberCount = if (emberBoost > 0.05f) 4 else 3
     for (i in 0 until emberCount) {
         val (dx, offset, rFrac) = emberSeeds[i]
         val t = if (reducedMotion) (0.28f + offset * 0.35f) % 1f else (ambientPhase + offset) % 1f
-        val fade = if (reducedMotion) 0.52f else sin(t * PI).toFloat().coerceIn(0f, 1f)
-        val sway = if (reducedMotion) 0f else 0.007f * sin(t * 2.0 * PI).toFloat()
-        val pos = vp.point(0.425f + dx + sway, 0.48f - (0.15f + 0.05f * emberBoost) * t)
-        val rPx = (u * rFrac).coerceIn(2.0f, 6.0f)
-        val alpha = ((if (sceneState.isActiveHall) 0.58f else 0.30f) + 0.32f * emberBoost) * fade
+        val fade = if (reducedMotion) 0.48f else sin(t * PI).toFloat().coerceIn(0f, 1f)
+        val sway = if (reducedMotion) 0f else 0.006f * sin(t * 2.0 * PI).toFloat()
+        val pos = vp.point(0.425f + dx + sway, 0.48f - (0.14f + 0.04f * emberBoost) * t)
+        val rPx = (u * rFrac).coerceIn(1.8f, 5.4f)
+        val alpha = ((if (sceneState.isActiveHall) 0.50f else 0.26f) + 0.26f * emberBoost) * fade
 
         drawCircle(
             brush = Brush.radialGradient(
                 colors = listOf(
-                    GuildHallAmberFlame.copy(alpha = (alpha * 0.48f).coerceAtMost(0.85f)),
+                    GuildHallAmberFlame.copy(alpha = (alpha * 0.44f).coerceAtMost(0.76f)),
                     Color.Transparent
                 ),
                 center = pos,
-                radius = rPx * 2.2f
+                radius = rPx * 2.0f
             ),
-            radius = rPx * 2.2f,
+            radius = rPx * 2.0f,
             center = pos,
             blendMode = BlendMode.Screen
         )
         drawCircle(
             brush = Brush.radialGradient(
                 colors = listOf(
-                    Color(0xFFFFF5D2).copy(alpha = (alpha * 0.92f).coerceAtMost(0.95f)),
-                    GuildHallLanternCore.copy(alpha = (alpha * 0.48f).coerceAtMost(0.70f)),
+                    Color(0xFFFFF5D2).copy(alpha = (alpha * 0.88f).coerceAtMost(0.92f)),
+                    GuildHallLanternCore.copy(alpha = (alpha * 0.44f).coerceAtMost(0.64f)),
                     Color.Transparent
                 ),
                 center = pos,
@@ -849,22 +768,21 @@ internal fun DrawScope.drawGuildHallForegroundAtmosphere(
         )
     }
 
-    // 4. Slow-drifting warm tavern dust motes catching hearth & lantern light
+    // 3. Restrained warm tavern dust motes catching hearth & lantern light
     val dustSeeds = listOf(
-        Triple(0.22f, 0.36f, 0.08f),
-        Triple(0.36f, 0.28f, 0.29f),
-        Triple(0.57f, 0.34f, 0.52f),
-        Triple(0.74f, 0.40f, 0.71f),
-        Triple(0.88f, 0.48f, 0.88f)
+        Triple(0.24f, 0.34f, 0.08f),
+        Triple(0.40f, 0.28f, 0.34f),
+        Triple(0.62f, 0.36f, 0.61f),
+        Triple(0.84f, 0.46f, 0.85f)
     )
     dustSeeds.forEachIndexed { idx, (baseX, baseY, offset) ->
         val t = if (reducedMotion) offset else (ambientPhase + offset) % 1f
-        val driftX = if (reducedMotion) 0f else 0.014f * sin((t + idx * 0.17f) * 2.0 * PI).toFloat()
-        val driftY = if (reducedMotion) 0f else -0.026f * t
-        val fade = if (reducedMotion) 0.40f else sin(t * PI).toFloat().coerceIn(0f, 1f)
+        val driftX = if (reducedMotion) 0f else 0.012f * sin((t + idx * 0.17f) * 2.0 * PI).toFloat()
+        val driftY = if (reducedMotion) 0f else -0.022f * t
+        val fade = if (reducedMotion) 0.34f else sin(t * PI).toFloat().coerceIn(0f, 1f)
         val pos = vp.point(baseX + driftX, baseY + driftY)
-        val rPx = (u * (0.0052f + (idx % 2) * 0.002f)).coerceIn(1.5f, 4.0f)
-        val alpha = (if (sceneState.isActiveHall) 0.32f else 0.16f) * fade
+        val rPx = (u * (0.0046f + (idx % 2) * 0.0016f)).coerceIn(1.4f, 3.4f)
+        val alpha = (if (sceneState.isActiveHall) 0.22f else 0.12f) * fade
         drawCircle(
             brush = Brush.radialGradient(
                 colors = listOf(
@@ -872,32 +790,32 @@ internal fun DrawScope.drawGuildHallForegroundAtmosphere(
                     Color.Transparent
                 ),
                 center = pos,
-                radius = rPx * 1.9f
+                radius = rPx * 1.8f
             ),
-            radius = rPx * 1.9f,
+            radius = rPx * 1.8f,
             center = pos,
             blendMode = BlendMode.Screen
         )
     }
 
-    // 5. Deep timber rafter top shadow & warm perimeter vignette matching Campfire depth
+    // 4. Deep timber rafter top shadow & dark perimeter vignette matching Campfire contrast
     drawRect(
         brush = Brush.verticalGradient(
             colors = listOf(
-                GuildHallDeepShadow.copy(alpha = if (sceneState.isActiveHall) 0.28f else 0.40f),
+                GuildHallDeepShadow.copy(alpha = if (sceneState.isActiveHall) 0.34f else 0.44f),
                 Color.Transparent
             ),
             startY = 0f,
-            endY = h * 0.20f
+            endY = h * 0.18f
         )
     )
     drawRect(
         brush = Brush.horizontalGradient(
             colors = listOf(
-                GuildHallDeepShadow.copy(alpha = if (sceneState.isActiveHall) 0.22f else 0.34f),
+                GuildHallDeepShadow.copy(alpha = if (sceneState.isActiveHall) 0.24f else 0.34f),
                 Color.Transparent,
                 Color.Transparent,
-                GuildHallDeepShadow.copy(alpha = if (sceneState.isActiveHall) 0.22f else 0.34f)
+                GuildHallDeepShadow.copy(alpha = if (sceneState.isActiveHall) 0.24f else 0.34f)
             )
         )
     )
@@ -905,9 +823,9 @@ internal fun DrawScope.drawGuildHallForegroundAtmosphere(
         brush = Brush.verticalGradient(
             colors = listOf(
                 Color.Transparent,
-                GuildHallWoodFooter.copy(alpha = 0.48f)
+                GuildHallDeepShadow.copy(alpha = 0.34f)
             ),
-            startY = h * 0.87f,
+            startY = h * 0.89f,
             endY = h
         )
     )

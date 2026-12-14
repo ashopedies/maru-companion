@@ -643,7 +643,13 @@ object GuildHallSceneResolver {
         }
 
         val statusCaption = when (activityState) {
-            GuildHallActivityState.ACTIVE -> "Active Hall · ${activityReason.caption}"
+            GuildHallActivityState.ACTIVE -> {
+                if (activityReason == GuildHallActivityReason.LEVEL_UP) {
+                    "Active Hall · ${timeAmbience.label}"
+                } else {
+                    "Active Hall · ${activityReason.caption}"
+                }
+            }
             GuildHallActivityState.QUIET -> "Quiet Hall · ${timeAmbience.label}"
         }
 

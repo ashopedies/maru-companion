@@ -1081,11 +1081,12 @@ class GuildHallSceneTest {
     }
 
     @Test
-    fun orangeMapReaderTap_holdsPeakPoseAndRepeatedTapsNeverQueue() {
+    fun mapReaderAndBenchStaySteadyOnTap_whileScribeAndHearthAnimateWithoutQueuing() {
         val roster = listOf(
             member("Korga", 60, WowClass.WARRIOR, rankId = 0, avgIlvl = 67),
             member("Wita", 60, WowClass.PRIEST, rankId = 1, avgIlvl = 64),
-            member("Mirella", 60, WowClass.MAGE, rankId = 2, avgIlvl = 63)
+            member("Mirella", 60, WowClass.MAGE, rankId = 2, avgIlvl = 63),
+            member("Pip", 50, WowClass.HUNTER, rankId = 3, avgIlvl = 45)
         )
         val state = GuildHallSceneResolver.resolve(
             guild = guildRecord(roster, lastCheckedMs = baseNowMs - 2 * 60_000L),
@@ -1102,46 +1103,106 @@ class GuildHallSceneTest {
             }
             composeRule.mainClock.advanceTimeByFrame()
 
-            // Resting pose before tap — capture unclipped bounds of the rendered dog sprite
-            composeRule.onNodeWithTag("guild_hall_crew_shiba_0", useUnmergedTree = true)
-                .assert(stateDescriptionContains("pose:rest"))
-            val restBounds = composeRule.onNodeWithTag("guild_hall_sprite_slot_0", useUnmergedTree = true)
+            // 1. Orange map-reader (slot 0) and black-and-tan bench dog (slot 1) stay still in resting artwork on tap
+            val mapRestBounds = composeRule.onNodeWithTag("guild_hall_sprite_slot_0", useUnmergedTree = true)
+                .getUnclippedBoundsInRoot()
+            val benchRestBounds = composeRule.onNodeWithTag("guild_hall_sprite_slot_1", useUnmergedTree = true)
                 .getUnclippedBoundsInRoot()
 
-            // Rapidly tap 5 times: should never queue 5 sequential holds (~1600ms)
+            composeRule.onNodeWithTag("guild_hall_crew_shiba_0", useUnmergedTree = true).performClick()
+            composeRule.onNodeWithTag("guild_hall_crew_shiba_1", useUnmergedTree = true).performClick()
+            composeRule.mainClock.advanceTimeBy(180L)
+
+            composeRule.onNodeWithTag("guild_hall_crew_shiba_0", useUnmergedTree = true)
+                .assert(stateDescriptionContains("pose:rest"))
+            composeRule.onNodeWithTag("guild_hall_crew_shiba_1", useUnmergedTree = true)
+                .assert(stateDescriptionContains("pose:rest"))
+            val mapTapBounds = composeRule.onNodeWithTag("guild_hall_sprite_slot_0", useUnmergedTree = true)
+                .getUnclippedBoundsInRoot()
+            val benchTapBounds = composeRule.onNodeWithTag("guild_hall_sprite_slot_1", useUnmergedTree = true)
+                .getUnclippedBoundsInRoot()
+            assertEquals("Map-reader bottom must stay fixed on tap", mapRestBounds.bottom.value, mapTapBounds.bottom.value, 0.01f)
+            assertEquals("Map-reader top must stay fixed on tap", mapRestBounds.top.value, mapTapBounds.top.value, 0.01f)
+            assertEquals("Map-reader left must stay fixed on tap", mapRestBounds.left.value, mapTapBounds.left.value, 0.01f)
+            assertEquals("Bench dog bottom must stay fixed on tap", benchRestBounds.bottom.value, benchTapBounds.bottom.value, 0.01f)
+            assertEquals("Bench dog top must stay fixed on tap", benchRestBounds.top.value, benchTapBounds.top.value, 0.01f)
+
+            // 2. White scribe (slot 2) writes quill ink strokes while keeping face, body, and paws steady
+            val scribeRestBounds = composeRule.onNodeWithTag("guild_hall_sprite_slot_2", useUnmergedTree = true)
+                .getUnclippedBoundsInRoot()
+            composeRule.onNodeWithTag("guild_hall_crew_shiba_2", useUnmergedTree = true).performClick()
+            composeRule.mainClock.advanceTimeBy(200L)
+            composeRule.onNodeWithTag("guild_hall_crew_shiba_2", useUnmergedTree = true)
+                .assert(stateDescriptionContains("pose:rest|writing:true"))
+            val scribeWritingBounds = composeRule.onNodeWithTag("guild_hall_sprite_slot_2", useUnmergedTree = true)
+                .getUnclippedBoundsInRoot()
+            assertEquals("Scribe face/body must stay steady while writing", scribeRestBounds.top.value, scribeWritingBounds.top.value, 0.01f)
+            assertEquals("Scribe paws/base must stay steady while writing", scribeRestBounds.bottom.value, scribeWritingBounds.bottom.value, 0.01f)
+            composeRule.mainClock.advanceTimeBy(900L)
+            composeRule.onNodeWithTag("guild_hall_crew_shiba_2", useUnmergedTree = true)
+                .assert(stateDescriptionContains("pose:rest|writing:false"))
+
+            // 3. Sleeping hearth dog keeps its ear-flick animation and repeated taps never queue
+            val hearthRestBounds = composeRule.onNodeWithTag("guild_hall_sprite_hearth", useUnmergedTree = true)
+                .getUnclippedBoundsInRoot()
             repeat(5) {
-                composeRule.onNodeWithTag("guild_hall_crew_shiba_0", useUnmergedTree = true).performClick()
+                composeRule.onNodeWithTag("guild_hall_hearth_shiba_0", useUnmergedTree = true).performClick()
                 composeRule.mainClock.advanceTimeBy(30L)
             }
-
-            // Peak pose is held cleanly around ~200 ms after the final tap
-            composeRule.mainClock.advanceTimeBy(180L)
-            composeRule.onNodeWithTag("guild_hall_crew_shiba_0", useUnmergedTree = true)
+            composeRule.mainClock.advanceTimeBy(150L)
+            composeRule.onNodeWithTag("guild_hall_hearth_shiba_0", useUnmergedTree = true)
                 .assert(stateDescriptionContains("pose:peak"))
-
-            // Verify the rendered sprite base & paws remain completely fixed at peak pose with 0 shift
-            val peakBounds = composeRule.onNodeWithTag("guild_hall_sprite_slot_0", useUnmergedTree = true)
+            val hearthPeakBounds = composeRule.onNodeWithTag("guild_hall_sprite_hearth", useUnmergedTree = true)
                 .getUnclippedBoundsInRoot()
-            assertEquals("Sprite bottom (paws/base) must not move or lift at peak", restBounds.bottom.value, peakBounds.bottom.value, 0.01f)
-            assertEquals("Sprite top must not stretch or shift at peak", restBounds.top.value, peakBounds.top.value, 0.01f)
-            assertEquals("Sprite left must not shift horizontally at peak", restBounds.left.value, peakBounds.left.value, 0.01f)
-            assertEquals("Sprite right must not shift horizontally at peak", restBounds.right.value, peakBounds.right.value, 0.01f)
+            assertEquals("Hearth dog contact point must stay fixed at ear flick", hearthRestBounds.bottom.value, hearthPeakBounds.bottom.value, 0.01f)
+            assertEquals("Hearth dog left must stay fixed at ear flick", hearthRestBounds.left.value, hearthPeakBounds.left.value, 0.01f)
 
-            // Within one single gesture window (~450ms total after final tap), the Shiba settles back to rest
-            composeRule.mainClock.advanceTimeBy(300L)
-            composeRule.onNodeWithTag("guild_hall_crew_shiba_0", useUnmergedTree = true)
+            composeRule.mainClock.advanceTimeBy(220L)
+            composeRule.onNodeWithTag("guild_hall_hearth_shiba_0", useUnmergedTree = true)
                 .assert(stateDescriptionContains("pose:rest"))
-
-            // Verify the settled sprite bounds match resting bounds identically
-            val settledBounds = composeRule.onNodeWithTag("guild_hall_sprite_slot_0", useUnmergedTree = true)
-                .getUnclippedBoundsInRoot()
-            assertEquals("Sprite bottom must remain grounded after settling", restBounds.bottom.value, settledBounds.bottom.value, 0.01f)
-            assertEquals("Sprite top must remain aligned after settling", restBounds.top.value, settledBounds.top.value, 0.01f)
-            assertEquals("Sprite left must remain aligned after settling", restBounds.left.value, settledBounds.left.value, 0.01f)
-            assertEquals("Sprite right must remain aligned after settling", restBounds.right.value, settledBounds.right.value, 0.01f)
         } finally {
             composeRule.mainClock.autoAdvance = true
         }
+    }
+
+    @Test
+    fun levelUpActivity_artworkBadgeShowsDistinctHallAmbienceNotDuplicateNews() {
+        val roster = listOf(
+            member("Korga", 60, WowClass.WARRIOR, rankId = 0, avgIlvl = 67),
+            member("Gloria Lewiz", 45, WowClass.HUNTER, rankId = 1, avgIlvl = 42)
+        )
+        val guild = guildRecord(
+            roster,
+            lastCheckedMs = baseNowMs - 3 * 60_000L,
+            milestones = listOf(
+                GuildMilestone(
+                    kind = GuildMilestoneKind.LEVEL_UP,
+                    headline = "Gloria Lewiz reached Lv 45 (+1)",
+                    detail = "Up from Lv 44 · Hunter",
+                    characterSlug = "gloria-lewiz",
+                    memberName = "Gloria Lewiz",
+                    fromLevel = 44,
+                    toLevel = 45,
+                    detectedAtMillis = baseNowMs - 5 * 60_000L
+                )
+            )
+        )
+        val state = GuildHallSceneResolver.resolve(
+            guild = guild,
+            resolvedMembers = emptyList(),
+            nowMs = baseNowMs,
+            timeZone = TimeZone.getTimeZone("UTC")
+        )
+        assertEquals(GuildHallActivityState.ACTIVE, state.activityState)
+        assertEquals(GuildHallActivityReason.LEVEL_UP, state.activityReason)
+        assertFalse(
+            "Artwork status badge must not duplicate the level-up row text",
+            state.statusCaption.contains("level-up", ignoreCase = true)
+        )
+        assertTrue(
+            "Artwork status badge should show distinct hall ambience",
+            state.statusCaption == "Active Hall · ${state.timeAmbience.label}"
+        )
     }
 
     @Test

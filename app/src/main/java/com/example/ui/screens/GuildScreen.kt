@@ -95,6 +95,7 @@ import com.example.data.GuildHallSceneResolver
 import com.example.data.GuildHallSceneState
 import com.example.data.GuildLedger
 import com.example.data.GuildMemberOwner
+import com.example.data.GuildMilestoneKind
 import com.example.data.GuildPlanning
 import com.example.data.GuildPlanningRole
 import com.example.data.GuildProfessionDirectory
@@ -447,7 +448,7 @@ fun GuildScreen(
                 )
             }
         } else {
-            // 4. Subtle, understated single-line clickable partner chip (tapping opens partner profile directly)
+            // 4. Two-line clickable partner card so name, level, spec, and inferred-role confidence never clip
             if (pairedMember != null) {
                 item(key = "guild_selected_pair") {
                     Surface(
@@ -457,40 +458,40 @@ fun GuildScreen(
                         border = BorderStroke(1.dp, MaterialTheme.maruColors.cardBorder),
                         modifier = Modifier
                             .fillMaxWidth()
+                            .heightIn(min = 48.dp)
                             .testTag("guild_active_partner_chip")
                     ) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                modifier = Modifier.weight(1f)
+                            Icon(
+                                imageVector = Icons.Filled.Handshake,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
                             ) {
-                                Icon(
-                                    imageVector = Icons.Filled.Handshake,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(16.dp)
-                                )
                                 Text(
                                     text = "Playing with ${pairedMember.member.name}",
                                     style = MaterialTheme.typography.labelLarge,
                                     fontWeight = FontWeight.SemiBold,
                                     color = MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 1,
+                                    maxLines = 2,
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.testTag("guild_pair_headline")
                                 )
                                 Text(
-                                    text = "(${pairedMember.member.displayLevel} · ${pairedMember.compactSpecAndRoleLine})",
+                                    text = "${pairedMember.member.displayLevel} · ${pairedMember.compactSpecAndRoleLine}",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
+                                    maxLines = 2,
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.testTag("guild_pair_detail")
                                 )
@@ -499,7 +500,7 @@ fun GuildScreen(
                                 imageVector = Icons.Filled.ChevronRight,
                                 contentDescription = "View partner profile",
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(16.dp)
+                                modifier = Modifier.size(18.dp)
                             )
                         }
                     }
@@ -592,6 +593,13 @@ fun GuildScreen(
             // 6. Partial-roster coverage notice, confirmed changes, or compact quiet/baseline status
             val partialComparison = latest?.isPartialRoster == true || guild.previous?.isPartialRoster == true
             val recentMilestones = guild.recentMilestones(currentNowMs)
+            val singleMilestoneAlreadyShownAbove = latestLevelUp != null &&
+                recentMilestones.size == 1 &&
+                recentMilestones.first().let { m ->
+                    (m.kind == GuildMilestoneKind.LEVEL_UP || m.kind == GuildMilestoneKind.HIT_MAX_LEVEL) &&
+                        m.characterSlug.equals(latestLevelUp.characterSlug, ignoreCase = true) &&
+                        m.toLevel == latestLevelUp.toLevel
+                }
             val hasMilestones = recentMilestones.isNotEmpty()
             item(key = "guild_observation_status") {
                 Column(
@@ -618,7 +626,7 @@ fun GuildScreen(
                     }
 
                     when {
-                        hasMilestones -> {
+                        hasMilestones && !singleMilestoneAlreadyShownAbove -> {
                             val membersBySlug = remember(latest?.members) {
                                 latest?.members.orEmpty().associateBy { it.normalizedSlug }
                             }
@@ -712,6 +720,8 @@ fun GuildScreen(
                                 }
                             }
                         }
+
+                        singleMilestoneAlreadyShownAbove -> Unit
 
                         guild.syncCount <= 1 -> {
                             Text(
@@ -1651,27 +1661,33 @@ private fun GuildScreenHeaderCard(
                             onClick = onRefreshGuild,
                             enabled = !isOffline && !isSyncingGuild,
                             shape = RoundedCornerShape(999.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            color = if (!isOffline && !isSyncingGuild) {
+                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainerLow
+                            },
                             border = BorderStroke(
                                 1.dp,
-                                if (!isOffline && !isSyncingGuild) MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+                                if (!isOffline && !isSyncingGuild) MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)
                                 else MaterialTheme.maruColors.cardBorder
                             ),
-                            modifier = Modifier.testTag("guild_header_refresh_btn")
+                            modifier = Modifier
+                                .heightIn(min = 38.dp)
+                                .testTag("guild_header_refresh_btn")
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
                             ) {
                                 if (isSyncingGuild) {
                                     CircularProgressIndicator(
                                         strokeWidth = 2.dp,
-                                        modifier = Modifier.size(13.dp)
+                                        modifier = Modifier.size(14.dp)
                                     )
                                     Text(
                                         text = "Syncing…",
-                                        style = MaterialTheme.typography.labelSmall,
+                                        style = MaterialTheme.typography.labelMedium,
                                         fontWeight = FontWeight.SemiBold,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         maxLines = 1
@@ -1680,14 +1696,14 @@ private fun GuildScreenHeaderCard(
                                     Icon(
                                         imageVector = Icons.Filled.Refresh,
                                         contentDescription = null,
-                                        tint = if (isOffline) MaterialTheme.maruColors.mutedText else MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(14.dp)
+                                        tint = if (isOffline) MaterialTheme.maruColors.mutedText else MaterialTheme.colorScheme.onPrimaryContainer,
+                                        modifier = Modifier.size(15.dp)
                                     )
                                     Text(
                                         text = "Sync guild",
-                                        style = MaterialTheme.typography.labelSmall,
+                                        style = MaterialTheme.typography.labelMedium,
                                         fontWeight = FontWeight.SemiBold,
-                                        color = if (isOffline) MaterialTheme.maruColors.mutedText else MaterialTheme.colorScheme.primary,
+                                        color = if (isOffline) MaterialTheme.maruColors.mutedText else MaterialTheme.colorScheme.onPrimaryContainer,
                                         maxLines = 1
                                     )
                                 }
