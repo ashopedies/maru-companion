@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Keep dynamically resolved resources looked up via Resources.getIdentifier() -->
+<resources xmlns:tools="http://schemas.android.com/tools"
+    tools:keep="@drawable/keepsake_*,@string/default_web_client_id" />

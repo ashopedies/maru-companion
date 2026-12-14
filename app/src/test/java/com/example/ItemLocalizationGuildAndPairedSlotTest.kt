@@ -55,7 +55,7 @@ import org.robolectric.annotation.Config
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [36], qualifiers = "w412dp-h915dp-xxhdpi")
+@Config(sdk = [34], qualifiers = "w412dp-h915dp-xxhdpi")
 class ItemLocalizationGuildAndPairedSlotTest {
 
     @get:Rule

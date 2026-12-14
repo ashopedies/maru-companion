@@ -13,6 +13,7 @@ import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToKey
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.GuildLedger
 import com.example.data.GuildMilestoneKind
@@ -389,11 +390,14 @@ class GuildPerEventTimestampTest {
         composeRule.waitForIdle()
         assertEquals(MaruTab.GUILD, vm.uiState.value.selectedTab)
 
+        composeRule.onNodeWithTag("guild_screen_list").performScrollToKey("guild_observation_status")
         composeRule.onNodeWithTag("guild_milestones_header")
+            .performScrollTo()
             .assertIsDisplayed()
-            .assertTextEquals("CONFIRMED CHANGES")
+            .assertTextEquals("Confirmed changes")
 
         composeRule.onNodeWithTag("guild_milestone_detail_0", useUnmergedTree = true)
+            .performScrollTo()
             .assertIsDisplayed()
             .assertTextEquals("Up from Lv 43 · Hunter · Observed 3h ago")
 

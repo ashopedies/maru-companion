@@ -97,7 +97,7 @@ import java.io.FileOutputStream
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [36], qualifiers = "w360dp-h780dp-xhdpi")
+@Config(sdk = [34], qualifiers = "w360dp-h780dp-xhdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class HearthCompanionRedesignTest {
 
@@ -1647,7 +1647,7 @@ class HearthCompanionRedesignTest {
         composeRule.onNodeWithTag("campfire_class_maru_art", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onAllNodesWithTag("campfire_awake_tap_effect", useUnmergedTree = true).assertCountEquals(0)
 
-        // Tap awake Maru -> triggers both existing blink frame AND ~800ms awake hearth-spark burst while staying awake
+        // Tap awake Maru -> triggers both existing blink frame AND ~720ms atmospheric hearth/totem light pulse while staying awake
         composeRule.onNodeWithTag("campfire_maru_tap_target").performClick()
         composeRule.mainClock.advanceTimeBy(48L)
         composeRule.mainClock.advanceTimeByFrame()
@@ -1655,17 +1655,73 @@ class HearthCompanionRedesignTest {
         composeRule.onNodeWithTag("campfire_awake_tap_effect", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onAllNodesWithTag("campfire_maru_quiet_sleep", useUnmergedTree = true).assertCountEquals(0)
 
-        // After blink ends (~320ms), active class art is back while golden spark burst is still floating smoothly
+        // After blink ends (~320ms), active class art is back while warm hearth light bloom is still fading smoothly
         composeRule.mainClock.advanceTimeBy(320L)
         composeRule.mainClock.advanceTimeByFrame()
         composeRule.onNodeWithTag("campfire_class_maru_art", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithTag("campfire_awake_tap_effect", useUnmergedTree = true).assertIsDisplayed()
 
-        // After ~800ms total, spark burst finishes and Maru remains cleanly in his active class scene
+        // After ~720ms total, hearth light bloom finishes and Maru remains cleanly in his active class scene
         composeRule.mainClock.advanceTimeBy(520L)
         composeRule.mainClock.advanceTimeByFrame()
         composeRule.onNodeWithTag("campfire_class_maru_art", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onAllNodesWithTag("campfire_awake_tap_effect", useUnmergedTree = true).assertCountEquals(0)
         composeRule.onAllNodesWithTag("campfire_maru_quiet_sleep", useUnmergedTree = true).assertCountEquals(0)
+    }
+
+    @Test
+    fun campfire_tap_motion_keeps_scene_grounded_and_respects_reduced_motion() {
+        val rest = com.example.ui.screens.computeCampfireTapMotion(
+            progress = 0f,
+            isLongPressPet = false,
+            isQuietSleepMode = false,
+            reducedMotion = false
+        )
+        assertEquals(1f, rest.scale, 0.0001f)
+        assertEquals(0f, rest.rotationDeg, 0.0001f)
+        assertEquals(0f, rest.translationYDp, 0.0001f)
+        assertEquals(0f, rest.lightEnvelope, 0.0001f)
+
+        val peak = com.example.ui.screens.computeCampfireTapMotion(
+            progress = 0.42f,
+            isLongPressPet = false,
+            isQuietSleepMode = false,
+            reducedMotion = false
+        )
+        assertEquals("Tavern illustration must remain grounded with zero zoom shake", 1f, peak.scale, 0.0001f)
+        assertEquals("Tavern illustration must remain steady with zero rotation wobble", 0f, peak.rotationDeg, 0.0001f)
+        assertEquals(0f, peak.translationYDp, 0.0001f)
+        assertTrue("Expected warm hearth light envelope to peak smoothly", peak.lightEnvelope > 0.85f)
+
+        val petPeak = com.example.ui.screens.computeCampfireTapMotion(
+            progress = 0.42f,
+            isLongPressPet = true,
+            isQuietSleepMode = false,
+            reducedMotion = false
+        )
+        assertEquals(1f, petPeak.scale, 0.0001f)
+        assertEquals(0f, petPeak.rotationDeg, 0.0001f)
+        assertTrue("Long press pet should lift hearth glow warmly", petPeak.lightEnvelope >= peak.lightEnvelope)
+
+        val end = com.example.ui.screens.computeCampfireTapMotion(
+            progress = 1f,
+            isLongPressPet = false,
+            isQuietSleepMode = false,
+            reducedMotion = false
+        )
+        assertEquals(1f, end.scale, 0.0001f)
+        assertEquals(0f, end.rotationDeg, 0.0001f)
+        assertEquals(0f, end.lightEnvelope, 0.0001f)
+
+        val reduced = com.example.ui.screens.computeCampfireTapMotion(
+            progress = 0.42f,
+            isLongPressPet = false,
+            isQuietSleepMode = false,
+            reducedMotion = true
+        )
+        assertEquals(1f, reduced.scale, 0.0001f)
+        assertEquals(0f, reduced.rotationDeg, 0.0001f)
+        assertEquals(0f, reduced.translationYDp, 0.0001f)
+        assertTrue("Reduced motion keeps a calm static glow envelope", reduced.lightEnvelope > 0f)
     }
 }

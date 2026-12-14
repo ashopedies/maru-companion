@@ -188,6 +188,7 @@ data class CampfireMemory(
         val matchingSaved = matchingScoreProfile(latest, savedProfile)
         val talentsAvailable = !matchingSaved?.talentTrees.isNullOrEmpty()
         val ranks = matchingSaved?.talentTrees.orEmpty().flatMap { it.talents }.associate { it.id to it.rank }
+        val talentNames = talentNamesOf(matchingSaved)
         val currentHit = matchingSaved?.reportedStats?.hitPct
 
         val statsMissing = resolved.any { change ->
@@ -202,11 +203,11 @@ data class CampfireMemory(
         }
 
         val roles = GearScore.resolveRoles(latest, intent)
-        val unknownPriest = GearScore.isUnknownPriestRole(latest, intent)
+        val unknownRole = GearScore.isAmbiguousHybridRole(latest, intent)
         val singleArrivalSlot = resolved.singleOrNull()?.incoming?.slot
 
         fun scoreRole(role: GearScoreRole): Pair<GearScore, GearChangeRoleVerdict> {
-            val scorer = GearScore.forRole(latest, config, role, ranks, talentsAvailable)
+            val scorer = GearScore.forRole(latest, config, role, ranks, talentsAvailable, talentNames)
             val label = role.displayLabel(latest.wowClass)
             if (statsMissing) {
                 return scorer to GearChangeRoleVerdict(
@@ -237,12 +238,10 @@ data class CampfireMemory(
         }
 
         val (primaryScorer, primaryVerdict) = scoreRole(roles.first())
-        val altRole: GearScoreRole? = when {
-            roles.size > 1 -> roles[1]
-            latest.wowClass == WowClass.PRIEST && intent == CharacterPlayIntent.AUTO -> {
-                if (roles.first() == GearScoreRole.HEALER) GearScoreRole.CASTER else GearScoreRole.HEALER
-            }
-            else -> null
+        val altRole: GearScoreRole? = if (roles.size > 1) {
+            roles[1]
+        } else {
+            GearScore.alternateHybridRole(latest, roles.first(), intent)
         }
         val altVerdict = altRole?.let { scoreRole(it).second }
         val pDelta = primaryVerdict.deltaPoints
@@ -253,7 +252,7 @@ data class CampfireMemory(
         return GearChangeEvaluation(
             primaryVerdict = primaryVerdict,
             alternateVerdict = altVerdict,
-            unknownRole = unknownPriest,
+            unknownRole = unknownRole,
             rolesDisagree = disagree,
             talentDisclosure = primaryScorer.talentDisclosure(latest)
         )

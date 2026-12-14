@@ -87,7 +87,7 @@ import java.util.Locale
 import java.util.TimeZone
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [36], qualifiers = "en-rGB-w360dp-h780dp-xhdpi")
+@Config(sdk = [34], qualifiers = "en-rGB-w360dp-h780dp-xhdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class GearSlotMemoryTest {
 

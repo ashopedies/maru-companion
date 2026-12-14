@@ -1,5 +1,15 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -18,19 +28,18 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.SegmentedButton
@@ -41,6 +50,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -62,24 +72,43 @@ import com.example.data.UpgradeScanResult
 import com.example.data.gearScoreFor
 import com.example.data.isVerifiedAhGearOffer
 import com.example.data.matchingScoreProfile
+import com.example.domain.ArmorType
 import com.example.domain.CharacterPlayIntent
 import com.example.domain.CharacterStats
+import com.example.domain.ClassEquipmentRules
 import com.example.domain.DownrankSpellRow
+import com.example.domain.EquippedSlotItem
 import com.example.domain.ForeverCatalog
+import com.example.domain.GearCategoryFilter
 import com.example.domain.GearScore
+import com.example.domain.GearUpgradeBrowser
+import com.example.domain.GearUpgradeSortOrder
+import com.example.domain.GearUpgradeSourceFilter
 import com.example.domain.ItemDisplayResolver
+import com.example.domain.MakeGoldEngine
+import com.example.domain.RandomSuffixResolver
+import com.example.domain.SimEngine
 import com.example.domain.UpgradeCandidateResult
 import com.example.domain.formatGoldCompact
 import com.example.domain.formatRelativeAge
 import com.example.domain.gainPerGold
 import com.example.ui.MaruUiState
+import com.example.ui.components.AnimatedRollUpMetricText
+import com.example.ui.components.CompactExternalLinkButton
+import com.example.ui.components.CompactStatCapsSummary
+import com.example.ui.components.GearCategorySegmentedRow
+import com.example.ui.components.GearSourceAndSortBar
 import com.example.ui.components.HearthItemSummaryRow
+import com.example.ui.components.HearthMetaPill
+import com.example.ui.components.HearthScanProgressArc
 import com.example.ui.components.MaruCard
 import com.example.ui.components.MaruGuideBanner
 import com.example.ui.components.MaruItemDetailSheet
 import com.example.ui.components.MaruSingleObservationCard
 import com.example.ui.components.SectionHeader
+import com.example.ui.components.SpecMicroIcon
 import com.example.ui.components.buildUpgradeOfferSheetData
+import com.example.ui.components.rememberReducedMotion
 import com.example.ui.components.resolveAhUpgradeTradeoffObservation
 import com.example.ui.theme.maruColors
 import com.example.ui.theme.maruTabularFontFamily
@@ -97,11 +126,13 @@ fun SimScreen(
     onSetPlayIntent: (CharacterPlayIntent) -> Unit = {},
     onScanAhUpgrades: ((Boolean) -> Unit)? = null,
     onLoadItemPriceHistory: (suspend (Int) -> com.example.domain.ItemPriceHistoryRecord?)? = null,
+    onToggleWatchItem: ((Int) -> Unit)? = null,
     modifier: Modifier = Modifier,
     listState: androidx.compose.foundation.lazy.LazyListState = androidx.compose.foundation.lazy.rememberLazyListState()
 ) {
     val activeChar = uiState.activeCharacter
     val simResult = uiState.simResult
+    val reducedMotion = rememberReducedMotion()
     var inspectedOffer by remember(activeChar?.id) {
         mutableStateOf<UpgradeCandidateResult?>(null)
     }
@@ -155,6 +186,11 @@ fun SimScreen(
     val context = LocalContext.current.applicationContext
     val scanner = remember(context) { AuctionUpgradeScan(context) }
     val uri = LocalUriHandler.current
+    val catalogVersion by MakeGoldEngine.catalogVersionFlow.collectAsState()
+    LaunchedEffect(context) {
+        MakeGoldEngine.ensureForeverDropRatesLoaded(context.assets)
+    }
+
     var localScan by remember(activeChar, effectiveConfig, uiState.savedArmoryProfile, uiState.activePlayIntent) {
         mutableStateOf<UpgradeScanResult?>(null)
     }
@@ -201,37 +237,61 @@ fun SimScreen(
     val scan = if (onScanAhUpgrades != null) uiState.ahUpgradeScan else localScan
     val loading = if (onScanAhUpgrades != null) uiState.isScanningAhUpgrades else localLoading
     val error = if (onScanAhUpgrades != null) uiState.ahUpgradeScanError else localError
-    val verifiedOffers = remember(scan, uiState.marketItems) {
-        scan?.offers.orEmpty().filter { isVerifiedAhGearOffer(it, uiState.marketItems) }
+    val candidateOffers = remember(scan) {
+        val all = scan?.allRankedOffers.orEmpty()
+        if (all.isNotEmpty()) all else scan?.offers.orEmpty()
     }
-    val unverifiedOffers = remember(scan, uiState.marketItems) {
+    val verifiedOffers = remember(candidateOffers, uiState.marketItems) {
+        candidateOffers.filter { offer ->
+            val probe = if (offer.metricDelta <= 0.0) offer.copy(metricDelta = 1.0) else offer
+            isVerifiedAhGearOffer(probe, uiState.marketItems)
+        }
+    }
+    var includeRandomSuffixBoes by rememberSaveable(activeChar.id) { mutableStateOf(true) }
+    val allUnverifiedOffers = remember(scan, candidateOffers, uiState.marketItems) {
         val explicit = scan?.unverifiedOffers.orEmpty()
-        val leftover = scan?.offers.orEmpty().filterNot { isVerifiedAhGearOffer(it, uiState.marketItems) }
+        val leftover = candidateOffers.filterNot { offer ->
+            val probe = if (offer.metricDelta <= 0.0) offer.copy(metricDelta = 1.0) else offer
+            isVerifiedAhGearOffer(probe, uiState.marketItems)
+        }
         (explicit + leftover).distinctBy { it.item.itemId }
+    }
+    val randomSuffixRollOffers = remember(allUnverifiedOffers) {
+        allUnverifiedOffers.filter { it.isRandomSuffixRollEstimate && it.metricDelta >= 0.05 }
+    }
+    val unverifiedOffers = remember(allUnverifiedOffers, includeRandomSuffixBoes) {
+        if (includeRandomSuffixBoes) {
+            allUnverifiedOffers.filterNot { it.isRandomSuffixRollEstimate && it.metricDelta >= 0.05 }
+        } else {
+            allUnverifiedOffers
+        }
     }
     var showUnverifiedListings by remember(scan) { mutableStateOf(false) }
 
     val equippedBySlot = remember(activeChar.equippedItems) {
         activeChar.equippedItems.associateBy { it.slot }
     }
-    val rankedVerifiedOffers = remember(verifiedOffers, activeScorer, equippedBySlot, activeSaved?.reportedStats?.hitPct) {
-        verifiedOffers
-            .map { offer ->
-                val hasAuthoritativeScanDelta =
-                    offer.metricDelta != 0.0 || offer.equippedScore > 0.0 || offer.candidateScore > 0.0
-                val delta = if (hasAuthoritativeScanDelta) {
-                    offer.metricDelta
-                } else {
-                    val oldStats = equippedBySlot[offer.item.slot]?.stats ?: CharacterStats()
-                    activeScorer.explainSwap(
-                        old = oldStats,
-                        new = offer.item.stats,
-                        currentHit = activeSaved?.reportedStats?.hitPct,
-                        slot = offer.item.slot
-                    )?.totalDeltaPoints ?: offer.metricDelta
-                }
-                offer to delta
+    val currentHitPct = activeSaved?.reportedStats?.hitPct
+    val scoredVerifiedOffers = remember(verifiedOffers, activeScorer, equippedBySlot, currentHitPct) {
+        verifiedOffers.map { offer ->
+            val hasAuthoritativeScanDelta =
+                offer.metricDelta != 0.0 || offer.equippedScore > 0.0 || offer.candidateScore > 0.0
+            val delta = if (hasAuthoritativeScanDelta) {
+                offer.metricDelta
+            } else {
+                val oldStats = equippedBySlot[offer.item.slot]?.stats ?: CharacterStats()
+                activeScorer.explainSwap(
+                    old = oldStats,
+                    new = offer.item.stats,
+                    currentHit = currentHitPct,
+                    slot = offer.item.slot
+                )?.totalDeltaPoints ?: offer.metricDelta
             }
+            offer to delta
+        }
+    }
+    val rankedVerifiedOffers = remember(scoredVerifiedOffers) {
+        scoredVerifiedOffers
             .filter { (_, delta) -> delta >= 0.05 }
             .sortedWith(
                 compareByDescending<Pair<UpgradeCandidateResult, Double>> { (offer, delta) ->
@@ -241,31 +301,91 @@ fun SimScreen(
             )
             .map { (offer, _) -> offer }
     }
+    val nonUpgradeVerifiedOffers = remember(scoredVerifiedOffers) {
+        scoredVerifiedOffers
+            .filter { (_, delta) -> delta < 0.05 }
+            .sortedByDescending { (_, delta) -> delta }
+            .map { (offer, _) -> offer }
+    }
+    var showNonUpgradeOptions by remember(scan) { mutableStateOf(false) }
     val offers = rankedVerifiedOffers
-    var selectedSlotFilterName by rememberSaveable(activeChar.id) { mutableStateOf<String?>(null) }
-    var selectedMaxGoldFilter by rememberSaveable(activeChar.id) { mutableStateOf<Int?>(null) }
-    val availableSlots = remember(offers) {
-        offers.map { it.item.slot }.distinct()
+    val activeAhOffers = remember(offers, randomSuffixRollOffers, includeRandomSuffixBoes) {
+        if (includeRandomSuffixBoes) offers + randomSuffixRollOffers else offers
     }
-    val selectedSlotFilter = remember(selectedSlotFilterName, availableSlots) {
-        availableSlots.firstOrNull { it.name == selectedSlotFilterName }
-    }
-    val displayedOffers = remember(offers, selectedSlotFilter, selectedMaxGoldFilter) {
-        offers.filter { offer ->
-            val slotOk = selectedSlotFilter == null || offer.item.slot == selectedSlotFilter
-            val budgetOk = selectedMaxGoldFilter == null ||
-                (offer.ahPriceCopper?.let { it <= selectedMaxGoldFilter!! * 10_000L } ?: true)
-            slotOk && budgetOk
+
+    // Combine AH offers (verified + optional random-suffix estimates) + Dungeon/Raid/Quest drops
+    val ahBrowserEntries = remember(activeAhOffers, activeScorer, equippedBySlot, currentHitPct, catalogVersion) {
+        activeAhOffers.map { offer ->
+            GearUpgradeBrowser.wrapAhOffer(
+                offer = offer,
+                scorer = activeScorer,
+                equippedBySlot = equippedBySlot,
+                currentHit = currentHitPct
+            )
         }
     }
-    val marketPoolLabel = "${activeChar.region.code} ${activeChar.ruleset.apiName} · ${activeChar.faction.label}"
-    val ahTradeoffObservation = remember(offers, activeScorer, equippedBySlot, activeSaved?.reportedStats?.hitPct) {
-        resolveAhUpgradeTradeoffObservation(
-            offers = offers,
+    val dungeonCatalogEntries = remember(activeChar, activeScorer, currentHitPct, activeAhOffers, catalogVersion) {
+        val ahItemIds = activeAhOffers.map { it.item.itemId }.toSet()
+        GearUpgradeBrowser.buildDungeonCatalogEntries(
+            character = activeChar,
             scorer = activeScorer,
-            equippedBySlot = equippedBySlot,
-            currentHit = activeSaved?.reportedStats?.hitPct
+            currentHit = currentHitPct,
+            maxSoonLevels = 3,
+            excludeItemIds = ahItemIds
         )
+    }
+    val combinedEntries = remember(ahBrowserEntries, dungeonCatalogEntries) {
+        ahBrowserEntries + dungeonCatalogEntries
+    }
+
+    var sourceFilterName by rememberSaveable(activeChar.id) { mutableStateOf(GearUpgradeSourceFilter.ALL.name) }
+    var sortOrderName by rememberSaveable(activeChar.id) { mutableStateOf(GearUpgradeSortOrder.BEST_VALUE.name) }
+    var categoryFilterName by rememberSaveable(activeChar.id) { mutableStateOf(GearCategoryFilter.ALL.name) }
+    var capBarsExpanded by rememberSaveable(activeChar.id) { mutableStateOf(false) }
+
+    val sourceFilter = remember(sourceFilterName) {
+        GearUpgradeSourceFilter.entries.firstOrNull { it.name == sourceFilterName } ?: GearUpgradeSourceFilter.ALL
+    }
+    val sortOrder = remember(sortOrderName) {
+        GearUpgradeSortOrder.entries.firstOrNull { it.name == sortOrderName } ?: GearUpgradeSortOrder.BEST_VALUE
+    }
+    val categoryFilter = remember(categoryFilterName) {
+        GearCategoryFilter.entries.firstOrNull { it.name == categoryFilterName } ?: GearCategoryFilter.ALL
+    }
+    val displayedEntries = remember(
+        combinedEntries,
+        sourceFilter,
+        categoryFilter,
+        sortOrder
+    ) {
+        GearUpgradeBrowser.filterAndSortEntries(
+            entries = combinedEntries,
+            sourceFilter = sourceFilter,
+            categoryFilter = categoryFilter,
+            sortOrder = sortOrder
+        )
+    }
+
+    val liveStatCaps = remember(activeChar, simResult.totalStats, effectiveConfig, activeScorer.role) {
+        SimEngine.computeStatCaps(
+            character = activeChar,
+            stats = simResult.totalStats,
+            config = effectiveConfig,
+            roleOverride = activeScorer.role
+        )
+    }
+    val marketPoolLabel = "${activeChar.region.code} ${activeChar.ruleset.apiName} · ${activeChar.faction.label}"
+    val ahTradeoffObservation = remember(offers, activeScorer, equippedBySlot, currentHitPct, sourceFilter) {
+        if (sourceFilter == GearUpgradeSourceFilter.DUNGEONS) {
+            null
+        } else {
+            resolveAhUpgradeTradeoffObservation(
+                offers = offers,
+                scorer = activeScorer,
+                equippedBySlot = equippedBySlot,
+                currentHit = currentHitPct
+            )
+        }
     }
 
     var inspectedOfferHistory by remember(activeChar.id) {
@@ -291,14 +411,14 @@ fun SimScreen(
             marketItem = uiState.marketItems[offer.item.itemId],
             isOfflineOrCached = scan?.refreshFailed == true || !uiState.isLiveMarketApi,
             scorer = activeScorer,
-            currentHit = activeSaved?.reportedStats?.hitPct,
+            currentHit = currentHitPct,
             priceHistory = matchedHistory,
             showPriceHistory = matchedHistory != null
         )
         MaruItemDetailSheet(
             data = sheetData,
             initialShowCompare = true,
-            onDismiss = { inspectedOffer = null }
+        onDismiss = { inspectedOffer = null }
         )
     }
 
@@ -307,46 +427,60 @@ fun SimScreen(
         modifier = modifier
             .fillMaxSize()
             .testTag("sim_lazy_column"),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        // 1 & 2. Cap-Aware Summary + Active Leveling vs. Endgame Toggle
+        // 1. Compact Cap-Aware Profile Header + Mode Toggle (no duplicate Maru avatar or char name)
         item(key = "gear_summary_and_caps") {
-            MaruCard(accentBorder = MaterialTheme.maruColors.cardBorder) {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            MaruCard(
+                accentBorder = MaterialTheme.maruColors.cardBorder,
+                contentPadding = PaddingValues(10.dp)
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     val normalizedSpec = activeChar.spec.takeIf { it.isNotBlank() }?.let {
                         ItemDisplayResolver.canonicalSpecName(it)
                             .takeUnless { s -> s.equals("Unknown", ignoreCase = true) }
                     }
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    AnimatedContent(
+                        targetState = "${activeChar.id}|${activeChar.spec}|${activeScorer.profile.displayName}|$isLeveling",
+                        transitionSpec = {
+                            if (reducedMotion) {
+                                EnterTransition.None togetherWith ExitTransition.None
+                            } else {
+                                fadeIn(tween(220)) togetherWith fadeOut(tween(160))
+                            }
+                        },
+                        label = "sim_spec_header_crossfade"
+                    ) { _ ->
                         Row(
+                            modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            com.example.ui.components.SpecMicroIcon(
+                            SpecMicroIcon(
                                 specName = normalizedSpec ?: activeScorer.profile.displayName,
                                 wowClass = activeChar.wowClass,
-                                iconSize = 16.dp,
+                                iconSize = 18.dp,
                                 modifier = Modifier.testTag("gear_spec_icon")
                             )
                             Text(
-                                text = buildList {
-                                    add(activeChar.name)
-                                    add("Lv ${activeChar.level}")
-                                    add(if (normalizedSpec != null) "$normalizedSpec ${activeChar.wowClass.displayName}" else activeChar.wowClass.displayName)
-                                }.joinToString(" · "),
+                                text = activeScorer.profile.displayName,
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.SemiBold,
                                 color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("gear_spec_profile_title")
+                            )
+                            Text(
+                                text = "${normalizedSpec ?: activeChar.wowClass.displayName} · Lv ${activeChar.level}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                                maxLines = 1
                             )
                         }
-                        Text(
-                            text = "Upgrade score · ${activeScorer.profile.displayName}",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.primary
-                        )
                     }
 
                     // Active Leveling vs. Endgame Segmented Toggle
@@ -378,154 +512,129 @@ fun SimScreen(
 
                     HorizontalDivider(color = MaterialTheme.maruColors.cardBorder)
 
-                    // Compact Cap-Aware Summary
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("gear_cap_summary"),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = "Cap-Aware Summary",
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Text(
-                                text = "vs Lv ${activeChar.level + effectiveConfig.bossLevelDelta} target",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        simResult.statCaps.forEach { cap ->
-                            val progress = (cap.currentPct / cap.capPct.coerceAtLeast(1.0)).toFloat().coerceIn(0f, 1f)
-                            val barColor = when {
-                                cap.isUnderCap -> MaterialTheme.maruColors.alertRed
-                                cap.isOverCap -> MaterialTheme.maruColors.volatilityAmber
-                                else -> MaterialTheme.maruColors.dealGreen
-                            }
-                            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Text(
-                                        text = cap.label,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        fontWeight = FontWeight.Medium,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                    Text(
-                                        text = "${"%.1f".format(cap.currentPct)} / ${"%.0f".format(cap.capPct)} · ${cap.statusText}",
-                                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = maruTabularFontFamily()),
-                                        color = barColor,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                }
-                                LinearProgressIndicator(
-                                    progress = { progress },
-                                    color = barColor,
-                                    trackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(6.dp)
-                                        .clip(RoundedCornerShape(3.dp))
-                                )
-                            }
-                        }
+                    CompactStatCapsSummary(
+                        statCaps = liveStatCaps,
+                        targetLevel = activeChar.level + effectiveConfig.bossLevelDelta,
+                        expanded = capBarsExpanded,
+                        onToggleExpanded = { capBarsExpanded = !capBarsExpanded },
+                        reducedMotion = reducedMotion
+                    )
+
+                    activeScorer.activeTalentDisclosure(activeChar)?.let { activeTalents ->
+                        Text(
+                            text = activeTalents,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.testTag("gear_active_talent_disclosure")
+                        )
                     }
                 }
             }
         }
 
-        // 3. AH Upgrades (Primary Section)
+        // 2. Gear Upgrades Heading, Compact Scan Meta, Source/Sort Bar, and Single Slot/Filters Row
         item(key = "ah_upgrade_heading") {
             var scanDetailsExpanded by rememberSaveable(activeChar.id) { mutableStateOf(false) }
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                val curatedCountLabel = if (displayedEntries.isEmpty()) {
+                    "0 upgrades"
+                } else {
+                    "Top ${displayedEntries.size} ${if (displayedEntries.size == 1) "upgrade" else "upgrades"}"
+                }
                 SectionHeader(
-                    title = "AH Upgrades",
-                    subtitle = "$marketPoolLabel · ${if (isLeveling) "Leveling" else "Endgame"}",
+                    title = "Gear upgrades",
+                    subtitle = "$marketPoolLabel · ${if (isLeveling) "Leveling" else "Endgame"}" +
+                        if (scan == null && displayedEntries.isNotEmpty()) " · $curatedCountLabel" else "",
                     trailing = {
                         IconButton(
                             onClick = { request++ },
                             enabled = !loading,
                             modifier = Modifier
-                                .size(48.dp)
+                                .size(38.dp)
                                 .testTag("ah_upgrade_scan_button")
                         ) {
                             if (loading) {
-                                CircularProgressIndicator(
-                                    strokeWidth = 2.dp,
-                                    modifier = Modifier.size(18.dp)
+                                HearthScanProgressArc(
+                                    reducedMotion = reducedMotion,
+                                    size = 18.dp,
+                                    modifier = Modifier.testTag("ah_scan_progress_arc")
                                 )
                             } else {
                                 Icon(
                                     imageVector = Icons.Filled.Refresh,
-                                    contentDescription = if (offers.isEmpty()) "Find an upgrade" else "Refresh AH upgrades",
+                                    contentDescription = if (activeAhOffers.isEmpty()) "Find an upgrade" else "Refresh auction house upgrades",
                                     tint = MaterialTheme.colorScheme.primary
                                 )
                             }
                         }
                     }
                 )
-                if (GearScore.isUnknownPriestRole(activeChar, uiState.activePlayIntent)) {
-                    Text(
-                        text = "Role ambiguous · showing ${activeScorer.profile.displayName} (pick Solo damage or Healing above)",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.testTag("ah_upgrade_role_hint")
-                    )
-                }
+
                 scan?.let { result ->
                     val shortTime = DateFormat.getTimeInstance(DateFormat.SHORT)
                         .format(Date(result.observed))
-                    Surface(
-                        onClick = { scanDetailsExpanded = !scanDetailsExpanded },
-                        shape = RoundedCornerShape(10.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-                        border = BorderStroke(0.75.dp, MaterialTheme.maruColors.cardBorder),
+                    Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(min = 48.dp)
-                            .testTag("ah_upgrade_scan_age")
+                            .clip(RoundedCornerShape(6.dp))
+                            .clickable(onClickLabel = "Toggle scan details") {
+                                scanDetailsExpanded = !scanDetailsExpanded
+                            }
+                            .padding(vertical = 2.dp)
+                            .testTag("ah_upgrade_scan_age"),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        Text(
+                            text = "AH ${formatRelativeAge(result.observed)} · $curatedCountLabel",
+                            style = MaterialTheme.typography.labelMedium.copy(fontFamily = maruTabularFontFamily()),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Text(
+                            text = if (scanDetailsExpanded) "Details ▴" else "Details ▾",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                    if (scanDetailsExpanded) {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                            border = BorderStroke(0.75.dp, MaterialTheme.maruColors.cardBorder),
+                            modifier = Modifier.fillMaxWidth()
                         ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
+                            Column(
+                                modifier = Modifier.padding(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 Text(
-                                    text = "Snapshot · ${formatRelativeAge(result.observed)} · ${offers.size} upgrades",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                Text(
-                                    text = if (scanDetailsExpanded) "Details ▴" else "Details ▾",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                            }
-                            if (scanDetailsExpanded) {
-                                HorizontalDivider(color = MaterialTheme.maruColors.cardBorder.copy(alpha = 0.6f))
-                                Text(
-                                    text = "Observed $shortTime · ${result.scored} of ${result.totalListedEligible} listed items scored · ${offers.size} verified upgrades shown",
-                                    style = MaterialTheme.typography.bodySmall,
+                                    text = "Observed $shortTime · ${result.scored} of ${result.totalListedEligible} listed items scored · ${offers.size} fixed AH + ${randomSuffixRollOffers.size} random-suffix AH · ${dungeonCatalogEntries.size} drops",
+                                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = maruTabularFontFamily()),
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.testTag("ah_upgrade_coverage")
                                 )
+                                if (nonUpgradeVerifiedOffers.isNotEmpty() && offers.isNotEmpty()) {
+                                    FilterChip(
+                                        selected = showNonUpgradeOptions,
+                                        onClick = { showNonUpgradeOptions = !showNonUpgradeOptions },
+                                        label = {
+                                            Text(
+                                                if (showNonUpgradeOptions) {
+                                                    "Showing ${nonUpgradeVerifiedOffers.size} compare options"
+                                                } else {
+                                                    "Compare non-upgrades (${nonUpgradeVerifiedOffers.size})"
+                                                }
+                                            )
+                                        },
+                                        modifier = Modifier.testTag("ah_upgrade_toggle_non_upgrades")
+                                    )
+                                }
                                 if (unverifiedOffers.isNotEmpty()) {
                                     FilterChip(
                                         selected = showUnverifiedListings,
@@ -544,7 +653,7 @@ fun SimScreen(
                                 }
                                 if (result.skipReasons.isNotEmpty()) {
                                     Text(
-                                        text = "${result.skipReasons.values.sum()} item types skipped: " +
+                                        text = "${result.skipReasons.values.sum()} skipped: " +
                                             result.skipReasons.entries.sortedByDescending { it.value }
                                                 .joinToString(" · ") { (reason, count) -> "$reason ($count)" },
                                         style = MaterialTheme.typography.bodySmall,
@@ -552,7 +661,7 @@ fun SimScreen(
                                     )
                                 }
                                 Text(
-                                    text = "Ranked by upgrade points per gold. Tap any item to compare stats.",
+                                    text = "Sorted by ${sortOrder.label}. Tap any item to inspect & compare stats.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.maruColors.mutedText
                                 )
@@ -566,27 +675,38 @@ fun SimScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    if (offers.isEmpty() && !loading) {
+                    if (activeAhOffers.isEmpty() && sourceFilter == GearUpgradeSourceFilter.AH && !loading) {
                         Text(
-                            text = "No verified positive upgrades among the scored items.",
+                            text = "No AH upgrades found among the scored items.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 }
-                if (scan == null && error == null && !loading) {
+
+                if (GearScore.isAmbiguousHybridRole(activeChar, uiState.activePlayIntent)) {
+                    val pickPrompt = when (activeChar.wowClass) {
+                        com.example.domain.WowClass.WARRIOR -> "pick Solo damage or Tank above"
+                        com.example.domain.WowClass.PALADIN, com.example.domain.WowClass.DRUID ->
+                            "pick Solo damage, Healing, or Tank above"
+                        else -> "pick Solo damage or Healing above"
+                    }
                     Text(
-                        text = "First scan downloads the Forever item index (about 22 MB).",
+                        text = "Role ambiguous · showing ${activeScorer.profile.displayName} ($pickPrompt)",
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.testTag("ah_upgrade_role_hint")
                     )
+                }
+
+                if (scan == null && error == null && !loading && sourceFilter != GearUpgradeSourceFilter.DUNGEONS) {
                     OutlinedButton(
                         onClick = { request++ },
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(min = 48.dp)
+                            .heightIn(min = 42.dp)
                     ) {
-                        Text("Find an upgrade")
+                        Text("Scan Auction House upgrades")
                     }
                 }
                 error?.let {
@@ -596,64 +716,71 @@ fun SimScreen(
                         color = MaterialTheme.colorScheme.error
                     )
                 }
+
+                // Filter Row 1: Source (AH | Dungeons | All) + Sort
+                GearSourceAndSortBar(
+                    sourceFilter = sourceFilter,
+                    onSelectSource = { sourceFilterName = it.name },
+                    sortOrder = sortOrder,
+                    onSelectSortOrder = { sortOrderName = it.name }
+                )
+
+                // Filter Row 2: Single clean All | Armor | Weapons category segmented row
+                GearCategorySegmentedRow(
+                    categoryFilter = categoryFilter,
+                    onSelectCategory = { categoryFilterName = it.name }
+                )
             }
         }
 
-        if (offers.isNotEmpty()) {
-            item(key = "ah_upgrade_filters") {
-                Column(
+        if (displayedEntries.isEmpty() && combinedEntries.isNotEmpty()) {
+            item(key = "ah_upgrade_filtered_empty") {
+                MaruCard(
                     modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                    contentPadding = PaddingValues(14.dp)
                 ) {
-                    if (availableSlots.size > 1) {
-                        LazyRow(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("ah_upgrade_slot_filters")
-                        ) {
-                            item(key = "slot_all") {
-                                FilterChip(
-                                    selected = selectedSlotFilter == null,
-                                    onClick = { selectedSlotFilterName = null },
-                                    label = { Text("All slots") }
-                                )
-                            }
-                            items(availableSlots, key = { it.name }) { slot ->
-                                FilterChip(
-                                    selected = selectedSlotFilter == slot,
-                                    onClick = {
-                                        selectedSlotFilterName = if (selectedSlotFilter == slot) null else slot.name
-                                    },
-                                    label = { Text(slot.label) }
-                                )
-                            }
-                        }
-                    }
-                    LazyRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("ah_upgrade_budget_filters")
-                    ) {
-                        val budgetOptions = listOf<Pair<Int?, String>>(
-                            null to "Any gold",
-                            10 to "≤ 10g",
-                            50 to "≤ 50g",
-                            150 to "≤ 150g"
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = "No upgrades match your active source or category filter.",
+                            style = MaterialTheme.typography.bodyMedium
                         )
-                        items(budgetOptions, key = { it.second }) { (limit, label) ->
-                            FilterChip(
-                                selected = selectedMaxGoldFilter == limit,
-                                onClick = {
-                                    selectedMaxGoldFilter = if (selectedMaxGoldFilter == limit && limit != null) null else limit
-                                },
-                                label = { Text(label) }
-                            )
+                        TextButton(
+                            onClick = {
+                                sourceFilterName = GearUpgradeSourceFilter.ALL.name
+                                categoryFilterName = GearCategoryFilter.ALL.name
+                            }
+                        ) {
+                            Text("Clear filters")
                         }
                     }
                 }
             }
+        }
+
+        val topEntries = if (ahTradeoffObservation != null) displayedEntries.take(1) else displayedEntries
+        val remainingEntries = if (ahTradeoffObservation != null) displayedEntries.drop(1) else emptyList()
+
+        // Top Ranked Upgrade Card surfaced directly above the fold, followed by Maru's merchant tip
+        items(topEntries, key = { "${if (it.isAhOffer) "ah" else "cat"}_${it.offer.item.itemId}" }) { entry ->
+            GearUpgradeEntryCard(
+                entry = entry,
+                activeChar = activeChar,
+                equippedBySlot = equippedBySlot,
+                marketItems = uiState.marketItems,
+                scan = scan,
+                isLiveMarketApi = uiState.isLiveMarketApi,
+                currentHitPct = currentHitPct,
+                isWatched = entry.offer.item.itemId in uiState.marketRadarPrefs.pinnedItemIds,
+                reducedMotion = reducedMotion,
+                onInspect = { inspectedOffer = entry.offer },
+                onToggleWatchItem = onToggleWatchItem,
+                onOpenAhledger = { itemId, itemName ->
+                    uri.openUri(
+                        "https://ahledger.com/items/$itemId-" +
+                            itemName.lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-')
+                    )
+                }
+            )
         }
 
         if (ahTradeoffObservation != null) {
@@ -669,119 +796,114 @@ fun SimScreen(
             }
         }
 
-        if (offers.isNotEmpty() && displayedOffers.isEmpty()) {
-            item(key = "ah_upgrade_filtered_empty") {
-                MaruCard(
-                    modifier = Modifier.fillMaxWidth(),
-                    contentPadding = PaddingValues(16.dp)
-                ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(
-                            text = "No AH upgrades match your slot or gold filters.",
-                            style = MaterialTheme.typography.bodyMedium
-                        )
-                        TextButton(
-                            onClick = {
-                                selectedSlotFilterName = null
-                                selectedMaxGoldFilter = null
-                            }
-                        ) {
-                            Text("Clear filters")
-                        }
-                    }
+        items(remainingEntries, key = { "${if (it.isAhOffer) "ah" else "cat"}_${it.offer.item.itemId}" }) { entry ->
+            GearUpgradeEntryCard(
+                entry = entry,
+                activeChar = activeChar,
+                equippedBySlot = equippedBySlot,
+                marketItems = uiState.marketItems,
+                scan = scan,
+                isLiveMarketApi = uiState.isLiveMarketApi,
+                currentHitPct = currentHitPct,
+                isWatched = entry.offer.item.itemId in uiState.marketRadarPrefs.pinnedItemIds,
+                reducedMotion = reducedMotion,
+                onInspect = { inspectedOffer = entry.offer },
+                onToggleWatchItem = onToggleWatchItem,
+                onOpenAhledger = { itemId, itemName ->
+                    uri.openUri(
+                        "https://ahledger.com/items/$itemId-" +
+                            itemName.lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-')
+                    )
                 }
-            }
+            )
         }
 
-        items(displayedOffers, key = { it.item.itemId }) { upgrade ->
-            val quoteAge = scan?.observed?.takeIf { it > 0L }?.let { formatRelativeAge(it) }
-            val equippedForSlot = equippedBySlot[upgrade.item.slot]
-            val hasAuthoritativeScanDelta =
-                upgrade.metricDelta != 0.0 || upgrade.equippedScore > 0.0 || upgrade.candidateScore > 0.0
-            val liveSwap = remember(
-                upgrade,
-                equippedForSlot,
-                activeScorer,
-                activeSaved?.reportedStats?.hitPct,
-                hasAuthoritativeScanDelta
-            ) {
-                if (hasAuthoritativeScanDelta) {
-                    null
+        val shouldDisplayNonUpgrades = nonUpgradeVerifiedOffers.isNotEmpty() &&
+            sourceFilter != GearUpgradeSourceFilter.DUNGEONS &&
+            (showNonUpgradeOptions || offers.isEmpty())
+        if (shouldDisplayNonUpgrades) {
+            item(key = "ah_compare_options_header") {
+                Text(
+                    text = "Compare options",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.testTag("ah_upgrade_compare_header")
+                )
+            }
+            items(nonUpgradeVerifiedOffers, key = { "compare_${it.item.itemId}" }) { candidate ->
+                val quoteAge = scan?.observed?.takeIf { it > 0L }?.let { formatRelativeAge(it) }
+                val equippedForSlot = equippedBySlot[candidate.item.slot]
+                val resolvedReplacedName = equippedForSlot
+                    ?.let { ItemDisplayResolver.displayName(it, uiState.marketItems) }
+                    ?: candidate.currentItemName
+                val hasScore = candidate.metricDelta != 0.0 || candidate.equippedScore > 0.0 || candidate.candidateScore > 0.0
+                val signedScoreLabel = if (hasScore) {
+                    val pct = if (candidate.gainPercent != 0.0 || candidate.equippedScore > 0.0) {
+                        candidate.gainPercent
+                    } else {
+                        GearScore.computeGainPercent(candidate.equippedScore, candidate.candidateScore)
+                    }
+                    GearScore.formatGainPercentBadge(pct)
                 } else {
-                    activeScorer.explainSwap(
-                        old = equippedForSlot?.stats ?: CharacterStats(),
-                        new = upgrade.item.stats,
-                        currentHit = activeSaved?.reportedStats?.hitPct,
-                        slot = upgrade.item.slot
-                    )
+                    "Unscored"
                 }
-            }
-            val displayedDelta = if (hasAuthoritativeScanDelta) {
-                upgrade.metricDelta
-            } else {
-                liveSwap?.totalDeltaPoints ?: upgrade.metricDelta
-            }
-            val displayedGainPercent = when {
-                hasAuthoritativeScanDelta && (upgrade.gainPercent != 0.0 || upgrade.equippedScore > 0.0 || upgrade.candidateScore > 0.0) ->
-                    if (upgrade.gainPercent != 0.0) upgrade.gainPercent
-                    else GearScore.computeGainPercent(upgrade.equippedScore, upgrade.candidateScore)
-                liveSwap != null -> liveSwap.gainPercent
-                else -> GearScore.computeGainPercent(upgrade.equippedScore, upgrade.candidateScore)
-            }
-            MaruCard(
-                modifier = Modifier
-                    .clickable(onClickLabel = "Compare ${upgrade.item.name} with equipped") {
-                        inspectedOffer = upgrade
-                    }
-                    .testTag("gear_upgrade_card_${upgrade.item.itemId}")
-            ) {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    val resolvedReplacedName = equippedForSlot
-                        ?.let { ItemDisplayResolver.displayName(it, uiState.marketItems) }
-                        ?: upgrade.currentItemName
-                    HearthItemSummaryRow(
-                        name = upgrade.item.name,
-                        slot = upgrade.item.slot,
-                        rarity = upgrade.item.rarity,
-                        subtitle = "Replaces $resolvedReplacedName",
-                        priceCopper = upgrade.ahPriceCopper,
-                        marketLabel = "${activeChar.region.code} ${activeChar.ruleset.apiName}",
-                        quoteAgeLabel = quoteAge,
-                        pointsDeltaLabel = GearScore.formatGainPercentBadge(displayedGainPercent),
-                        sourceLabel = upgrade.item.sourceLocation.ifBlank { "Auction House" }
-                    )
-                    val value = upgrade.ahPriceCopper?.takeIf { it > 0L }?.let { copper ->
-                        displayedDelta / (copper / 10_000.0)
-                    } ?: upgrade.gainPerGold
-                    val valueLabel = when {
-                        value == null -> "—"
-                        abs(value) < 0.01 -> "<0.01"
-                        else -> "%.2f".format(value)
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "$valueLabel pts / gold",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier
-                                .weight(1f)
-                                .padding(end = 8.dp)
+                val rowFreshnessCue = when {
+                    scan?.refreshFailed == true -> "Cached · ${quoteAge ?: "saved snapshot"}"
+                    !uiState.isLiveMarketApi && quoteAge != null -> "Cached · $quoteAge"
+                    else -> quoteAge
+                }
+                MaruCard(
+                    modifier = Modifier
+                        .clickable(onClickLabel = "Compare ${candidate.item.name} with equipped") {
+                            inspectedOffer = candidate
+                        }
+                        .testTag("gear_compare_card_${candidate.item.itemId}")
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        HearthItemSummaryRow(
+                            name = candidate.item.name,
+                            slot = candidate.item.slot,
+                            rarity = candidate.item.rarity,
+                            subtitle = "Replaces $resolvedReplacedName",
+                            priceCopper = candidate.ahPriceCopper,
+                            marketLabel = "${activeChar.region.code} ${activeChar.ruleset.apiName}",
+                            quoteAgeLabel = rowFreshnessCue,
+                            pointsDeltaLabel = signedScoreLabel,
+                            isVerifiedPositiveDelta = false,
+                            sourceLabel = candidate.item.sourceLocation.ifBlank { "Auction House" }
                         )
-                        com.example.ui.components.CompactExternalLinkButton(
-                            contentDescription = "Open ${upgrade.item.name} on AHledger",
-                            onClick = {
-                                uri.openUri(
-                                    "https://ahledger.com/items/${upgrade.item.itemId}-" +
-                                        upgrade.item.name.lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-')
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                modifier = Modifier.testTag("gear_offer_verdict_${candidate.item.itemId}")
+                            ) {
+                                Text(
+                                    text = "Compare",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                 )
-                            },
-                            modifier = Modifier.testTag("ah_upgrade_ahledger_${upgrade.item.itemId}")
-                        )
+                            }
+                            Text(
+                                text = if (candidate.metricDelta < -0.05) {
+                                    "Scores lower than equipped · tap to compare"
+                                } else if (hasScore) {
+                                    "Sidegrade · tap to compare"
+                                } else {
+                                    "Unscored · tap to compare stats"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
                     }
                 }
             }
@@ -790,17 +912,29 @@ fun SimScreen(
         if (showUnverifiedListings && unverifiedOffers.isNotEmpty()) {
             item(key = "ah_unverified_header") {
                 Text(
-                    text = "UNVERIFIED LISTINGS (HIDDEN BY DEFAULT)",
-                    style = MaterialTheme.typography.labelMedium,
+                    text = "Unverified listings (hidden by default)",
+                    style = MaterialTheme.typography.titleSmall,
                     color = MaterialTheme.maruColors.volatilityAmber,
-                    fontWeight = FontWeight.Bold,
+                    fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.testTag("ah_upgrade_unverified_header")
                 )
             }
             items(unverifiedOffers, key = { "unverified_${it.item.itemId}" }) { upgrade ->
+                val equippedForSlot = equippedBySlot[upgrade.item.slot]
+                val resolvedReplacedName = equippedForSlot
+                    ?.let { ItemDisplayResolver.displayName(it, uiState.marketItems) }
+                    ?: upgrade.currentItemName
+                val hasScore = upgrade.metricDelta != 0.0 || upgrade.equippedScore > 0.0 || upgrade.candidateScore > 0.0
+                val unverifiedGainPct = GearScore.computeGainPercent(upgrade.equippedScore, upgrade.candidateScore)
+                    .let { computed -> if (upgrade.gainPercent != 0.0 || upgrade.equippedScore > 0.0) upgrade.gainPercent else computed }
+                val scoreSummary = if (hasScore) GearScore.formatGainPercentBadge(unverifiedGainPct) else "Unscored"
                 MaruCard(
                     accentBorder = MaterialTheme.maruColors.volatilityAmber.copy(alpha = 0.55f),
-                    modifier = Modifier.testTag("gear_upgrade_unverified_card_${upgrade.item.itemId}")
+                    modifier = Modifier
+                        .clickable(onClickLabel = "Compare ${upgrade.item.name} with equipped") {
+                            inspectedOffer = upgrade
+                        }
+                        .testTag("gear_upgrade_unverified_card_${upgrade.item.itemId}")
                 ) {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Row(
@@ -812,16 +946,17 @@ fun SimScreen(
                                 text = upgrade.item.name.ifBlank { "Item #${upgrade.item.itemId}" },
                                 style = MaterialTheme.typography.titleSmall,
                                 color = upgrade.item.rarity.color,
-                                maxLines = 1,
+                                maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f)
                             )
                             Surface(
                                 shape = RoundedCornerShape(6.dp),
-                                color = MaterialTheme.maruColors.volatilityAmber.copy(alpha = 0.16f)
+                                color = MaterialTheme.maruColors.volatilityAmber.copy(alpha = 0.16f),
+                                modifier = Modifier.testTag("gear_offer_verdict_${upgrade.item.itemId}")
                             ) {
                                 Text(
-                                    text = "UNVERIFIED",
+                                    text = "Compare",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.maruColors.volatilityAmber,
                                     fontWeight = FontWeight.Bold,
@@ -829,11 +964,14 @@ fun SimScreen(
                                 )
                             }
                         }
-                        val unverifiedGainPct = GearScore.computeGainPercent(upgrade.equippedScore, upgrade.candidateScore)
-                            .let { computed -> if (upgrade.gainPercent != 0.0 || upgrade.equippedScore > 0.0) upgrade.gainPercent else computed }
                         Text(
-                            text = "${upgrade.item.slot.label} · ${GearScore.formatGainPercentBadge(unverifiedGainPct)} · ${upgrade.ahPriceCopper?.let { formatGoldCompact(it) } ?: "—"} · Quote or item stats not verified",
+                            text = "${upgrade.item.slot.label} · Replaces $resolvedReplacedName",
                             style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "$scoreSummary · ${upgrade.ahPriceCopper?.let { formatGoldCompact(it) } ?: "No price"} · Unverified quote or stats",
+                            style = MaterialTheme.typography.bodySmall.copy(fontFamily = maruTabularFontFamily()),
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
@@ -841,12 +979,12 @@ fun SimScreen(
             }
         }
 
-        // 4. AH Gear Weights (Poise reference weights)
+        // 4. How gear is scored (Poise reference weights)
         item(key = "gear_score_weights") {
             MaruCard(modifier = Modifier.testTag("gear_weights_card")) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     SectionHeader(
-                        title = "AH Gear Weights",
+                        title = "How gear is scored",
                         subtitle = "${if (isLeveling) "Leveling" else "Endgame"} · Lv ${activeChar.level}"
                     )
                     Text(
@@ -863,7 +1001,7 @@ fun SimScreen(
                         )
                     }
                     HorizontalDivider(color = MaterialTheme.maruColors.cardBorder)
-                    val weights = activeScorer.marginalWeights(activeSaved?.reportedStats?.hitPct)
+                    val weights = activeScorer.marginalWeights(currentHitPct)
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         weights.forEach { (name, points) ->
                             Row(
@@ -887,7 +1025,7 @@ fun SimScreen(
                             }
                         }
                     }
-                    if (activeSaved?.reportedStats?.hitPct == null) {
+                    if (currentHitPct == null) {
                         Text(
                             text = "Current hit% unavailable — cap-dependent hit swaps are skipped.",
                             style = MaterialTheme.typography.labelSmall,
@@ -903,7 +1041,7 @@ fun SimScreen(
             }
         }
 
-        // 5. Downrank Helper (hidden for non-mana classes)
+        // 5. Downrank helper (hidden for non-mana classes)
         if (uiState.downrankRows.isNotEmpty()) {
             item(key = "downrank_section") {
                 Column(
@@ -913,7 +1051,7 @@ fun SimScreen(
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     SectionHeader(
-                        title = "Downrank Helper",
+                        title = "Downrank helper",
                         subtitle = "Dynamic HPM / DPM across ranks learned by Lv ${activeChar.level} (includes +Healing / +Spell Damage and downrank penalties)."
                     )
                     val groupedSpells = uiState.downrankRows.groupBy { it.spellName }
@@ -1092,6 +1230,30 @@ private fun DownrankSpellCard(
     }
 }
 
+internal fun playIntentSpecHint(
+    wowClass: com.example.domain.WowClass,
+    intent: CharacterPlayIntent
+): String? = when (intent) {
+    CharacterPlayIntent.AUTO -> null
+    CharacterPlayIntent.SOLO_DAMAGE -> when (wowClass) {
+        com.example.domain.WowClass.SHAMAN -> "Enhancement"
+        com.example.domain.WowClass.PRIEST -> "Shadow"
+        com.example.domain.WowClass.WARRIOR -> "Arms"
+        com.example.domain.WowClass.PALADIN -> "Retribution"
+        com.example.domain.WowClass.DRUID -> "Feral"
+        else -> ClassEquipmentRules.defaultLevelingSpec(wowClass)
+    }
+    CharacterPlayIntent.HEALING -> when (wowClass) {
+        com.example.domain.WowClass.SHAMAN, com.example.domain.WowClass.DRUID -> "Restoration"
+        com.example.domain.WowClass.PALADIN, com.example.domain.WowClass.PRIEST -> "Holy"
+        else -> "Healing"
+    }
+    CharacterPlayIntent.TANK -> when (wowClass) {
+        com.example.domain.WowClass.DRUID -> "Bear"
+        else -> "Protection"
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun PlayIntentInlineSelector(
@@ -1112,17 +1274,12 @@ private fun PlayIntentInlineSelector(
                 CharacterPlayIntent.HEALING -> "Healing"
                 CharacterPlayIntent.TANK -> "Tank"
             }
-            val specHint = when (intent) {
-                CharacterPlayIntent.AUTO -> null
-                CharacterPlayIntent.SOLO_DAMAGE -> if (wowClass == com.example.domain.WowClass.SHAMAN) "Enhancement" else "Elemental"
-                CharacterPlayIntent.HEALING -> if (wowClass == com.example.domain.WowClass.SHAMAN) "Restoration" else "Healing"
-                CharacterPlayIntent.TANK -> "Tank"
-            }
+            val specHint = playIntentSpecHint(wowClass, intent)
             FilterChip(
                 selected = activeIntent == intent,
                 onClick = { onSelect(intent) },
                 leadingIcon = specHint?.let { hint ->
-                    { com.example.ui.components.SpecMicroIcon(specName = hint, wowClass = wowClass, iconSize = 15.dp) }
+                    { SpecMicroIcon(specName = hint, wowClass = wowClass, iconSize = 15.dp) }
                 },
                 label = { Text(label) },
                 modifier = Modifier.testTag("sim_weights_play_intent_${intent.name.lowercase()}")
@@ -1130,3 +1287,255 @@ private fun PlayIntentInlineSelector(
         }
     }
 }
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun GearUpgradeEntryCard(
+    entry: com.example.domain.GearBrowserEntry,
+    activeChar: com.example.domain.ForeverCharacter,
+    equippedBySlot: Map<com.example.domain.GearSlot, EquippedSlotItem>,
+    marketItems: Map<Int, com.example.domain.MarketItemSnapshot>,
+    scan: UpgradeScanResult?,
+    isLiveMarketApi: Boolean,
+    currentHitPct: Double?,
+    isWatched: Boolean,
+    reducedMotion: Boolean,
+    onInspect: () -> Unit,
+    onToggleWatchItem: ((Int) -> Unit)?,
+    onOpenAhledger: (Int, String) -> Unit
+) {
+    val upgrade = entry.offer
+    val quoteAge = scan?.observed?.takeIf { it > 0L }?.let { formatRelativeAge(it) }
+    val equippedForSlot = equippedBySlot[upgrade.item.slot]
+    val displayedDelta = entry.displayedDelta
+    val displayedGainPercent = entry.gainPercent
+    val weaponSpeedDps = entry.weaponSpeedDpsLabel()
+    val reqLevelLabel = entry.requiredLevelLabel(activeChar.level)
+    val canEquipNow = entry.canEquipNow(activeChar.level)
+
+    MaruCard(
+        contentPadding = PaddingValues(12.dp),
+        modifier = Modifier
+            .clickable(onClickLabel = "Compare ${upgrade.item.name} with equipped", onClick = onInspect)
+            .testTag("gear_upgrade_card_${upgrade.item.itemId}")
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            val resolvedReplacedName = equippedForSlot
+                ?.let { ItemDisplayResolver.displayName(it, marketItems) }
+                ?: upgrade.currentItemName
+            val animatedGainPercent by animateFloatAsState(
+                targetValue = displayedGainPercent.toFloat(),
+                animationSpec = if (reducedMotion) snap() else tween(380, easing = FastOutSlowInEasing),
+                label = "sim_gain_pct_${upgrade.item.itemId}"
+            )
+            val rowFreshnessCue = if (entry.isAhOffer) {
+                when {
+                    scan?.refreshFailed == true -> "Cached · ${quoteAge ?: "saved snapshot"}"
+                    !isLiveMarketApi && quoteAge != null -> "Cached · $quoteAge"
+                    else -> quoteAge
+                }
+            } else null
+            val missingHitCue = currentHitPct == null && upgrade.item.stats.hitPct > 0
+            val isRandomEstimate = upgrade.isRandomSuffixRollEstimate
+            val verdictLabel = when {
+                isRandomEstimate -> "Check AH roll"
+                else -> gearOfferVerdictLabel(
+                    isVerified = true,
+                    displayedDelta = displayedDelta,
+                    hasScore = true
+                )
+            }
+            val rollBreakdown = remember(upgrade.longevityLabel, isRandomEstimate) {
+                if (!isRandomEstimate) null
+                else RandomSuffixResolver.parseTopRollsBreakdown(upgrade.longevityLabel)
+            }
+            HearthItemSummaryRow(
+                name = upgrade.item.name,
+                slot = upgrade.item.slot,
+                rarity = upgrade.item.rarity,
+                subtitle = if (entry.isAhOffer) {
+                    "Replaces $resolvedReplacedName"
+                } else {
+                    "${upgrade.item.acquireType.label} · Replaces $resolvedReplacedName"
+                },
+                priceCopper = if (entry.isAhOffer) upgrade.ahPriceCopper else null,
+                marketLabel = if (entry.isAhOffer) "${activeChar.region.code} ${activeChar.ruleset.apiName}" else null,
+                quoteAgeLabel = rowFreshnessCue,
+                pointsDeltaLabel = GearScore.formatGainPercentBadge(animatedGainPercent.toDouble()),
+                isVerifiedPositiveDelta = !isRandomEstimate && displayedDelta >= 0.05,
+                sourceLabel = upgrade.item.sourceLocation.ifBlank { if (entry.isAhOffer) "Auction House" else upgrade.item.acquireType.label },
+                iconSize = 38.dp
+            )
+
+            rollBreakdown?.let { rolls ->
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 2.dp)
+                        .testTag("gear_random_suffix_hint_${upgrade.item.itemId}")
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = MaterialTheme.maruColors.volatilityAmber.copy(alpha = 0.14f),
+                        border = BorderStroke(
+                            0.75.dp,
+                            MaterialTheme.maruColors.volatilityAmber.copy(alpha = 0.45f)
+                        )
+                    ) {
+                        Text(
+                            text = "Best roll: ${rolls.bestRollLabel}",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.maruColors.volatilityAmber,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .padding(horizontal = 8.dp, vertical = 4.dp)
+                                .testTag("gear_random_suffix_best_roll_${upgrade.item.itemId}")
+                        )
+                    }
+                    rolls.runnerUpLabel?.let { runners ->
+                        Text(
+                            text = "Also good: $runners",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.testTag("gear_random_suffix_runners_up_${upgrade.item.itemId}")
+                        )
+                    }
+                }
+            }
+
+            val value = entry.ptsPerGold
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                FlowRow(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = when (verdictLabel) {
+                            "Upgrade" -> MaterialTheme.maruColors.dealGreenContainer
+                            "Check AH roll" -> MaterialTheme.maruColors.volatilityAmber.copy(alpha = 0.16f)
+                            else -> MaterialTheme.colorScheme.surfaceVariant
+                        },
+                        modifier = Modifier.testTag("gear_offer_verdict_${upgrade.item.itemId}")
+                    ) {
+                        Text(
+                            text = verdictLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = when (verdictLabel) {
+                                "Upgrade" -> MaterialTheme.maruColors.dealGreen
+                                "Check AH roll" -> MaterialTheme.maruColors.volatilityAmber
+                                else -> MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
+                    }
+
+                    HearthMetaPill(
+                        text = reqLevelLabel,
+                        tint = if (canEquipNow) MaterialTheme.maruColors.dealGreen else MaterialTheme.maruColors.volatilityAmber,
+                        modifier = Modifier.testTag("gear_req_level_${upgrade.item.itemId}")
+                    )
+
+                    if (weaponSpeedDps != null) {
+                        HearthMetaPill(
+                            text = weaponSpeedDps,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.testTag("gear_weapon_speed_dps_${upgrade.item.itemId}")
+                        )
+                    }
+
+                    if (entry.isAhOffer) {
+                        if (value != null && abs(value) >= 0.01) {
+                            AnimatedRollUpMetricText(
+                                value = value,
+                                formatter = { v -> "${"%.2f".format(v)} pts / gold" },
+                                style = MaterialTheme.typography.labelMedium.copy(fontFamily = maruTabularFontFamily()),
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                reducedMotion = reducedMotion,
+                                modifier = Modifier.align(Alignment.CenterVertically)
+                            )
+                        } else {
+                            val valueLabel = if (value == null) "—" else "<0.01"
+                            Text(
+                                text = "$valueLabel pts / gold",
+                                style = MaterialTheme.typography.labelMedium.copy(fontFamily = maruTabularFontFamily()),
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.align(Alignment.CenterVertically)
+                            )
+                        }
+                    } else {
+                        val dropSummary = entry.dropMeta?.summaryBadge()
+                            ?: upgrade.item.sourceLocation
+                        Text(
+                            text = dropSummary,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .align(Alignment.CenterVertically)
+                                .testTag("gear_drop_source_${upgrade.item.itemId}")
+                        )
+                    }
+
+                    if (missingHitCue) {
+                        Text(
+                            text = "Hit% unverified",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.maruColors.volatilityAmber,
+                            modifier = Modifier.align(Alignment.CenterVertically)
+                        )
+                    }
+                }
+
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (entry.isAhOffer) {
+                        IconButton(
+                            onClick = { onToggleWatchItem?.invoke(upgrade.item.itemId) },
+                            modifier = Modifier
+                                .size(36.dp)
+                                .testTag("ah_upgrade_watch_${upgrade.item.itemId}")
+                        ) {
+                            Icon(
+                                imageVector = if (isWatched) Icons.Filled.Bookmark else Icons.Filled.BookmarkBorder,
+                                contentDescription = if (isWatched) "Remove from price watch" else "Watch AH price",
+                                tint = if (isWatched) MaterialTheme.maruColors.coinGold else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                    CompactExternalLinkButton(
+                        contentDescription = "Open ${upgrade.item.name} on AHledger",
+                        onClick = { onOpenAhledger(upgrade.item.itemId, upgrade.item.name) },
+                        modifier = Modifier.testTag("ah_upgrade_ahledger_${upgrade.item.itemId}")
+                    )
+                }
+            }
+        }
+    }
+}
+
+internal fun gearOfferVerdictLabel(
+    isVerified: Boolean,
+    displayedDelta: Double,
+    hasScore: Boolean
+): String = if (isVerified && hasScore && displayedDelta >= 0.05) "Upgrade" else "Compare"
+
+internal fun simCapSummaryTitle(statCaps: List<com.example.domain.StatCapStatus>): String =
+    GearUpgradeBrowser.simCapSummaryTitle(statCaps)

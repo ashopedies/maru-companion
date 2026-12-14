@@ -3,7 +3,15 @@ package com.example.ui.screens
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -87,10 +95,15 @@ import com.example.domain.WowRegion
 import com.example.domain.WowRuleset
 import com.example.domain.formatRelativeAge
 import com.example.ui.MaruUiState
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import com.example.ui.components.MaruCard
 import com.example.ui.components.MaruGuideBanner
 import com.example.ui.components.SectionHeader
+import com.example.ui.components.isGearSlotRecentlyUpdated
+import com.example.ui.components.rarityUpgradeGleam
+import com.example.ui.components.rememberReducedMotion
 import com.example.ui.theme.maruColors
 import com.example.ui.theme.wowClassBorderAccent
 import java.text.SimpleDateFormat
@@ -150,6 +163,12 @@ fun ArmoryScreen(
 ) {
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
+    val reducedMotion = rememberReducedMotion()
+    val activeGearHistoryKey = uiState.activeCharacter?.let { com.example.data.CampfireMemory.key(it) }
+    val activeGearMemory = activeGearHistoryKey?.let { uiState.campfireMemoriesByKey[it] } ?: uiState.campfireMemory
+    val armoryNowMs = remember(uiState.activeCharacter?.id, uiState.sketchbookMemories.size, activeGearMemory?.observed) {
+        System.currentTimeMillis()
+    }
     var isAddingNewAlt by remember { mutableStateOf(false) }
     var armoryUrlInput by remember(uiState.savedArmoryProfile?.armoryUrl) {
         mutableStateOf(if (isAddingNewAlt) "" else uiState.savedArmoryProfile?.armoryUrl.orEmpty())
@@ -898,32 +917,65 @@ fun ArmoryScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            AnimatedContent(
+                                targetState = "${activeChar.id}|${activeChar.spec}",
+                                transitionSpec = {
+                                    if (reducedMotion) {
+                                        EnterTransition.None togetherWith ExitTransition.None
+                                    } else {
+                                        fadeIn(tween(240)) togetherWith fadeOut(tween(180))
+                                    }
+                                },
+                                label = "armory_character_spec_crossfade",
                                 modifier = Modifier.weight(1f)
-                            ) {
-                                if (!activeChar.renderUrl.isNullOrBlank()) {
-                                    AsyncImage(
-                                        model = activeChar.renderUrl,
-                                        contentDescription = "${activeChar.name} character portrait",
-                                        contentScale = ContentScale.Crop,
-                                        modifier = Modifier
-                                            .size(52.dp)
-                                            .clip(CircleShape)
-                                    )
-                                }
-                                Column {
-                                    Text(
-                                        text = activeChar.name,
-                                        style = MaterialTheme.typography.headlineSmall,
-                                        color = wowClassBorderAccent(activeChar.wowClass, MaterialTheme.colorScheme.surface.luminance() <= 0.5f)
-                                    )
-                                    Text(
-                                        text = "Lv ${activeChar.level} ${activeChar.spec} ${activeChar.wowClass.displayName} · ${activeChar.faction.label} · ${activeChar.region.code} ${activeChar.ruleset.apiName}",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
+                            ) { _ ->
+                                val portraitAccent = activeChar.wowClass.color
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    if (!activeChar.renderUrl.isNullOrBlank()) {
+                                        Box(
+                                            contentAlignment = Alignment.Center,
+                                            modifier = Modifier
+                                                .size(58.dp)
+                                                .testTag("armory_portrait_class_aura")
+                                        ) {
+                                            Canvas(modifier = Modifier.fillMaxSize()) {
+                                                drawCircle(
+                                                    brush = Brush.radialGradient(
+                                                        colors = listOf(
+                                                            portraitAccent.copy(alpha = 0.34f),
+                                                            portraitAccent.copy(alpha = 0.12f),
+                                                            Color.Transparent
+                                                        ),
+                                                        center = center,
+                                                        radius = size.minDimension * 0.52f
+                                                    )
+                                                )
+                                            }
+                                            AsyncImage(
+                                                model = activeChar.renderUrl,
+                                                contentDescription = "${activeChar.name} character portrait",
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier
+                                                    .size(52.dp)
+                                                    .clip(CircleShape)
+                                            )
+                                        }
+                                    }
+                                    Column {
+                                        Text(
+                                            text = activeChar.name,
+                                            style = MaterialTheme.typography.headlineSmall,
+                                            color = wowClassBorderAccent(activeChar.wowClass, MaterialTheme.colorScheme.surface.luminance() <= 0.5f)
+                                        )
+                                        Text(
+                                            text = "Lv ${activeChar.level} ${activeChar.spec} ${activeChar.wowClass.displayName} · ${activeChar.faction.label} · ${activeChar.region.code} ${activeChar.ruleset.apiName}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
                                 }
                             }
                             Button(
@@ -948,9 +1000,34 @@ fun ArmoryScreen(
                         val marketPoolLabel = "${activeChar.region.code} ${activeChar.ruleset.apiName} · ${activeChar.faction.label}"
                         GearSlot.entries.forEach { slot ->
                             val equipped = bySlot[slot]
+                            val slotHistory = remember(
+                                activeChar.id,
+                                slot,
+                                uiState.sketchbookMemories,
+                                activeGearMemory
+                            ) {
+                                com.example.data.GearSlotHistoryResolver.resolveForCharacterSlot(
+                                    character = activeChar,
+                                    slot = slot,
+                                    sketchbookMemories = uiState.sketchbookMemories,
+                                    campfireMemory = activeGearMemory,
+                                    marketItems = uiState.marketItems
+                                )
+                            }
+                            val isRecentSlotUpdate = isGearSlotRecentlyUpdated(slotHistory, armoryNowMs)
+                            val slotRarityColor = equipped?.let { com.example.ui.components.itemRarityColor(it.rarity) }
+                                ?: MaterialTheme.colorScheme.primary
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .rarityUpgradeGleam(
+                                        rarityColor = slotRarityColor,
+                                        isRecent = isRecentSlotUpdate,
+                                        triggerKey = "${activeChar.id}|${slot.name}|${equipped?.itemId}",
+                                        reducedMotion = reducedMotion,
+                                        cornerRadius = 10.dp
+                                    )
                                     .then(
                                         if (equipped != null) {
                                             Modifier
@@ -961,7 +1038,7 @@ fun ArmoryScreen(
                                                 .testTag("armory_gear_slot_${slot.name.lowercase()}")
                                         } else Modifier
                                     )
-                                    .padding(vertical = 4.dp),
+                                    .padding(horizontal = 4.dp, vertical = 4.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
@@ -1213,14 +1290,33 @@ private fun SavedArmoryCard(
                     modifier = Modifier.weight(1f)
                 ) {
                     if (!ch?.renderUrl.isNullOrBlank()) {
-                        AsyncImage(
-                            model = ch.renderUrl,
-                            contentDescription = "${ch.name} Armory portrait",
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier
-                                .size(50.dp)
-                                .clip(CircleShape)
-                        )
+                        val savedAccent = ch.wowClass.color
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier.size(56.dp)
+                        ) {
+                            Canvas(modifier = Modifier.fillMaxSize()) {
+                                drawCircle(
+                                    brush = Brush.radialGradient(
+                                        colors = listOf(
+                                            savedAccent.copy(alpha = 0.30f),
+                                            savedAccent.copy(alpha = 0.10f),
+                                            Color.Transparent
+                                        ),
+                                        center = center,
+                                        radius = size.minDimension * 0.52f
+                                    )
+                                )
+                            }
+                            AsyncImage(
+                                model = ch.renderUrl,
+                                contentDescription = "${ch.name} Armory portrait",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .size(50.dp)
+                                    .clip(CircleShape)
+                            )
+                        }
                     }
                     Column {
                         if (ch != null) {

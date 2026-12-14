@@ -1,9 +1,17 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -49,6 +57,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.domain.ForeverCatalog
+import com.example.domain.MarketAlertSensitivity
 import com.example.domain.MarketItemSnapshot
 import com.example.domain.MarketMover
 import com.example.domain.MarketMoversSummary
@@ -60,12 +69,16 @@ import com.example.domain.formatRelativeAge
 import com.example.ui.MaruUiState
 import com.example.ui.components.CompactListingMeta
 import com.example.ui.components.DealScoreBadge
+import com.example.ui.components.MarketRadarCard
 import com.example.ui.components.MaruCard
 import com.example.ui.components.PriceHistoryMicroIcon
 import com.example.ui.components.RecipeStatusIcon
 import com.example.ui.components.MaruGuideBanner
 import com.example.ui.components.SectionHeader
+import com.example.ui.components.WarmHearthAmber
 import com.example.ui.components.WowCurrencyText
+import com.example.ui.components.hasActiveDealOrSpike
+import com.example.ui.components.rememberReducedMotion
 import com.example.ui.theme.maruColors
 import kotlin.math.roundToInt
 
@@ -84,8 +97,13 @@ fun AuctionsScreen(
     onRefreshMarket: () -> Unit,
     onInspectMarketItem: (Int) -> Unit,
     modifier: Modifier = Modifier,
-    listState: LazyListState = rememberLazyListState()
+    listState: LazyListState = rememberLazyListState(),
+    onSelectRadarSensitivity: (MarketAlertSensitivity) -> Unit = {},
+    onTogglePinRadarItem: (Int) -> Unit = {},
+    onSnoozeRadarItem: (Int) -> Unit = {},
+    onClearRadarSnoozes: () -> Unit = {}
 ) {
+    val reducedMotion = rememberReducedMotion()
     var searchQuery by remember { mutableStateOf("") }
     var selectedCategory by remember { mutableStateOf("All") }
     var showDiagnosticsDetails by remember { mutableStateOf(false) }
@@ -237,6 +255,25 @@ fun AuctionsScreen(
                         }
                     }
                 }
+            }
+        }
+
+        // Price Spike & Snipe Radar (shown when alerts, snoozes, or pinned items exist)
+        val radarSummary = uiState.marketRadarSummary
+        val showRadarCard = !radarSummary.isEmpty ||
+            radarSummary.snoozedCount > 0 ||
+            uiState.marketRadarPrefs.pinnedItemIds.isNotEmpty()
+        if (showRadarCard) {
+            item(key = "market_radar_card") {
+                MarketRadarCard(
+                    summary = radarSummary,
+                    preferences = uiState.marketRadarPrefs,
+                    onInspectItem = onInspectMarketItem,
+                    onSelectSensitivity = onSelectRadarSensitivity,
+                    onTogglePin = onTogglePinRadarItem,
+                    onSnoozeItem = onSnoozeRadarItem,
+                    onClearSnoozes = onClearRadarSnoozes
+                )
             }
         }
 
@@ -451,9 +488,48 @@ fun AuctionsScreen(
                                 Spacer(modifier = Modifier.width(1.dp))
                             }
                         }
-                        PriceHistoryMicroIcon(
-                            modifier = Modifier.testTag("market_price_history_icon_${item.itemId}")
-                        )
+                        val isDealOrSpike = hasActiveDealOrSpike(item)
+                        if (isDealOrSpike) {
+                            val pulseAlpha = if (reducedMotion) {
+                                0.65f
+                            } else {
+                                val pulseTransition = rememberInfiniteTransition(label = "market_spark_pulse_${item.itemId}")
+                                val a by pulseTransition.animateFloat(
+                                    initialValue = 0.35f,
+                                    targetValue = 0.85f,
+                                    animationSpec = infiniteRepeatable(
+                                        animation = tween(durationMillis = 1500, easing = FastOutSlowInEasing),
+                                        repeatMode = RepeatMode.Reverse
+                                    ),
+                                    label = "market_spark_alpha_${item.itemId}"
+                                )
+                                a
+                            }
+                            val pulseTint = if (item.dealScore == com.example.domain.DealScore.OVERPRICED || (item.pctVsAvg ?: 0.0) >= 6.0) {
+                                WarmHearthAmber
+                            } else {
+                                MaterialTheme.maruColors.dealGreen
+                            }
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .border(
+                                        width = 1.dp,
+                                        color = pulseTint.copy(alpha = pulseAlpha),
+                                        shape = RoundedCornerShape(8.dp)
+                                    )
+                                    .padding(2.dp)
+                                    .testTag("market_deal_pulse_${item.itemId}")
+                            ) {
+                                PriceHistoryMicroIcon(
+                                    modifier = Modifier.testTag("market_price_history_icon_${item.itemId}")
+                                )
+                            }
+                        } else {
+                            PriceHistoryMicroIcon(
+                                modifier = Modifier.testTag("market_price_history_icon_${item.itemId}")
+                            )
+                        }
                     }
                 }
             }

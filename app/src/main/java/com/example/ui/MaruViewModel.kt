@@ -21,6 +21,7 @@ import com.example.data.GuildRosterMemberSnapshot
 import com.example.data.InMemoryPersonalStore
 import com.example.data.DEFAULT_MARUBRIDGE_AUTO_SYNC_THROTTLE_MS
 import com.example.data.MarketFetchBundle
+import com.example.data.MarketRefreshOutcome
 import com.example.data.MaruBridgeAutoSyncOutcome
 import com.example.data.MaruBridgeDocumentReader
 import com.example.data.MaruBridgeLuaParser
@@ -52,6 +53,8 @@ import com.example.domain.GearSlot
 import com.example.domain.ItemPriceHistoryRecord
 import com.example.domain.MakeGoldEngine
 import com.example.domain.MakeGoldFilterState
+import com.example.domain.MarketAlertEngine
+import com.example.domain.MarketAlertSensitivity
 import com.example.domain.MarketItemSnapshot
 import com.example.domain.MaruFontChoice
 import com.example.domain.ProactiveSynthesizer
@@ -66,6 +69,7 @@ import com.example.domain.WowClass
 import com.example.domain.WowFaction
 import com.example.domain.WowRegion
 import com.example.domain.WowRuleset
+import com.example.domain.marketHistoryKey
 import com.example.domain.professionKey
 import com.example.ui.controllers.ArmoryCharacterController
 import com.example.ui.controllers.BackupTransferController
@@ -117,7 +121,7 @@ class MaruViewModel(
         Map<Int, MarketItemSnapshot>,
         GearSlot?,
         CatalogItem?
-    ) -> SimResult = SimEngine::simulate,
+    ) -> SimResult = { char, cfg, market, slot, item -> SimEngine.simulate(char, cfg, market, slot, item) },
     private val clockMillis: () -> Long = System::currentTimeMillis,
     private val tickIntervalMs: Long = 30_000L,
     private val autoFetchOnInit: Boolean = true,
@@ -506,12 +510,25 @@ class MaruViewModel(
             savedArmoryProfiles = inputs.savedArmoryProfiles
         ).armoryProfileFor(activeChar)
         val activeIntent = activeChar?.id?.let { inputs.playIntents[it] } ?: CharacterPlayIntent.AUTO
+        val simResultOverride = if (activeChar != null && activeIntent != CharacterPlayIntent.AUTO) {
+            SimEngine.simulate(
+                character = activeChar,
+                config = workspace.simConfig,
+                marketMap = workspace.marketItems,
+                whatIfSlot = null,
+                whatIfItem = null,
+                intent = activeIntent
+            )
+        } else {
+            null
+        }
         val resolvedDownrankRows = if (activeChar != null) {
             val gearStats = SimEngine.aggregateStats(
                 activeChar,
                 workspace.simConfig.copy(buffFlags = emptySet()),
                 null,
-                null
+                null,
+                intent = activeIntent
             )
             val reported = activeSavedArmory?.takeIf {
                 matchingScoreProfile(activeChar, it) != null
@@ -520,13 +537,14 @@ class MaruViewModel(
                 healingPower = maxOf(gearStats.healingPower, reported?.healingPower?.toDouble() ?: 0.0),
                 spellPower = maxOf(gearStats.spellPower, reported?.spellPower?.toDouble() ?: 0.0)
             )
-            SimEngine.computeDownrankTable(activeChar, effectiveStats)
+            SimEngine.computeDownrankTable(activeChar, effectiveStats, intent = activeIntent)
         } else emptyList()
         PersonalComputedBundle(
             workspace = workspace,
             selectedProfession = route?.name.orEmpty(),
             professionCost = cost,
             activePlayIntent = activeIntent,
+            simResultOverride = simResultOverride,
             downrankRows = resolvedDownrankRows,
             activeSavedArmory = activeSavedArmory,
             activeProfile = activeProfile,
@@ -546,22 +564,52 @@ class MaruViewModel(
         backupTransferController.cloudBackupUiFlow
     ) { computed, personal, goldFilter, settingsOpen, backupUi ->
         val workspace = computed.workspace
-        val activeChar = workspace.activeCharacter
+        val followedGuildList = personal.followedGuilds.values.toList()
+        val savedArmoryMap = personal.savedArmoryProfiles
+        val reconciledCharacters = workspace.characters.map { char ->
+            val recLevel = GuildLedger.reconcileCharacterLevel(char, followedGuildList, savedArmoryMap)
+            if (recLevel != char.level) char.copy(level = recLevel) else char
+        }
+        val activeChar = reconciledCharacters.firstOrNull { it.id == workspace.activeCharacter?.id }
+            ?: reconciledCharacters.firstOrNull()
         val activeProfile = computed.activeProfile
         val ignoredFinds = personal.ignoredFindsFor(activeChar?.id)
         workspace.copy(
+            characters = reconciledCharacters,
+            activeCharacter = activeChar,
             selectedProfession = computed.selectedProfession,
             professionCost = computed.professionCost,
             activePlayIntent = computed.activePlayIntent,
+            simResult = computed.simResultOverride ?: workspace.simResult,
             downrankRows = computed.downrankRows,
             enchantReminders = personal.enchantReminders,
             levelingSelection = computed.levelingSelection,
             settingsSheetOpen = settingsOpen,
-            sessionSummary = activeChar?.let { personal.syncs[CampfireMemory.key(it)] },
-            campfireMemory = activeChar?.let { personal.campfire[CampfireMemory.key(it)] },
+            sessionSummary = activeChar?.let { char ->
+                val sum = personal.syncs[CampfireMemory.key(char)]
+                if (sum?.gear != null && char.level > sum.gear!!.level) {
+                    sum.copy(gear = sum.gear!!.copy(level = char.level))
+                } else {
+                    sum
+                }
+            },
+            campfireMemory = activeChar?.let { char ->
+                val mem = personal.campfire[CampfireMemory.key(char)]
+                if (mem != null && char.level > mem.latest.level) {
+                    mem.copy(latest = mem.latest.copy(level = char.level))
+                } else {
+                    mem
+                }
+            },
             campfireMemoriesByKey = personal.campfire,
             appearance = personal.appearance,
-            savedArmoryProfile = computed.activeSavedArmory,
+            savedArmoryProfile = computed.activeSavedArmory?.let { saved ->
+                if (activeChar != null && saved.cachedCharacter != null && activeChar.level > saved.cachedCharacter!!.level) {
+                    saved.copy(cachedCharacter = saved.cachedCharacter!!.copy(level = activeChar.level))
+                } else {
+                    saved
+                }
+            },
             activeProfessionProfile = activeProfile,
             makeGoldFilter = goldFilter?.takeIf {
                 it.first == goldController.goldScope(activeChar?.id, activeProfile)
@@ -581,7 +629,14 @@ class MaruViewModel(
             maruGreetingHistory = personal.maruGreetingHistory,
             followedGuilds = personal.followedGuilds.values
                 .sortedWith(compareBy<FollowedGuildRecord> { it.followedAtEpochMs }.thenBy { it.name.lowercase() }),
-            savedArmoryProfiles = personal.savedArmoryProfiles,
+            savedArmoryProfiles = personal.savedArmoryProfiles.mapValues { (id, rec) ->
+                val matchedChar = workspace.characters.find { it.id == id }
+                if (matchedChar != null && rec.cachedCharacter != null && matchedChar.level > rec.cachedCharacter!!.level) {
+                    rec.copy(cachedCharacter = rec.cachedCharacter!!.copy(level = matchedChar.level))
+                } else {
+                    rec
+                }
+            },
             allProfessionProfiles = personal.professionProfiles,
             guildMemberPlanningNotes = personal.guildMemberPlanningNotes,
             guildPairings = personal.guildPairings,
@@ -594,9 +649,17 @@ class MaruViewModel(
             isPhoneTransferBusy = backupUi.isTransferBusy,
             phoneTransferStatus = backupUi.transferStatus,
             phoneTransferError = backupUi.transferError,
-            maruBridgeLink = personal.maruBridgeLink
+            maruBridgeLink = personal.maruBridgeLink,
+            marketRadarPrefs = personal.marketRadar
         )
     }
+
+    private data class AuxMarketMeta(
+        val historyRevision: Long,
+        val inspectedHistory: ItemPriceHistoryRecord?,
+        val historyWindow: Pair<String, Map<Int, ItemPriceHistoryRecord>>,
+        val greetingSession: com.example.ui.controllers.CampfireGreetingSessionState
+    )
 
     val uiState: StateFlow<MaruUiState> = combine(
         personalLayerFlow,
@@ -605,12 +668,33 @@ class MaruViewModel(
         combine(
             goldController.marketHistoryRevisionFlow,
             goldController.inspectedItemHistoryFlow,
+            goldController.marketHistoryWindowFlow,
             campfireController.campfireGreetingSessionFlow
-        ) { rev, hist, greetingSession -> Triple(rev, hist, greetingSession) }
+        ) { rev, hist, histWindow, greetingSession ->
+            AuxMarketMeta(rev, hist, histWindow, greetingSession)
+        }
     ) { state, scanState, guildUi, auxMeta ->
-        val (histRevision, inspectedHistory, greetingSession) = auxMeta
+        val histRevision = auxMeta.historyRevision
+        val inspectedHistory = auxMeta.inspectedHistory
+        val greetingSession = auxMeta.greetingSession
+        val activeMarketKey = marketHistoryKey(state.region, state.ruleset, state.faction)
+        val historyByItem = if (auxMeta.historyWindow.first == activeMarketKey) {
+            auxMeta.historyWindow.second
+        } else {
+            emptyMap()
+        }
+        val radarSummary = MarketAlertEngine.evaluate(
+            marketItems = state.marketItems,
+            historyByItemId = historyByItem,
+            craftOpportunities = state.craftGoldOpportunities,
+            craftMargins = state.craftVsBuyMargins,
+            preferences = state.marketRadarPrefs,
+            nowMs = clockMillis()
+        )
         val activeChar = state.activeCharacter
-        val scanKey = activeChar?.let { gearSimController.upgradeScanKey(it, state.simConfig, state.activePlayIntent) }
+        val scanKey = activeChar?.let {
+            gearSimController.upgradeScanKey(it, state.simConfig, state.activePlayIntent, state.savedArmoryProfile)
+        }
         val fullScan = scanKey?.let { scanState.scansByKey[it] }
         val fallbackScan = if (fullScan == null && activeChar != null && state.marketItems.isNotEmpty()) {
             scoreCatalogAhGearOffers(
@@ -669,8 +753,11 @@ class MaruViewModel(
             guildRefreshByKey = guildUi.guildRefreshByKey,
             inspectedGuildmate = guildUi.inspectedGuildmate,
             selectedManualGuildKey = manualGuildKey,
-            inspectedItemHistory = inspectedHistory?.takeIf { it.itemId == state.inspectingMarketItemId },
+            inspectedItemHistory = inspectedHistory?.takeIf {
+                it.itemId == state.inspectingMarketItemId && it.marketKey == activeMarketKey
+            },
             marketHistoryRevision = histRevision,
+            marketRadarSummary = radarSummary,
             deliberateQuietSyncToken = activeChar?.let { greetingSession.deliberateQuietSyncTokenByKey[CampfireMemory.key(it)] },
             pinnedCampfireGreeting = activeChar?.let { greetingSession.pinnedByKey[CampfireMemory.key(it)] }
         )
@@ -700,7 +787,8 @@ class MaruViewModel(
                 maruGreetingHistory = personalStore.state.value.maruGreetingHistory,
                 signedInGoogleUid = initialSignedInUid?.takeIf { it.isNotBlank() },
                 cloudBackupMetadata = personalStore.state.value.cloudBackup,
-                maruBridgeLink = personalStore.state.value.maruBridgeLink
+                maruBridgeLink = personalStore.state.value.maruBridgeLink,
+                marketRadarPrefs = personalStore.state.value.marketRadar
             )
         )
 
@@ -777,6 +865,19 @@ class MaruViewModel(
     fun openQuickPriceSheet(open: Boolean) = goldController.openQuickPriceSheet(open)
 
     fun inspectMarketItem(itemId: Int?) = goldController.inspectMarketItem(itemId)
+
+    fun setMarketAlertSensitivity(sensitivity: MarketAlertSensitivity) =
+        goldController.setMarketAlertSensitivity(sensitivity)
+
+    fun togglePinnedMarketAlertItem(itemId: Int) =
+        goldController.togglePinnedMarketAlertItem(itemId)
+
+    fun snoozeMarketAlertItem(
+        itemId: Int,
+        durationMs: Long = MarketAlertEngine.DEFAULT_SNOOZE_DURATION_MS
+    ) = goldController.snoozeMarketAlertItem(itemId, durationMs)
+
+    fun clearMarketAlertSnoozes() = goldController.clearMarketAlertSnoozes()
 
     suspend fun loadItemPriceHistory(
         itemId: Int,
@@ -975,7 +1076,18 @@ class MaruViewModel(
     // Cloud Backup & Phone Transfer Delegation
     // -------------------------------------------------------------------------
 
-    fun onConnectivityRegained() = backupTransferController.onConnectivityRegained()
+    fun onConnectivityRegained() {
+        backupTransferController.onConnectivityRegained()
+        val market = goldController.marketAndNews.value
+        if (autoFetchOnInit &&
+            !market.isLiveApi &&
+            !market.isRefreshing &&
+            market.diagnostics?.outcome == MarketRefreshOutcome.NETWORK_FAILURE
+        ) {
+            val pool = market.pool ?: uiState.value.let { Triple(it.region, it.ruleset, it.faction) }
+            goldController.refreshMarketAndNews(pool.first, pool.second, pool.third)
+        }
+    }
 
     fun onGoogleSignedInForBackup(uid: String) = backupTransferController.onGoogleSignedInForBackup(uid)
 

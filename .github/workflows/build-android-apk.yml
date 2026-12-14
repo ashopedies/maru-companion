@@ -1,194 +1,32 @@
-name: Build Android APK
-run-name: ${{ github.event.head_commit.message }}
+name: Android CI & Release APK
+run-name: ${{ github.event.head_commit.message || github.ref_name }}
 
 on:
   push:
     branches: [main]
+    tags:
+      - 'v*'
   pull_request:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      build_type:
+        description: 'APK variant to build'
+        required: false
+        default: 'debug'
+        type: choice
+        options:
+          - debug
+          - release
 
 concurrency:
-  group: maru-apk-${{ github.ref }}
-  cancel-in-progress: true
+  group: maru-ci-${{ github.workflow }}-${{ github.event_name == 'workflow_dispatch' && github.run_id || github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' && !startsWith(github.ref, 'refs/tags/') }}
 
 permissions:
   contents: read
 
 jobs:
-  build-apk:
-    name: Build Debug APK
-    runs-on: ubuntu-latest
-
-    outputs:
-      signing: ${{ steps.signing.outputs.kind }}
-
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Restore app/google-services.json
-        env:
-          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
-        run: |
-          python3 - <<'PY'
-          import json
-          import os
-          import sys
-
-          raw = os.environ.get("GOOGLE_SERVICES_JSON", "")
-          if not raw.strip():
-              print("Using the local-only build configuration.")
-              sys.exit(0)
-
-          try:
-              parsed = json.loads(raw)
-          except json.JSONDecodeError:
-              print("::error::Secret GOOGLE_SERVICES_JSON is not valid JSON. Store the raw JSON contents of app/google-services.json (not base64).")
-              sys.exit(1)
-
-          if not isinstance(parsed, dict):
-              print("::error::Secret GOOGLE_SERVICES_JSON must be a JSON object.")
-              sys.exit(1)
-
-          os.makedirs("app", exist_ok=True)
-          with open("app/google-services.json", "w", encoding="utf-8") as f:
-              f.write(raw)
-
-          print("Restored app/google-services.json from GOOGLE_SERVICES_JSON secret.")
-          PY
-
-      - name: Set up JDK 21
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '21'
-
-      - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v4
-
-      - name: Prepare debug signing keystore
-        env:
-          MARU_DEBUG_KEYSTORE_BASE64: ${{ secrets.MARU_DEBUG_KEYSTORE_BASE64 }}
-        run: |
-          set -euo pipefail
-          if [ -n "${MARU_DEBUG_KEYSTORE_BASE64:-}" ]; then
-            echo "Decoding debug.keystore from MARU_DEBUG_KEYSTORE_BASE64 secret..."
-            printf '%s' "$MARU_DEBUG_KEYSTORE_BASE64" | tr -d '\r\n' | base64 --decode > debug.keystore
-            echo "SIGNING_KEY_TYPE=persistent" >> "$GITHUB_ENV"
-            echo "SIGNING_KEY_SOURCE=Persistent signing key (MARU_DEBUG_KEYSTORE_BASE64 secret)" >> "$GITHUB_ENV"
-          elif [ -f debug.keystore.base64 ]; then
-            echo "Decoding debug.keystore from debug.keystore.base64..."
-            base64 --decode debug.keystore.base64 > debug.keystore
-            echo "SIGNING_KEY_TYPE=persistent" >> "$GITHUB_ENV"
-            echo "SIGNING_KEY_SOURCE=Persistent signing key (debug.keystore.base64)" >> "$GITHUB_ENV"
-          elif [ -f debug.keystore ]; then
-            echo "Using existing debug.keystore."
-            echo "SIGNING_KEY_TYPE=persistent" >> "$GITHUB_ENV"
-            echo "SIGNING_KEY_SOURCE=Persistent signing key (existing debug.keystore)" >> "$GITHUB_ENV"
-          else
-            echo "::notice::Generating an ephemeral debug.keystore matching app/build.gradle.kts debugConfig. Configure the MARU_DEBUG_KEYSTORE_BASE64 repository secret to keep a stable signing key across future builds."
-            keytool -genkeypair \
-              -keystore debug.keystore \
-              -storetype PKCS12 \
-              -storepass android \
-              -alias androiddebugkey \
-              -keypass android \
-              -keyalg RSA \
-              -keysize 2048 \
-              -validity 10000 \
-              -dname "CN=Android Debug,O=Android,C=US" >/dev/null 2>&1
-            echo "SIGNING_KEY_TYPE=ephemeral" >> "$GITHUB_ENV"
-            echo "SIGNING_KEY_SOURCE=Ephemeral fallback key (generated fresh for this run)" >> "$GITHUB_ENV"
-          fi
-
-      - name: Record signing mode
-        id: signing
-        run: echo "kind=$SIGNING_KEY_TYPE" >> "$GITHUB_OUTPUT"
-
-      - name: Build Debug APK
-        run: |
-          chmod +x ./gradlew
-          ./gradlew assembleDebug --stacktrace
-
-      - name: Verify APK signature and write fingerprints to summary
-        run: |
-          set -euo pipefail
-          APK_PATH="app/build/outputs/apk/debug/app-debug.apk"
-          test -s "$APK_PATH"
-          ls -lh "$APK_PATH"
-
-          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
-          APKSIGNER="$(find "${SDK_ROOT}/build-tools" -maxdepth 2 -name apksigner -type f | sort -V | tail -n 1)"
-          if [ -z "${APKSIGNER}" ] || [ ! -x "${APKSIGNER}" ]; then
-            echo "::error::Could not locate apksigner under ${SDK_ROOT}/build-tools."
-            exit 1
-          fi
-
-          CERT_OUTPUT="$("${APKSIGNER}" verify --print-certs "${APK_PATH}")"
-
-          CERT_OUTPUT="${CERT_OUTPUT}" \
-          SIGNING_KEY_TYPE="${SIGNING_KEY_TYPE:-unknown}" \
-          SIGNING_KEY_SOURCE="${SIGNING_KEY_SOURCE:-Unknown}" \
-          python3 - <<'PY'
-          import os
-          import re
-          import sys
-
-          cert_output = os.environ.get("CERT_OUTPUT", "")
-          key_type = os.environ.get("SIGNING_KEY_TYPE", "unknown")
-          key_source = os.environ.get("SIGNING_KEY_SOURCE", "Unknown")
-
-          sha1_match = re.search(r"SHA-1 digest:\s*([0-9a-fA-F]{40})", cert_output)
-          sha256_match = re.search(r"SHA-256 digest:\s*([0-9a-fA-F]{64})", cert_output)
-
-          if not sha1_match or not sha256_match:
-              print("::error::Failed to parse SHA-1 and SHA-256 certificate fingerprints from apksigner output.")
-              sys.exit(1)
-
-          def format_fingerprint(raw_hex: str) -> str:
-              upper = raw_hex.upper()
-              return ":".join(upper[i:i + 2] for i in range(0, len(upper), 2))
-
-          sha1 = format_fingerprint(sha1_match.group(1))
-          sha256 = format_fingerprint(sha256_match.group(1))
-
-          print("Verified APK signature with apksigner.")
-          print(f"Signing key: {key_source}")
-          print(f"Public SHA-1:   {sha1}")
-          print(f"Public SHA-256: {sha256}")
-
-          summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
-          if summary_path:
-              lines = [
-                  "## Maru Debug APK Signing Certificate",
-                  "",
-                  "| Field | Value |",
-                  "| --- | --- |",
-                  "| Package name | `com.aistudio.maruforever.kxrvqp` |",
-                  f"| Signing key | {key_source} |",
-                  f"| Public SHA-1 | `{sha1}` |",
-                  f"| Public SHA-256 | `{sha256}` |",
-                  "",
-              ]
-              if key_type == "ephemeral":
-                  lines.append(
-                      "> **Note:** This build used the ephemeral fallback key, so these fingerprints will change on the next build. "
-                      "To keep Google Sign-In working across updates without re-registering fingerprints, store a persistent keystore in the `MARU_DEBUG_KEYSTORE_BASE64` repository secret."
-                  )
-                  lines.append("")
-              with open(summary_path, "a", encoding="utf-8") as f:
-                  f.write("\n".join(lines))
-          PY
-
-      - name: Upload maru-debug-apk artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: maru-debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
-          if-no-files-found: error
-          retention-days: 14
-
   unit-tests:
     name: Unit Tests
     runs-on: ubuntu-latest
@@ -205,53 +43,403 @@ jobs:
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-disabled: false
+          cache-read-only: ${{ github.event_name == 'pull_request' }}
 
       - name: Run unit tests
         run: |
           chmod +x ./gradlew
-          ./gradlew testDebugUnitTest --stacktrace
+          ./gradlew :app:testDebugUnitTest --no-daemon --stacktrace
 
-  publish-release:
-    name: Publish Latest APK Release
-    needs: [build-apk, unit-tests]
-    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && needs.build-apk.outputs.signing == 'persistent'
+  debug-apk-check:
+    name: Debug APK Check
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-disabled: false
+          cache-read-only: true
+
+      - name: Generate disposable CI-only signing keystore (PR verification only)
+        run: |
+          set -euo pipefail
+          DISPOSABLE_KEYSTORE="${RUNNER_TEMP}/ci-pr-disposable-debug.keystore"
+          rm -f "${DISPOSABLE_KEYSTORE}"
+          keytool -genkeypair \
+            -keystore "${DISPOSABLE_KEYSTORE}" \
+            -storetype PKCS12 \
+            -storepass android \
+            -alias androiddebugkey \
+            -keypass android \
+            -keyalg RSA \
+            -keysize 2048 \
+            -validity 2 \
+            -dname "CN=Maru CI PR Debug Check,O=Maru,C=US" >/dev/null 2>&1
+          echo "KEYSTORE_PATH=${DISPOSABLE_KEYSTORE}" >> "$GITHUB_ENV"
+          echo "STORE_PASSWORD=android" >> "$GITHUB_ENV"
+          echo "KEY_ALIAS=androiddebugkey" >> "$GITHUB_ENV"
+          echo "KEY_PASSWORD=android" >> "$GITHUB_ENV"
+
+      - name: Assemble debug APK
+        run: |
+          set -euo pipefail
+          chmod +x ./gradlew
+          ./gradlew :app:assembleDebug --no-daemon --stacktrace
+
+      - name: Verify debug APK signature (never publishes)
+        run: |
+          set -euo pipefail
+          python3 tools/verify_apk_signing.py verify-apk \
+            --apk app/build/outputs/apk/debug/app-debug.apk \
+            --mode pr-verify \
+            --variant debug \
+            --signing-key-type ephemeral \
+            --signing-key-source "Disposable CI-only test key (PR check, not published)" \
+            --summary-file "${GITHUB_STEP_SUMMARY:-}"
+
+  build-apk:
+    name: Build APK
+    needs: [unit-tests]
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     permissions:
       contents: write
 
-    steps:
-      - name: Download built debug APK artifact
-        uses: actions/download-artifact@v4
-        with:
-          name: maru-debug-apk
-          path: release-artifacts
+    outputs:
+      variant: ${{ steps.variant.outputs.variant }}
+      signing: ${{ steps.signing.outputs.kind }}
 
-      - name: Prepare maru.apk asset
+    steps:
+      - name: Determine build variant
+        id: variant
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            VARIANT="release"
+          else
+            VARIANT="${{ inputs.build_type || 'debug' }}"
+          fi
+          echo "variant=${VARIANT}" >> "$GITHUB_OUTPUT"
+          echo "BUILD_VARIANT=${VARIANT}" >> "$GITHUB_ENV"
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure app/google-services.json
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import sys
+
+          config_file = "app/google-services.json"
+          raw = os.environ.get("GOOGLE_SERVICES_JSON", "").strip()
+
+          if not raw:
+              # Path 1: Local-only mode (clean CI without secret)
+              if os.path.exists(config_file):
+                  os.remove(config_file)
+              print("GOOGLE_SERVICES_JSON secret is absent. Configured for local-only build (app/google-services.json removed). Google sign-in/cloud backup disabled.")
+              sys.exit(0)
+
+          # Path 2: Cloud configuration with secret provided
+          try:
+              parsed = json.loads(raw)
+          except json.JSONDecodeError:
+              print("::error::Secret GOOGLE_SERVICES_JSON is not valid JSON. Store the raw JSON contents of google-services.json (not base64).")
+              sys.exit(1)
+
+          if not isinstance(parsed, dict):
+              print("::error::Secret GOOGLE_SERVICES_JSON must be a JSON object.")
+              sys.exit(1)
+
+          clients = parsed.get("client", [])
+          target_pkg = "com.aistudio.maruforever.kxrvqp"
+          has_target = False
+          if isinstance(clients, list):
+              for c in clients:
+                  if not isinstance(c, dict):
+                      continue
+                  client_info = c.get("client_info")
+                  if isinstance(client_info, dict):
+                      android_info = client_info.get("android_client_info")
+                      if isinstance(android_info, dict) and android_info.get("package_name") == target_pkg:
+                          has_target = True
+                          break
+                  flat_android_info = c.get("android_client_info")
+                  if isinstance(flat_android_info, dict) and flat_android_info.get("package_name") == target_pkg:
+                      has_target = True
+                      break
+          if not has_target:
+              print(f"::error::GOOGLE_SERVICES_JSON does not contain a client configuration under client[*].client_info.android_client_info.package_name for package '{target_pkg}'.")
+              sys.exit(1)
+
+          os.makedirs("app", exist_ok=True)
+          with open(config_file, "w", encoding="utf-8") as f:
+              f.write(raw)
+
+          print(f"GOOGLE_SERVICES_JSON secret supplied. Configured {config_file} for package '{target_pkg}' with optional Google backup enabled.")
+          PY
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-disabled: false
+          cache-read-only: false
+
+      - name: Prepare signing keystore
+        env:
+          MARU_EXPECTED_SIGNING_CERT_SHA256: ${{ vars.MARU_EXPECTED_SIGNING_CERT_SHA256 }}
+          MARU_DEBUG_KEYSTORE_BASE64: ${{ secrets.MARU_DEBUG_KEYSTORE_BASE64 }}
+          MARU_RELEASE_KEYSTORE_BASE64: ${{ secrets.MARU_RELEASE_KEYSTORE_BASE64 }}
+          MARU_RELEASE_STORE_PASSWORD: ${{ secrets.MARU_RELEASE_STORE_PASSWORD }}
+          MARU_RELEASE_KEY_PASSWORD: ${{ secrets.MARU_RELEASE_KEY_PASSWORD }}
         run: |
           set -euo pipefail
-          test -s release-artifacts/app-debug.apk
-          cp release-artifacts/app-debug.apk maru.apk
-          ls -lh maru.apk
+          DEBUG_KEYSTORE_FILE="${GITHUB_WORKSPACE}/app/debug-signing.keystore"
 
-      - name: Publish GitHub Release with maru.apk
+          if [ "${BUILD_VARIANT}" = "debug" ]; then
+            if [ -z "${MARU_DEBUG_KEYSTORE_BASE64:-}" ]; then
+              echo "::error::Secret MARU_DEBUG_KEYSTORE_BASE64 is missing. Refusing to build or publish a downloadable debug APK without your persistent debug signing key."
+              exit 1
+            fi
+            echo "Decoding persistent signing keystore from MARU_DEBUG_KEYSTORE_BASE64 secret into app/debug-signing.keystore..."
+            printf '%s' "${MARU_DEBUG_KEYSTORE_BASE64}" | tr -d '\r\n' | base64 --decode > "${DEBUG_KEYSTORE_FILE}"
+            echo "KEYSTORE_PATH=${DEBUG_KEYSTORE_FILE}" >> "$GITHUB_ENV"
+            echo "STORE_PASSWORD=android" >> "$GITHUB_ENV"
+            echo "KEY_ALIAS=androiddebugkey" >> "$GITHUB_ENV"
+            echo "KEY_PASSWORD=android" >> "$GITHUB_ENV"
+            echo "SIGNING_KEY_TYPE=persistent" >> "$GITHUB_ENV"
+            echo "SIGNING_KEY_SOURCE=Persistent debug signing key (MARU_DEBUG_KEYSTORE_BASE64 secret)" >> "$GITHUB_ENV"
+          else
+            # Preserve existing tagged-release signing behavior unchanged.
+            if [ -n "${MARU_DEBUG_KEYSTORE_BASE64:-}" ]; then
+              echo "Decoding persistent signing keystore from MARU_DEBUG_KEYSTORE_BASE64 secret into app/debug-signing.keystore..."
+              printf '%s' "${MARU_DEBUG_KEYSTORE_BASE64}" | tr -d '\r\n' | base64 --decode > "${DEBUG_KEYSTORE_FILE}"
+              echo "KEYSTORE_PATH=${DEBUG_KEYSTORE_FILE}" >> "$GITHUB_ENV"
+              echo "STORE_PASSWORD=android" >> "$GITHUB_ENV"
+              echo "KEY_ALIAS=androiddebugkey" >> "$GITHUB_ENV"
+              echo "KEY_PASSWORD=android" >> "$GITHUB_ENV"
+              echo "SIGNING_KEY_TYPE=persistent" >> "$GITHUB_ENV"
+              echo "SIGNING_KEY_SOURCE=Persistent signing key (MARU_DEBUG_KEYSTORE_BASE64 secret)" >> "$GITHUB_ENV"
+            elif [ -n "${MARU_RELEASE_KEYSTORE_BASE64:-}" ] && [ -n "${MARU_RELEASE_STORE_PASSWORD:-}" ] && [ -n "${MARU_RELEASE_KEY_PASSWORD:-}" ]; then
+              KEYSTORE_FILE="${GITHUB_WORKSPACE}/my-upload-key.jks"
+              echo "Decoding release upload keystore from MARU_RELEASE_KEYSTORE_BASE64 secret..."
+              printf '%s' "${MARU_RELEASE_KEYSTORE_BASE64}" | tr -d '\r\n' | base64 --decode > "${KEYSTORE_FILE}"
+              echo "KEYSTORE_PATH=${KEYSTORE_FILE}" >> "$GITHUB_ENV"
+              echo "STORE_PASSWORD=${MARU_RELEASE_STORE_PASSWORD}" >> "$GITHUB_ENV"
+              echo "KEY_ALIAS=upload" >> "$GITHUB_ENV"
+              echo "KEY_PASSWORD=${MARU_RELEASE_KEY_PASSWORD}" >> "$GITHUB_ENV"
+              echo "SIGNING_KEY_TYPE=persistent" >> "$GITHUB_ENV"
+              echo "SIGNING_KEY_SOURCE=Persistent release upload key (MARU_RELEASE_KEYSTORE_BASE64 secret)" >> "$GITHUB_ENV"
+            elif [ -f debug.keystore ]; then
+              echo "Using existing local debug.keystore."
+              echo "KEYSTORE_PATH=${GITHUB_WORKSPACE}/debug.keystore" >> "$GITHUB_ENV"
+              echo "STORE_PASSWORD=android" >> "$GITHUB_ENV"
+              echo "KEY_ALIAS=androiddebugkey" >> "$GITHUB_ENV"
+              echo "KEY_PASSWORD=android" >> "$GITHUB_ENV"
+              echo "SIGNING_KEY_TYPE=persistent" >> "$GITHUB_ENV"
+              echo "SIGNING_KEY_SOURCE=Persistent signing key (existing debug.keystore)" >> "$GITHUB_ENV"
+            else
+              echo "::notice::MARU_DEBUG_KEYSTORE_BASE64 is not set; generating an ephemeral fallback keystore at app/debug-signing.keystore."
+              keytool -genkeypair \
+                -keystore "${DEBUG_KEYSTORE_FILE}" \
+                -storetype PKCS12 \
+                -storepass android \
+                -alias androiddebugkey \
+                -keypass android \
+                -keyalg RSA \
+                -keysize 2048 \
+                -validity 10000 \
+                -dname "CN=Android Debug,O=Android,C=US" >/dev/null 2>&1
+              echo "KEYSTORE_PATH=${DEBUG_KEYSTORE_FILE}" >> "$GITHUB_ENV"
+              echo "STORE_PASSWORD=android" >> "$GITHUB_ENV"
+              echo "KEY_ALIAS=androiddebugkey" >> "$GITHUB_ENV"
+              echo "KEY_PASSWORD=android" >> "$GITHUB_ENV"
+              echo "SIGNING_KEY_TYPE=ephemeral" >> "$GITHUB_ENV"
+              echo "SIGNING_KEY_SOURCE=Ephemeral fallback key (generated fresh for this run)" >> "$GITHUB_ENV"
+            fi
+          fi
+
+      - name: Record signing mode
+        id: signing
+        run: echo "kind=${SIGNING_KEY_TYPE}" >> "$GITHUB_OUTPUT"
+
+      - name: Assemble APK
+        run: |
+          set -euo pipefail
+          chmod +x ./gradlew
+          if [ "${BUILD_VARIANT}" = "release" ]; then
+            ./gradlew :app:assembleRelease --no-daemon --stacktrace
+            echo "APK_PATH=app/build/outputs/apk/release/app-release.apk" >> "$GITHUB_ENV"
+          else
+            ./gradlew :app:assembleDebug --no-daemon --stacktrace
+            echo "APK_PATH=app/build/outputs/apk/debug/app-debug.apk" >> "$GITHUB_ENV"
+          fi
+
+      - name: Verify APK signature before publishing
+        id: verify_apk
+        env:
+          MARU_EXPECTED_SIGNING_CERT_SHA256: ${{ vars.MARU_EXPECTED_SIGNING_CERT_SHA256 }}
+        run: |
+          set -euo pipefail
+          if [ "${BUILD_VARIANT}" = "debug" ]; then
+            python3 tools/verify_apk_signing.py verify-apk \
+              --apk "${APK_PATH}" \
+              --mode publish \
+              --variant debug \
+              --signing-key-type "${SIGNING_KEY_TYPE:-unknown}" \
+              --signing-key-source "${SIGNING_KEY_SOURCE:-Unknown}" \
+              --github-env "$GITHUB_ENV" \
+              --github-output "$GITHUB_OUTPUT"
+          else
+            # Preserve existing tagged-release verification behavior.
+            python3 tools/verify_apk_signing.py verify-apk \
+              --apk "${APK_PATH}" \
+              --mode info \
+              --variant release \
+              --signing-key-type "${SIGNING_KEY_TYPE:-unknown}" \
+              --signing-key-source "${SIGNING_KEY_SOURCE:-Unknown}" \
+              --github-env "$GITHUB_ENV" \
+              --github-output "$GITHUB_OUTPUT" \
+              --summary-file "${GITHUB_STEP_SUMMARY:-}"
+          fi
+
+      - name: Publish APK directly to GitHub Release (bypasses Actions artifact quota)
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          if gh release view latest --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
-            gh release upload latest maru.apk --clobber --repo "${GITHUB_REPOSITORY}"
-            gh release edit latest \
+          test -s "${APK_PATH}"
+
+          SHORT_SHA="${GITHUB_SHA::7}"
+          RUN_ID_TAG="run${GITHUB_RUN_NUMBER}-a${GITHUB_RUN_ATTEMPT}"
+
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            # Preserve existing tagged-release behavior unchanged.
+            TAG="${GITHUB_REF_NAME}"
+            ASSET_NAME="maru-${TAG}.apk"
+            TITLE="Maru ${TAG}"
+            cp "${APK_PATH}" "${ASSET_NAME}"
+
+            if gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+              gh release upload "${TAG}" "${ASSET_NAME}" --clobber --repo "${GITHUB_REPOSITORY}"
+              gh release edit "${TAG}" \
+                --repo "${GITHUB_REPOSITORY}" \
+                --title "${TITLE}" \
+                --latest
+            else
+              gh release create "${TAG}" "${ASSET_NAME}" \
+                --repo "${GITHUB_REPOSITORY}" \
+                --target "${GITHUB_SHA}" \
+                --title "${TITLE}" \
+                --generate-notes \
+                --latest
+            fi
+          elif [ "${BUILD_VARIANT}" = "debug" ]; then
+            TAG="build-debug-${SHORT_SHA}-${RUN_ID_TAG}"
+            ASSET_NAME="maru-debug-${SHORT_SHA}-${RUN_ID_TAG}.apk"
+            TITLE="Maru Debug ${SHORT_SHA} (run #${GITHUB_RUN_NUMBER}.${GITHUB_RUN_ATTEMPT})"
+            NOTES=$(cat <<EOF
+          Permanent debug APK built from commit \`${SHORT_SHA}\` (\`${GITHUB_SHA}\`) on \`${GITHUB_REF_NAME}\` (run #${GITHUB_RUN_NUMBER}, attempt ${GITHUB_RUN_ATTEMPT}).
+
+          - **Direct APK:** \`${ASSET_NAME}\`
+          - **Variant:** \`debug\` (updates installed debug Maru in place)
+          - **Package name:** \`com.aistudio.maruforever.kxrvqp\`
+          - **APK File SHA-256:** \`${APK_FILE_SHA256}\`
+          - **Signing Certificate SHA-256:** \`${SIGNING_CERT_SHA256}\`
+          EOF
+            )
+            cp "${APK_PATH}" "${ASSET_NAME}"
+
+            gh release create "${TAG}" "${ASSET_NAME}" \
               --repo "${GITHUB_REPOSITORY}" \
               --target "${GITHUB_SHA}" \
-              --title "Latest Debug APK" \
-              --notes "Automated debug build from ${GITHUB_SHA}" \
-              --latest
+              --title "${TITLE}" \
+              --notes "${NOTES}" \
+              --prerelease \
+              --latest=false
           else
-            gh release create latest maru.apk \
-              --repo "${GITHUB_REPOSITORY}" \
-              --target "${GITHUB_SHA}" \
-              --title "Latest Debug APK" \
-              --notes "Automated debug build from ${GITHUB_SHA}" \
-              --latest
+            TAG="latest-${BUILD_VARIANT}"
+            ASSET_NAME="maru-${BUILD_VARIANT}.apk"
+            TITLE="Maru Latest ${BUILD_VARIANT^} Build"
+            NOTES="Rolling manual ${BUILD_VARIANT} build from commit \`${SHORT_SHA}\` on \`${GITHUB_REF_NAME}\` (run #${GITHUB_RUN_NUMBER})."
+            cp "${APK_PATH}" "${ASSET_NAME}"
+
+            if gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+              gh release upload "${TAG}" "${ASSET_NAME}" --clobber --repo "${GITHUB_REPOSITORY}"
+              gh release edit "${TAG}" \
+                --repo "${GITHUB_REPOSITORY}" \
+                --title "${TITLE}" \
+                --notes "${NOTES}" \
+                --prerelease
+            else
+              gh release create "${TAG}" "${ASSET_NAME}" \
+                --repo "${GITHUB_REPOSITORY}" \
+                --target "${GITHUB_SHA}" \
+                --title "${TITLE}" \
+                --notes "${NOTES}" \
+                --prerelease
+            fi
           fi
 
+          DOWNLOAD_URL="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/releases/download/${TAG}/${ASSET_NAME}"
+          RELEASE_URL="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/releases/tag/${TAG}"
+          echo "Published APK to ${RELEASE_URL}"
+          echo "Direct APK download: ${DOWNLOAD_URL}"
+
+          if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+            if [ "${BUILD_VARIANT}" = "debug" ]; then
+              {
+                echo "## Maru Debug APK Published"
+                echo ""
+                echo "| Field | Value |"
+                echo "| --- | --- |"
+                echo "| Direct permanent APK | [${ASSET_NAME}](${DOWNLOAD_URL}) |"
+                echo "| Release page | [${TAG}](${RELEASE_URL}) |"
+                echo "| Package name | \`com.aistudio.maruforever.kxrvqp\` |"
+                echo "| Commit | \`${SHORT_SHA}\` (\`${GITHUB_SHA}\`) |"
+                echo "| Ref | \`${GITHUB_REF_NAME}\` |"
+                echo "| Variant | \`debug\` |"
+                echo "| Run / Attempt | \`#${GITHUB_RUN_NUMBER}\` (attempt \`${GITHUB_RUN_ATTEMPT}\`) |"
+                echo "| APK size | \`${APK_SIZE}\` |"
+                echo "| Signing key | ${SIGNING_KEY_SOURCE} |"
+                echo "| Signing check | ${SIGNING_VERIFICATION_STATUS} |"
+                echo "| Signature schemes | \`${APK_SCHEMES}\` |"
+                echo "| **APK File SHA-256** | \`${APK_FILE_SHA256}\` |"
+                echo "| **Signing Certificate SHA-256** | \`${SIGNING_CERT_SHA256}\` |"
+                echo "| Signing Certificate SHA-1 | \`${SIGNING_CERT_SHA1}\` |"
+                echo ""
+              } >> "${GITHUB_STEP_SUMMARY}"
+            else
+              {
+                echo "### APK Download"
+                echo ""
+                echo "- **Direct APK:** [${ASSET_NAME}](${DOWNLOAD_URL})"
+                echo "- **Release page:** [${TAG}](${RELEASE_URL})"
+                echo ""
+              } >> "${GITHUB_STEP_SUMMARY}"
+            fi
+          fi

@@ -60,7 +60,7 @@ import org.robolectric.annotation.GraphicsMode
 
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-@Config(sdk = [36])
+@Config(sdk = [34])
 class NineClassParityTest {
 
     @get:Rule
@@ -363,10 +363,10 @@ class NineClassParityTest {
         composeRule.onNodeWithTag("guild_screen_list")
             .performScrollToNode(hasTestTag("guild_roster_member_aegis"))
         composeRule.onNodeWithTag("guild_member_class_tag_aegis", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Warrior", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithTag("guild_screen_list")
             .performScrollToNode(hasTestTag("guild_roster_member_uther"))
         composeRule.onNodeWithTag("guild_member_class_tag_uther", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNodeWithText("Warrior", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithText("Paladin", useUnmergedTree = true).assertIsDisplayed()
     }
 

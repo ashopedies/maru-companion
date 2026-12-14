@@ -209,6 +209,17 @@ interface MaruLocalDao {
         priceMeasure: String
     ): List<MarketPriceObservationEntity>
 
+    @Query(
+        "SELECT * FROM market_price_observations " +
+            "WHERE marketKey = :marketKey AND priceMeasure = :priceMeasure AND observedAtEpochMs >= :minObservedAtEpochMs " +
+            "ORDER BY itemId ASC, observedAtEpochMs ASC, rowId ASC"
+    )
+    suspend fun getRecentMarketObservations(
+        marketKey: String,
+        priceMeasure: String,
+        minObservedAtEpochMs: Long
+    ): List<MarketPriceObservationEntity>
+
     @Query("DELETE FROM market_price_observations WHERE observedAtEpochMs < :cutoffMs")
     suspend fun pruneMarketObservationsBefore(cutoffMs: Long): Int
 

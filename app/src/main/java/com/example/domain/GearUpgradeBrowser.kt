@@ -1,0 +1,406 @@
+package com.example.domain
+
+import java.util.Locale
+
+enum class GearUpgradeSourceFilter(val label: String) {
+    AH("AH"),
+    DUNGEONS("Dungeons"),
+    ALL("All")
+}
+
+enum class GearUpgradeSortOrder(val label: String) {
+    BEST_VALUE("Best pts/g"),
+    LARGEST_GAIN("Largest +pts"),
+    LOWEST_GOLD("Lowest gold")
+}
+
+data class GearDropMeta(
+    val location: String,
+    val bossOrQuest: String,
+    val dropPct: Double?,
+    val sampleKills: Int?,
+    val isForeverVerified: Boolean
+) {
+    fun summaryBadge(): String = buildString {
+        append(location.ifBlank { "Drop" })
+        if (bossOrQuest.isNotBlank() && !bossOrQuest.equals(location, ignoreCase = true)) {
+            append(" · ")
+            append(bossOrQuest)
+        }
+        if (dropPct != null && dropPct > 0.0) {
+            append(" · ")
+            append(String.format(Locale.US, "%.1f%% drop", dropPct))
+            if (sampleKills != null && sampleKills > 0) {
+                append(" ($sampleKills)")
+            }
+        }
+    }
+}
+
+data class GearBrowserEntry(
+    val offer: UpgradeCandidateResult,
+    val displayedDelta: Double,
+    val gainPercent: Double,
+    val isAhOffer: Boolean,
+    val dropMeta: GearDropMeta? = null,
+    val ptsPerGold: Double? = offer.ahPriceCopper?.takeIf { it > 0L }?.let { copper ->
+        displayedDelta / (copper / 10_000.0)
+    } ?: offer.gainPerGold,
+    val filterSlot: GearFilterSlot = GearFilterSlot.fromGearSlot(
+        slot = offer.item.slot,
+        isTwoHanded = offer.item.isTwoHanded || offer.item.weaponType?.isTwoHanded == true
+    ),
+    val weaponSubtype: GearEquipmentSubtype? = ClassEquipmentRules.resolveWeaponSubtype(offer.item)
+) {
+    fun canEquipNow(characterLevel: Int): Boolean =
+        offer.item.requiredLevel <= 0 || offer.item.requiredLevel <= characterLevel
+
+    fun requiredLevelLabel(characterLevel: Int): String =
+        if (canEquipNow(characterLevel)) "Equip now" else "Req Lv ${offer.item.requiredLevel}"
+
+    fun weaponSpeedDpsLabel(): String? {
+        val dps = offer.item.stats.weaponDps
+        val isWeaponOrWand = offer.item.slot == GearSlot.MAIN_HAND ||
+            offer.item.slot == GearSlot.RANGED ||
+            offer.item.weaponType != null
+        if (!isWeaponOrWand || dps <= 0.05) return null
+        val speed = offer.item.weaponSpeedSec?.takeIf { it > 0.0 }
+        return if (speed != null) {
+            "${String.format(Locale.US, "%.2f", speed)} spd · ${String.format(Locale.US, "%.1f", dps)} DPS"
+        } else {
+            "${String.format(Locale.US, "%.1f", dps)} DPS"
+        }
+    }
+}
+
+object GearUpgradeBrowser {
+
+    fun simCapSummaryTitle(statCaps: List<StatCapStatus>): String {
+        if (statCaps.isEmpty()) return "Combat stat caps"
+        val labels = statCaps.map { it.label.lowercase(Locale.ROOT) }
+        val hasDefense = labels.any { "defense" in it }
+        val hasSpellHit = labels.any { "spell hit" in it }
+        val hasMeleeHit = labels.any { "melee hit" in it }
+        val hasRangedHit = labels.any { "ranged hit" in it }
+        val hasCrit = labels.any { "crit" in it }
+        val hasMp5 = labels.any { "mp5" in it }
+        return when {
+            hasDefense -> "Tank Defense & Threat Caps"
+            hasMeleeHit && hasSpellHit && hasCrit -> "Melee & Spell Hit / Crit Caps"
+            hasSpellHit && hasCrit && hasMp5 -> "Spell Hit, Crit & MP5"
+            !hasSpellHit && !hasMeleeHit && !hasRangedHit && hasCrit && hasMp5 -> "Spell Crit & MP5"
+            hasSpellHit && hasCrit -> "Spell hit and crit caps"
+            hasSpellHit -> "Spell Hit Cap"
+            hasRangedHit && hasCrit -> "Ranged Hit & Crit Caps"
+            hasRangedHit -> "Ranged Hit Cap"
+            hasMeleeHit && hasCrit -> "Melee Hit & Crit Caps"
+            hasMeleeHit -> "Melee Hit Cap"
+            labels.any { "hit" in it } && hasCrit -> "Hit and crit caps"
+            statCaps.size == 1 -> statCaps.first().label.replaceFirstChar { it.uppercase() }
+            else -> "Combat stat caps"
+        }
+    }
+
+    fun resolveDropMeta(item: CatalogItem): GearDropMeta? {
+        if (item.acquireType == ItemAcquireType.AH_BOE) return null
+        val tsv = MakeGoldEngine.resolveBestDropRateEntry(
+            itemId = item.itemId,
+            preferredSourceHint = item.bossOrQuestName,
+            preferredZoneHint = item.sourceLocation
+        )
+        val location = item.sourceLocation.ifBlank { item.acquireType.label }
+        val boss = when {
+            tsv != null && !tsv.sourceName.startsWith("NPC #") &&
+                (item.bossOrQuestName.isBlank() || item.acquireType == ItemAcquireType.DUNGEON || item.acquireType == ItemAcquireType.RAID) ->
+                tsv.sourceName
+            else -> item.bossOrQuestName
+        }
+        return GearDropMeta(
+            location = location,
+            bossOrQuest = boss,
+            dropPct = tsv?.dropChancePct?.takeIf { it > 0.0 },
+            sampleKills = tsv?.sampleKills?.takeIf { it > 0 },
+            isForeverVerified = tsv?.isForeverVerified == true
+        )
+    }
+
+    /**
+     * Evaluates non-AH catalog upgrades (Dungeon, Raid, Quest, Crafted) against the character's
+     * current worn items, respecting class weapon/armor/relic proficiencies, faction, and level window,
+     * enriched with `forever_drop_rates.tsv` drop probabilities.
+     */
+    internal fun buildDungeonCatalogEntries(
+        character: ForeverCharacter,
+        scorer: GearScore,
+        currentHit: Double?,
+        maxSoonLevels: Int = 3,
+        excludeItemIds: Set<Int> = emptySet(),
+        catalog: List<CatalogItem> = ForeverCatalog.gearCatalog
+    ): List<GearBrowserEntry> {
+        val equippedBySlot = character.equippedItems.associateBy { it.slot }
+        val equippedIds = character.equippedItems.map { it.itemId }.toSet()
+
+        return catalog.mapNotNull { rawItem ->
+            if (rawItem.acquireType == ItemAcquireType.AH_BOE) return@mapNotNull null
+            if (rawItem.itemId in excludeItemIds || rawItem.itemId in equippedIds) return@mapNotNull null
+            if (character.wowClass !in rawItem.suitableClasses) return@mapNotNull null
+            if (rawItem.factionOnly != null && rawItem.factionOnly != character.faction) return@mapNotNull null
+            if (rawItem.requiredLevel > character.level + maxSoonLevels) return@mapNotNull null
+            if (rawItem.expectedOutscaleLevel < character.level) return@mapNotNull null
+            if (!ClassEquipmentRules.matchesClassRelicOrRanged(character.wowClass, rawItem)) return@mapNotNull null
+            val equipCheckLevel = maxOf(character.level, rawItem.requiredLevel)
+            rawItem.armorType?.let { armorType ->
+                if (!ClassEquipmentRules.canEquipArmor(character.wowClass, equipCheckLevel, armorType)) {
+                    return@mapNotNull null
+                }
+            }
+            rawItem.weaponType?.let { weaponType ->
+                val ok = if (rawItem.slot == GearSlot.OFF_HAND) {
+                    ClassEquipmentRules.canEquipOffHand(character.wowClass, equipCheckLevel, weaponType)
+                } else {
+                    ClassEquipmentRules.canEquipWeapon(character.wowClass, weaponType)
+                }
+                if (!ok) return@mapNotNull null
+            }
+
+            val candidateTargetSlot = resolveBestTargetSlot(rawItem, equippedBySlot, scorer, currentHit)
+                ?: return@mapNotNull null
+            val item = if (candidateTargetSlot == rawItem.slot) rawItem else rawItem.copy(slot = candidateTargetSlot)
+            val worn = equippedBySlot[item.slot]
+            val wornStats = worn?.stats ?: CharacterStats()
+            val explanation = scorer.explainSwap(
+                old = wornStats,
+                new = item.stats,
+                currentHit = currentHit,
+                slot = item.slot,
+                oldSpeed = worn?.weaponSpeedSec ?: 0.0,
+                newSpeed = item.weaponSpeedSec ?: 0.0
+            ) ?: return@mapNotNull null
+            if (explanation.totalDeltaPoints < 0.05) return@mapNotNull null
+
+            val dropMeta = resolveDropMeta(item)
+            val currentName = worn?.let { ItemDisplayResolver.displayName(it) } ?: "Empty ${item.slot.label} slot"
+            val levelNote = if (item.requiredLevel > character.level) "Usable at Lv ${item.requiredLevel}" else "Lv ${item.requiredLevel}+"
+            val noteLines = listOfNotNull(
+                explanation.summaryLine,
+                dropMeta?.summaryBadge(),
+                levelNote
+            ).joinToString("\n")
+
+            val offer = UpgradeCandidateResult(
+                item = item,
+                currentItemName = currentName,
+                metricDelta = explanation.totalDeltaPoints,
+                pctGain = explanation.gainPercent,
+                metricUnit = "pts",
+                longevityLabel = noteLines,
+                ahPriceCopper = null,
+                copperPerDps = null,
+                equippedScore = explanation.equippedScore,
+                candidateScore = explanation.candidateScore
+            )
+            GearBrowserEntry(
+                offer = offer,
+                displayedDelta = explanation.totalDeltaPoints,
+                gainPercent = explanation.gainPercent,
+                isAhOffer = false,
+                dropMeta = dropMeta,
+                ptsPerGold = null
+            )
+        }
+    }
+
+    private fun resolveBestTargetSlot(
+        item: CatalogItem,
+        equippedBySlot: Map<GearSlot, EquippedSlotItem>,
+        scorer: GearScore,
+        currentHit: Double?
+    ): GearSlot? {
+        val candidates = when (item.slot) {
+            GearSlot.FINGER1, GearSlot.FINGER2 -> listOf(GearSlot.FINGER1, GearSlot.FINGER2)
+            GearSlot.TRINKET1, GearSlot.TRINKET2 -> listOf(GearSlot.TRINKET1, GearSlot.TRINKET2)
+            else -> return item.slot
+        }
+        return candidates.maxByOrNull { slot ->
+            val oldItem = equippedBySlot[slot]
+            val oldStats = oldItem?.stats ?: CharacterStats()
+            scorer.explainSwap(
+                old = oldStats,
+                new = item.stats,
+                currentHit = currentHit,
+                slot = slot,
+                oldSpeed = oldItem?.weaponSpeedSec ?: 0.0,
+                newSpeed = item.weaponSpeedSec ?: 0.0
+            )?.totalDeltaPoints ?: Double.NEGATIVE_INFINITY
+        }
+    }
+
+    internal fun wrapAhOffer(
+        offer: UpgradeCandidateResult,
+        scorer: GearScore,
+        equippedBySlot: Map<GearSlot, EquippedSlotItem>,
+        currentHit: Double?
+    ): GearBrowserEntry {
+        val equipped = equippedBySlot[offer.item.slot]
+        val hasAuthoritativeScanDelta =
+            offer.metricDelta != 0.0 || offer.equippedScore > 0.0 || offer.candidateScore > 0.0
+        val liveSwap = if (hasAuthoritativeScanDelta) {
+            null
+        } else {
+            scorer.explainSwap(
+                old = equipped?.stats ?: CharacterStats(),
+                new = offer.item.stats,
+                currentHit = currentHit,
+                slot = offer.item.slot,
+                oldSpeed = equipped?.weaponSpeedSec ?: 0.0,
+                newSpeed = offer.item.weaponSpeedSec ?: 0.0
+            )
+        }
+        val delta = if (hasAuthoritativeScanDelta) offer.metricDelta else (liveSwap?.totalDeltaPoints ?: offer.metricDelta)
+        val gainPct = when {
+            hasAuthoritativeScanDelta && (offer.gainPercent != 0.0 || offer.equippedScore > 0.0 || offer.candidateScore > 0.0) ->
+                if (offer.gainPercent != 0.0) offer.gainPercent else GearScore.computeGainPercent(offer.equippedScore, offer.candidateScore)
+            liveSwap != null -> liveSwap.gainPercent
+            else -> GearScore.computeGainPercent(offer.equippedScore, offer.candidateScore)
+        }
+        val isAh = offer.item.acquireType == ItemAcquireType.AH_BOE || (offer.ahPriceCopper != null && offer.ahPriceCopper > 0L)
+        return GearBrowserEntry(
+            offer = offer,
+            displayedDelta = delta,
+            gainPercent = gainPct,
+            isAhOffer = isAh,
+            dropMeta = if (isAh) null else resolveDropMeta(offer.item)
+        )
+    }
+
+    fun matchesSource(entry: GearBrowserEntry, sourceFilter: GearUpgradeSourceFilter): Boolean = when (sourceFilter) {
+        GearUpgradeSourceFilter.AH -> entry.isAhOffer
+        GearUpgradeSourceFilter.DUNGEONS -> !entry.isAhOffer
+        GearUpgradeSourceFilter.ALL -> true
+    }
+
+    fun matchesNonSlotFilters(
+        entry: GearBrowserEntry,
+        sourceFilter: GearUpgradeSourceFilter,
+        categoryFilter: GearCategoryFilter,
+        weaponSubtypeFilter: GearEquipmentSubtype?,
+        maxGoldFilter: Int?,
+        armorTypeFilter: ArmorType? = null
+    ): Boolean {
+        if (!matchesSource(entry, sourceFilter)) return false
+        if (!ClassEquipmentRules.matchesCategory(entry.offer.item, categoryFilter)) return false
+        if (armorTypeFilter != null && categoryFilter != GearCategoryFilter.WEAPONS) {
+            if (entry.offer.item.armorType != armorTypeFilter) return false
+        }
+        if (categoryFilter == GearCategoryFilter.WEAPONS && weaponSubtypeFilter != null) {
+            if (entry.weaponSubtype != weaponSubtypeFilter) return false
+        }
+        if (maxGoldFilter != null && sourceFilter != GearUpgradeSourceFilter.DUNGEONS) {
+            val price = entry.offer.ahPriceCopper
+            if (price != null && price > maxGoldFilter * 10_000L) return false
+        }
+        return true
+    }
+
+    fun computeSlotMatchCounts(
+        entries: List<GearBrowserEntry>,
+        slots: List<GearFilterSlot>,
+        sourceFilter: GearUpgradeSourceFilter,
+        categoryFilter: GearCategoryFilter,
+        weaponSubtypeFilter: GearEquipmentSubtype?,
+        maxGoldFilter: Int?,
+        armorTypeFilter: ArmorType? = null
+    ): Map<GearFilterSlot, Int> {
+        val base = entries.filter {
+            matchesNonSlotFilters(it, sourceFilter, categoryFilter, weaponSubtypeFilter, maxGoldFilter, armorTypeFilter)
+        }
+        return slots.associateWith { slot ->
+            if (slot == GearFilterSlot.ALL) {
+                base.size
+            } else {
+                base.count { it.filterSlot == slot }
+            }
+        }
+    }
+
+    const val CURATED_UPGRADE_LIMIT = 18
+    const val CURATED_PER_SLOT_LIMIT = 3
+
+    /**
+     * Curates an upgrade pool down to the top [maxTotal] highest-impact upgrades with per-slot
+     * diversity (at most [maxPerSlot] candidates per slot, prioritizing each slot's #1 best
+     * upgrade before adding runner-ups) so dozens of marginal greens in one slot never drown out
+     * major weapons, chest, or legs upgrades.
+     */
+    fun curateUpgradeEntries(
+        entries: List<GearBrowserEntry>,
+        maxTotal: Int = CURATED_UPGRADE_LIMIT,
+        maxPerSlot: Int = CURATED_PER_SLOT_LIMIT
+    ): List<GearBrowserEntry> {
+        if (entries.isEmpty() || maxTotal <= 0 || maxPerSlot <= 0) return emptyList()
+        val perSlotRanked = entries
+            .groupBy { it.filterSlot }
+            .values
+            .map { slotEntries ->
+                slotEntries.sortedWith(
+                    compareByDescending<GearBrowserEntry> { it.displayedDelta }
+                        .thenByDescending { it.gainPercent }
+                        .thenByDescending { it.ptsPerGold ?: -1.0 }
+                        .thenBy { it.offer.item.itemId }
+                ).take(maxPerSlot)
+            }
+        return perSlotRanked
+            .flatMap { slotTop ->
+                slotTop.mapIndexed { slotRank, entry -> slotRank to entry }
+            }
+            .sortedWith(
+                compareBy<Pair<Int, GearBrowserEntry>> { it.first }
+                    .thenByDescending { it.second.displayedDelta }
+                    .thenByDescending { it.second.gainPercent }
+                    .thenByDescending { it.second.ptsPerGold ?: -1.0 }
+                    .thenBy { it.second.offer.item.itemId }
+            )
+            .take(maxTotal)
+            .map { it.second }
+    }
+
+    fun filterAndSortEntries(
+        entries: List<GearBrowserEntry>,
+        sourceFilter: GearUpgradeSourceFilter,
+        slotFilter: GearFilterSlot = GearFilterSlot.ALL,
+        categoryFilter: GearCategoryFilter,
+        weaponSubtypeFilter: GearEquipmentSubtype? = null,
+        maxGoldFilter: Int? = null,
+        sortOrder: GearUpgradeSortOrder,
+        armorTypeFilter: ArmorType? = null,
+        maxTotal: Int = CURATED_UPGRADE_LIMIT,
+        maxPerSlot: Int = CURATED_PER_SLOT_LIMIT
+    ): List<GearBrowserEntry> {
+        val filtered = entries.filter { entry ->
+            matchesNonSlotFilters(entry, sourceFilter, categoryFilter, weaponSubtypeFilter, maxGoldFilter, armorTypeFilter) &&
+                (slotFilter == GearFilterSlot.ALL || entry.filterSlot == slotFilter)
+        }
+        val curated = curateUpgradeEntries(
+            entries = filtered,
+            maxTotal = maxTotal,
+            maxPerSlot = maxPerSlot
+        )
+        return when (sortOrder) {
+            GearUpgradeSortOrder.BEST_VALUE -> curated.sortedWith(
+                compareByDescending<GearBrowserEntry> { it.ptsPerGold ?: -1.0 }
+                    .thenByDescending { it.displayedDelta }
+                    .thenBy { it.offer.item.itemId }
+            )
+            GearUpgradeSortOrder.LARGEST_GAIN -> curated.sortedWith(
+                compareByDescending<GearBrowserEntry> { it.displayedDelta }
+                    .thenByDescending { it.gainPercent }
+                    .thenBy { it.offer.item.itemId }
+            )
+            GearUpgradeSortOrder.LOWEST_GOLD -> curated.sortedWith(
+                compareBy<GearBrowserEntry> { it.offer.ahPriceCopper ?: Long.MAX_VALUE }
+                    .thenByDescending { it.displayedDelta }
+                    .thenBy { it.offer.item.itemId }
+            )
+        }
+    }
+}

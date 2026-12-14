@@ -118,7 +118,7 @@ import java.util.concurrent.atomic.AtomicInteger
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [36], qualifiers = "w360dp-h780dp-xhdpi")
+@Config(sdk = [34], qualifiers = "w360dp-h780dp-xhdpi")
 class AhPriceHistoryAndFontTest {
 
     @get:Rule
@@ -463,10 +463,23 @@ class AhPriceHistoryAndFontTest {
             vm.uiState.collect()
         }
 
+        suspend fun refreshAndAwait(bundle: MarketFetchBundle) {
+            bundles.addLast(bundle)
+            vm.refreshMarketAndNews(WowRegion.EU, WowRuleset.Normal, WowFaction.HORDE)
+            kotlinx.coroutines.withTimeout(10_000L) {
+                while (
+                    vm.uiState.value.marketDiagnostics?.attemptedAtEpochMs != bundle.diagnostics.attemptedAtEpochMs ||
+                    vm.uiState.value.isRefreshingMarket
+                ) {
+                    kotlinx.coroutines.delay(15)
+                }
+            }
+        }
+
         // 1. Fresh observation on day 0 for both item 7067 (Elemental Earth) and item 13468 (Black Lotus)
         val day0Quotes = verifiedMarketMap(7067, "Elemental Earth", 20_000L, oldDayMs) +
             verifiedMarketMap(13468, "Black Lotus", 400_000L, oldDayMs)
-        bundles.addLast(
+        refreshAndAwait(
             MarketFetchBundle(
                 region = WowRegion.EU,
                 ruleset = WowRuleset.Normal,
@@ -491,11 +504,9 @@ class AhPriceHistoryAndFontTest {
                 snapshotKey = "feed-day-0"
             )
         )
-        vm.refreshMarketAndNews(WowRegion.EU, WowRuleset.Normal, WowFaction.HORDE)
-        kotlinx.coroutines.delay(50)
 
         // 2. Non-fresh bundles (cache hit, 304 Not Modified, empty/failed) MUST NOT record observations
-        bundles.addLast(
+        refreshAndAwait(
             MarketFetchBundle(
                 region = WowRegion.EU,
                 ruleset = WowRuleset.Normal,
@@ -520,10 +531,8 @@ class AhPriceHistoryAndFontTest {
                 snapshotKey = "cache-hit"
             )
         )
-        vm.refreshMarketAndNews(WowRegion.EU, WowRuleset.Normal, WowFaction.HORDE)
-        kotlinx.coroutines.delay(50)
 
-        bundles.addLast(
+        refreshAndAwait(
             MarketFetchBundle(
                 region = WowRegion.EU,
                 ruleset = WowRuleset.Normal,
@@ -548,8 +557,6 @@ class AhPriceHistoryAndFontTest {
                 snapshotKey = "304-not-modified"
             )
         )
-        vm.refreshMarketAndNews(WowRegion.EU, WowRuleset.Normal, WowFaction.HORDE)
-        kotlinx.coroutines.delay(50)
 
         // Check only the single genuine day-0 observation exists right now
         val beforePrune = vm.loadItemPriceHistory(7067)
@@ -558,7 +565,7 @@ class AhPriceHistoryAndFontTest {
 
         // 3. Fresh snapshot 40 days later updates 7067 (to 25_000L), omits 13468 (null listing -> never 0c)
         nowClockMs = currentDayMs + 60_000L
-        bundles.addLast(
+        refreshAndAwait(
             MarketFetchBundle(
                 region = WowRegion.EU,
                 ruleset = WowRuleset.Normal,
@@ -583,8 +590,6 @@ class AhPriceHistoryAndFontTest {
                 snapshotKey = "feed-day-40"
             )
         )
-        vm.refreshMarketAndNews(WowRegion.EU, WowRuleset.Normal, WowFaction.HORDE)
-        kotlinx.coroutines.delay(50)
 
         // Day-0 observation pruned from both items (> 35d), day-40 kept for 7067
         val afterPruneEarth = vm.loadItemPriceHistory(7067)!!
@@ -606,7 +611,11 @@ class AhPriceHistoryAndFontTest {
         // 4. Offline inspection works across Market item detail without making any network requests
         val callsBeforeOfflineInspect = requestCounter.get()
         vm.inspectMarketItem(7067)
-        kotlinx.coroutines.delay(100)
+        kotlinx.coroutines.withTimeout(10_000L) {
+            while (vm.uiState.value.inspectedItemHistory?.itemId != 7067) {
+                kotlinx.coroutines.delay(15)
+            }
+        }
         assertEquals(7067, vm.uiState.value.inspectingMarketItemId)
         assertEquals(25_000L, vm.uiState.value.inspectedItemHistory?.latestQuote?.unitPriceCopper)
         assertEquals(callsBeforeOfflineInspect, requestCounter.get())
@@ -1023,15 +1032,18 @@ class AhPriceHistoryAndFontTest {
         var nowClockMs = tA + 1_000L
 
         val context = ApplicationProvider.getApplicationContext<Context>()
-        val dbName = "maru_ah_missing_buyout_$dbSuffix.db"
-        val prefsName = "maru_ah_missing_buyout_prefs_$dbSuffix"
+        val dbName = "ah_$dbSuffix.db"
+        val prefsName = "ah_prefs_$dbSuffix"
         context.deleteDatabase(dbName)
         context.deleteSharedPreferences(prefsName)
         context.getSharedPreferences("ahledger_tables_v1", Context.MODE_PRIVATE).edit().clear().commit()
         java.io.File(context.filesDir, "auction-scans").deleteRecursively()
 
         val db = Room.databaseBuilder(context, MaruLocalDatabase::class.java, dbName)
+            .setJournalMode(androidx.room.RoomDatabase.JournalMode.TRUNCATE)
             .allowMainThreadQueries()
+            .setQueryExecutor(Runnable::run)
+            .setTransactionExecutor(Runnable::run)
             .build()
         val dao = db.maruLocalDao()
         val repo = LocalWorkspaceRepository(dao)
@@ -1073,11 +1085,13 @@ class AhPriceHistoryAndFontTest {
         val uiJob = launch { vm.uiState.collect() }
         var prefWait = 0
         while (vm.uiState.value.activeCharacter == null && prefWait < 100) {
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
             kotlinx.coroutines.delay(25)
             prefWait++
         }
         assertNotNull("Expected active character from Room preferences", vm.uiState.value.activeCharacter)
         // Ensure MaruViewModel.preferencesFlow has also received the Room emission
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
         kotlinx.coroutines.delay(100)
 
         suspend fun runScan(payload: String, atMs: Long) {
@@ -1087,6 +1101,7 @@ class AhPriceHistoryAndFontTest {
             vm.refreshMarketAndNews(WowRegion.EU, WowRuleset.Normal, WowFaction.HORDE)
             var waited = 0
             while (waited < 200) {
+                org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
                 if (vm.uiState.value.marketHistoryRevision > prevRev &&
                     !vm.uiState.value.isRefreshingMarket
                 ) {

@@ -1,7 +1,15 @@
+# Gradle & Build Outputs
+.gradle/
+.kotlin/
+build/
+app/build/
+.build-outputs/
+captures/
+.externalNativeBuild/
+.cxx/
+
+# IDE & OS
 *.iml
-.gradle
-.kotlin
-/local.properties
 /.idea/caches
 /.idea/libraries
 /.idea/modules.xml
@@ -9,13 +17,26 @@
 /.idea/navEditor.xml
 /.idea/assetWizardSettings.xml
 .DS_Store
-/build
-/captures
-.externalNativeBuild
-.cxx
+
+# Local Config & Secrets
 local.properties
 .env
-debug.keystore
+google-services.json
+app/google-services.json
 *-debug.log
 
+# Android Binaries & Signing Keystores (never commit to Git history)
+*.apk
+*.aab
+*.ap_
+*.dex
+*.jks
+*.keystore
+*.base64
+debug.keystore.base64
+*.hprof
+
+# Preview / Workspace Artifacts
+dist/
+node_modules/
 .aistudio/

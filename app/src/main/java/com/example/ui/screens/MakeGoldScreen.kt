@@ -6,10 +6,21 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -42,12 +53,16 @@ import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -63,6 +78,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -70,7 +86,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -89,12 +111,19 @@ import com.example.domain.MakeGoldFilterState
 import com.example.domain.MakeGoldSegment
 import com.example.domain.professionKey
 import com.example.domain.MakeGoldSort
+import com.example.domain.MarketAlertSensitivity
 import com.example.domain.OpportunityReadiness
 import com.example.domain.PinnedGoldPlan
 import com.example.domain.formatGoldCompact
 import com.example.domain.isAllowedDropReferenceUrl
 import com.example.ui.MaruUiState
+import com.example.ui.components.MarketRadarStrip
+import com.example.ui.components.WarmHearthAmber
+import com.example.ui.components.isCraftRecipeMaterialsReady
+import com.example.ui.components.rememberReducedMotion
 import com.example.ui.theme.maruColors
+import com.example.ui.theme.maruTabularFontFamily
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
@@ -141,7 +170,11 @@ fun MakeGoldScreen(
     onLoadItemPriceHistory: (suspend (Int) -> com.example.domain.ItemPriceHistoryRecord?)? = null,
     onImportMaruBridgeLua: ((String) -> Unit)? = null,
     onLinkMaruBridgeUri: ((String) -> Unit)? = null,
-    onSyncLinkedMaruBridgeNow: (() -> Unit)? = null
+    onSyncLinkedMaruBridgeNow: (() -> Unit)? = null,
+    onSelectRadarSensitivity: (MarketAlertSensitivity) -> Unit = {},
+    onTogglePinRadarItem: (Int) -> Unit = {},
+    onSnoozeRadarItem: (Int) -> Unit = {},
+    onClearRadarSnoozes: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val luaFileLauncher = rememberLauncherForActivityResult(
@@ -166,6 +199,14 @@ fun MakeGoldScreen(
     var showProfessionEditor by remember(activeChar?.id) { mutableStateOf(false) }
     val pins = uiState.pinnedGoldPlans
     val nowMs = remember(uiState.marketLastSyncedMs) { System.currentTimeMillis() }
+    var bankLastImportedMs by remember(activeChar?.id) {
+        mutableLongStateOf(
+            activeChar?.id?.let { id ->
+                context.getSharedPreferences("bank_scan_history", Context.MODE_PRIVATE).getLong(id, 0L)
+            } ?: 0L
+        )
+    }
+    val hasSavedBankSnapshot = bankLastImportedMs > 0L
 
     val filteredFarms = remember(uiState.farmGoldOpportunities, filter) {
         val matching = uiState.farmGoldOpportunities.filter { opp ->
@@ -208,15 +249,20 @@ fun MakeGoldScreen(
     val inBook = filter.segment == MakeGoldSegment.CRAFT && craftView == CraftView.BOOK
     val professionKeys = remember(professions) { professions.map(::professionKey).toSet() }
     val professionRows: List<List<String>>? by produceState<List<List<String>>?>(
-        initialValue = if (professionKeys.isEmpty()) emptyList() else null,
+        initialValue = if (professionKeys.isEmpty()) emptyList() else ProfessionRecipesAssetCache.peekFiltered(professionKeys),
         key1 = professionKeys,
         key2 = assets
     ) {
         if (professionKeys.isEmpty()) {
             value = emptyList()
         } else {
-            value = null
-            value = ProfessionRecipesAssetCache.loadAndFilter(assets, professionKeys)
+            val cached = ProfessionRecipesAssetCache.peekFiltered(professionKeys)
+            if (cached != null) {
+                value = cached
+            } else {
+                value = null
+                value = ProfessionRecipesAssetCache.loadAndFilter(assets, professionKeys)
+            }
         }
     }
     val activeProfessionRows = remember(professionRows, professionKeys) {
@@ -459,21 +505,109 @@ fun MakeGoldScreen(
     }
 
     Column(modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            listOf(
-                MakeGoldSegment.PROFESSIONS,
-                MakeGoldSegment.FARM,
-                MakeGoldSegment.CRAFT,
-                MakeGoldSegment.MARKET
-            ).forEach { section ->
-                FilterChip(selected = filter.segment == section,
-                    onClick = { onUpdateFilter { it.copy(segment = section, searchQuery = "", expandedOpportunityId = null) } },
-                    label = { Text(section.label) }, modifier = Modifier.testTag("make_gold_segment_${section.name.lowercase()}"))
-            }
-            IconButton(onClick = { onUpdateFilter { it.copy(segment = MakeGoldSegment.PINNED) } },
-                modifier = Modifier.testTag("make_gold_segment_pinned")) {
-                Icon(Icons.Filled.Bookmark, contentDescription = "Pinned plans (${uiState.pinnedGoldPlans.size})")
+        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+            val fontScale = LocalDensity.current.fontScale
+            val useOverflowForSaved = maxWidth < 360.dp || fontScale > 1.2f
+            val savedCount = uiState.pinnedGoldPlans.size
+            val isSavedSelected = filter.segment == MakeGoldSegment.PINNED
+            var savedOverflowExpanded by remember { mutableStateOf(false) }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                listOf(
+                    MakeGoldSegment.PROFESSIONS,
+                    MakeGoldSegment.FARM,
+                    MakeGoldSegment.CRAFT,
+                    MakeGoldSegment.MARKET
+                ).forEach { section ->
+                    FilterChip(
+                        selected = filter.segment == section,
+                        onClick = {
+                            onUpdateFilter {
+                                it.copy(segment = section, searchQuery = "", expandedOpportunityId = null)
+                            }
+                        },
+                        label = { Text(section.label) },
+                        modifier = Modifier.testTag("make_gold_segment_${section.name.lowercase()}")
+                    )
+                }
+                if (useOverflowForSaved) {
+                    Box {
+                        FilterChip(
+                            selected = isSavedSelected,
+                            onClick = { savedOverflowExpanded = true },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = if (isSavedSelected) Icons.Filled.Bookmark else Icons.Filled.MoreVert,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            },
+                            label = {
+                                Text(
+                                    text = if (isSavedSelected) "Saved" else "More",
+                                    fontWeight = if (isSavedSelected) FontWeight.Bold else FontWeight.Medium
+                                )
+                            },
+                            modifier = Modifier.testTag("make_gold_segment_overflow")
+                        )
+                        DropdownMenu(
+                            expanded = savedOverflowExpanded,
+                            onDismissRequest = { savedOverflowExpanded = false }
+                        ) {
+                            DropdownMenuItem(
+                                modifier = Modifier.testTag("make_gold_segment_pinned"),
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = if (isSavedSelected) Icons.Filled.Bookmark else Icons.Filled.BookmarkBorder,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                },
+                                text = {
+                                    Text(
+                                        text = if (savedCount > 0) "Saved snapshots ($savedCount)" else "Saved snapshots",
+                                        fontWeight = if (isSavedSelected) FontWeight.Bold else FontWeight.Normal
+                                    )
+                                },
+                                onClick = {
+                                    savedOverflowExpanded = false
+                                    onUpdateFilter { it.copy(segment = MakeGoldSegment.PINNED) }
+                                }
+                            )
+                        }
+                    }
+                } else {
+                    FilterChip(
+                        selected = isSavedSelected,
+                        onClick = { onUpdateFilter { it.copy(segment = MakeGoldSegment.PINNED) } },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = if (isSavedSelected) Icons.Filled.Bookmark else Icons.Filled.BookmarkBorder,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        },
+                        label = {
+                            Text(
+                                text = if (savedCount > 0) "Saved ($savedCount)" else "Saved",
+                                fontWeight = if (isSavedSelected) FontWeight.Bold else FontWeight.Medium
+                            )
+                        },
+                        border = FilterChipDefaults.filterChipBorder(
+                            enabled = true,
+                            selected = isSavedSelected,
+                            selectedBorderWidth = 1.5.dp,
+                            selectedBorderColor = MaterialTheme.colorScheme.primary
+                        ),
+                        modifier = Modifier.testTag("make_gold_segment_pinned")
+                    )
+                }
             }
         }
         if (filter.segment == MakeGoldSegment.MARKET) {
@@ -481,7 +615,11 @@ fun MakeGoldScreen(
                 uiState = uiState,
                 onRefreshMarket = onRefreshMarket,
                 onInspectMarketItem = onInspectMarketItem,
-                listState = marketListState
+                listState = marketListState,
+                onSelectRadarSensitivity = onSelectRadarSensitivity,
+                onTogglePinRadarItem = onTogglePinRadarItem,
+                onSnoozeRadarItem = onSnoozeRadarItem,
+                onClearRadarSnoozes = onClearRadarSnoozes
             )
             return@Column
         }
@@ -493,12 +631,32 @@ fun MakeGoldScreen(
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            if (!uiState.marketRadarSummary.isEmpty) {
+                item(key = "make_gold_radar_strip") {
+                    MarketRadarStrip(
+                        summary = uiState.marketRadarSummary,
+                        onOpenMarketRadar = {
+                            onUpdateFilter {
+                                it.copy(
+                                    segment = MakeGoldSegment.MARKET,
+                                    searchQuery = "",
+                                    expandedOpportunityId = null
+                                )
+                            }
+                        }
+                    )
+                }
+            }
             if (materialView) {
+                val linkedBridge = uiState.maruBridgeLink
+                val canPickMaruBridge = onLinkMaruBridgeUri != null || onImportMaruBridgeLua != null
                 if (activeChar != null) {
                     item("bank_import_scrolling_row") {
                         BankImport(
                             character = activeChar,
-                            marked = markedIds
+                            marked = markedIds,
+                            nowMs = nowMs,
+                            onLastImportedChanged = { bankLastImportedMs = it }
                         ) { additions ->
                             onSaveProfessions(
                                 activeChar.id,
@@ -508,9 +666,93 @@ fun MakeGoldScreen(
                             )
                         }
                     }
+                    if (hasSavedBankSnapshot) {
+                        item("material_recipe_filter_compact") {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState())
+                                    .testTag("material_recipe_filter_row"),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                MaterialRecipeFilter.entries.forEach { chipFilter ->
+                                    FilterChip(
+                                        selected = materialRecipeFilter == chipFilter,
+                                        onClick = { materialRecipeFilter = chipFilter },
+                                        label = { Text(chipFilter.label) },
+                                        modifier = Modifier.testTag("material_filter_${chipFilter.name.lowercase()}")
+                                    )
+                                }
+                            }
+                        }
+                    } else {
+                        item("material_actions") {
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    TextButton({ editMaterials = true }) { Text("Edit materials") }
+                                    if (canPickMaruBridge && linkedBridge == null) {
+                                        TextButton(
+                                            onClick = { luaFileLauncher.launch(arrayOf("*/*")) },
+                                            modifier = Modifier.testTag("import_recipes_lua_button")
+                                        ) {
+                                            Text("Import recipes (.lua)")
+                                        }
+                                    }
+                                }
+                                if (canPickMaruBridge && linkedBridge != null) {
+                                    com.example.ui.components.MaruBridgeSyncStatusCard(
+                                        link = linkedBridge,
+                                        isSyncing = uiState.isSyncingMaruBridge,
+                                        onSyncNow = { onSyncLinkedMaruBridgeNow?.invoke() },
+                                        onChangeFile = { luaFileLauncher.launch(arrayOf("*/*")) },
+                                        testTagPrefix = "marubridge"
+                                    )
+                                }
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState())
+                                        .testTag("material_recipe_filter_row"),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    MaterialRecipeFilter.entries.forEach { chipFilter ->
+                                        FilterChip(
+                                            selected = materialRecipeFilter == chipFilter,
+                                            onClick = { materialRecipeFilter = chipFilter },
+                                            label = { Text(chipFilter.label) },
+                                            modifier = Modifier.testTag("material_filter_${chipFilter.name.lowercase()}")
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    item("bank_import_choose_character") {
+                        Button(onClick = onOpenArmory, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+                            Text("Choose character to scan bank")
+                        }
+                    }
+                }
+                if (markedIds.isNotEmpty() && professionRows == null) item("loading_material_recipes") { Text("Checking recipe coverage…") }
+                else materialRows(
+                    rows = materialDecisions,
+                    order = materialOrder,
+                    onOrder = { materialOrder = it },
+                    onFarm = { name ->
+                        onUpdateFilter { it.copy(segment = MakeGoldSegment.FARM, searchQuery = name) }
+                    },
+                    onInspectMaterial = openMaterialSheet,
+                    observation = materialObservation,
+                    onClickObservation = { obs ->
+                        obs.targetItemId?.let { id ->
+                            materialDecisions.firstOrNull { it.id == id }?.let(openMaterialSheet)
+                        }
+                    },
+                    recipeFilter = materialRecipeFilter
+                )
+                if (activeChar != null && hasSavedBankSnapshot) {
                     item("material_actions") {
-                        val linkedBridge = uiState.maruBridgeLink
-                        val canPickMaruBridge = onLinkMaruBridgeUri != null || onImportMaruBridgeLua != null
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 TextButton({ editMaterials = true }) { Text("Edit materials") }
@@ -532,48 +774,9 @@ fun MakeGoldScreen(
                                     testTagPrefix = "marubridge"
                                 )
                             }
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .horizontalScroll(rememberScrollState())
-                                    .testTag("material_recipe_filter_row"),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                MaterialRecipeFilter.entries.forEach { chipFilter ->
-                                    FilterChip(
-                                        selected = materialRecipeFilter == chipFilter,
-                                        onClick = { materialRecipeFilter = chipFilter },
-                                        label = { Text(chipFilter.label) },
-                                        modifier = Modifier.testTag("material_filter_${chipFilter.name.lowercase()}")
-                                    )
-                                }
-                            }
-                        }
-                    }
-                } else {
-                    item("bank_import_choose_character") {
-                        Button(onClick = onOpenArmory, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                            Text("Choose character to scan bank")
                         }
                     }
                 }
-                if (professionRows == null) item("loading_material_recipes") { Text("Checking recipe coverage…") }
-                else materialRows(
-                    rows = materialDecisions,
-                    order = materialOrder,
-                    onOrder = { materialOrder = it },
-                    onFarm = { name ->
-                        onUpdateFilter { it.copy(segment = MakeGoldSegment.FARM, searchQuery = name) }
-                    },
-                    onInspectMaterial = openMaterialSheet,
-                    observation = materialObservation,
-                    onClickObservation = { obs ->
-                        obs.targetItemId?.let { id ->
-                            materialDecisions.firstOrNull { it.id == id }?.let(openMaterialSheet)
-                        }
-                    },
-                    recipeFilter = materialRecipeFilter
-                )
             }
             // 4. Filter, Search, and Sort Controls (Farm & Craft views)
             if (!materialView && filter.segment != MakeGoldSegment.PINNED) {
@@ -774,11 +977,26 @@ fun MakeGoldScreen(
             }
 
             if (filter.segment == MakeGoldSegment.PINNED) {
+                item(key = "saved_snapshots_header") {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = "Saved price snapshots",
+                            style = MaterialTheme.typography.titleLarge,
+                            color = MaterialTheme.colorScheme.onBackground,
+                            modifier = Modifier.testTag("saved_snapshots_heading")
+                        )
+                        Text(
+                            text = "Dated craft and farm price records saved for offline reference.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
                 if (uiState.pinnedGoldPlans.isEmpty()) {
                     item(key = "empty_pinned") {
                         EmptyGoldStateCard(
-                            title = "No pinned plans yet",
-                            body = "Pin any Farm or Craft card to keep its numbers, source, and timestamp available offline."
+                            title = "No saved price snapshots yet",
+                            body = "Save any Farm or Craft card to keep its dated prices, source, and breakdown offline."
                         )
                     }
                 } else {
@@ -1110,6 +1328,7 @@ private fun DropBasisBadge(obs: FarmDropObservation) {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun CraftOpportunityCard(
     opp: CraftGoldOpportunity,
@@ -1125,6 +1344,7 @@ private fun CraftOpportunityCard(
     onToggleKnownRecipe: ((Boolean) -> Unit)? = null
 ) {
     val recipeStatus = com.example.domain.deriveCraftRecipeStatus(opp, activeProfile)
+    val isMaterialsReady = isCraftRecipeMaterialsReady(opp, activeProfile)
     val baseItem = com.example.ui.components.HearthItemCatalogIndex.resolveBaseItemFacts(
         itemId = opp.spec.finishedItemId,
         fallbackName = opp.spec.name,
@@ -1197,13 +1417,40 @@ private fun CraftOpportunityCard(
                         1 -> ""
                         else -> " · ${qty}x"
                     }
-                    Text(
-                        text = "${opp.spec.profession} ${opp.spec.requiredSkill ?: "?"}$yieldSuffix",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = "${opp.spec.profession} ${opp.spec.requiredSkill ?: "?"}$yieldSuffix",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        if (isMaterialsReady) {
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = MaterialTheme.maruColors.dealGreenContainer,
+                                border = BorderStroke(
+                                    0.75.dp,
+                                    MaterialTheme.maruColors.dealGreen.copy(alpha = 0.45f)
+                                )
+                            ) {
+                                Text(
+                                    text = "Mats ready",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.maruColors.dealGreen,
+                                    maxLines = 1,
+                                    modifier = Modifier
+                                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                                        .testTag("craft_ready_cue_${opp.spec.finishedItemId}")
+                                )
+                            }
+                        }
+                    }
                 }
                 RecipeLearningLink(opp.spec.name)
                 Icon(
@@ -1214,91 +1461,113 @@ private fun CraftOpportunityCard(
             }
 
             val delta = opp.estimatedEconomicMarginCopper
-            if (delta == null) {
+            val verdictText = craftDecisionVerdict(opp)
+            val verdictColor = when {
+                delta == null -> MaterialTheme.colorScheme.onSurfaceVariant
+                delta > 0L -> MaterialTheme.maruColors.dealGreen
+                delta < 0L -> MaterialTheme.maruColors.alertRed
+                else -> MaterialTheme.colorScheme.onSurface
+            }
+            val marginPct = opp.marginPercent
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
                 Text(
-                    text = opp.pricingStatusNote ?: "Missing ingredient price, sale price or yield.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    text = verdictText,
+                    style = MaterialTheme.typography.bodyMedium.copy(fontFamily = maruTabularFontFamily()),
+                    fontWeight = FontWeight.SemiBold,
+                    color = verdictColor,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("craft_verdict_${opp.spec.finishedItemId}")
                 )
-            } else {
-                val profitColor = when {
-                    delta > 0L -> MaterialTheme.maruColors.dealGreen
-                    delta < 0L -> MaterialTheme.maruColors.alertRed
-                    else -> MaterialTheme.colorScheme.onSurface
+                if (marginPct != null) {
+                    val (marginBg, marginFg) = when {
+                        marginPct >= 15.0 ->
+                            MaterialTheme.maruColors.dealGreenContainer to MaterialTheme.maruColors.dealGreen
+                        marginPct > 0.0 ->
+                            MaterialTheme.maruColors.dealGreenContainer.copy(alpha = 0.65f) to MaterialTheme.maruColors.dealGreen
+                        marginPct < 0.0 ->
+                            MaterialTheme.maruColors.alertRedContainer to MaterialTheme.maruColors.alertRed
+                        else ->
+                            MaterialTheme.maruColors.volatilityAmberContainer to MaterialTheme.maruColors.volatilityAmber
+                    }
+                    val marginSign = if (marginPct >= 0.0) "+" else ""
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = marginBg,
+                        border = BorderStroke(0.75.dp, marginFg.copy(alpha = 0.45f))
+                    ) {
+                        Text(
+                            text = "$marginSign${"%.1f".format(marginPct)}%",
+                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = maruTabularFontFamily()),
+                            fontWeight = FontWeight.Bold,
+                            color = marginFg,
+                            maxLines = 1,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                        )
+                    }
                 }
-                val marginPct = opp.marginPercent
-                Row(
+            }
+            val spend = opp.fullMaterialCostCopper
+            val netProceeds = opp.estimatedNetProceedsCopper
+            val hasRowCues = (spend != null && netProceeds != null) || opp.thinSupplyWarning != null || opp.isStale
+            if (hasRowCues) {
+                FlowRow(
                     modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    Text(
-                        text = "Profit: ${formatGoldCompact(delta)}",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = profitColor
-                    )
-                    if (marginPct != null) {
-                        val (marginBg, marginFg) = when {
-                            marginPct >= 15.0 ->
-                                MaterialTheme.maruColors.dealGreenContainer to MaterialTheme.maruColors.dealGreen
-                            marginPct > 0.0 ->
-                                MaterialTheme.maruColors.dealGreenContainer.copy(alpha = 0.65f) to MaterialTheme.maruColors.dealGreen
-                            marginPct < 0.0 ->
-                                MaterialTheme.maruColors.alertRedContainer to MaterialTheme.maruColors.alertRed
-                            else ->
-                                MaterialTheme.maruColors.volatilityAmberContainer to MaterialTheme.maruColors.volatilityAmber
-                        }
-                        val marginSign = if (marginPct >= 0.0) "+" else ""
+                    if (spend != null && netProceeds != null) {
+                        Text(
+                            text = "Buy ${formatGoldCompact(spend)} → Net ${formatGoldCompact(netProceeds)}",
+                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = maruTabularFontFamily()),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.align(Alignment.CenterVertically)
+                        )
+                    }
+                    if (opp.isStale) {
                         Surface(
-                            shape = RoundedCornerShape(999.dp),
-                            color = marginBg,
-                            border = BorderStroke(0.75.dp, marginFg.copy(alpha = 0.45f))
+                            shape = RoundedCornerShape(6.dp),
+                            color = MaterialTheme.maruColors.volatilityAmberContainer,
+                            border = BorderStroke(
+                                0.75.dp,
+                                MaterialTheme.maruColors.volatilityAmber.copy(alpha = 0.5f)
+                            ),
+                            modifier = Modifier.testTag("craft_stale_badge_${opp.spec.finishedItemId}")
                         ) {
                             Text(
-                                text = "$marginSign${"%.1f".format(marginPct)}% margin",
+                                text = "Stale quote",
                                 style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = marginFg,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.maruColors.volatilityAmber,
                                 maxLines = 1,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                             )
                         }
                     }
-                }
-                val spend = opp.fullMaterialCostCopper
-                val netProceeds = opp.estimatedNetProceedsCopper
-                if (spend != null && netProceeds != null) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text(
-                            text = "Buy ${formatGoldCompact(spend)} → Net ${formatGoldCompact(netProceeds)}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.weight(1f)
-                        )
-                        if (opp.thinSupplyWarning != null) {
-                            Surface(
-                                shape = RoundedCornerShape(999.dp),
-                                color = MaterialTheme.maruColors.volatilityAmberContainer,
-                                border = BorderStroke(
-                                    0.75.dp,
-                                    MaterialTheme.maruColors.volatilityAmber.copy(alpha = 0.5f)
-                                ),
-                                modifier = Modifier.testTag("craft_thin_supply_badge_${opp.spec.finishedItemId}")
-                            ) {
-                                Text(
-                                    text = "Thin supply",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.maruColors.volatilityAmber,
-                                    maxLines = 1,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                                )
-                            }
+                    if (opp.thinSupplyWarning != null) {
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = MaterialTheme.maruColors.volatilityAmberContainer,
+                            border = BorderStroke(
+                                0.75.dp,
+                                MaterialTheme.maruColors.volatilityAmber.copy(alpha = 0.5f)
+                            ),
+                            modifier = Modifier.testTag("craft_thin_supply_badge_${opp.spec.finishedItemId}")
+                        ) {
+                            Text(
+                                text = "Thin supply",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.maruColors.volatilityAmber,
+                                maxLines = 1,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
                         }
                     }
                 }
@@ -1356,14 +1625,17 @@ private fun CraftOpportunityCard(
                     }
 
                     val unit = opp.finishedUnitBuyoutCopper
-                    Text(if (unit == null) "No asking price" else
-                        "${formatGoldCompact(unit)} each" + if (opp.isStale) " · ${MakeGoldEngine.formatObservationAge(opp.observedAtEpochMs, nowMs, true)}" else " · asking price")
-                    val spend = opp.fullMaterialCostCopper
+                    Text(
+                        text = if (unit == null) "No asking price" else
+                            "${formatGoldCompact(unit)} each" + if (opp.isStale) " · ${MakeGoldEngine.formatObservationAge(opp.observedAtEpochMs, nowMs, true)}" else " · asking price",
+                        style = MaterialTheme.typography.bodySmall.copy(fontFamily = maruTabularFontFamily())
+                    )
                     val vendorMatsCount = opp.reagents.count { it.buySource == "Vendor" }
-                    if (spend != null && opp.estimatedNetProceedsCopper != null) {
-                        val vendorNote = if (vendorMatsCount > 0) " (incl. vendor)" else ""
+                    if (vendorMatsCount > 0) {
                         Text(
-                            text = "Buy ${formatGoldCompact(spend)}$vendorNote · Sell after fee ${formatGoldCompact(opp.estimatedNetProceedsCopper)}",
+                            text = "Includes $vendorMatsCount vendor-priced reagent(s) · 5% AH cut applied to net proceeds.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.testTag("craft_cost_line_${opp.spec.finishedItemId}")
                         )
                     }
@@ -1491,7 +1763,7 @@ private fun CraftOpportunityCard(
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
-                                text = if (isPinned) "Pinned" else "Save snapshot",
+                                text = if (isPinned) "Saved" else "Save snapshot",
                                 maxLines = 1,
                                 softWrap = false
                             )
@@ -1500,6 +1772,23 @@ private fun CraftOpportunityCard(
                 }
             }
         }
+    }
+}
+
+internal fun craftDecisionVerdict(opp: CraftGoldOpportunity): String {
+    val delta = opp.estimatedEconomicMarginCopper
+    if (delta == null) {
+        return when {
+            opp.outputPerBatch == null -> "Missing output yield"
+            opp.finishedUnitBuyoutCopper == null -> "Missing output price"
+            opp.reagents.any { it.unitBuyoutCopper == null } -> "Missing reagent price"
+            else -> opp.pricingStatusNote ?: "Missing pricing data"
+        }
+    }
+    return when {
+        delta > 0L -> "Craft for ${formatGoldCompact(delta)} more per batch"
+        delta < 0L -> "Sell the materials (${formatGoldCompact(-delta)} more)"
+        else -> "Break even — compare"
     }
 }
 
@@ -1558,14 +1847,14 @@ private fun PinnedPlanCard(
                 ) {
                     Icon(
                         imageVector = Icons.Filled.DeleteOutline,
-                        contentDescription = "Remove pinned plan",
+                        contentDescription = "Remove saved snapshot",
                         tint = MaterialTheme.maruColors.alertRed
                     )
                 }
             }
             Text(
                 text = plan.summaryLine,
-                style = MaterialTheme.typography.bodySmall,
+                style = MaterialTheme.typography.bodySmall.copy(fontFamily = maruTabularFontFamily()),
                 fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.onSurface
             )
@@ -1804,6 +2093,8 @@ private fun GoldTrendStrip(
     priceHistoryCopper: List<Long>,
     testTag: String
 ) {
+    val reducedMotion = rememberReducedMotion()
+    val hasActiveSparkDelta = pctVsAvg != null && (pctVsAvg <= -4.0 || abs(pctVsAvg) >= 6.0)
     val lineColor = when {
         pctVsAvg != null && pctVsAvg <= -4.0 -> MaterialTheme.maruColors.dealGreen
         pctVsAvg != null && pctVsAvg >= 6.0 -> MaterialTheme.maruColors.volatilityAmber
@@ -1817,7 +2108,37 @@ private fun GoldTrendStrip(
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         if (priceHistoryCopper.size >= 2) {
-            androidx.compose.foundation.Canvas(
+            val revealAnim = remember(priceHistoryCopper, reducedMotion) {
+                Animatable(if (reducedMotion) 1f else 0f)
+            }
+            LaunchedEffect(priceHistoryCopper, reducedMotion) {
+                if (reducedMotion) {
+                    revealAnim.snapTo(1f)
+                } else {
+                    revealAnim.snapTo(0f)
+                    revealAnim.animateTo(
+                        targetValue = 1f,
+                        animationSpec = tween(durationMillis = 460, easing = FastOutSlowInEasing)
+                    )
+                }
+            }
+            val dotPulse = if (hasActiveSparkDelta && !reducedMotion) {
+                val pulseTransition = rememberInfiniteTransition(label = "gold_trend_dot_${testTag}")
+                val p by pulseTransition.animateFloat(
+                    initialValue = 0f,
+                    targetValue = 1f,
+                    animationSpec = infiniteRepeatable(
+                        animation = tween(durationMillis = 1400, easing = FastOutSlowInEasing),
+                        repeatMode = RepeatMode.Reverse
+                    ),
+                    label = "gold_trend_dot_val"
+                )
+                p
+            } else {
+                0f
+            }
+            val reveal = revealAnim.value.coerceIn(0f, 1f)
+            Canvas(
                 modifier = Modifier
                     .width(56.dp)
                     .height(18.dp)
@@ -1826,16 +2147,40 @@ private fun GoldTrendStrip(
                 val maxVal = priceHistoryCopper.maxOrNull()?.toFloat() ?: 1f
                 val span = (maxVal - minVal).takeIf { it > 0f } ?: 1f
                 val path = androidx.compose.ui.graphics.Path()
+                var lastOffset = Offset.Zero
                 priceHistoryCopper.forEachIndexed { i, v ->
                     val x = size.width * (i.toFloat() / (priceHistoryCopper.size - 1).coerceAtLeast(1))
                     val y = size.height - ((v.toFloat() - minVal) / span) * (size.height - 4f) - 2f
                     if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+                    if (i == priceHistoryCopper.lastIndex) {
+                        lastOffset = Offset(x, y)
+                    }
                 }
-                drawPath(
-                    path = path,
-                    color = lineColor,
-                    style = androidx.compose.ui.graphics.drawscope.Stroke(width = 2.dp.toPx())
-                )
+                clipRect(
+                    left = 0f,
+                    top = 0f,
+                    right = if (reveal >= 0.999f) size.width else size.width * reveal,
+                    bottom = size.height
+                ) {
+                    drawPath(
+                        path = path,
+                        color = lineColor,
+                        style = androidx.compose.ui.graphics.drawscope.Stroke(width = 2.dp.toPx())
+                    )
+                }
+                if (reveal >= 0.95f && hasActiveSparkDelta) {
+                    val haloR = 3.5.dp.toPx() + 1.8.dp.toPx() * dotPulse
+                    drawCircle(
+                        color = lineColor.copy(alpha = (0.35f - 0.18f * dotPulse).coerceIn(0.08f, 0.36f)),
+                        radius = haloR,
+                        center = lastOffset
+                    )
+                    drawCircle(
+                        color = lineColor,
+                        radius = 2.2.dp.toPx(),
+                        center = lastOffset
+                    )
+                }
             }
         }
         val label = when {
@@ -1862,6 +2207,9 @@ private fun GoldTrendStrip(
 private object ProfessionRecipesAssetCache {
     @Volatile
     private var cachedAllRows: List<List<String>>? = null
+
+    fun peekFiltered(keys: Set<String>): List<List<String>>? =
+        cachedAllRows?.filter { professionKey(it[0]) in keys }
 
     suspend fun loadAndFilter(assets: android.content.res.AssetManager, keys: Set<String>): List<List<String>> =
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {

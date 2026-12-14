@@ -150,3 +150,40 @@ fun formatCompactAge(epochMs: Long, nowMs: Long = System.currentTimeMillis()): S
         else -> "${mins / (24L * 60L)}d"
     }
 }
+
+/**
+ * Separates true device network reachability from cached/stale market quotes and historical
+ * sync failures so Campfire never falsely displays an "Offline" badge when internet is active.
+ */
+data class CampfireConnectivityStatus(
+    val isDeviceOffline: Boolean,
+    val isMarketCachedOrStale: Boolean,
+    val ahSupersededAfterSyncFailure: Boolean
+)
+
+fun deriveCampfireConnectivityStatus(
+    deviceOffline: Boolean,
+    isOfflineOverride: Boolean?,
+    isLiveMarketApi: Boolean,
+    marketLastSyncedMs: Long,
+    ahUpgradeScanRefreshFailed: Boolean,
+    lastSyncCheckedMs: Long,
+    lastSyncHadMarketFailure: Boolean,
+    lastSyncHadArmoryFailure: Boolean
+): CampfireConnectivityStatus {
+    val effectiveDeviceOffline = isOfflineOverride ?: deviceOffline
+    val marketCachedOrStale = effectiveDeviceOffline ||
+        (!isLiveMarketApi && marketLastSyncedMs > 0L) ||
+        (ahUpgradeScanRefreshFailed && !isLiveMarketApi)
+    val ahSuperseded = !effectiveDeviceOffline &&
+        lastSyncHadMarketFailure &&
+        !lastSyncHadArmoryFailure &&
+        isLiveMarketApi &&
+        marketLastSyncedMs > lastSyncCheckedMs
+    return CampfireConnectivityStatus(
+        isDeviceOffline = effectiveDeviceOffline,
+        isMarketCachedOrStale = marketCachedOrStale,
+        ahSupersededAfterSyncFailure = ahSuperseded
+    )
+}
+

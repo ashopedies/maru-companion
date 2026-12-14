@@ -16,25 +16,36 @@ import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.automirrored.rounded.ShowChart
 import androidx.compose.material.icons.automirrored.rounded.TrendingDown
 import androidx.compose.material.icons.automirrored.rounded.TrendingUp
+import androidx.compose.material.icons.rounded.AcUnit
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Backpack
 import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.Brightness2
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Eco
 import androidx.compose.material.icons.rounded.EmojiEvents
 import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.Flare
 import androidx.compose.material.icons.rounded.FlashOn
+import androidx.compose.material.icons.rounded.Gavel
+import androidx.compose.material.icons.rounded.GpsFixed
 import androidx.compose.material.icons.rounded.Handyman
 import androidx.compose.material.icons.rounded.Inventory2
 import androidx.compose.material.icons.rounded.LocalOffer
 import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.Pets
 import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Sell
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.Storefront
+import androidx.compose.material.icons.rounded.Terrain
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.WaterDrop
+import androidx.compose.material.icons.rounded.WbSunny
 import androidx.compose.material.icons.rounded.Whatshot
 import androidx.compose.material.icons.rounded.WorkspacePremium
 import androidx.compose.material3.Icon
@@ -173,11 +184,19 @@ fun SourceIconBadge(
 fun TrendDeltaBadge(
     deltaText: String,
     isPositive: Boolean,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    isNeutral: Boolean = false
 ) {
-    val tint = if (isPositive) MaterialTheme.maruColors.dealGreen else MaterialTheme.maruColors.alertRed
-    val container = if (isPositive) MaterialTheme.maruColors.dealGreenContainer else MaterialTheme.maruColors.alertRedContainer
-    val icon = if (isPositive) Icons.AutoMirrored.Rounded.TrendingUp else Icons.AutoMirrored.Rounded.TrendingDown
+    val tint = when {
+        isNeutral -> MaterialTheme.colorScheme.onSurfaceVariant
+        isPositive -> MaterialTheme.maruColors.dealGreen
+        else -> MaterialTheme.maruColors.alertRed
+    }
+    val container = when {
+        isNeutral -> MaterialTheme.colorScheme.surfaceVariant
+        isPositive -> MaterialTheme.maruColors.dealGreenContainer
+        else -> MaterialTheme.maruColors.alertRedContainer
+    }
     val cleanLabel = deltaText
         .replace(Regex("(?i)\\s*upgrade\\b"), "")
         .replace(Regex("(?i)\\s*downgrade\\b"), "")
@@ -193,21 +212,130 @@ fun TrendDeltaBadge(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(3.dp)
         ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = if (isPositive) "Upgrade" else "Downgrade",
-                tint = tint,
-                modifier = Modifier.size(14.dp)
-            )
+            if (!isNeutral) {
+                Icon(
+                    imageVector = if (isPositive) Icons.AutoMirrored.Rounded.TrendingUp else Icons.AutoMirrored.Rounded.TrendingDown,
+                    contentDescription = if (isPositive) "Upgrade" else "Compare",
+                    tint = tint,
+                    modifier = Modifier.size(14.dp)
+                )
+            }
             Text(
                 text = cleanLabel,
-                style = MaterialTheme.typography.labelSmall,
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontFamily = com.example.ui.theme.maruTabularFontFamily()
+                ),
                 fontWeight = FontWeight.Bold,
                 color = tint,
                 maxLines = 1,
                 softWrap = false
             )
         }
+    }
+}
+
+enum class SpecMicroIconTone {
+    ARCANE,
+    DEAL_GREEN,
+    AMBER,
+    GOLD,
+    PRIMARY
+}
+
+data class SpecMicroIconSpec(
+    val icon: ImageVector,
+    val tone: SpecMicroIconTone,
+    val contentDescription: String
+)
+
+/**
+ * Deterministic spec-to-icon mapping covering all 27 WoW Classic specs across all 9 classes.
+ */
+fun specMicroIconSpec(specName: String?, wowClass: WowClass? = null): SpecMicroIconSpec {
+    val lower = specName.orEmpty().lowercase()
+    return when {
+        // Shaman
+        lower.contains("enhance") ->
+            SpecMicroIconSpec(Icons.Rounded.Bolt, SpecMicroIconTone.ARCANE, "Enhancement spec")
+        lower.contains("elemental") ->
+            SpecMicroIconSpec(Icons.Rounded.Whatshot, SpecMicroIconTone.AMBER, "Elemental spec")
+        // Restoration (Shaman / Druid)
+        lower.contains("resto") || lower.contains("restoration") ->
+            SpecMicroIconSpec(
+                icon = if (wowClass == WowClass.DRUID) Icons.Rounded.Eco else Icons.Rounded.WaterDrop,
+                tone = SpecMicroIconTone.DEAL_GREEN,
+                contentDescription = "Restoration spec"
+            )
+        // Priest & Paladin Healers
+        lower.contains("disc") ->
+            SpecMicroIconSpec(Icons.Rounded.Security, SpecMicroIconTone.DEAL_GREEN, "Discipline spec")
+        lower.contains("holy") || lower.contains("heal") ->
+            SpecMicroIconSpec(Icons.Rounded.Favorite, SpecMicroIconTone.DEAL_GREEN, "${specName ?: "Holy"} spec")
+        lower.contains("shadow") ->
+            SpecMicroIconSpec(Icons.Rounded.Brightness2, SpecMicroIconTone.PRIMARY, "Shadow spec")
+        // Tanks (Protection Warrior / Protection Paladin / Bear Druid)
+        lower.contains("prot") || lower.contains("tank") || lower.contains("bear") || lower.contains("guardian") ->
+            SpecMicroIconSpec(Icons.Rounded.Shield, SpecMicroIconTone.ARCANE, "${specName ?: "Protection"} spec")
+        // Warrior DPS
+        lower.contains("arms") ->
+            SpecMicroIconSpec(Icons.Rounded.Gavel, SpecMicroIconTone.AMBER, "Arms spec")
+        lower.contains("fury") ->
+            SpecMicroIconSpec(Icons.Rounded.FlashOn, SpecMicroIconTone.AMBER, "Fury spec")
+        // Paladin DPS
+        lower.contains("retrib") ->
+            SpecMicroIconSpec(Icons.Rounded.WbSunny, SpecMicroIconTone.GOLD, "Retribution spec")
+        // Hunter
+        lower.contains("marks") ->
+            SpecMicroIconSpec(Icons.Rounded.GpsFixed, SpecMicroIconTone.DEAL_GREEN, "Marksmanship spec")
+        lower.contains("beast") ->
+            SpecMicroIconSpec(Icons.Rounded.Pets, SpecMicroIconTone.AMBER, "Beast Mastery spec")
+        lower.contains("surviv") ->
+            SpecMicroIconSpec(Icons.Rounded.Terrain, SpecMicroIconTone.DEAL_GREEN, "Survival spec")
+        // Rogue
+        lower.contains("assassin") ->
+            SpecMicroIconSpec(Icons.Rounded.Flare, SpecMicroIconTone.AMBER, "Assassination spec")
+        lower.contains("combat") ->
+            SpecMicroIconSpec(Icons.Rounded.FlashOn, SpecMicroIconTone.GOLD, "Combat spec")
+        lower.contains("subtle") ->
+            SpecMicroIconSpec(Icons.Rounded.VisibilityOff, SpecMicroIconTone.PRIMARY, "Subtlety spec")
+        // Mage
+        lower.contains("frost") ->
+            SpecMicroIconSpec(Icons.Rounded.AcUnit, SpecMicroIconTone.ARCANE, "Frost spec")
+        lower.contains("fire") ->
+            SpecMicroIconSpec(Icons.Rounded.Whatshot, SpecMicroIconTone.AMBER, "Fire spec")
+        lower.contains("arcane") ->
+            SpecMicroIconSpec(Icons.Rounded.AutoAwesome, SpecMicroIconTone.ARCANE, "Arcane spec")
+        // Warlock
+        lower.contains("afflict") ->
+            SpecMicroIconSpec(Icons.Rounded.Brightness2, SpecMicroIconTone.PRIMARY, "Affliction spec")
+        lower.contains("demon") ->
+            SpecMicroIconSpec(Icons.Rounded.Security, SpecMicroIconTone.PRIMARY, "Demonology spec")
+        lower.contains("destruct") ->
+            SpecMicroIconSpec(Icons.Rounded.Whatshot, SpecMicroIconTone.AMBER, "Destruction spec")
+        // Druid
+        lower.contains("balance") ->
+            SpecMicroIconSpec(Icons.Rounded.WbSunny, SpecMicroIconTone.GOLD, "Balance spec")
+        lower.contains("feral") ->
+            SpecMicroIconSpec(Icons.Rounded.Pets, SpecMicroIconTone.AMBER, "Feral spec")
+        // Class-level fallbacks when spec is blank
+        wowClass == WowClass.SHAMAN ->
+            SpecMicroIconSpec(Icons.Rounded.Bolt, SpecMicroIconTone.ARCANE, "Shaman spec")
+        wowClass == WowClass.WARRIOR ->
+            SpecMicroIconSpec(Icons.Rounded.Gavel, SpecMicroIconTone.AMBER, "Warrior spec")
+        wowClass == WowClass.PALADIN ->
+            SpecMicroIconSpec(Icons.Rounded.WbSunny, SpecMicroIconTone.GOLD, "Paladin spec")
+        wowClass == WowClass.HUNTER ->
+            SpecMicroIconSpec(Icons.Rounded.GpsFixed, SpecMicroIconTone.DEAL_GREEN, "Hunter spec")
+        wowClass == WowClass.ROGUE ->
+            SpecMicroIconSpec(Icons.Rounded.VisibilityOff, SpecMicroIconTone.GOLD, "Rogue spec")
+        wowClass == WowClass.MAGE ->
+            SpecMicroIconSpec(Icons.Rounded.AcUnit, SpecMicroIconTone.ARCANE, "Mage spec")
+        wowClass == WowClass.WARLOCK ->
+            SpecMicroIconSpec(Icons.Rounded.Brightness2, SpecMicroIconTone.PRIMARY, "Warlock spec")
+        wowClass == WowClass.DRUID ->
+            SpecMicroIconSpec(Icons.Rounded.Eco, SpecMicroIconTone.DEAL_GREEN, "Druid spec")
+        else ->
+            SpecMicroIconSpec(Icons.Rounded.AutoAwesome, SpecMicroIconTone.PRIMARY, specName?.takeIf { it.isNotBlank() } ?: "Spec")
     }
 }
 
@@ -218,25 +346,17 @@ fun SpecMicroIcon(
     modifier: Modifier = Modifier,
     iconSize: Dp = 15.dp
 ) {
-    val lower = specName.orEmpty().lowercase()
-    val (icon, tint, desc) = when {
-        lower.contains("enhance") -> Triple(Icons.Rounded.Bolt, MaterialTheme.maruColors.arcaneBlue, "Enhancement spec")
-        lower.contains("resto") || lower.contains("restoration") ->
-            Triple(Icons.Rounded.WaterDrop, MaterialTheme.maruColors.dealGreen, "Restoration spec")
-        lower.contains("elemental") || lower.contains("fire") || lower.contains("destruct") ->
-            Triple(Icons.Rounded.Whatshot, MaterialTheme.maruColors.volatilityAmber, "${specName ?: "Elemental"} spec")
-        lower.contains("holy") || lower.contains("disc") || lower.contains("heal") ->
-            Triple(Icons.Rounded.Favorite, MaterialTheme.maruColors.dealGreen, "${specName ?: "Healing"} spec")
-        lower.contains("prot") || lower.contains("tank") || lower.contains("bear") ->
-            Triple(Icons.Rounded.Shield, MaterialTheme.maruColors.arcaneBlue, "${specName ?: "Tank"} spec")
-        wowClass == WowClass.SHAMAN ->
-            Triple(Icons.Rounded.Bolt, MaterialTheme.maruColors.arcaneBlue, "Shaman spec")
-        else ->
-            Triple(Icons.Rounded.AutoAwesome, MaterialTheme.colorScheme.primary, "${specName ?: "Spec"}")
+    val spec = specMicroIconSpec(specName, wowClass)
+    val tint = when (spec.tone) {
+        SpecMicroIconTone.ARCANE -> MaterialTheme.maruColors.arcaneBlue
+        SpecMicroIconTone.DEAL_GREEN -> MaterialTheme.maruColors.dealGreen
+        SpecMicroIconTone.AMBER -> MaterialTheme.maruColors.volatilityAmber
+        SpecMicroIconTone.GOLD -> MaterialTheme.maruColors.coinGold
+        SpecMicroIconTone.PRIMARY -> MaterialTheme.colorScheme.primary
     }
     Icon(
-        imageVector = icon,
-        contentDescription = desc,
+        imageVector = spec.icon,
+        contentDescription = spec.contentDescription,
         tint = tint,
         modifier = modifier.size(iconSize)
     )

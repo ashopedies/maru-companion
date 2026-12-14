@@ -31,8 +31,12 @@ import com.example.domain.ItemRarity
 import com.example.domain.MakeGoldEngine
 import com.example.domain.MakeGoldFilterState
 import com.example.domain.MakeGoldSegment
+import com.example.domain.MarketAlertEngine
+import com.example.domain.MarketAlertSensitivity
+import com.example.domain.MarketAlertSummary
 import com.example.domain.MarketItemSnapshot
 import com.example.domain.PinnedGoldPlan
+import com.example.domain.PriceHistoryPeriod
 import com.example.domain.PriceMeasure
 import com.example.domain.ProactiveSynthesizer
 import com.example.domain.QuoteProvenance
@@ -49,12 +53,14 @@ import com.example.ui.MaruTab
 import com.example.ui.MaruUiState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.util.Collections
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
 
 internal class GoldController(
     private val scope: CoroutineScope,
@@ -77,25 +83,64 @@ internal class GoldController(
     val makeGoldFilterFlow = MutableStateFlow<Pair<Pair<String?, Set<String>>, MakeGoldFilterState>?>(null)
     val marketHistoryRevisionFlow = MutableStateFlow(0L)
     val inspectedItemHistoryFlow = MutableStateFlow<ItemPriceHistoryRecord?>(null)
+    val marketHistoryWindowFlow =
+        MutableStateFlow<Pair<String, Map<Int, ItemPriceHistoryRecord>>>("" to emptyMap())
 
     private val cachedMarketItemsByPool =
         mutableMapOf<Triple<WowRegion, WowRuleset, WowFaction>, Map<Int, MarketItemSnapshot>>()
     private val inFlightWowheadLookups = Collections.synchronizedSet(mutableSetOf<Int>())
     private var marketRequestId = 0L
     private var lastMaruBridgeSyncCheckMs: Long = 0L
+    private val inspectedHistoryRequestId = AtomicLong(0L)
+    @Volatile
+    private var inspectedHistoryJob: Job? = null
+    @Volatile
+    private var activeInspectedMarketKey: String? = null
 
     fun openQuickPriceSheet(open: Boolean) {
         localState.update { it.copy(quickPriceSheetOpen = open) }
     }
 
+    private fun publishInspectedItemHistoryIfCurrent(
+        ticket: Long,
+        itemId: Int,
+        expectedMarketKey: String,
+        record: ItemPriceHistoryRecord?
+    ) {
+        if (ticket != inspectedHistoryRequestId.get()) return
+        if (localState.value.inspectingMarketItemId != itemId) return
+        val currentMarketKey = activeInspectedMarketKey
+            ?: uiStateProvider().let { marketHistoryKey(it.region, it.ruleset, it.faction) }
+        if (currentMarketKey != expectedMarketKey) return
+        if (record != null && (record.itemId != itemId || record.marketKey != expectedMarketKey)) return
+        inspectedItemHistoryFlow.value = record
+    }
+
     fun inspectMarketItem(itemId: Int?) {
+        val ticket = inspectedHistoryRequestId.incrementAndGet()
+        inspectedHistoryJob?.cancel()
+        inspectedHistoryJob = null
         localState.update { it.copy(inspectingMarketItemId = itemId) }
         if (itemId == null) {
+            activeInspectedMarketKey = null
             inspectedItemHistoryFlow.value = null
-        } else {
-            scope.launch {
-                inspectedItemHistoryFlow.value = loadItemPriceHistory(itemId)
-            }
+            return
+        }
+        val state = uiStateProvider()
+        val targetMarketKey = marketHistoryKey(state.region, state.ruleset, state.faction)
+        activeInspectedMarketKey = targetMarketKey
+        val existing = inspectedItemHistoryFlow.value
+        if (existing != null && (existing.itemId != itemId || existing.marketKey != targetMarketKey)) {
+            inspectedItemHistoryFlow.value = null
+        }
+        inspectedHistoryJob = scope.launch {
+            val loaded = loadItemPriceHistory(itemId, state.region, state.ruleset, state.faction)
+            publishInspectedItemHistoryIfCurrent(
+                ticket = ticket,
+                itemId = itemId,
+                expectedMarketKey = targetMarketKey,
+                record = loaded
+            )
         }
     }
 
@@ -115,8 +160,103 @@ internal class GoldController(
         ruleset: WowRuleset = uiStateProvider().ruleset,
         faction: WowFaction = uiStateProvider().faction
     ) {
-        val openItemId = localState.value.inspectingMarketItemId ?: return
-        inspectedItemHistoryFlow.value = loadItemPriceHistory(openItemId, region, ruleset, faction)
+        val ticket = inspectedHistoryRequestId.incrementAndGet()
+        inspectedHistoryJob?.cancel()
+        inspectedHistoryJob = null
+        val openItemId = localState.value.inspectingMarketItemId
+        if (openItemId == null) {
+            activeInspectedMarketKey = null
+            inspectedItemHistoryFlow.value = null
+            return
+        }
+        val targetMarketKey = marketHistoryKey(region, ruleset, faction)
+        activeInspectedMarketKey = targetMarketKey
+        val existing = inspectedItemHistoryFlow.value
+        if (existing != null && (existing.itemId != openItemId || existing.marketKey != targetMarketKey)) {
+            inspectedItemHistoryFlow.value = null
+        }
+        val loaded = loadItemPriceHistory(openItemId, region, ruleset, faction)
+        publishInspectedItemHistoryIfCurrent(
+            ticket = ticket,
+            itemId = openItemId,
+            expectedMarketKey = targetMarketKey,
+            record = loaded
+        )
+    }
+
+    suspend fun refreshMarketHistoryWindow(
+        region: WowRegion = uiStateProvider().region,
+        ruleset: WowRuleset = uiStateProvider().ruleset,
+        faction: WowFaction = uiStateProvider().faction
+    ) {
+        val key = marketHistoryKey(region, ruleset, faction)
+        val minObservedMs = (clockMillis() - PriceHistoryPeriod.ONE_WEEK.windowMs).coerceAtLeast(1L)
+        val loaded = runCatching {
+            marketHistoryStore.loadMarketHistories(
+                marketKey = key,
+                minObservedAtEpochMs = minObservedMs,
+                priceMeasure = PriceMeasure.LOWEST_UNIT_BUYOUT
+            )
+        }.getOrDefault(emptyMap())
+        marketHistoryWindowFlow.value = key to loaded
+    }
+
+    fun setMarketAlertSensitivity(sensitivity: MarketAlertSensitivity) {
+        personalStore.updateMarketRadar { current ->
+            current.copy(sensitivity = sensitivity)
+        }
+    }
+
+    fun togglePinnedMarketAlertItem(itemId: Int) {
+        if (itemId <= 0) return
+        personalStore.updateMarketRadar { current ->
+            val nextPinned = if (itemId in current.pinnedItemIds) {
+                current.pinnedItemIds - itemId
+            } else {
+                current.pinnedItemIds + itemId
+            }
+            current.copy(pinnedItemIds = nextPinned)
+        }
+    }
+
+    fun snoozeMarketAlertItem(
+        itemId: Int,
+        durationMs: Long = MarketAlertEngine.DEFAULT_SNOOZE_DURATION_MS
+    ) {
+        if (itemId <= 0 || durationMs <= 0L) return
+        val nowMs = clockMillis()
+        val untilMs = nowMs + durationMs
+        personalStore.updateMarketRadar { current ->
+            val pruned = current.pruneExpiredSnoozes(nowMs)
+            pruned.copy(snoozedUntilByItemId = pruned.snoozedUntilByItemId + (itemId to untilMs))
+        }
+    }
+
+    fun clearMarketAlertSnoozes() {
+        personalStore.updateMarketRadar { current ->
+            if (current.snoozedUntilByItemId.isEmpty()) current
+            else current.copy(snoozedUntilByItemId = emptyMap())
+        }
+    }
+
+    fun currentMarketRadarSummary(): MarketAlertSummary {
+        val state = uiStateProvider()
+        val key = marketHistoryKey(state.region, state.ruleset, state.faction)
+        val (loadedKey, loadedHistory) = marketHistoryWindowFlow.value
+        val historyByItem = if (loadedKey == key) loadedHistory else emptyMap()
+        val items = state.marketItems.ifEmpty {
+            marketAndNews.value.takeIf {
+                it.pool == Triple(state.region, state.ruleset, state.faction)
+            }?.items.orEmpty()
+        }
+        return MarketAlertEngine.evaluate(
+            marketItems = items,
+            historyByItemId = historyByItem,
+            craftOpportunities = state.craftGoldOpportunities,
+            craftMargins = state.craftVsBuyMargins,
+            preferences = personalStore.state.value.marketRadar,
+            nowMs = clockMillis()
+        )
     }
 
     suspend fun recordMarketHistory(
@@ -180,14 +320,22 @@ internal class GoldController(
         val openItemId = localState.value.inspectingMarketItemId
         if (openItemId != null) {
             val activeState = uiStateProvider()
-            if (bundle.region == activeState.region &&
-                bundle.ruleset == activeState.ruleset &&
-                resolvedFaction == activeState.faction
-            ) {
-                inspectedItemHistoryFlow.value = marketHistoryStore.loadItemHistory(
+            val expectedActiveKey = activeInspectedMarketKey
+                ?: marketHistoryKey(activeState.region, activeState.ruleset, activeState.faction)
+            if (key == expectedActiveKey) {
+                val ticket = inspectedHistoryRequestId.incrementAndGet()
+                inspectedHistoryJob?.cancel()
+                inspectedHistoryJob = null
+                val loaded = marketHistoryStore.loadItemHistory(
                     marketKey = key,
                     itemId = openItemId,
                     priceMeasure = PriceMeasure.LOWEST_UNIT_BUYOUT
+                )
+                publishInspectedItemHistoryIfCurrent(
+                    ticket = ticket,
+                    itemId = openItemId,
+                    expectedMarketKey = key,
+                    record = loaded
                 )
             }
         }
@@ -315,7 +463,7 @@ internal class GoldController(
         resolveUnknownScannedMaterials(nextMaterials)
 
         val totalEntries = scan.totalRecipes
-        val summary = if (scan.recipesByProfession.isEmpty()) {
+        val baseSummary = if (scan.recipesByProfession.isEmpty()) {
             "Read MaruBridge.lua for ${scan.name} (no trade-skill recipes recorded yet)."
         } else {
             val learnedTotal = scan.recipesByProfession.values.sumOf { it.learnedCount }
@@ -323,6 +471,8 @@ internal class GoldController(
             val profLabels = scan.recipesByProfession.keys.joinToString(", ")
             "Imported $totalEntries $profLabels recipes ($learnedTotal learned, $unlearnedTotal unlearned) for ${targetHero.name}."
         }
+        val radarSuffix = MarketAlertEngine.formatSyncAlertSummary(currentMarketRadarSummary())
+        val summary = if (radarSuffix != null) "$baseSummary $radarSuffix." else baseSummary
         if (!silent) {
             localState.update { it.copy(statusMessage = summary, errorBanner = null) }
         }
@@ -347,10 +497,15 @@ internal class GoldController(
             when (val read = reader.readDocument(uriString)) {
                 is MaruBridgeReadResult.Success -> {
                     val snap = read.snapshot
+                    val state = uiStateProvider()
+                    if (marketHistoryWindowFlow.value.first != marketHistoryKey(state.region, state.ruleset, state.faction)) {
+                        refreshMarketHistoryWindow(state.region, state.ruleset, state.faction)
+                    }
                     val imported = importMaruBridgeLua(snap.content, silent = false)
                     if (imported.isSuccess) {
                         val nowMs = clockMillis()
                         lastMaruBridgeSyncCheckMs = nowMs
+                        val radarSummary = currentMarketRadarSummary()
                         personalStore.saveMaruBridgeLink(
                             MaruBridgeLinkMetadata(
                                 uriString = uriString,
@@ -360,7 +515,9 @@ internal class GoldController(
                                 lastSyncedAtEpochMs = nowMs,
                                 persistableGrantHeld = grantHeld,
                                 consecutiveFailures = 0,
-                                needsReselection = false
+                                needsReselection = false,
+                                lastRadarAlertCount = radarSummary.totalCount,
+                                lastRadarSummary = MarketAlertEngine.formatSyncAlertSummary(radarSummary)
                             )
                         )
                     }
@@ -407,25 +564,40 @@ internal class GoldController(
             when (val read = reader.readDocument(link.uriString)) {
                 is MaruBridgeReadResult.Success -> {
                     val snap = read.snapshot
+                    val state = uiStateProvider()
+                    if (marketHistoryWindowFlow.value.first != marketHistoryKey(state.region, state.ruleset, state.faction)) {
+                        refreshMarketHistoryWindow(state.region, state.ruleset, state.faction)
+                    }
+                    val radarSummary = currentMarketRadarSummary()
+                    val radarLabel = MarketAlertEngine.formatSyncAlertSummary(radarSummary)
                     if (!hasMaruBridgeDocumentChanged(link, snap)) {
                         if (link.consecutiveFailures > 0 ||
                             link.needsReselection ||
                             link.displayName != snap.displayName ||
-                            (link.lastModifiedEpochMs == null && snap.lastModifiedEpochMs != null)
+                            (link.lastModifiedEpochMs == null && snap.lastModifiedEpochMs != null) ||
+                            link.lastRadarAlertCount != radarSummary.totalCount ||
+                            link.lastRadarSummary != radarLabel
                         ) {
                             personalStore.saveMaruBridgeLink(
                                 link.copy(
                                     displayName = snap.displayName,
                                     lastModifiedEpochMs = snap.lastModifiedEpochMs ?: link.lastModifiedEpochMs,
                                     consecutiveFailures = 0,
-                                    needsReselection = false
+                                    needsReselection = false,
+                                    lastRadarAlertCount = radarSummary.totalCount,
+                                    lastRadarSummary = radarLabel
                                 )
                             )
                         }
                         if (!silent) {
+                            val statusMsg = if (radarLabel != null) {
+                                "${snap.displayName} is already up to date. $radarLabel."
+                            } else {
+                                "${snap.displayName} is already up to date."
+                            }
                             localState.update {
                                 it.copy(
-                                    statusMessage = "${snap.displayName} is already up to date.",
+                                    statusMessage = statusMsg,
                                     errorBanner = null
                                 )
                             }
@@ -434,6 +606,7 @@ internal class GoldController(
                     } else {
                         val imported = importMaruBridgeLua(snap.content, silent = silent)
                         if (imported.isSuccess) {
+                            val updatedRadar = currentMarketRadarSummary()
                             personalStore.saveMaruBridgeLink(
                                 link.copy(
                                     displayName = snap.displayName,
@@ -441,7 +614,9 @@ internal class GoldController(
                                     lastContentSha256 = snap.contentSha256,
                                     lastSyncedAtEpochMs = clockMillis(),
                                     consecutiveFailures = 0,
-                                    needsReselection = false
+                                    needsReselection = false,
+                                    lastRadarAlertCount = updatedRadar.totalCount,
+                                    lastRadarSummary = MarketAlertEngine.formatSyncAlertSummary(updatedRadar)
                                 )
                             )
                             MaruBridgeAutoSyncOutcome.UPDATED
@@ -684,21 +859,33 @@ internal class GoldController(
             } else {
                 market.isLiveApi
             }
-            old.copy(
-                pool = pool,
-                items = mergedItems,
-                sourceSummary = market.sourceSummary,
-                lastSyncedMs = mergedSyncedMs,
-                isLiveApi = mergedIsLive,
-                isRefreshing = false,
-                diagnostics = market.diagnostics
-            )
+                old.copy(
+                    pool = pool,
+                    items = mergedItems,
+                    sourceSummary = market.sourceSummary,
+                    lastSyncedMs = mergedSyncedMs,
+                    isLiveApi = mergedIsLive,
+                    isRefreshing = false,
+                    diagnostics = market.diagnostics
+                )
+            }
+            scope.launch {
+                refreshMarketHistoryWindow(pool.first, pool.second, pool.third)
+            }
         }
-    }
 
     fun onCharacterMarketChanged(selected: ForeverCharacter) {
         ++marketRequestId
         val newPool = Triple(selected.region, selected.ruleset, selected.faction)
+        val newMarketKey = marketHistoryKey(selected.region, selected.ruleset, selected.faction)
+        inspectedHistoryRequestId.incrementAndGet()
+        inspectedHistoryJob?.cancel()
+        inspectedHistoryJob = null
+        activeInspectedMarketKey = if (localState.value.inspectingMarketItemId != null) newMarketKey else null
+        val existingInspected = inspectedItemHistoryFlow.value
+        if (existingInspected != null && existingInspected.marketKey != newMarketKey) {
+            inspectedItemHistoryFlow.value = null
+        }
         val cachedItems = cachedMarketItemsByPool[newPool]
         marketAndNews.update { old ->
             if (cachedItems != null) {
@@ -715,6 +902,9 @@ internal class GoldController(
             } else {
                 old
             }
+        }
+        scope.launch {
+            refreshMarketHistoryWindow(selected.region, selected.ruleset, selected.faction)
         }
     }
 
@@ -931,6 +1121,7 @@ internal class GoldController(
                     val merged = mergeMarketItems(existingMarketItemsForPool(pool, marketAndNews.value), bundle.items, markRetainedStale = bundle.refreshFailed)
                     val hydrated = hydrateMissingQuotesWithFallbacks(region, ruleset, faction, merged)
                     publish(bundle, hydrated, false)
+                    refreshMarketHistoryWindow(region, ruleset, faction)
                 } else if (ledger != null) {
                     val cachedBundle = ledger.load(region, ruleset, faction, false)
                     publish(cachedBundle, cachedBundle.items, true)
@@ -940,6 +1131,7 @@ internal class GoldController(
                         val merged = mergeMarketItems(existingMarketItemsForPool(pool, marketAndNews.value), fresh.items, markRetainedStale = fresh.refreshFailed)
                         val hydrated = hydrateMissingQuotesWithFallbacks(region, ruleset, faction, merged)
                         publish(fresh, hydrated, false)
+                        refreshMarketHistoryWindow(region, ruleset, faction)
                     }
                 } else {
                     val bundle = marketClient.fetchMarketSnapshot(region, ruleset)
@@ -947,6 +1139,7 @@ internal class GoldController(
                     val merged = mergeMarketItems(existingMarketItemsForPool(pool, marketAndNews.value), bundle.items, markRetainedStale = bundle.refreshFailed)
                     val hydrated = hydrateMissingQuotesWithFallbacks(region, ruleset, faction, merged)
                     publish(bundle, hydrated, false)
+                    refreshMarketHistoryWindow(region, ruleset, faction)
                 }
             } finally {
                 if (ticket == marketRequestId && marketAndNews.value.isRefreshing) {

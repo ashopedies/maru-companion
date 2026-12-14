@@ -29,11 +29,15 @@ import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.FileUpload
 import androidx.compose.material.icons.filled.Groups
+import androidx.compose.material.icons.filled.Handshake
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.PhonelinkSetup
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.ui.text.style.TextOverflow
+import com.example.data.GuildCharacterPairing
+import com.example.data.ResolvedGuildMember
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -142,7 +146,12 @@ fun SettingsBottomSheet(
     maruBridgeLink: MaruBridgeLinkMetadata? = null,
     isSyncingMaruBridge: Boolean = false,
     onSyncLinkedMaruBridgeNow: (() -> Unit)? = null,
-    onSelectMaruBridgeFile: (() -> Unit)? = null
+    onSelectMaruBridgeFile: (() -> Unit)? = null,
+    activeCharacterId: String? = null,
+    activePairing: GuildCharacterPairing? = null,
+    pairedMember: ResolvedGuildMember? = null,
+    partnerCandidates: List<ResolvedGuildMember> = emptyList(),
+    onSetGuildPairing: ((guildKey: String, activeCharacterId: String, partnerSlug: String?, nextPlayNote: String) -> Unit)? = null
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val context = LocalContext.current
@@ -152,6 +161,7 @@ fun SettingsBottomSheet(
     var isAddingGuild by remember { mutableStateOf(false) }
     var searchRegion by remember { mutableStateOf(region) }
     var searchQuery by remember { mutableStateOf("") }
+    var partnerPickerOpen by remember { mutableStateOf(false) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -324,6 +334,130 @@ fun SettingsBottomSheet(
                                 label = { Text(label) },
                                 modifier = Modifier.testTag("settings_play_intent_${intent.name.lowercase()}")
                             )
+                        }
+                    }
+                }
+            }
+
+            // --- DUO / LEVELING PARTNER SECTION ---
+            if (activeCharacterId != null && activeGuildKey != null && onSetGuildPairing != null) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("settings_partner_section"),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Handshake,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Text(
+                            text = "Duo / Leveling partner",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.testTag("settings_partner_header")
+                        )
+                    }
+                    Text(
+                        text = "Pair a guildmate with ${activeCharacterName ?: "your active character"} for duo leveling and guild tracking.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                        border = BorderStroke(1.dp, MaterialTheme.maruColors.cardBorder),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("settings_partner_card")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                if (pairedMember != null) {
+                                    Text(
+                                        text = pairedMember.member.name,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.testTag("settings_partner_name")
+                                    )
+                                    Text(
+                                        text = "${pairedMember.member.displayLevel} · ${pairedMember.compactSpecAndRoleLine}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.testTag("settings_partner_detail")
+                                    )
+                                } else {
+                                    Text(
+                                        text = "No partner selected",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Medium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.testTag("settings_partner_name")
+                                    )
+                                    Text(
+                                        text = "Choose a guildmate to play with.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                if (pairedMember != null) {
+                                    OutlinedButton(
+                                        onClick = {
+                                            onSetGuildPairing(
+                                                activeGuildKey,
+                                                activeCharacterId,
+                                                null,
+                                                activePairing?.nextPlayNote.orEmpty()
+                                            )
+                                        },
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                        modifier = Modifier
+                                            .heightIn(min = 36.dp)
+                                            .testTag("settings_partner_clear_btn")
+                                    ) {
+                                        Text("Clear", style = MaterialTheme.typography.labelMedium)
+                                    }
+                                }
+                                Button(
+                                    onClick = { partnerPickerOpen = true },
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                    modifier = Modifier
+                                        .heightIn(min = 36.dp)
+                                        .testTag("settings_partner_change_btn")
+                                ) {
+                                    Text(
+                                        text = if (pairedMember != null) "Change" else "Choose",
+                                        style = MaterialTheme.typography.labelMedium
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -817,6 +951,20 @@ fun SettingsBottomSheet(
                     )
                 }
 
+                val sampleCharacterLabel = remember(characters, activeCharacterName, mainCharacterId, activeClass) {
+                    val hero = characters.firstOrNull { it.name.equals(activeCharacterName, ignoreCase = true) }
+                        ?: characters.firstOrNull { it.id == mainCharacterId }
+                        ?: characters.firstOrNull()
+                    when {
+                        hero != null -> {
+                            val specPrefix = hero.spec.takeIf { it.isNotBlank() }?.let { "$it " }.orEmpty()
+                            "Level ${hero.level} · $specPrefix${hero.wowClass.displayName}"
+                        }
+                        activeClass != null -> "Level 60 · ${activeClass.displayName}"
+                        else -> "Level 52 · Classic Adventurer"
+                    }
+                }
+
                 listOf(
                     MaruFontChoice.DEFAULT to ("settings_font_default" to "Clean, warm UI sans + crisp tabular numbers"),
                     MaruFontChoice.BARLOW_SEMI_CONDENSED to ("settings_font_barlow" to "Condensed game-HUD readability · SIL OFL 1.1")
@@ -906,7 +1054,7 @@ fun SettingsBottomSheet(
                                     color = MaterialTheme.maruColors.dealGreen
                                 )
                                 Text(
-                                    text = "Level 52 · Enhancement Shaman",
+                                    text = sampleCharacterLabel,
                                     style = choiceTypography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -1246,5 +1394,21 @@ fun SettingsBottomSheet(
                 Text("Done")
             }
         }
+    }
+
+    if (partnerPickerOpen && activeGuildKey != null && activeCharacterId != null && onSetGuildPairing != null) {
+        GuildPartnerPickerBottomSheet(
+            candidateMembers = partnerCandidates,
+            pairedMember = pairedMember,
+            onDismiss = { partnerPickerOpen = false },
+            onSelectPartner = { partnerSlug ->
+                onSetGuildPairing(
+                    activeGuildKey,
+                    activeCharacterId,
+                    partnerSlug,
+                    activePairing?.nextPlayNote.orEmpty()
+                )
+            }
+        )
     }
 }

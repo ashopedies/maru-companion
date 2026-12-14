@@ -116,7 +116,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [36], qualifiers = "w360dp-h780dp-xhdpi")
+@Config(sdk = [34], qualifiers = "w360dp-h780dp-xhdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class MaruCompanionCorrectionTest {
 
@@ -847,9 +847,7 @@ class MaruCompanionCorrectionTest {
         }
 
         // Direct-entry empty Materials state is quiet (no empty-state mascot action)
-        composeRule.waitUntil(5_000L) {
-            composeRule.onAllNodes(hasTestTag("gold_materials_empty")).fetchSemanticsNodes().isNotEmpty()
-        }
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("make_gold_list").performScrollToNode(hasTestTag("gold_materials_empty"))
         composeRule.onNodeWithTag("gold_materials_empty").assertIsDisplayed()
         assertTrue(
@@ -1148,6 +1146,7 @@ class MaruCompanionCorrectionTest {
         }
         composeRule.onNodeWithText("Checked 2 of 4 members.", substring = true).assertIsDisplayed()
         composeRule.onNodeWithText("No changes among the members checked.", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("guild_screen_list").performScrollToKey("guild_roster_empty")
         composeRule.onNodeWithText("No nearby match among the members checked.", substring = true).assertIsDisplayed()
     }
 

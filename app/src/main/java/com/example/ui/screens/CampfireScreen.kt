@@ -4,7 +4,8 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
-import android.net.NetworkRequest
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -27,12 +28,15 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -54,6 +58,7 @@ import androidx.compose.material.icons.automirrored.filled.CompareArrows
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.AutoStories
 import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.Groups
@@ -67,6 +72,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -85,16 +91,14 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.TransformOrigin
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
@@ -138,29 +142,43 @@ import com.example.domain.MakeGoldSegment
 import com.example.domain.MarketItemSnapshot
 import com.example.domain.UpgradeCandidateResult
 import com.example.domain.WowRegion
+import com.example.domain.deriveCampfireConnectivityStatus
 import com.example.domain.formatGoldCompact
 import com.example.domain.formatRelativeAge
 import com.example.domain.gainPerGold
 import com.example.ui.CampfirePinnedGreeting
 import com.example.ui.MaruTab
 import com.example.ui.MaruUiState
+import com.example.ui.components.CampfireAtmosphericPropEffects
+import com.example.ui.components.CampfireHearthPropTouchLayer
+import com.example.ui.components.CampfireMaruMood
+import com.example.ui.components.HearthHeroReactionState
 import com.example.ui.components.HearthItemSummaryRow
 import com.example.ui.components.HearthMetaPill
+import com.example.ui.components.HearthPropMemoryNote
+import com.example.ui.components.HearthSceneProp
 import com.example.ui.components.LocalMaruMascot
 import com.example.ui.components.MaruItemDetailSheet
 import com.example.ui.components.MaruItemSheetData
+import com.example.ui.components.MaruMascotContext
 import com.example.ui.components.MaruMascotResolver
 import com.example.ui.components.MaruMascotScene
 import com.example.ui.components.MaruSketchbookSheet
+import com.example.ui.components.WarmHearthAmber
 import com.example.ui.components.buildEquippedItemSheetData
 import com.example.ui.components.buildImmutableSketchComparisonSheetData
 import com.example.ui.components.buildUpgradeOfferSheetData
+import com.example.ui.components.deriveCampfireMaruMood
+import com.example.ui.components.rememberHearthFlareStrength
+import com.example.ui.components.rememberHearthHeroReactionState
+import com.example.ui.components.resolveHearthPropMemoryNote
 import com.example.ui.theme.maruTabularFontFamily
 import com.example.ui.theme.maruColors
 import com.example.ui.theme.wowClassBorderAccent
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlin.math.PI
+import kotlin.math.pow
 import kotlin.math.sin
 
 enum class CampfirePromptMode {
@@ -172,40 +190,56 @@ internal fun isSystemReducedMotion(context: Context): Boolean = runCatching {
     Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
 }.getOrDefault(false)
 
+internal fun isDeviceOfflineNow(context: Context): Boolean = runCatching {
+    val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+        ?: return@runCatching false
+    val active = cm.activeNetwork ?: return@runCatching true
+    val caps = cm.getNetworkCapabilities(active) ?: return@runCatching true
+    !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+}.getOrDefault(false)
+
 @Composable
 internal fun rememberIsDeviceOffline(context: Context): Boolean {
     if (LocalInspectionMode.current) return false
-    fun checkOffline(): Boolean = runCatching {
-        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
-            ?: return@runCatching false
-        val caps = cm.getNetworkCapabilities(cm.activeNetwork)
-        caps == null || !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-    }.getOrDefault(false)
 
-    var offline by remember(context) { mutableStateOf(checkOffline()) }
+    var offline by remember(context) { mutableStateOf(isDeviceOfflineNow(context)) }
     DisposableEffect(context) {
         val cm = runCatching {
             context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
         }.getOrNull()
+        val mainHandler = Handler(Looper.getMainLooper())
+        fun updateOffline(next: Boolean) {
+            if (Looper.myLooper() == Looper.getMainLooper()) {
+                offline = next
+            } else {
+                mainHandler.post { offline = next }
+            }
+        }
         val callback = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) {
-                offline = false
+                updateOffline(isDeviceOfflineNow(context))
+            }
+
+            override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
+                updateOffline(!networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET))
             }
 
             override fun onLost(network: Network) {
-                offline = checkOffline()
+                updateOffline(isDeviceOfflineNow(context))
+            }
+
+            override fun onUnavailable() {
+                updateOffline(true)
             }
         }
         val registered = if (cm != null) {
             runCatching {
-                val request = NetworkRequest.Builder()
-                    .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-                    .build()
-                cm.registerNetworkCallback(request, callback)
+                cm.registerDefaultNetworkCallback(callback)
                 true
             }.getOrDefault(false)
         } else false
         onDispose {
+            mainHandler.removeCallbacksAndMessages(null)
             if (registered && cm != null) {
                 runCatching { cm.unregisterNetworkCallback(callback) }
             }
@@ -214,7 +248,7 @@ internal fun rememberIsDeviceOffline(context: Context): Boolean {
     return offline
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
 @Composable
 fun CampfireScreen(
     uiState: MaruUiState,
@@ -480,13 +514,21 @@ fun CampfireScreen(
     }
 
     val deviceOffline = rememberIsDeviceOffline(context)
-    val isOffline = isOfflineOverride ?: (
-        deviceOffline ||
-            (!uiState.isLiveMarketApi && uiState.marketLastSyncedMs > 0L && uiState.marketSourceSummary.contains("offline", ignoreCase = true)) ||
-            (!uiState.isLiveMarketApi && uiState.marketDiagnostics?.playerSummary?.contains("offline", ignoreCase = true) == true) ||
-            (uiState.ahUpgradeScan?.refreshFailed == true) ||
-            (summary?.lines?.any { it.contains("failed", ignoreCase = true) } == true && !uiState.isLiveMarketApi)
-        )
+    val connectivityStatus = deriveCampfireConnectivityStatus(
+        deviceOffline = deviceOffline,
+        isOfflineOverride = isOfflineOverride,
+        isLiveMarketApi = uiState.isLiveMarketApi,
+        marketLastSyncedMs = uiState.marketLastSyncedMs,
+        ahUpgradeScanRefreshFailed = uiState.ahUpgradeScan?.refreshFailed == true,
+        lastSyncCheckedMs = summary?.checked ?: 0L,
+        lastSyncHadMarketFailure = summary?.marketOutcome == SyncSourceOutcome.FAILED ||
+            summary?.lines?.any { it.contains("AH failed", ignoreCase = true) || it.contains("Refresh failed", ignoreCase = true) } == true,
+        lastSyncHadArmoryFailure = summary?.armoryOutcome == SyncSourceOutcome.FAILED ||
+            summary?.armoryOutcome == SyncSourceOutcome.INCOMPLETE ||
+            summary?.lines?.any { it.contains("Armory failed", ignoreCase = true) } == true
+    )
+    val isOffline = connectivityStatus.isDeviceOffline
+    val isMarketCachedOrStale = connectivityStatus.isMarketCachedOrStale
 
     var activePrompt by rememberSaveable(activeHero?.id) { mutableStateOf(initialPrompt) }
     var activeItemSheet by remember(activeHero?.id) { mutableStateOf<Pair<MaruItemSheetData, Boolean>?>(null) }
@@ -522,70 +564,47 @@ fun CampfireScreen(
         unseenKeepsakesAtSheetOpen = emptySet()
     }
 
-    // State-specific Maru tap reactions (resets cleanly on character switch or pose change; never queues):
-    // - Sleeping (Quiet Sleep): ~900ms sleepy blink / peek animation without waking Maru
-    // - Awake (Active 9-Class): ~800ms happy perk / hearth-spark burst (+ 240ms blink where available)
-    var isQuietPeeking by remember(activeHero?.id, reducedMotion, isQuietSleepMode) {
-        mutableStateOf(initialBlinkPreview && isQuietSleepMode)
-    }
-    var quietPeekNonce by remember(activeHero?.id, isQuietSleepMode) { mutableIntStateOf(0) }
-    var quietPeekProgress by remember(activeHero?.id, reducedMotion, isQuietSleepMode) {
-        mutableFloatStateOf(if (initialBlinkPreview && isQuietSleepMode) 0.45f else 0f)
-    }
-    var isBlinking by remember(activeHero?.id, reducedMotion, isQuietSleepMode) {
-        mutableStateOf(initialBlinkPreview && !reducedMotion && !isQuietSleepMode)
-    }
-    var reducedMotionPoseActive by remember(activeHero?.id, reducedMotion, isQuietSleepMode) {
-        mutableStateOf(initialBlinkPreview && reducedMotion && !isQuietSleepMode)
-    }
-    var fallbackAckActive by remember(activeHero?.id, reducedMotion, isQuietSleepMode) { mutableStateOf(false) }
-    var blinkNonce by remember(activeHero?.id, isQuietSleepMode) { mutableIntStateOf(0) }
-    var isAwakeTapReacting by remember(activeHero?.id, reducedMotion, isQuietSleepMode) {
-        mutableStateOf(false)
-    }
-    var awakeTapNonce by remember(activeHero?.id, isQuietSleepMode) { mutableIntStateOf(0) }
-    var awakeTapProgress by remember(activeHero?.id, reducedMotion, isQuietSleepMode) { mutableFloatStateOf(0f) }
+    val scanObservedMsForHero = uiState.ahUpgradeScan?.observed?.takeIf { it > 0L }
+        ?: uiState.marketLastSyncedMs.takeIf { it > 0L }
+    val busySyncing = activeHero != null && (
+        uiState.syncKey == CampfireMemory.key(activeHero) ||
+            uiState.isRefreshingSavedArmory ||
+            (guildSelection.resolvedGuild != null && uiState.syncingGuildKey == guildSelection.resolvedGuild.guildKey)
+        )
+    val characterSyncObservedMs = maxOf(
+        linkedArmoryForHero?.lastSuccessfulImportMs ?: 0L,
+        summary?.gearObserved ?: 0L,
+        uiState.campfireMemory?.observed ?: 0L
+    ).takeIf { it > 0L }
+    val guildSyncObservedMs = guildSelection.resolvedGuild?.lastCheckedAtEpochMs?.takeIf { it > 0L }
+    val ahSyncObservedMs = maxOf(
+        scanObservedMsForHero ?: 0L,
+        summary?.marketTime ?: 0L
+    ).takeIf { it > 0L }
 
-    LaunchedEffect(quietPeekNonce, reducedMotion) {
-        if (reducedMotion || !isQuietPeeking || quietPeekNonce <= 0) return@LaunchedEffect
-        val durationNs = 900_000_000L
-        val startNs = withFrameNanos { it }
-        while (true) {
-            val nowNs = withFrameNanos { it }
-            val elapsedNs = (nowNs - startNs).coerceAtLeast(0L)
-            quietPeekProgress = (elapsedNs.toFloat() / durationNs.toFloat()).coerceIn(0f, 1f)
-            if (elapsedNs >= durationNs) break
-        }
-        isQuietPeeking = false
-        quietPeekProgress = 0f
-    }
-
-    LaunchedEffect(blinkNonce, reducedMotion) {
-        if (reducedMotion) return@LaunchedEffect
-        if ((!isBlinking && !fallbackAckActive) || blinkNonce <= 0) return@LaunchedEffect
-        val durationNs = if (isBlinking) 240_000_000L else 260_000_000L
-        val startNs = withFrameNanos { it }
-        while (true) {
-            val nowNs = withFrameNanos { it }
-            if (nowNs - startNs >= durationNs) break
-        }
-        isBlinking = false
-        fallbackAckActive = false
-    }
-
-    LaunchedEffect(awakeTapNonce, reducedMotion) {
-        if (reducedMotion || !isAwakeTapReacting || awakeTapNonce <= 0) return@LaunchedEffect
-        val durationNs = 800_000_000L
-        val startNs = withFrameNanos { it }
-        while (true) {
-            val nowNs = withFrameNanos { it }
-            val elapsedNs = (nowNs - startNs).coerceAtLeast(0L)
-            awakeTapProgress = (elapsedNs.toFloat() / durationNs.toFloat()).coerceIn(0f, 1f)
-            if (elapsedNs >= durationNs) break
-        }
-        isAwakeTapReacting = false
-        awakeTapProgress = 0f
-    }
+    // State-specific Maru tap, petting, sync-flare & prop reactions stored in @Stable holder
+    // outside CampfireScreen so K2 FIR DFA stays fast and clean across recompositions.
+    val latestSyncTimestampMs = maxOf(
+        uiState.maruBridgeLink?.lastSyncedAtEpochMs ?: 0L,
+        summary?.checked ?: 0L,
+        characterSyncObservedMs ?: 0L,
+        guildSyncObservedMs ?: 0L,
+        ahSyncObservedMs ?: 0L
+    ).takeIf { it > 0L }
+    val hearthReaction = rememberHearthHeroReactionState(
+        heroId = activeHero?.id,
+        reducedMotion = reducedMotion,
+        isQuietSleepMode = isQuietSleepMode,
+        initialBlinkPreview = initialBlinkPreview,
+        latestSyncTimestampMs = latestSyncTimestampMs,
+        busySyncing = busySyncing
+    )
+    val maruMood = deriveCampfireMaruMood(
+        nowMs = currentNowMs,
+        lastSyncMs = latestSyncTimestampMs,
+        isQuietSleepMode = isQuietSleepMode,
+        isPetting = hearthReaction.isLongPressPetting
+    )
 
     // Load cached offline AH gear index on Campfire open (and when opening "Find me something") without network calls
     LaunchedEffect(activePrompt, activeHero?.id) {
@@ -666,7 +685,11 @@ fun CampfireScreen(
     }
     val scanObservedMs = uiState.ahUpgradeScan?.observed?.takeIf { it > 0L } ?: uiState.marketLastSyncedMs.takeIf { it > 0L }
     val quoteAgeLabel = scanObservedMs?.let { ts ->
-        if (isOffline) "Offline · ${formatRelativeAge(ts, currentNowMs)}" else formatRelativeAge(ts, currentNowMs)
+        when {
+            isOffline -> "Offline · ${formatRelativeAge(ts, currentNowMs)}"
+            isMarketCachedOrStale -> "Cached · ${formatRelativeAge(ts, currentNowMs)}"
+            else -> formatRelativeAge(ts, currentNowMs)
+        }
     }
     val activeSaved = remember(activeHero, uiState.savedArmoryProfile) {
         activeHero?.let { matchingScoreProfile(it, uiState.savedArmoryProfile) }
@@ -693,21 +716,6 @@ fun CampfireScreen(
     }
     val headerSyncProgressLabel = uiState.activeSyncStep?.takeIf { it.isNotBlank() }
         ?: "Syncing $syncScopeLabel…"
-    val busySyncing = activeHero != null && (
-        uiState.syncKey == CampfireMemory.key(activeHero) ||
-            uiState.isRefreshingSavedArmory ||
-            (guildSelection.resolvedGuild != null && uiState.syncingGuildKey == guildSelection.resolvedGuild.guildKey)
-        )
-    val characterSyncObservedMs = maxOf(
-        linkedArmoryForHero?.lastSuccessfulImportMs ?: 0L,
-        summary?.gearObserved ?: 0L,
-        uiState.campfireMemory?.observed ?: 0L
-    ).takeIf { it > 0L }
-    val guildSyncObservedMs = guildSelection.resolvedGuild?.lastCheckedAtEpochMs?.takeIf { it > 0L }
-    val ahSyncObservedMs = maxOf(
-        scanObservedMs ?: 0L,
-        summary?.marketTime ?: 0L
-    ).takeIf { it > 0L }
     val headerFreshnessLabel = resolveCampfireHeaderFreshnessLabel(
         busySyncing = busySyncing,
         headerSyncProgressLabel = headerSyncProgressLabel,
@@ -732,77 +740,8 @@ fun CampfireScreen(
         // 1. Hearth Ledger Focal Card: Interactive Maru + Active Character + One Useful Observation + One Next Tap
         item(key = "hearth_ledger_hero") {
             val mascot = LocalMaruMascot.current
-            val showClassHero = mascot.matchClassLook &&
-                MaruMascotResolver.hasCustomArtworkFor(MaruMascotScene.CAMPFIRE_HERO, mascot.activeClass)
-            val isWideScene = MaruMascotResolver.hasDedicatedWideScene(
-                scene = MaruMascotScene.CAMPFIRE_HERO,
-                wowClass = mascot.activeClass,
-                matchClassLook = mascot.matchClassLook
-            )
-            val openDrawableRes = MaruMascotResolver.resolveDrawableRes(
-                scene = MaruMascotScene.CAMPFIRE_HERO,
-                activeClass = mascot.activeClass,
-                matchClassLook = mascot.matchClassLook
-            )
-            val blinkDrawableRes = MaruMascotResolver.resolveBlinkDrawableRes(
-                scene = MaruMascotScene.CAMPFIRE_HERO,
-                activeClass = mascot.activeClass,
-                matchClassLook = mascot.matchClassLook
-            )
-            val showClosedEyes = blinkDrawableRes != null && (
-                (reducedMotion && reducedMotionPoseActive) || (!reducedMotion && isBlinking)
-            )
-            val showFallbackAck = blinkDrawableRes == null && (
-                (reducedMotion && reducedMotionPoseActive) || (!reducedMotion && fallbackAckActive)
-            )
-            val activeHeroDrawableRes = if (blinkDrawableRes != null && showClosedEyes) {
-                blinkDrawableRes
-            } else {
-                openDrawableRes
-            }
-            val heroStateDescription = when {
-                isQuietSleepMode && isQuietPeeking -> "Maru peeking sleepily from the hearth rug"
-                isQuietSleepMode -> "Maru curled asleep by the hearth"
-                showClosedEyes && reducedMotion -> "Maru resting pose with eyes closed"
-                showClosedEyes -> "Maru blinking"
-                showFallbackAck && reducedMotion -> "Maru static hearth highlight active"
-                showFallbackAck -> "Maru hearth acknowledgement"
-                else -> "Maru watching by the hearth"
-            }
-
-            val sleepyBreathPeak = isQuietSleepMode && isQuietPeeking && !reducedMotion && quietPeekProgress < 0.58f
-            val sleepyScale by animateFloatAsState(
-                targetValue = if (sleepyBreathPeak) 1.022f else 1f,
-                animationSpec = spring(dampingRatio = 0.65f, stiffness = 210f),
-                label = "campfire_sleepy_scale"
-            )
-            val sleepyNudgeY by animateFloatAsState(
-                targetValue = if (sleepyBreathPeak) 2.5f else 0f,
-                animationSpec = spring(dampingRatio = 0.65f, stiffness = 210f),
-                label = "campfire_sleepy_nudge"
-            )
-            val awakePerkPeak = !isQuietSleepMode && isAwakeTapReacting && !reducedMotion && awakeTapProgress < 0.40f
-            val awakePerkScale by animateFloatAsState(
-                targetValue = if (awakePerkPeak) 1.036f else 1f,
-                animationSpec = spring(dampingRatio = 0.45f, stiffness = 360f),
-                label = "campfire_awake_perk_scale"
-            )
-            val awakePerkNudgeY by animateFloatAsState(
-                targetValue = if (awakePerkPeak) -6f else 0f,
-                animationSpec = spring(dampingRatio = 0.48f, stiffness = 360f),
-                label = "campfire_awake_perk_nudge"
-            )
-            val showAwakeTapEffect = !isQuietSleepMode && (
-                (!reducedMotion && isAwakeTapReacting) || (reducedMotion && reducedMotionPoseActive)
-            )
-
             val hasActiveArrivalHighlight = arrivalVerdict.kind != HearthArrivalKind.FIRST_MEETING &&
                 !arrivalVerdict.isQuietCaptionFree
-            val isFallbackPortraitLayout = !isQuietSleepMode && !isWideScene
-            val ambientStates = rememberCampfireAmbientStates(
-                enabled = !reducedMotion && !LocalInspectionMode.current
-            )
-
             val isDarkSurface = MaterialTheme.colorScheme.surface.luminance() <= 0.5f
             val heroClassBorderAccent = activeHero?.wowClass?.let { wowClassBorderAccent(it, isDarkSurface) }
             val heroCardBorderColor = when {
@@ -827,309 +766,20 @@ fun CampfireScreen(
                     .testTag("campfire_hero_card")
             ) {
                 Column {
-                    // Tappable Maru Hearth Artwork (sleeping sleepy-blink/peek OR awake happy perk/hearth-spark)
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(if (isQuietSleepMode) 190.dp else 176.dp)
-                            .clip(RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp))
-                            .semantics {
-                                stateDescription = heroStateDescription
-                            }
-                            .clickable(
-                                role = Role.Button,
-                                onClickLabel = when {
-                                    isQuietSleepMode -> "Pet sleeping Maru"
-                                    reducedMotion -> "Toggle Maru hearth pose"
-                                    else -> "Pet awake Maru"
-                                }
-                            ) {
-                                if (isQuietSleepMode) {
-                                    if (reducedMotion) {
-                                        isQuietPeeking = !isQuietPeeking
-                                        quietPeekProgress = if (isQuietPeeking) 0.45f else 0f
-                                    } else if (!isQuietPeeking) {
-                                        isQuietPeeking = true
-                                        quietPeekProgress = 0f
-                                        quietPeekNonce += 1
-                                    }
-                                } else {
-                                    if (reducedMotion) {
-                                        reducedMotionPoseActive = !reducedMotionPoseActive
-                                    } else if (!isBlinking && !fallbackAckActive) {
-                                        if (blinkDrawableRes != null) {
-                                            isBlinking = true
-                                        } else {
-                                            fallbackAckActive = true
-                                        }
-                                        blinkNonce += 1
-                                        isAwakeTapReacting = true
-                                        awakeTapProgress = 0f
-                                        awakeTapNonce += 1
-                                    }
-                                }
-                            }
-                            .testTag("campfire_maru_tap_target")
-                    ) {
-                        AnimatedContent(
-                            targetState = isQuietSleepMode,
-                            transitionSpec = {
-                                if (reducedMotion) {
-                                    EnterTransition.None togetherWith ExitTransition.None
-                                } else {
-                                    fadeIn(tween(220)) togetherWith fadeOut(tween(180))
-                                }
-                            },
-                            label = "campfire_quiet_vs_active_scene"
-                        ) { quietMode ->
-                            if (quietMode) {
-                                val sleepRes = MaruMascotResolver.quietSleepDrawableRes()
-                                val peekRes = MaruMascotResolver.quietPeekDrawableRes()
-                                val quietDescription = if (isQuietPeeking) {
-                                    "Maru lifting one ear and peeking sleepily from the hearth rug"
-                                } else {
-                                    "Maru curled asleep beside the tavern fireplace"
-                                }
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .graphicsLayer {
-                                            scaleX = sleepyScale
-                                            scaleY = sleepyScale
-                                            translationY = sleepyNudgeY
-                                            transformOrigin = TransformOrigin(0.5f, 0.85f)
-                                        }
-                                ) {
-                                    if (reducedMotion) {
-                                        Image(
-                                            painter = painterResource(if (isQuietPeeking) peekRes else sleepRes),
-                                            contentDescription = quietDescription,
-                                            contentScale = ContentScale.Crop,
-                                            alignment = Alignment.Center,
-                                            modifier = Modifier
-                                                .fillMaxSize()
-                                                .testTag(if (isQuietPeeking) "campfire_maru_quiet_peek" else "campfire_maru_quiet_sleep")
-                                        )
-                                    } else {
-                                        AnimatedContent(
-                                            targetState = isQuietPeeking,
-                                            transitionSpec = { fadeIn(tween(140)) togetherWith fadeOut(tween(180)) },
-                                            label = "quiet_maru_peek_transition"
-                                        ) { peeking ->
-                                            Image(
-                                                painter = painterResource(if (peeking) peekRes else sleepRes),
-                                                contentDescription = quietDescription,
-                                                contentScale = ContentScale.Crop,
-                                                alignment = Alignment.Center,
-                                                modifier = Modifier
-                                                    .fillMaxSize()
-                                                    .testTag(if (peeking) "campfire_maru_quiet_peek" else "campfire_maru_quiet_sleep")
-                                            )
-                                        }
-                                    }
-                                    QuietSleepClassEnvironmentalAccents(
-                                        activeClass = activeHero?.wowClass ?: mascot.activeClass,
-                                        reducedMotion = reducedMotion
-                                    )
-                                    com.example.ui.components.HearthRoomKeepsakeOverlay(
-                                        unlockedKinds = unlockedKeepsakeKinds,
-                                        ambientPhaseState = ambientStates?.keepsakePhase,
-                                        reducedMotion = reducedMotion
-                                    )
-                                    if (isQuietPeeking) {
-                                        CampfireSleepyBlinkOverlay(
-                                            progress = if (reducedMotion) 0.45f else quietPeekProgress,
-                                            reducedMotion = reducedMotion,
-                                            modifier = Modifier
-                                                .fillMaxSize()
-                                                .testTag("campfire_sleep_blink_effect")
-                                        )
-                                    }
-                                }
-                            } else if (isWideScene) {
-                                val breathModifier = Modifier.graphicsLayer {
-                                    val breath = ambientStates?.breathPhase?.value ?: 0f
-                                    scaleY = (1f + 0.011f * breath) * awakePerkScale
-                                    scaleX = (1f + 0.004f * breath) * awakePerkScale
-                                    translationY = awakePerkNudgeY
-                                    transformOrigin = TransformOrigin(0.5f, 0.90f)
-                                }
-                                Box(modifier = Modifier.fillMaxSize()) {
-                                    Image(
-                                        painter = painterResource(activeHeroDrawableRes),
-                                        contentDescription = MaruMascotResolver.contentDescription(
-                                            MaruMascotScene.CAMPFIRE_HERO,
-                                            mascot.activeClass,
-                                            mascot.matchClassLook
-                                        ),
-                                        contentScale = ContentScale.Crop,
-                                        alignment = Alignment.TopCenter,
-                                        modifier = Modifier
-                                            .fillMaxSize()
-                                            .then(breathModifier)
-                                            .then(
-                                                if (showClosedEyes) Modifier.testTag("campfire_maru_blink_frame")
-                                                else if (showClassHero) Modifier.testTag("campfire_class_maru_art")
-                                                else Modifier
-                                            )
-                                    )
-                                    if (ambientStates != null && blinkDrawableRes != null && !isBlinking) {
-                                        Image(
-                                            painter = painterResource(blinkDrawableRes),
-                                            contentDescription = null,
-                                            contentScale = ContentScale.Crop,
-                                            alignment = Alignment.TopCenter,
-                                            modifier = Modifier
-                                                .fillMaxSize()
-                                                .then(breathModifier)
-                                                .graphicsLayer {
-                                                    alpha = if (ambientStates.idleBlink.value > 0.5f) 1f else 0f
-                                                }
-                                        )
-                                    }
-                                    if (showFallbackAck) {
-                                        Box(
-                                            modifier = Modifier
-                                                .fillMaxSize()
-                                                .border(
-                                                    width = 2.dp,
-                                                    color = (heroClassBorderAccent ?: MaterialTheme.maruColors.coinGold).copy(alpha = 0.72f),
-                                                    shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)
-                                                )
-                                        )
-                                    }
-                                    if (showAwakeTapEffect) {
-                                        CampfireAwakeSparkOverlay(
-                                            progress = if (reducedMotion) 0.35f else awakeTapProgress,
-                                            accentColor = heroClassBorderAccent ?: MaterialTheme.maruColors.coinGold,
-                                            reducedMotion = reducedMotion,
-                                            modifier = Modifier
-                                                .fillMaxSize()
-                                                .testTag("campfire_awake_tap_effect")
-                                        )
-                                    }
-                                }
-                            } else {
-                            // Single-dog fallback composition: dog-free hearth backdrop + ONE intact rounded-card class portrait
-                            val portraitBreathModifier = Modifier.graphicsLayer {
-                                val breath = ambientStates?.breathPhase?.value ?: 0f
-                                scaleY = (1f + 0.012f * breath) * awakePerkScale
-                                scaleX = (1f + 0.004f * breath) * awakePerkScale
-                                translationY = awakePerkNudgeY
-                                transformOrigin = TransformOrigin(0.5f, 0.90f)
-                            }
-                            Box(modifier = Modifier.fillMaxSize()) {
-                                Image(
-                                    painter = painterResource(MaruMascotResolver.hearthFallbackBackdropRes()),
-                                    contentDescription = null,
-                                    contentScale = ContentScale.Crop,
-                                    alignment = Alignment.Center,
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .testTag("campfire_dogfree_hearth_backdrop")
-                                )
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .background(
-                                            Brush.verticalGradient(
-                                                listOf(
-                                                    Color.Black.copy(alpha = 0.16f),
-                                                    MaterialTheme.colorScheme.surface.copy(alpha = 0.48f)
-                                                )
-                                            )
-                                        )
-                                )
-                                Surface(
-                                    shape = RoundedCornerShape(16.dp),
-                                    color = MaterialTheme.colorScheme.surface,
-                                    border = BorderStroke(
-                                        width = if (showFallbackAck) 2.5.dp else 1.5.dp,
-                                        color = if (showFallbackAck) {
-                                            MaterialTheme.colorScheme.primary
-                                        } else {
-                                            MaterialTheme.maruColors.coinGold.copy(alpha = 0.85f)
-                                        }
-                                    ),
-                                    shadowElevation = 4.dp,
-                                    modifier = Modifier
-                                        .size(134.dp)
-                                        .align(Alignment.Center)
-                                ) {
-                                    Image(
-                                        painter = painterResource(openDrawableRes),
-                                        contentDescription = MaruMascotResolver.contentDescription(
-                                            MaruMascotScene.CAMPFIRE_HERO,
-                                            mascot.activeClass,
-                                            mascot.matchClassLook
-                                        ),
-                                        contentScale = ContentScale.Crop,
-                                        alignment = Alignment.TopCenter,
-                                        modifier = Modifier
-                                            .fillMaxSize()
-                                            .clip(RoundedCornerShape(16.dp))
-                                            .then(portraitBreathModifier)
-                                            .then(if (showClassHero) Modifier.testTag("campfire_class_maru_art") else Modifier)
-                                    )
-                                }
-                                if (showAwakeTapEffect) {
-                                    CampfireAwakeSparkOverlay(
-                                        progress = if (reducedMotion) 0.35f else awakeTapProgress,
-                                        accentColor = heroClassBorderAccent ?: MaterialTheme.maruColors.coinGold,
-                                        reducedMotion = reducedMotion,
-                                        modifier = Modifier
-                                            .fillMaxSize()
-                                            .testTag("campfire_awake_tap_effect")
-                                    )
-                                }
-                            }
-                        }
-                        }
-
-                        // Subtle ambient hearth/lantern glow pulse + sparse rising embers (freezes when reducedMotion == true)
-                        CampfireHearthGlowAndEmbersOverlay(
-                            ambientStates = ambientStates,
-                            isFallbackPortraitLayout = isFallbackPortraitLayout,
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .testTag(
-                                    if (ambientStates != null) "campfire_ambient_effects_active"
-                                    else "campfire_ambient_effects_frozen"
-                                )
-                        )
-
-                        // Top-right Offline badge only (strictly zero reaction captions on sleep/peek)
-                        if (isOffline) {
-                            Surface(
-                                shape = RoundedCornerShape(999.dp),
-                                color = MaterialTheme.maruColors.volatilityAmberContainer.copy(alpha = 0.94f),
-                                border = BorderStroke(1.dp, MaterialTheme.maruColors.volatilityAmber.copy(alpha = 0.65f)),
-                                modifier = Modifier
-                                    .align(Alignment.TopEnd)
-                                    .padding(10.dp)
-                                    .testTag("campfire_offline_badge")
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.CloudOff,
-                                        contentDescription = "Offline mode",
-                                        tint = MaterialTheme.maruColors.volatilityAmber,
-                                        modifier = Modifier.size(13.dp)
-                                    )
-                                    Text(
-                                        text = "Offline",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.maruColors.volatilityAmber,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                }
-                            }
-                        }
-                    }
+                    CampfireHearthHeroArtworkSection(
+                        activeHero = activeHero,
+                        mascot = mascot,
+                        isQuietSleepMode = isQuietSleepMode,
+                        reducedMotion = reducedMotion,
+                        maruMood = maruMood,
+                        unlockedKeepsakeKinds = unlockedKeepsakeKinds,
+                        heroClassBorderAccent = heroClassBorderAccent,
+                        isOffline = isOffline,
+                        gearMemory = gearMemory,
+                        activeHeroKeepsakes = activeHeroKeepsakes,
+                        currentNowMs = currentNowMs,
+                        hearthReaction = hearthReaction
+                    )
 
                     val quietGreetingText = activeQuietGreetingPin
                         ?.takeUnless { it.selection.isSilence }
@@ -1201,7 +851,10 @@ fun CampfireScreen(
                                 CampfireSyncAllPillButton(
                                     busySyncing = busySyncing,
                                     reducedMotion = reducedMotion,
-                                    onClick = onSync,
+                                    onClick = {
+                                        hearthReaction.onSyncRequested(isQuietSleepMode, reducedMotion)
+                                        onSync()
+                                    },
                                     modifier = Modifier.testTag("campfire_header_sync_all")
                                 )
                             }
@@ -1217,7 +870,8 @@ fun CampfireScreen(
                         arrivalVerdict.isQuietCaptionFree -> {
                             if (quietGreetingText != null) {
                                 Column(
-                                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 12.dp)
+                                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
                                     Surface(
                                         shape = RoundedCornerShape(12.dp),
@@ -1227,16 +881,39 @@ fun CampfireScreen(
                                             .fillMaxWidth()
                                             .testTag("campfire_quiet_greeting")
                                     ) {
-                                        Text(
-                                            text = quietGreetingText,
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            color = MaterialTheme.colorScheme.onSurface,
-                                            maxLines = 2,
-                                            overflow = TextOverflow.Ellipsis,
+                                        Row(
                                             modifier = Modifier
-                                                .padding(horizontal = 12.dp, vertical = 9.dp)
-                                                .testTag("campfire_quiet_greeting_text")
-                                        )
+                                                .fillMaxWidth()
+                                                .padding(start = 12.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Text(
+                                                text = quietGreetingText,
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .padding(vertical = 3.dp)
+                                                    .testTag("campfire_quiet_greeting_text")
+                                            )
+                                            TextButton(
+                                                onClick = {
+                                                    unseenKeepsakesAtSheetOpen = unseenKeepsakeIds
+                                                    sketchbookOpen = true
+                                                },
+                                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                                modifier = Modifier.testTag("campfire_quiet_open_sketchbook")
+                                            ) {
+                                                Text(
+                                                    text = "Open Sketchbook",
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    maxLines = 1
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -1261,7 +938,7 @@ fun CampfireScreen(
                                         if (id != null) {
                                             onOpenCraft(id, summary.destinationRecipeName.orEmpty(), summary.destinationIsTransmute)
                                         } else {
-                                            activePrompt = CampfirePromptMode.ACCOMPLISHMENTS
+                                            onOpenGold(MakeGoldSegment.CRAFT)
                                         }
                                     },
                                     modifier = Modifier.testTag("campfire_craft_observation_row")
@@ -1435,7 +1112,8 @@ fun CampfireScreen(
                                     quoteAgeLabel = quoteAgeLabel,
                                     isOffline = isOffline,
                                     busySyncing = busySyncing,
-                                    nowMs = currentNowMs
+                                    nowMs = currentNowMs,
+                                    ahSupersededAfterSyncFailure = connectivityStatus.ahSupersededAfterSyncFailure
                                 )
 
                                 if (observation.actionKind == ObservationActionKind.OPEN_CRAFT) {
@@ -1449,7 +1127,7 @@ fun CampfireScreen(
                                             if (id != null) {
                                                 onOpenCraft(id, summary.destinationRecipeName.orEmpty(), summary.destinationIsTransmute)
                                             } else {
-                                                activePrompt = CampfirePromptMode.ACCOMPLISHMENTS
+                                                onOpenGold(MakeGoldSegment.CRAFT)
                                             }
                                         },
                                         modifier = Modifier.testTag("campfire_craft_observation_row")
@@ -1485,7 +1163,10 @@ fun CampfireScreen(
                                             onClick = {
                                                 when (observation.actionKind) {
                                                     ObservationActionKind.ADD_HERO -> onNavigateTab(MaruTab.ARMORY)
-                                                    ObservationActionKind.SYNC_COMPARE -> onSync()
+                                                    ObservationActionKind.SYNC_COMPARE -> {
+                                                        hearthReaction.onSyncRequested(isQuietSleepMode, reducedMotion)
+                                                        onSync()
+                                                    }
                                                     ObservationActionKind.OPEN_FIND -> {
                                                         activePrompt = CampfirePromptMode.FIND_SOMETHING
                                                     }
@@ -1686,7 +1367,7 @@ fun CampfireScreen(
                                     observedAtEpochMs = scanObservedMs,
                                     profileLabel = activeProfileLabel,
                                     marketItem = uiState.marketItems[offer.item.itemId],
-                                    isOfflineOrCached = isOffline,
+                                    isOfflineOrCached = isMarketCachedOrStale,
                                     scorer = activeScorer,
                                     currentHit = activeSaved?.reportedStats?.hitPct,
                                     nowMs = currentNowMs
@@ -1701,7 +1382,7 @@ fun CampfireScreen(
                                     observedAtEpochMs = scanObservedMs,
                                     profileLabel = activeProfileLabel,
                                     marketItem = uiState.marketItems[offer.item.itemId],
-                                    isOfflineOrCached = isOffline,
+                                    isOfflineOrCached = isMarketCachedOrStale,
                                     scorer = activeScorer,
                                     currentHit = activeSaved?.reportedStats?.hitPct,
                                     nowMs = currentNowMs
@@ -1735,6 +1416,7 @@ fun CampfireScreen(
                             marketItems = uiState.marketItems,
                             marketFullLabel = marketFullLabel,
                             isOffline = isOffline,
+                            ahSupersededAfterSyncFailure = connectivityStatus.ahSupersededAfterSyncFailure,
                             busySyncing = busySyncing,
                             nowMs = currentNowMs,
                             onTapGearItem = { item, prior, eval ->
@@ -1811,6 +1493,14 @@ fun CampfireScreen(
                     }
 
                     null -> {
+                        val highlightedProgressEvent = arrivalVerdict.kind.takeIf { kind ->
+                            !arrivalVerdict.isQuietCaptionFree && kind in setOf(
+                                HearthArrivalKind.CONFIRMED_GEAR,
+                                HearthArrivalKind.STANDARD_LEVEL,
+                                HearthArrivalKind.MILESTONE_LEVEL,
+                                HearthArrivalKind.PROFESSION_MILESTONE
+                            )
+                        }
                         CampfireHearthSnapshotCard(
                             uiState = uiState,
                             activeHero = activeHero,
@@ -1823,6 +1513,7 @@ fun CampfireScreen(
                             quoteAgeLabel = quoteAgeLabel,
                             scorer = activeScorer,
                             currentHit = activeSaved?.reportedStats?.hitPct,
+                            highlightedConfirmedEventKind = highlightedProgressEvent,
                             onOpenFind = { activePrompt = CampfirePromptMode.FIND_SOMETHING },
                             onTapTopFind = { offer ->
                                 if (activeHero != null) {
@@ -1833,7 +1524,7 @@ fun CampfireScreen(
                                         observedAtEpochMs = scanObservedMs,
                                         profileLabel = activeProfileLabel,
                                         marketItem = uiState.marketItems[offer.item.itemId],
-                                        isOfflineOrCached = isOffline,
+                                        isOfflineOrCached = isMarketCachedOrStale,
                                         scorer = activeScorer,
                                         currentHit = activeSaved?.reportedStats?.hitPct,
                                         nowMs = currentNowMs
@@ -1909,7 +1600,8 @@ private fun resolvePrimaryObservation(
     quoteAgeLabel: String?,
     isOffline: Boolean,
     busySyncing: Boolean,
-    nowMs: Long
+    nowMs: Long,
+    ahSupersededAfterSyncFailure: Boolean = false
 ): PrimaryObservation {
     if (activeHero == null) {
         return PrimaryObservation(
@@ -1999,6 +1691,14 @@ private fun resolvePrimaryObservation(
     }
 
     val syncAge = summary.checked.takeIf { it > 0L }?.let { formatRelativeAge(it, nowMs) } ?: "recently"
+    if (ahSupersededAfterSyncFailure) {
+        return PrimaryObservation(
+            headline = "Quiet camp for ${activeHero.name}",
+            detail = "Last sync $syncAge · $marketShortLabel${quoteAgeLabel?.let { " · prices $it" }.orEmpty()}",
+            actionLabel = if (busySyncing) "Checking gear and prices…" else "Sync & Compare",
+            actionKind = ObservationActionKind.SYNC_COMPARE
+        )
+    }
     return PrimaryObservation(
         headline = summary.lines.firstOrNull() ?: "Quiet camp for ${activeHero.name}",
         detail = summary.lines.drop(1).firstOrNull()
@@ -2368,6 +2068,7 @@ private fun CampfireAccomplishCard(
     marketItems: Map<Int, MarketItemSnapshot>,
     marketFullLabel: String,
     isOffline: Boolean,
+    ahSupersededAfterSyncFailure: Boolean = false,
     busySyncing: Boolean,
     nowMs: Long,
     onTapGearItem: (EquippedSlotItem, EquippedSlotItem?, GearChangeEvaluation?) -> Unit,
@@ -2605,12 +2306,14 @@ private fun CampfireAccomplishCard(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        summary?.lines?.firstOrNull()?.takeIf { it.contains("failed", ignoreCase = true) }?.let { note ->
-                            Text(
-                                text = note,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.maruColors.volatilityAmber
-                            )
+                        if (!ahSupersededAfterSyncFailure) {
+                            summary?.lines?.firstOrNull()?.takeIf { it.contains("failed", ignoreCase = true) }?.let { note ->
+                                Text(
+                                    text = note,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.maruColors.volatilityAmber
+                                )
+                            }
                         }
                     }
                 }
@@ -2986,6 +2689,7 @@ private fun CampfireHearthSnapshotCard(
     quoteAgeLabel: String?,
     scorer: GearScore? = null,
     currentHit: Double? = null,
+    highlightedConfirmedEventKind: HearthArrivalKind? = null,
     onOpenFind: () -> Unit,
     onTapTopFind: (UpgradeCandidateResult) -> Unit,
     onOpenAccomplishments: () -> Unit
@@ -3009,9 +2713,9 @@ private fun CampfireHearthSnapshotCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "HEARTH SNAPSHOT",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.primary
+                    text = "Hearth snapshot",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface
                 )
                 Text(
                     text = listOfNotNull(
@@ -3125,7 +2829,7 @@ private fun CampfireHearthSnapshotCard(
 
             HorizontalDivider(color = MaterialTheme.maruColors.cardBorder)
 
-            // 2. Accomplishments summary
+            // 2. Accomplishments summary (reduces to a short evidence link if already reacted to above)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -3143,32 +2847,44 @@ private fun CampfireHearthSnapshotCard(
                     tint = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.size(18.dp)
                 )
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
-                ) {
+                if (highlightedConfirmedEventKind != null) {
                     Text(
-                        text = "What you accomplished",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.onSurface
+                        text = "View confirmed progress evidence",
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("campfire_snapshot_evidence_link")
                     )
-                    val gainedLevels = levelGain?.let { (before, after) -> (after - before).coerceAtLeast(0) } ?: 0
-                    val summary = when {
-                        activeHero == null -> "Add a character to track level-ups and gear changes."
-                        !hasConfirmedBaseline -> "Baseline saved at Lv ${activeHero.level} · sync again later to see progress."
-                        gainedLevels > 0 || gearChangeCount > 0 -> buildList {
-                            if (gainedLevels > 0) add("+$gainedLevels ${if (gainedLevels == 1) "level" else "levels"}")
-                            if (gearChangeCount > 0) add("$gearChangeCount ${if (gearChangeCount == 1) "gear change" else "gear changes"}")
-                        }.joinToString(" · ") + " since your last check"
-                        else -> "Steady at Lv ${activeHero.level} · no changes since your last Armory sync."
+                } else {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Text(
+                            text = "What you accomplished",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        val gainedLevels = levelGain?.let { (before, after) -> (after - before).coerceAtLeast(0) } ?: 0
+                        val summary = when {
+                            activeHero == null -> "Add a character to track level-ups and gear changes."
+                            !hasConfirmedBaseline -> "Baseline saved at Lv ${activeHero.level} · sync again later to see progress."
+                            gainedLevels > 0 || gearChangeCount > 0 -> buildList {
+                                if (gainedLevels > 0) add("+$gainedLevels ${if (gainedLevels == 1) "level" else "levels"}")
+                                if (gearChangeCount > 0) add("$gearChangeCount ${if (gearChangeCount == 1) "gear change" else "gear changes"}")
+                            }.joinToString(" · ") + " since your last check"
+                            else -> "Steady at Lv ${activeHero.level} · no changes since your last Armory sync."
+                        }
+                        Text(
+                            text = summary,
+                            style = MaterialTheme.typography.bodySmall.copy(fontFamily = maruTabularFontFamily()),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
-                    Text(
-                        text = summary,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
                 }
                 Icon(
                     imageVector = Icons.Filled.ChevronRight,
@@ -3186,7 +2902,8 @@ private class CampfireAmbientStates(
     val emberProgress: State<Float>,
     val keepsakePhase: State<Float>,
     val breathPhase: State<Float>,
-    val idleBlink: State<Float>
+    val idleBlink: State<Float>,
+    val earTwitch: State<Float>
 )
 
 @Composable
@@ -3245,13 +2962,32 @@ private fun rememberCampfireAmbientStates(enabled: Boolean): CampfireAmbientStat
         ),
         label = "maru_idle_blink"
     )
+    val earTwitch = transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 0f,
+        animationSpec = infiniteRepeatable(
+            animation = keyframes {
+                durationMillis = 9400
+                0f at 0
+                0f at 8750
+                1f at 8880
+                -0.4f at 9010
+                0.7f at 9140
+                0f at 9300
+                0f at 9400
+            },
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "maru_ear_twitch"
+    )
     return remember {
         CampfireAmbientStates(
             hearthPulse = hearthPulse,
             emberProgress = emberProgress,
             keepsakePhase = keepsakePhase,
             breathPhase = breathPhase,
-            idleBlink = idleBlink
+            idleBlink = idleBlink,
+            earTwitch = earTwitch
         )
     }
 }
@@ -3265,38 +3001,196 @@ private data class HearthEmberSpec(
     val swayAmplitudeDp: Float
 )
 
-private val HEARTH_EMBER_SPECS = listOf(
-    HearthEmberSpec(0.16f, 0.62f, 0.44f, 0.05f, 1.8f, 5.5f),
-    HearthEmberSpec(0.21f, 0.58f, 0.40f, 0.22f, 1.3f, 4.0f),
-    HearthEmberSpec(0.27f, 0.64f, 0.46f, 0.37f, 1.6f, 6.0f),
-    HearthEmberSpec(0.33f, 0.59f, 0.39f, 0.51f, 1.2f, 4.5f),
-    HearthEmberSpec(0.19f, 0.65f, 0.43f, 0.68f, 1.5f, 5.0f),
-    HearthEmberSpec(0.30f, 0.61f, 0.42f, 0.81f, 1.9f, 6.5f),
-    HearthEmberSpec(0.24f, 0.56f, 0.38f, 0.93f, 1.3f, 3.5f)
+/**
+ * Strictly constrained to 3 tiny, soft, translucent fire-ember motes rising inside the fireplace
+ * opening itself — never floating over Maru's face, wooden beams, or shaped like icons.
+ */
+private val HEARTH_FIREBOX_EMBER_SPECS = listOf(
+    HearthEmberSpec(0.410f, 0.62f, 0.17f, 0.08f, 3.2f, 2.4f),
+    HearthEmberSpec(0.432f, 0.64f, 0.19f, 0.44f, 2.8f, 2.0f),
+    HearthEmberSpec(0.452f, 0.60f, 0.15f, 0.78f, 3.0f, 2.2f)
 )
+
+internal data class CampfireTapMotionState(
+    val scale: Float = 1f,
+    val rotationDeg: Float = 0f,
+    val translationYDp: Float = 0f,
+    val lightEnvelope: Float = 0f
+)
+
+/**
+ * Computes the atmospheric hearth/lantern light envelope for tapping or petting Maru by the
+ * hearth while keeping the tavern illustration completely grounded and steady (zero whole-image
+ * shake, tilt, or wobble). Under [reducedMotion], physical motion remains static and only a
+ * calm static warm glow envelope is returned.
+ */
+internal fun computeCampfireTapMotion(
+    progress: Float,
+    isLongPressPet: Boolean,
+    isQuietSleepMode: Boolean,
+    reducedMotion: Boolean
+): CampfireTapMotionState {
+    val p = progress.coerceIn(0f, 1f)
+    if (reducedMotion) {
+        return CampfireTapMotionState(
+            scale = 1f,
+            rotationDeg = 0f,
+            translationYDp = 0f,
+            lightEnvelope = if (p > 0f && p < 1f) 0.55f else 0f
+        )
+    }
+    if (p <= 0f || p >= 1f) return CampfireTapMotionState()
+    val baseEnvelope = sin(p.toDouble().pow(0.75) * PI).toFloat().coerceIn(0f, 1f)
+    val moodMultiplier = when {
+        isLongPressPet -> 1.12f
+        isQuietSleepMode -> 0.90f
+        else -> 1.0f
+    }
+    return CampfireTapMotionState(
+        scale = 1f,
+        rotationDeg = 0f,
+        translationYDp = 0f,
+        lightEnvelope = (baseEnvelope * moodMultiplier).coerceIn(0f, 1f)
+    )
+}
+
+private data class TapEmberSparkSpec(
+    val xOffsetFrac: Float,
+    val yOffsetFrac: Float,
+    val riseFrac: Float,
+    val driftFrac: Float,
+    val swayAmpDp: Float,
+    val radiusDp: Float,
+    val delay: Float,
+    val isGoldTint: Boolean
+)
+
+private val TAP_HEARTH_SPARK_SPECS = listOf(
+    TapEmberSparkSpec(-0.028f, 0.03f, 0.21f, -0.012f, 2.8f, 3.8f, 0.00f, isGoldTint = true),
+    TapEmberSparkSpec(-0.012f, 0.04f, 0.25f, 0.008f, 3.2f, 4.4f, 0.04f, isGoldTint = false),
+    TapEmberSparkSpec(0.004f, 0.02f, 0.27f, -0.006f, 2.6f, 4.8f, 0.08f, isGoldTint = true),
+    TapEmberSparkSpec(0.019f, 0.04f, 0.22f, 0.014f, 3.0f, 3.9f, 0.12f, isGoldTint = false),
+    TapEmberSparkSpec(-0.020f, 0.01f, 0.17f, -0.010f, 2.2f, 3.1f, 0.16f, isGoldTint = true),
+    TapEmberSparkSpec(0.012f, 0.01f, 0.18f, 0.010f, 2.4f, 3.3f, 0.20f, isGoldTint = true),
+    TapEmberSparkSpec(0.030f, 0.03f, 0.15f, 0.016f, 2.0f, 2.9f, 0.22f, isGoldTint = false)
+)
+
+private val PET_EXTRA_HEARTH_SPARK_SPECS = listOf(
+    TapEmberSparkSpec(-0.005f, 0.05f, 0.29f, -0.014f, 3.4f, 4.6f, 0.14f, isGoldTint = true),
+    TapEmberSparkSpec(0.024f, 0.02f, 0.24f, 0.012f, 2.9f, 3.7f, 0.24f, isGoldTint = false)
+)
+
+private val TAP_LANTERN_SPARK_SPECS = listOf(
+    TapEmberSparkSpec(-0.010f, -0.01f, 0.13f, -0.006f, 1.8f, 3.1f, 0.06f, isGoldTint = true),
+    TapEmberSparkSpec(0.004f, -0.02f, 0.16f, 0.005f, 2.1f, 3.4f, 0.12f, isGoldTint = true),
+    TapEmberSparkSpec(0.014f, -0.01f, 0.11f, 0.008f, 1.6f, 2.7f, 0.18f, isGoldTint = false)
+)
+
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawSoftFireboxEmberMote(
+    center: Offset,
+    radiusPx: Float,
+    alpha: Float,
+    isGoldTint: Boolean = false
+) {
+    if (alpha <= 0.01f || radiusPx <= 0.5f) return
+    val outerRadius = radiusPx * 1.45f
+    val haloColor = if (isGoldTint) Color(0xFFFFB84A) else Color(0xFFFF8E32)
+    drawCircle(
+        brush = Brush.radialGradient(
+            colors = listOf(
+                haloColor.copy(alpha = (0.34f * alpha).coerceIn(0f, 0.42f)),
+                Color(0xFFE0641C).copy(alpha = (0.12f * alpha).coerceIn(0f, 0.18f)),
+                Color.Transparent
+            ),
+            center = center,
+            radius = outerRadius
+        ),
+        radius = outerRadius,
+        center = center,
+        blendMode = BlendMode.Screen
+    )
+    val coreRadius = radiusPx * 0.68f
+    drawCircle(
+        brush = Brush.radialGradient(
+            colors = listOf(
+                Color(0xFFFFF2C6).copy(alpha = (0.85f * alpha).coerceIn(0f, 0.90f)),
+                Color(0xFFFFBE55).copy(alpha = (0.45f * alpha).coerceIn(0f, 0.52f)),
+                Color.Transparent
+            ),
+            center = center,
+            radius = coreRadius
+        ),
+        radius = coreRadius,
+        center = center,
+        blendMode = BlendMode.Screen
+    )
+}
+
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawTapEmberSparkCluster(
+    origin: Offset,
+    widthPx: Float,
+    heightPx: Float,
+    progress: Float,
+    envelope: Float,
+    specs: List<TapEmberSparkSpec>,
+    intensity: Float = 1f
+) {
+    if (envelope <= 0.01f) return
+    specs.forEachIndexed { idx, spec ->
+        val localP = ((progress - spec.delay) / (1f - spec.delay)).coerceIn(0f, 1f)
+        if (localP <= 0f || localP >= 1f) return@forEachIndexed
+        val sparkFade = sin(localP * PI.toFloat()).coerceIn(0f, 1f)
+        val alpha = (sparkFade * envelope * intensity).coerceIn(0f, 1f)
+        if (alpha <= 0.02f) return@forEachIndexed
+        val sway = (if (idx % 2 == 0) 1f else -1f) *
+            spec.swayAmpDp.dp.toPx() *
+            sin(localP * 2.1f * PI.toFloat())
+        val cx = origin.x + widthPx * (spec.xOffsetFrac + spec.driftFrac * localP) + sway
+        val cy = origin.y + heightPx * spec.yOffsetFrac - heightPx * spec.riseFrac * localP
+        val rPx = spec.radiusDp.dp.toPx() * (1.08f - 0.32f * localP)
+        drawSoftFireboxEmberMote(
+            center = Offset(cx, cy),
+            radiusPx = rPx,
+            alpha = alpha,
+            isGoldTint = spec.isGoldTint
+        )
+    }
+}
 
 @Composable
 private fun CampfireHearthGlowAndEmbersOverlay(
     ambientStates: CampfireAmbientStates?,
+    isQuietSleepMode: Boolean,
     isFallbackPortraitLayout: Boolean,
+    flareStrength: Float = 0f,
+    isSyncing: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     Canvas(modifier = modifier) {
         val w = size.width
         val h = size.height
         val pulse = ambientStates?.hearthPulse?.value ?: 0.5f
+        val syncSwell = if (isSyncing) 0.55f + 0.30f * pulse else 0f
+        val flare = maxOf(flareStrength.coerceIn(0f, 1f), syncSwell)
 
-        // 1. Warm hearth fireplace pulse
-        val hearthCenter = Offset(
-            x = w * if (isFallbackPortraitLayout) 0.20f else 0.25f,
-            y = h * 0.43f
-        )
-        val hearthRadius = (w * 0.34f) * (0.94f + 0.12f * pulse)
-        val hearthAlpha = 0.085f + 0.065f * pulse
+        // 1. Warm hearth fireplace pulse (+ brief flare when tapping fire or syncing)
+        val hearthCenterX = when {
+            isQuietSleepMode -> 0.42f
+            isFallbackPortraitLayout -> 0.21f
+            else -> 0.43f
+        }
+        val hearthCenterY = when {
+            isQuietSleepMode -> 0.44f
+            isFallbackPortraitLayout -> 0.46f
+            else -> 0.56f
+        }
+        val hearthCenter = Offset(x = w * hearthCenterX, y = h * hearthCenterY)
+        val hearthRadius = (w * (0.30f + 0.09f * flare)) * (0.94f + 0.10f * pulse)
+        val hearthAlpha = (0.08f + 0.055f * pulse + 0.18f * flare).coerceIn(0f, 0.36f)
         drawCircle(
             brush = Brush.radialGradient(
                 colors = listOf(
-                    Color(0xFFFFA548).copy(alpha = hearthAlpha),
+                    Color(0xFFFFB259).copy(alpha = hearthAlpha),
                     Color(0xFFE0641C).copy(alpha = hearthAlpha * 0.48f),
                     Color.Transparent
                 ),
@@ -3304,51 +3198,129 @@ private fun CampfireHearthGlowAndEmbersOverlay(
                 radius = hearthRadius
             ),
             radius = hearthRadius,
-            center = hearthCenter
+            center = hearthCenter,
+            blendMode = BlendMode.Screen
         )
 
-        // 2. Warm tabletop lantern pulse
+        // 2. Warm tabletop lantern pulse aligned to the painted tavern lantern
         val lanternCenter = Offset(
-            x = w * if (isFallbackPortraitLayout) 0.84f else 0.13f,
-            y = h * if (isFallbackPortraitLayout) 0.62f else 0.68f
+            x = w * when {
+                isQuietSleepMode -> 0.16f
+                isFallbackPortraitLayout -> 0.84f
+                else -> 0.81f
+            },
+            y = h * when {
+                isQuietSleepMode -> 0.68f
+                isFallbackPortraitLayout -> 0.62f
+                else -> 0.60f
+            }
         )
-        val lanternRadius = (w * 0.20f) * (0.95f + 0.10f * (1f - pulse))
-        val lanternAlpha = 0.06f + 0.05f * (1f - pulse)
+        val lanternRadius = (w * (0.18f + 0.04f * flare)) * (0.95f + 0.08f * (1f - pulse))
+        val lanternAlpha = (0.055f + 0.045f * (1f - pulse) + 0.06f * flare).coerceIn(0f, 0.20f)
         drawCircle(
             brush = Brush.radialGradient(
                 colors = listOf(
                     Color(0xFFFFCC70).copy(alpha = lanternAlpha),
+                    Color(0xFFE88A2E).copy(alpha = lanternAlpha * 0.38f),
                     Color.Transparent
                 ),
                 center = lanternCenter,
                 radius = lanternRadius
             ),
             radius = lanternRadius,
-            center = lanternCenter
+            center = lanternCenter,
+            blendMode = BlendMode.Screen
         )
 
-        // 3. Sparse slow-drifting warm embers (only when ambient motion is active)
+        // 3. Three tiny, blurred, translucent fire-ember motes drifting strictly inside the fireplace opening
         val emberBase = ambientStates?.emberProgress?.value ?: return@Canvas
-        val emberColor = Color(0xFFFFC164)
-        val emberHaloColor = Color(0xFFFF8830)
-        HEARTH_EMBER_SPECS.forEach { spec ->
+        HEARTH_FIREBOX_EMBER_SPECS.forEach { spec ->
             val t = (emberBase + spec.phaseOffset) % 1f
             val fade = sin(t * PI.toFloat()).coerceIn(0f, 1f)
-            val baseX = w * (if (isFallbackPortraitLayout) spec.xFraction * 0.82f else spec.xFraction)
+            val baseXFraction = when {
+                isFallbackPortraitLayout -> (spec.xFraction - 0.22f).coerceIn(0.17f, 0.25f)
+                isQuietSleepMode -> (spec.xFraction - 0.01f).coerceIn(0.38f, 0.46f)
+                else -> spec.xFraction
+            }
+            val baseX = w * baseXFraction
             val swayPx = spec.swayAmplitudeDp.dp.toPx() * sin((t * 2f + spec.phaseOffset) * 2f * PI.toFloat())
-            val y = h * (spec.yStartFraction - spec.yRiseFraction * t)
-            val rPx = spec.radiusDp.dp.toPx()
-            val pos = Offset(baseX + swayPx, y)
-            drawCircle(
-                color = emberHaloColor.copy(alpha = 0.24f * fade),
-                radius = rPx * 2.2f,
-                center = pos
+            val yStart = if (isQuietSleepMode) spec.yStartFraction - 0.08f else spec.yStartFraction
+            val y = h * (yStart - spec.yRiseFraction * t)
+            val rPx = spec.radiusDp.dp.toPx() * (1f + 0.25f * flare)
+            drawSoftFireboxEmberMote(
+                center = Offset(baseX + swayPx, y),
+                radiusPx = rPx,
+                alpha = (0.55f + 0.30f * flare).coerceAtMost(0.85f) * fade
             )
-            drawCircle(
-                color = emberColor.copy(alpha = 0.72f * fade),
-                radius = rPx,
-                center = pos
-            )
+        }
+    }
+}
+
+@Composable
+private fun CampfireSyncEmberBurstOverlay(
+    isQuietSleepMode: Boolean,
+    isFallbackPortraitLayout: Boolean,
+    isSyncing: Boolean,
+    burstProgress: Float,
+    ambientPulse: Float,
+    modifier: Modifier = Modifier
+) {
+    val p = burstProgress.coerceIn(0f, 1f)
+    val burstEnvelope = if (p > 0f && p < 1f) sin(p * PI.toFloat()).coerceIn(0f, 1f) else 0f
+    val activeEnvelope = if (isSyncing) maxOf(burstEnvelope, 0.42f + 0.24f * ambientPulse) else burstEnvelope
+    if (activeEnvelope <= 0.01f) return
+
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        if (w <= 0f || h <= 0f) return@Canvas
+
+        val originX = w * when {
+            isQuietSleepMode -> 0.42f
+            isFallbackPortraitLayout -> 0.21f
+            else -> 0.43f
+        }
+        val originY = h * if (isQuietSleepMode) 0.46f else 0.56f
+
+        // Warm firelight bloom radiating softly from the fireplace opening during sync
+        val bloomRadius = maxOf(w, h) * (0.30f + 0.12f * activeEnvelope)
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(
+                    Color(0xFFFFD180).copy(alpha = 0.24f * activeEnvelope),
+                    Color(0xFFFF8A33).copy(alpha = 0.12f * activeEnvelope),
+                    Color.Transparent
+                ),
+                center = Offset(originX, originY),
+                radius = bloomRadius
+            ),
+            radius = bloomRadius,
+            center = Offset(originX, originY),
+            blendMode = BlendMode.Screen
+        )
+
+        // 3 tiny soft radial-gradient warm embers drifting strictly upward inside the fireplace opening
+        val fireboxMotes = listOf(
+            Triple(-0.020f, 0.16f, 3.4f),
+            Triple(0.004f, 0.20f, 3.8f),
+            Triple(0.022f, 0.15f, 3.1f)
+        )
+        val driver = if (p > 0f) p else ambientPulse
+        fireboxMotes.forEachIndexed { idx, (dxFrac, riseFrac, radiusDpVal) ->
+            val delay = idx * 0.08f
+            val localP = ((driver - delay) / (1f - delay)).coerceIn(0f, 1f)
+            val moteAlpha = sin(localP * PI.toFloat()).coerceIn(0f, 1f) * activeEnvelope
+            if (moteAlpha > 0.02f) {
+                val sway = (if (idx % 2 == 0) 1f else -1f) * 3.dp.toPx() * sin(localP * 2f * PI.toFloat())
+                val ex = originX + w * dxFrac + sway
+                val ey = originY + h * 0.04f - h * riseFrac * localP
+                val rPx = radiusDpVal.dp.toPx() * (1.10f - 0.25f * localP)
+                drawSoftFireboxEmberMote(
+                    center = Offset(ex, ey),
+                    radiusPx = rPx,
+                    alpha = moteAlpha
+                )
+            }
         }
     }
 }
@@ -3414,8 +3386,9 @@ private fun QuietSleepClassEnvironmentalAccents(
 }
 
 /**
- * Transient ~900ms sleepy blink / drowsy "zZ" overlay shown when tapping Maru in Quiet Sleep.
- * Uses pure Canvas vector paths (no captions or wake triggers) and adapts to container bounds.
+ * Transient warm firelight hush & gentle rising hearth embers shown when tapping Maru in Quiet Sleep
+ * (paired with the painted ear-lift peek frame). Uses only soft radial-gradient light blooms and
+ * painterly embers — zero vector icons, hearts, or stickers; particles pause under [reducedMotion].
  */
 @Composable
 private fun CampfireSleepyBlinkOverlay(
@@ -3423,181 +3396,776 @@ private fun CampfireSleepyBlinkOverlay(
     reducedMotion: Boolean,
     modifier: Modifier = Modifier
 ) {
-    val warmCream = Color(0xFFFFE7B8)
-    val warmAmber = Color(0xFFFFB74D)
+    val warmCream = Color(0xFFFFE0A3)
+    val warmAmber = Color(0xFFFFA840)
     val p = progress.coerceIn(0f, 1f)
-    val envelope = if (reducedMotion) 0.78f else sin(p * PI).toFloat().coerceIn(0f, 1f)
+    val envelope = if (reducedMotion) 0.62f else sin(p * PI).toFloat().coerceIn(0f, 1f)
 
     Canvas(modifier = modifier) {
         val w = size.width
         val h = size.height
         if (w <= 0f || h <= 0f || envelope <= 0.01f) return@Canvas
 
-        // Soft drowsy firelight halo centered on Maru's resting spot
-        val haloCenter = Offset(w * 0.50f, h * 0.58f)
-        val haloRadius = maxOf(w, h) * 0.30f
+        // Soft warm hearth glow swelling gently from the fireplace toward Maru's rug
+        val hearthCenter = Offset(w * 0.42f, h * 0.46f)
+        val hearthRadius = maxOf(w, h) * (0.28f + 0.06f * envelope)
         drawCircle(
             brush = Brush.radialGradient(
                 colors = listOf(
-                    warmAmber.copy(alpha = 0.16f * envelope),
-                    warmCream.copy(alpha = 0.05f * envelope),
+                    warmAmber.copy(alpha = 0.22f * envelope),
+                    Color(0xFFE06B22).copy(alpha = 0.09f * envelope),
                     Color.Transparent
                 ),
-                center = haloCenter,
-                radius = haloRadius
+                center = hearthCenter,
+                radius = hearthRadius
             ),
-            radius = haloRadius,
-            center = haloCenter
+            radius = hearthRadius,
+            center = hearthCenter,
+            blendMode = BlendMode.Screen
         )
 
-        // Two gentle rising "z" / "Z" drowsy wisps above Maru (vector strokes, zero text clutter)
-        fun drawSleepZ(cx: Float, cy: Float, zSize: Float, alpha: Float) {
-            if (alpha <= 0.02f) return
-            val path = Path().apply {
-                moveTo(cx - zSize * 0.45f, cy - zSize * 0.42f)
-                lineTo(cx + zSize * 0.45f, cy - zSize * 0.42f)
-                lineTo(cx - zSize * 0.45f, cy + zSize * 0.42f)
-                lineTo(cx + zSize * 0.45f, cy + zSize * 0.42f)
-            }
-            drawPath(
-                path = path,
-                color = warmCream.copy(alpha = alpha),
-                style = Stroke(
-                    width = (zSize * 0.16f).coerceAtLeast(1.8f),
-                    cap = StrokeCap.Round,
-                    join = StrokeJoin.Round
-                )
+        // Subtle warm tabletop lantern lift on the left tavern bench
+        val lanternCenter = Offset(w * 0.16f, h * 0.68f)
+        val lanternRadius = maxOf(w, h) * (0.16f + 0.03f * envelope)
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(
+                    warmCream.copy(alpha = 0.14f * envelope),
+                    warmAmber.copy(alpha = 0.05f * envelope),
+                    Color.Transparent
+                ),
+                center = lanternCenter,
+                radius = lanternRadius
+            ),
+            radius = lanternRadius,
+            center = lanternCenter,
+            blendMode = BlendMode.Screen
+        )
+
+        // Cozy low-alpha firelight wash on the rug around sleeping Maru
+        val rugCenter = Offset(w * 0.50f, h * 0.64f)
+        val rugRadius = maxOf(w, h) * 0.26f
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(
+                    warmCream.copy(alpha = 0.14f * envelope),
+                    warmAmber.copy(alpha = 0.05f * envelope),
+                    Color.Transparent
+                ),
+                center = rugCenter,
+                radius = rugRadius
+            ),
+            radius = rugRadius,
+            center = rugCenter,
+            blendMode = BlendMode.Screen
+        )
+
+        // Cozy rising amber/gold ember cluster from fireplace & lantern (disabled when reducedMotion == true)
+        if (!reducedMotion) {
+            drawTapEmberSparkCluster(
+                origin = hearthCenter,
+                widthPx = w,
+                heightPx = h,
+                progress = p,
+                envelope = envelope,
+                specs = TAP_HEARTH_SPARK_SPECS.take(5),
+                intensity = 0.85f
+            )
+            drawTapEmberSparkCluster(
+                origin = lanternCenter,
+                widthPx = w,
+                heightPx = h,
+                progress = p,
+                envelope = envelope,
+                specs = TAP_LANTERN_SPARK_SPECS.take(2),
+                intensity = 0.72f
             )
         }
-
-        val unit = minOf(w, h)
-        val drift1 = if (reducedMotion) 0.35f else p
-        val drift2 = if (reducedMotion) 0.55f else ((p - 0.16f) / 0.84f).coerceIn(0f, 1f)
-        val alpha1 = if (reducedMotion) 0.72f else sin(drift1 * PI).toFloat().coerceIn(0f, 1f) * 0.82f
-        val alpha2 = if (reducedMotion) 0.56f else sin(drift2 * PI).toFloat().coerceIn(0f, 1f) * 0.70f
-
-        drawSleepZ(
-            cx = w * (0.56f + 0.03f * drift1),
-            cy = h * (0.40f - 0.14f * drift1),
-            zSize = unit * 0.068f,
-            alpha = alpha1
-        )
-        drawSleepZ(
-            cx = w * (0.61f + 0.04f * drift2),
-            cy = h * (0.31f - 0.15f * drift2),
-            zSize = unit * 0.092f,
-            alpha = alpha2
-        )
     }
 }
 
 /**
- * Transient ~800ms happy perk / golden hearth-spark particle burst shown when tapping Maru
- * while he is awake in his active 9-class Campfire scene.
+ * Atmospheric ~720ms–1050ms hearth, lantern, and totem/class-rune light bloom + cozy rising ember
+ * spark cluster triggered on tapping or petting Maru. Uses exclusively soft radial-gradient embers
+ * and light blooms — zero flat vector hearts, stars, emoji, or solid stickers; disables particle
+ * motion cleanly under [reducedMotion].
  */
 @Composable
-private fun CampfireAwakeSparkOverlay(
+private fun CampfireHearthLightResponseOverlay(
     progress: Float,
+    activeClass: com.example.domain.WowClass?,
     accentColor: Color,
+    isLongPressPet: Boolean,
+    isQuietSleepMode: Boolean,
+    isFallbackPortraitLayout: Boolean,
     reducedMotion: Boolean,
     modifier: Modifier = Modifier
 ) {
-    val goldCore = Color(0xFFFFE082)
-    val emberOrange = Color(0xFFFFA726)
     val p = progress.coerceIn(0f, 1f)
-    val envelope = if (reducedMotion) 0.82f else sin(p * PI).toFloat().coerceIn(0f, 1f)
+    val envelope = if (reducedMotion) {
+        0.58f
+    } else {
+        sin(p.toDouble().pow(0.75) * PI).toFloat().coerceIn(0f, 1f)
+    }
+    if (envelope <= 0.01f) return
+
+    val warmthBoost = if (isLongPressPet) 1.24f else 1.0f
 
     Canvas(modifier = modifier) {
         val w = size.width
         val h = size.height
-        if (w <= 0f || h <= 0f || envelope <= 0.01f) return@Canvas
+        if (w <= 0f || h <= 0f) return@Canvas
 
-        val unit = minOf(w, h)
-
-        // Warm golden perk halo around Maru's head
-        val glowCenter = Offset(w * 0.50f, h * 0.42f)
-        val glowRadius = maxOf(w, h) * (0.24f + 0.08f * p)
+        // 1. Warm ambient firelight swell radiating from the hearth opening & across the floor
+        val hearthCenter = Offset(
+            x = w * when {
+                isQuietSleepMode -> 0.42f
+                isFallbackPortraitLayout -> 0.21f
+                else -> 0.43f
+            },
+            y = h * when {
+                isQuietSleepMode -> 0.46f
+                isFallbackPortraitLayout -> 0.48f
+                else -> 0.56f
+            }
+        )
+        val hearthRadius = maxOf(w, h) * (0.31f + 0.08f * envelope)
         drawCircle(
             brush = Brush.radialGradient(
                 colors = listOf(
-                    goldCore.copy(alpha = 0.22f * envelope),
-                    accentColor.copy(alpha = 0.10f * envelope),
+                    Color(0xFFFFD484).copy(alpha = (0.24f * warmthBoost * envelope).coerceAtMost(0.35f)),
+                    Color(0xFFE87A24).copy(alpha = (0.12f * warmthBoost * envelope).coerceAtMost(0.20f)),
                     Color.Transparent
                 ),
-                center = glowCenter,
-                radius = glowRadius
+                center = hearthCenter,
+                radius = hearthRadius
             ),
-            radius = glowRadius,
-            center = glowCenter
+            radius = hearthRadius,
+            center = hearthCenter,
+            blendMode = BlendMode.Screen
         )
 
-        // 4-point hearth spark star helper
-        fun drawSparkStar(cx: Float, cy: Float, r: Float, color: Color, alpha: Float) {
-            if (alpha <= 0.02f || r <= 0.5f) return
-            val inner = r * 0.32f
-            val path = Path().apply {
-                moveTo(cx, cy - r)
-                lineTo(cx + inner, cy - inner)
-                lineTo(cx + r, cy)
-                lineTo(cx + inner, cy + inner)
-                lineTo(cx, cy + r)
-                lineTo(cx - inner, cy + inner)
-                lineTo(cx - r, cy)
-                lineTo(cx - inner, cy - inner)
-                close()
-            }
-            drawPath(path = path, color = color.copy(alpha = alpha))
-        }
-
-        // Tiny warm hearth-heart rising gently above Maru's crown
-        val heartT = if (reducedMotion) 0.35f else p
-        val heartAlpha = (if (reducedMotion) 0.80f else sin(heartT * PI).toFloat().coerceIn(0f, 1f)) * 0.90f
-        if (heartAlpha > 0.02f) {
-            val hx = w * 0.50f
-            val hy = h * (0.34f - 0.18f * heartT)
-            val hs = unit * (0.045f + 0.014f * (1f - heartT))
-            val heartPath = Path().apply {
-                moveTo(hx, hy + hs * 0.72f)
-                cubicTo(hx - hs * 1.15f, hy + hs * 0.05f, hx - hs * 0.85f, hy - hs * 0.95f, hx, hy - hs * 0.28f)
-                cubicTo(hx + hs * 0.85f, hy - hs * 0.95f, hx + hs * 1.15f, hy + hs * 0.05f, hx, hy + hs * 0.72f)
-                close()
-            }
-            drawPath(path = heartPath, color = goldCore.copy(alpha = heartAlpha))
-        }
-
-        // Seven golden/ember hearth-spark particles arcing upward around Maru
-        val sparks = listOf(
-            Triple(0.36f, -0.05f, 0.036f),
-            Triple(0.42f, -0.03f, 0.028f),
-            Triple(0.46f, -0.01f, 0.022f),
-            Triple(0.54f, 0.01f, 0.024f),
-            Triple(0.58f, 0.03f, 0.032f),
-            Triple(0.64f, 0.05f, 0.030f),
-            Triple(0.50f, 0.00f, 0.026f)
+        val floorSpillCenter = Offset(
+            x = w * if (isFallbackPortraitLayout) 0.48f else 0.50f,
+            y = h * 0.78f
         )
-        sparks.forEachIndexed { idx, (baseX, dx, sizeFrac) ->
-            val phaseOffset = (idx % 3) * 0.07f
-            val localP = if (reducedMotion) 0.42f else ((p - phaseOffset) / (1f - phaseOffset)).coerceIn(0f, 1f)
-            val sparkAlpha = if (reducedMotion) 0.76f else sin(localP * PI).toFloat().coerceIn(0f, 1f) * 0.92f
-            val sx = w * (baseX + dx * localP)
-            val sy = h * (0.46f - (0.24f + (idx % 3) * 0.05f) * localP)
-            val sparkColor = when (idx % 3) {
-                0 -> goldCore
-                1 -> emberOrange
-                else -> accentColor
+        val floorSpillRadius = maxOf(w, h) * (0.34f + 0.04f * envelope)
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(
+                    Color(0xFFFFB85C).copy(alpha = (0.12f * warmthBoost * envelope).coerceAtMost(0.18f)),
+                    Color(0xFFD96D1F).copy(alpha = (0.04f * warmthBoost * envelope).coerceAtMost(0.08f)),
+                    Color.Transparent
+                ),
+                center = floorSpillCenter,
+                radius = floorSpillRadius
+            ),
+            radius = floorSpillRadius,
+            center = floorSpillCenter,
+            blendMode = BlendMode.Screen
+        )
+
+        // 2. Soft tabletop lantern glow swell matching the painted lantern
+        val lanternCenter = Offset(
+            x = w * when {
+                isQuietSleepMode -> 0.16f
+                isFallbackPortraitLayout -> 0.84f
+                else -> 0.81f
+            },
+            y = h * when {
+                isQuietSleepMode -> 0.68f
+                isFallbackPortraitLayout -> 0.62f
+                else -> 0.60f
             }
-            if (idx % 2 == 0) {
-                drawSparkStar(sx, sy, unit * sizeFrac, sparkColor, sparkAlpha)
+        )
+        val lanternRadius = maxOf(w, h) * (0.18f + 0.045f * envelope)
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(
+                    Color(0xFFFFDC92).copy(alpha = (0.18f * warmthBoost * envelope).coerceAtMost(0.26f)),
+                    Color(0xFFE89432).copy(alpha = (0.07f * warmthBoost * envelope).coerceAtMost(0.12f)),
+                    Color.Transparent
+                ),
+                center = lanternCenter,
+                radius = lanternRadius
+            ),
+            radius = lanternRadius,
+            center = lanternCenter,
+            blendMode = BlendMode.Screen
+        )
+
+        // 3. Faint diffused totem rune glow (Shaman's painted blue swirl) or subtle class-tinted hearth wash
+        if (!isQuietSleepMode && !isFallbackPortraitLayout) {
+            val isShaman = activeClass == com.example.domain.WowClass.SHAMAN
+            val runeCenter = if (isShaman) Offset(w * 0.34f, h * 0.68f) else Offset(w * 0.36f, h * 0.64f)
+            val runeRadius = maxOf(w, h) * (if (isShaman) 0.15f else 0.14f) * (0.94f + 0.12f * envelope)
+            val runeCoreColor = if (isShaman) Color(0xFF66C8FF) else accentColor
+            val runeMidColor = if (isShaman) Color(0xFF1F7AE0) else accentColor
+            val runePeakAlpha = if (isShaman) 0.22f else 0.11f
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        runeCoreColor.copy(alpha = runePeakAlpha * envelope),
+                        runeMidColor.copy(alpha = runePeakAlpha * 0.42f * envelope),
+                        Color.Transparent
+                    ),
+                    center = runeCenter,
+                    radius = runeRadius
+                ),
+                radius = runeRadius,
+                center = runeCenter,
+                blendMode = BlendMode.Screen
+            )
+        }
+
+        // 4. Cozy cluster of glowing amber/gold sparks rising gently from the hearth & lantern
+        if (!reducedMotion) {
+            val hearthSparks = if (isLongPressPet) {
+                TAP_HEARTH_SPARK_SPECS + PET_EXTRA_HEARTH_SPARK_SPECS
             } else {
-                drawCircle(
-                    color = sparkColor.copy(alpha = sparkAlpha),
-                    radius = unit * sizeFrac * 0.55f,
-                    center = Offset(sx, sy)
+                TAP_HEARTH_SPARK_SPECS
+            }
+            drawTapEmberSparkCluster(
+                origin = hearthCenter,
+                widthPx = w,
+                heightPx = h,
+                progress = p,
+                envelope = envelope,
+                specs = hearthSparks,
+                intensity = if (isLongPressPet) 1.0f else 0.90f
+            )
+            drawTapEmberSparkCluster(
+                origin = lanternCenter,
+                widthPx = w,
+                heightPx = h,
+                progress = p,
+                envelope = envelope,
+                specs = TAP_LANTERN_SPARK_SPECS,
+                intensity = if (isLongPressPet) 0.88f else 0.78f
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun CampfireHearthHeroArtworkSection(
+    activeHero: ForeverCharacter?,
+    mascot: MaruMascotContext,
+    isQuietSleepMode: Boolean,
+    reducedMotion: Boolean,
+    maruMood: CampfireMaruMood,
+    unlockedKeepsakeKinds: Set<HearthKeepsakeKind>,
+    heroClassBorderAccent: Color?,
+    isOffline: Boolean,
+    gearMemory: CampfireMemory?,
+    activeHeroKeepsakes: List<com.example.data.HearthKeepsakeRecord>,
+    currentNowMs: Long,
+    hearthReaction: HearthHeroReactionState
+) {
+    val showClassHero = mascot.matchClassLook &&
+        MaruMascotResolver.hasCustomArtworkFor(MaruMascotScene.CAMPFIRE_HERO, mascot.activeClass)
+    val isWideScene = MaruMascotResolver.hasDedicatedWideScene(
+        scene = MaruMascotScene.CAMPFIRE_HERO,
+        wowClass = mascot.activeClass,
+        matchClassLook = mascot.matchClassLook
+    )
+    val openDrawableRes = MaruMascotResolver.resolveDrawableRes(
+        scene = MaruMascotScene.CAMPFIRE_HERO,
+        activeClass = mascot.activeClass,
+        matchClassLook = mascot.matchClassLook
+    )
+    val blinkDrawableRes = MaruMascotResolver.resolveBlinkDrawableRes(
+        scene = MaruMascotScene.CAMPFIRE_HERO,
+        activeClass = mascot.activeClass,
+        matchClassLook = mascot.matchClassLook
+    )
+    val showClosedEyes = blinkDrawableRes != null && (
+        (reducedMotion && hearthReaction.reducedMotionPoseActive) ||
+            (!reducedMotion && (hearthReaction.isBlinking || hearthReaction.isLongPressPetting))
+    )
+    val showFallbackAck = blinkDrawableRes == null && (
+        (reducedMotion && hearthReaction.reducedMotionPoseActive) ||
+            (!reducedMotion && hearthReaction.fallbackAckActive)
+    )
+    val activeHeroDrawableRes = if (blinkDrawableRes != null && showClosedEyes) {
+        blinkDrawableRes
+    } else {
+        openDrawableRes
+    }
+    val heroStateDescription = when {
+        isQuietSleepMode && hearthReaction.isQuietPeeking -> "Maru peeking sleepily from the hearth rug"
+        isQuietSleepMode && hearthReaction.isLongPressPetting -> "Maru purring warmly by the hearth"
+        isQuietSleepMode -> "Maru curled asleep by the hearth"
+        hearthReaction.isLongPressPetting -> "Maru squinting happily from hearthside petting"
+        showClosedEyes && reducedMotion -> "Maru resting pose with eyes closed"
+        showClosedEyes -> "Maru blinking"
+        showFallbackAck && reducedMotion -> "Maru static hearth highlight active"
+        showFallbackAck -> "Maru hearth acknowledgement"
+        else -> "Maru watching by the hearth"
+    }
+
+    val context = LocalContext.current
+    val hintPrefs = remember(context) {
+        context.getSharedPreferences("maru_campfire_ui_prefs", Context.MODE_PRIVATE)
+    }
+    var tapHintDismissed by remember(hintPrefs) {
+        mutableStateOf(hintPrefs.getBoolean("maru_tap_hint_dismissed", false))
+    }
+    fun dismissTapHint() {
+        if (!tapHintDismissed) {
+            tapHintDismissed = true
+            hintPrefs.edit().putBoolean("maru_tap_hint_dismissed", true).apply()
+        }
+    }
+
+    val showAwakeTapEffect = !isQuietSleepMode && (
+        (!reducedMotion && (hearthReaction.isAwakeTapReacting || hearthReaction.isLongPressPetting)) ||
+            (reducedMotion && hearthReaction.reducedMotionPoseActive)
+    )
+    val showPetSparkEffect = hearthReaction.isLongPressPetting && !reducedMotion
+    val hearthFlareStrength = rememberHearthFlareStrength(
+        flareTriggerNonce = hearthReaction.hearthFlareNonce,
+        reducedMotion = reducedMotion
+    )
+
+    val isFallbackPortraitLayout = !isQuietSleepMode && !isWideScene
+    val ambientStates = rememberCampfireAmbientStates(
+        enabled = !reducedMotion && !LocalInspectionMode.current
+    )
+    val wideSceneAlignment = resolveCampfireHeroAlignment(
+        wowClass = mascot.activeClass,
+        matchClassLook = mascot.matchClassLook
+    )
+    val tapMotionProgress = when {
+        hearthReaction.isLongPressPetting -> hearthReaction.petEffectProgress
+        isQuietSleepMode && hearthReaction.isQuietPeeking -> hearthReaction.quietPeekProgress
+        hearthReaction.isAwakeTapReacting -> hearthReaction.awakeTapProgress
+        else -> 0f
+    }
+    // Keep the tavern illustration completely grounded (zero whole-image shake/wobble/bleed zoom)
+    val tapMotion = computeCampfireTapMotion(
+        progress = tapMotionProgress,
+        isLongPressPet = hearthReaction.isLongPressPetting,
+        isQuietSleepMode = isQuietSleepMode,
+        reducedMotion = reducedMotion
+    )
+
+    // Tappable Maru Hearth Artwork (grounded illustration + blink/peek frames + warm hearth/lantern glow & rising ember sparks)
+    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+        val heroHeight = if (isQuietSleepMode) {
+            190.dp
+        } else {
+            minOf(176.dp, (maxWidth / 1.78f).coerceAtLeast(156.dp))
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(heroHeight)
+                .clip(RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp))
+                .semantics {
+                    stateDescription = heroStateDescription
+                }
+                .combinedClickable(
+                    role = Role.Button,
+                    onClickLabel = when {
+                        isQuietSleepMode -> "Pet sleeping Maru"
+                        reducedMotion -> "Toggle Maru hearth pose"
+                        else -> "Pet awake Maru"
+                    },
+                    onLongClickLabel = "Warm hearthside pet for Maru",
+                    onLongClick = {
+                        dismissTapHint()
+                        hearthReaction.onLongPressMaru(isQuietSleepMode, reducedMotion)
+                    },
+                    onClick = {
+                        dismissTapHint()
+                        hearthReaction.onTapMaru(isQuietSleepMode, reducedMotion, blinkDrawableRes != null)
+                    }
+                )
+                .testTag("campfire_maru_tap_target")
+        ) {
+            AnimatedContent(
+                targetState = isQuietSleepMode,
+                transitionSpec = {
+                    if (reducedMotion) {
+                        EnterTransition.None togetherWith ExitTransition.None
+                    } else {
+                        fadeIn(tween(220)) togetherWith fadeOut(tween(180))
+                    }
+                },
+                label = "campfire_quiet_vs_active_scene"
+            ) { quietMode ->
+                if (quietMode) {
+                    val sleepRes = MaruMascotResolver.quietSleepDrawableRes()
+                    val peekRes = MaruMascotResolver.quietPeekDrawableRes()
+                    val quietDescription = if (hearthReaction.isQuietPeeking) {
+                        "Maru lifting one ear and peeking sleepily from the hearth rug"
+                    } else {
+                        "Maru curled asleep beside the tavern fireplace"
+                    }
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        if (reducedMotion) {
+                            Image(
+                                painter = painterResource(if (hearthReaction.isQuietPeeking) peekRes else sleepRes),
+                                contentDescription = quietDescription,
+                                contentScale = ContentScale.Crop,
+                                alignment = Alignment.Center,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .testTag(if (hearthReaction.isQuietPeeking) "campfire_maru_quiet_peek" else "campfire_maru_quiet_sleep")
+                            )
+                        } else {
+                            AnimatedContent(
+                                targetState = hearthReaction.isQuietPeeking,
+                                transitionSpec = { fadeIn(tween(140)) togetherWith fadeOut(tween(180)) },
+                                label = "quiet_maru_peek_transition"
+                            ) { peeking ->
+                                Image(
+                                    painter = painterResource(if (peeking) peekRes else sleepRes),
+                                    contentDescription = quietDescription,
+                                    contentScale = ContentScale.Crop,
+                                    alignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .testTag(if (peeking) "campfire_maru_quiet_peek" else "campfire_maru_quiet_sleep")
+                                )
+                            }
+                        }
+                        QuietSleepClassEnvironmentalAccents(
+                            activeClass = activeHero?.wowClass ?: mascot.activeClass,
+                            reducedMotion = reducedMotion
+                        )
+                        com.example.ui.components.HearthRoomKeepsakeOverlay(
+                            unlockedKinds = unlockedKeepsakeKinds,
+                            ambientPhaseState = ambientStates?.keepsakePhase,
+                            reducedMotion = reducedMotion
+                        )
+                        if (hearthReaction.isQuietPeeking && hearthReaction.showQuietTapSleepyZs) {
+                            CampfireSleepyBlinkOverlay(
+                                progress = if (reducedMotion) 0.45f else hearthReaction.quietPeekProgress,
+                                reducedMotion = reducedMotion,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .testTag("campfire_sleep_blink_effect")
+                            )
+                        }
+                    }
+                } else if (isWideScene) {
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        Image(
+                            painter = painterResource(activeHeroDrawableRes),
+                            contentDescription = MaruMascotResolver.contentDescription(
+                                MaruMascotScene.CAMPFIRE_HERO,
+                                mascot.activeClass,
+                                mascot.matchClassLook
+                            ),
+                            contentScale = ContentScale.Crop,
+                            alignment = wideSceneAlignment,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .then(
+                                    if (showClosedEyes) Modifier.testTag("campfire_maru_blink_frame")
+                                    else if (showClassHero) Modifier.testTag("campfire_class_maru_art")
+                                    else Modifier
+                                )
+                        )
+                        if (ambientStates != null && blinkDrawableRes != null && !hearthReaction.isBlinking) {
+                            Image(
+                                painter = painterResource(blinkDrawableRes),
+                                contentDescription = null,
+                                contentScale = ContentScale.Crop,
+                                alignment = wideSceneAlignment,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .graphicsLayer {
+                                        alpha = if (ambientStates.idleBlink.value > 0.5f) 1f else 0f
+                                    }
+                            )
+                        }
+                        if (showFallbackAck) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .border(
+                                        width = 2.dp,
+                                        color = (heroClassBorderAccent ?: MaterialTheme.maruColors.coinGold).copy(alpha = 0.72f),
+                                        shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)
+                                    )
+                            )
+                        }
+                    }
+                } else {
+                    // Single-dog fallback composition: steady dog-free hearth backdrop + steady rounded-card class portrait
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        Image(
+                            painter = painterResource(MaruMascotResolver.hearthFallbackBackdropRes()),
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            alignment = Alignment.Center,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .testTag("campfire_dogfree_hearth_backdrop")
+                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(
+                                    Brush.verticalGradient(
+                                        listOf(
+                                            Color.Black.copy(alpha = 0.16f),
+                                            MaterialTheme.colorScheme.surface.copy(alpha = 0.48f)
+                                        )
+                                    )
+                                )
+                        )
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.surface,
+                            border = BorderStroke(
+                                width = if (showFallbackAck) 2.5.dp else 1.5.dp,
+                                color = if (showFallbackAck) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.maruColors.coinGold.copy(alpha = 0.85f)
+                                }
+                            ),
+                            shadowElevation = 4.dp,
+                            modifier = Modifier
+                                .size(134.dp)
+                                .align(Alignment.Center)
+                        ) {
+                            Image(
+                                painter = painterResource(openDrawableRes),
+                                contentDescription = MaruMascotResolver.contentDescription(
+                                    MaruMascotScene.CAMPFIRE_HERO,
+                                    mascot.activeClass,
+                                    mascot.matchClassLook
+                                ),
+                                contentScale = ContentScale.Crop,
+                                alignment = Alignment.TopCenter,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .then(if (showClassHero) Modifier.testTag("campfire_class_maru_art") else Modifier)
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Subtle ambient hearth/lantern glow pulse + sparse rising embers (freezes when reducedMotion == true)
+            CampfireHearthGlowAndEmbersOverlay(
+                ambientStates = ambientStates,
+                isQuietSleepMode = isQuietSleepMode,
+                isFallbackPortraitLayout = isFallbackPortraitLayout,
+                flareStrength = maxOf(hearthFlareStrength, tapMotion.lightEnvelope * 0.40f),
+                isSyncing = hearthReaction.isSyncingActive && !reducedMotion,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .testTag(
+                        if (ambientStates != null) "campfire_ambient_effects_active"
+                        else "campfire_ambient_effects_frozen"
+                    )
+            )
+
+            // Warm fireplace ember burst & firelight swell during Sync All and on sync completion
+            if (!reducedMotion && (hearthReaction.isSyncingActive || hearthReaction.isSyncBurstActive)) {
+                CampfireSyncEmberBurstOverlay(
+                    isQuietSleepMode = isQuietSleepMode,
+                    isFallbackPortraitLayout = isFallbackPortraitLayout,
+                    isSyncing = hearthReaction.isSyncingActive,
+                    burstProgress = hearthReaction.syncBurstProgress,
+                    ambientPulse = ambientStates?.hearthPulse?.value ?: 0.5f,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .testTag("campfire_sync_ember_burst")
+                )
+            }
+
+            // Pure atmospheric Canvas prop steam/emerald shimmer/sleep Z wisps & post-sync aura
+            CampfireAtmosphericPropEffects(
+                isQuietSleepMode = isQuietSleepMode,
+                unlockedKinds = unlockedKeepsakeKinds,
+                ambientPhase = ambientStates?.keepsakePhase?.value ?: 0.35f,
+                mood = maruMood,
+                reducedMotion = reducedMotion,
+                activePropReaction = hearthReaction.activePropReaction,
+                propReactionProgress = if (reducedMotion && hearthReaction.activePropReaction != null) 0.5f else hearthReaction.propReactionProgress,
+                postSyncGlowStrength = if (maruMood == CampfireMaruMood.ALERT_POST_SYNC) {
+                    if (reducedMotion) 0.55f else 0.72f + 0.28f * (ambientStates?.hearthPulse?.value ?: 0.5f)
+                } else 0f,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .testTag("campfire_mood_${maruMood.name.lowercase()}")
+            )
+
+            // Soft warm hearth, lantern, and totem light pulse when awake-tapped or long-press petted
+            if (showAwakeTapEffect || showPetSparkEffect) {
+                CampfireHearthLightResponseOverlay(
+                    progress = when {
+                        reducedMotion -> 0.35f
+                        hearthReaction.isLongPressPetting -> hearthReaction.petEffectProgress
+                        else -> hearthReaction.awakeTapProgress
+                    },
+                    activeClass = activeHero?.wowClass ?: mascot.activeClass,
+                    accentColor = if (hearthReaction.isLongPressPetting) WarmHearthAmber else (heroClassBorderAccent ?: MaterialTheme.maruColors.coinGold),
+                    isLongPressPet = hearthReaction.isLongPressPetting,
+                    isQuietSleepMode = isQuietSleepMode,
+                    isFallbackPortraitLayout = isFallbackPortraitLayout,
+                    reducedMotion = reducedMotion,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .testTag(if (hearthReaction.isLongPressPetting) "campfire_pet_spark_effect" else "campfire_awake_tap_effect")
+                )
+            }
+
+            // Interactive touch hotspots directly over the painted keepsakes, mug, and hearth fire
+            if (isQuietSleepMode) {
+                CampfireHearthPropTouchLayer(
+                    unlockedKinds = unlockedKeepsakeKinds,
+                    onTapProp = { prop ->
+                        val resolvedNote = resolveHearthPropMemoryNote(
+                            prop = prop,
+                            hero = activeHero,
+                            campfireMemory = gearMemory,
+                            keepsakes = activeHeroKeepsakes,
+                            nowMs = currentNowMs
+                        )
+                        hearthReaction.onTapSceneProp(prop, resolvedNote)
+                    },
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+
+            // Top-right Offline badge only (strictly zero reaction captions on sleep/peek)
+            if (isOffline) {
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = MaterialTheme.maruColors.volatilityAmberContainer.copy(alpha = 0.94f),
+                    border = BorderStroke(1.dp, MaterialTheme.maruColors.volatilityAmber.copy(alpha = 0.65f)),
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(10.dp)
+                        .testTag("campfire_offline_badge")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.CloudOff,
+                            contentDescription = "Offline mode",
+                            tint = MaterialTheme.maruColors.volatilityAmber,
+                            modifier = Modifier.size(13.dp)
+                        )
+                        Text(
+                            text = "Offline",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.maruColors.volatilityAmber,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    // Small dismissible affordance hint below the hero art (never overlaid on sleep/peek artwork)
+    if (!tapHintDismissed && hearthReaction.selectedPropMemoryNote == null) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 16.dp, end = 8.dp, top = 2.dp)
+                .testTag("campfire_maru_tap_hint"),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = "Tap Maru to say hi, or hold to pet.",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.maruColors.mutedText,
+                modifier = Modifier.weight(1f)
+            )
+            IconButton(
+                onClick = ::dismissTapHint,
+                modifier = Modifier
+                    .size(32.dp)
+                    .testTag("campfire_maru_tap_hint_dismiss")
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Close,
+                    contentDescription = "Dismiss Maru tap hint",
+                    tint = MaterialTheme.maruColors.mutedText,
+                    modifier = Modifier.size(14.dp)
                 )
             }
         }
     }
+
+    // Warm sketchbook memory note rendered cleanly below the artwork when tapping a hearth prop
+    AnimatedVisibility(visible = hearthReaction.selectedPropMemoryNote != null) {
+        hearthReaction.selectedPropMemoryNote?.let { note ->
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = BorderStroke(1.dp, MaterialTheme.maruColors.coinGold.copy(alpha = 0.45f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 8.dp)
+                    .clickable(onClickLabel = "Dismiss hearth memory note") {
+                        hearthReaction.selectedPropMemoryNote = null
+                    }
+                    .testTag("campfire_prop_memory_note")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.AutoStories,
+                        contentDescription = null,
+                        tint = MaterialTheme.maruColors.coinGold,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Text(
+                            text = note.title,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.testTag("campfire_prop_memory_title")
+                        )
+                        Text(
+                            text = note.body,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+        }
+    }
 }
+
+internal fun resolveCampfireHeroAlignment(
+    wowClass: com.example.domain.WowClass?,
+    matchClassLook: Boolean
+): Alignment {
+    if (!matchClassLook) return Alignment.TopCenter
+    return when (wowClass) {
+        com.example.domain.WowClass.SHAMAN -> BiasAlignment(0.24f, -0.82f)
+        com.example.domain.WowClass.PRIEST -> BiasAlignment(0.04f, -0.82f)
+        null -> Alignment.TopCenter
+        else -> BiasAlignment(0f, -0.82f)
+    }
+}
+
 
 
 

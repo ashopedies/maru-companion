@@ -661,19 +661,20 @@ class GuildTwoPlayerHubTest {
         assertEquals(drug.id, vm.uiState.value.activeCharacter?.id)
 
         // 2. Selected pair row shows Drug & Kora Heilt with zero "Next time we play" note UI
-        composeRule.onNodeWithTag("guild_pair_headline").assertTextContains("Playing with Kora Heilt")
+        composeRule.onNodeWithTag("guild_pair_headline", useUnmergedTree = true).assertTextContains("Playing with Kora Heilt")
         composeRule.onAllNodesWithTag("guild_next_play_note_display").assertCountEquals(0)
         composeRule.onAllNodesWithTag("guild_next_play_note_edit_btn").assertCountEquals(0)
         composeRule.onAllNodesWithTag("guild_next_play_note_input").assertCountEquals(0)
         composeRule.onAllNodesWithText("Next time we play", substring = true).assertCountEquals(0)
 
         // 3. Answer "Who has our highest known Alchemy skill?" without switching characters
+        composeRule.onNodeWithTag("guild_screen_list").performScrollToKey("guild_our_professions")
         composeRule.onNodeWithTag("guild_professions_coverage").assertTextContains("Highest known skill · 3 of 4 profiles")
         composeRule.onNodeWithTag("guild_prof_skill_alchemy", useUnmergedTree = true).assertTextContains("225/300")
         composeRule.onNodeWithTag("guild_prof_row_alchemy").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("guild_prof_holder_alchemy_drug-freeyth").assertIsDisplayed()
-        composeRule.onNodeWithTag("guild_prof_holder_alchemy_wita-pargur").assertIsDisplayed()
+        composeRule.onNodeWithTag("guild_prof_holder_alchemy_drug-freeyth").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("guild_prof_holder_alchemy_wita-pargur").performScrollTo().assertIsDisplayed()
 
         // 4. Answer "Who usually heals?" -> Healer filter shows Recorded (Wita) vs Spec-inferred (Kora)
         composeRule.onNodeWithTag("guild_screen_list").performScrollToKey("guild_roster_controls")
@@ -688,7 +689,7 @@ class GuildTwoPlayerHubTest {
         vm.selectCharacter(wita.id)
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("guild_screen_list").performScrollToKey("guild_selected_pair")
-        composeRule.onNodeWithTag("guild_pair_headline").assertTextContains("Playing with Tali Novice")
+        composeRule.onNodeWithTag("guild_pair_headline", useUnmergedTree = true).assertTextContains("Playing with Tali Novice")
         composeRule.onAllNodesWithTag("guild_next_play_note_display").assertCountEquals(0)
     }
 
@@ -1269,8 +1270,9 @@ class GuildTwoPlayerHubTest {
         composeRule.onNodeWithTag("guild_roster_member_korga-axe").assertIsDisplayed()
 
         // Paired partner picker option also shows Lv 42
-        composeRule.onNodeWithTag("guild_screen_list").performScrollToKey("guild_selected_pair")
-        composeRule.onNodeWithTag("guild_pair_change_btn").performClick()
+        composeRule.onNodeWithTag("guild_screen_list").performScrollToKey("guild_header")
+        composeRule.onNodeWithTag("guild_header_more_btn").performClick()
+        composeRule.onNodeWithTag("guild_change_partner_menu_item").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("guild_pair_option_korga-axe").assertTextContains("Korga Axe (Lv 42)", substring = true)
 
