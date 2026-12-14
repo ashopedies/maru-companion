@@ -1250,6 +1250,7 @@ class HearthLedgerCampfireTest {
         }
 
         // Cached craft card shows explicit snapshot source & age
+        composeRule.onNode(hasScrollAction()).performScrollToNode(hasTestTag("campfire_craft_observation_row"))
         composeRule.onNodeWithTag("campfire_craft_source_age", useUnmergedTree = true)
             .assertIsDisplayed()
             .assertTextEquals("Cached AH snapshot · 4h ago")
