@@ -40,6 +40,8 @@ import com.example.domain.WowRegion
 import com.example.domain.WowRuleset
 import com.example.ui.MaruUiState
 import android.provider.Settings
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleRegistry
 import com.example.ui.components.GuildHallSceneCard
 import com.example.ui.components.GuildHallTapTransform
 import com.example.ui.components.LocalMotionDurationScale
@@ -1100,9 +1102,11 @@ class GuildHallSceneTest {
             }
             composeRule.mainClock.advanceTimeByFrame()
 
-            // Resting pose before tap
+            // Resting pose before tap — capture unclipped bounds of the rendered dog sprite
             composeRule.onNodeWithTag("guild_hall_crew_shiba_0", useUnmergedTree = true)
                 .assert(stateDescriptionContains("pose:rest"))
+            val restBounds = composeRule.onNodeWithTag("guild_hall_sprite_slot_0", useUnmergedTree = true)
+                .getUnclippedBoundsInRoot()
 
             // Rapidly tap 5 times: should never queue 5 sequential holds (~1600ms)
             repeat(5) {
@@ -1115,10 +1119,26 @@ class GuildHallSceneTest {
             composeRule.onNodeWithTag("guild_hall_crew_shiba_0", useUnmergedTree = true)
                 .assert(stateDescriptionContains("pose:peak"))
 
+            // Verify the rendered sprite base & paws remain completely fixed at peak pose with 0 shift
+            val peakBounds = composeRule.onNodeWithTag("guild_hall_sprite_slot_0", useUnmergedTree = true)
+                .getUnclippedBoundsInRoot()
+            assertEquals("Sprite bottom (paws/base) must not move or lift at peak", restBounds.bottom.value, peakBounds.bottom.value, 0.01f)
+            assertEquals("Sprite top must not stretch or shift at peak", restBounds.top.value, peakBounds.top.value, 0.01f)
+            assertEquals("Sprite left must not shift horizontally at peak", restBounds.left.value, peakBounds.left.value, 0.01f)
+            assertEquals("Sprite right must not shift horizontally at peak", restBounds.right.value, peakBounds.right.value, 0.01f)
+
             // Within one single gesture window (~450ms total after final tap), the Shiba settles back to rest
             composeRule.mainClock.advanceTimeBy(300L)
             composeRule.onNodeWithTag("guild_hall_crew_shiba_0", useUnmergedTree = true)
                 .assert(stateDescriptionContains("pose:rest"))
+
+            // Verify the settled sprite bounds match resting bounds identically
+            val settledBounds = composeRule.onNodeWithTag("guild_hall_sprite_slot_0", useUnmergedTree = true)
+                .getUnclippedBoundsInRoot()
+            assertEquals("Sprite bottom must remain grounded after settling", restBounds.bottom.value, settledBounds.bottom.value, 0.01f)
+            assertEquals("Sprite top must remain aligned after settling", restBounds.top.value, settledBounds.top.value, 0.01f)
+            assertEquals("Sprite left must remain aligned after settling", restBounds.left.value, settledBounds.left.value, 0.01f)
+            assertEquals("Sprite right must remain aligned after settling", restBounds.right.value, settledBounds.right.value, 0.01f)
         } finally {
             composeRule.mainClock.autoAdvance = true
         }
@@ -1171,7 +1191,7 @@ class GuildHallSceneTest {
                         reducedMotion = isReduced
                     )
 
-                    // 1. Proportions must remain strictly uniform (scaleX == scaleY) with zero snout/head distortion
+                    // 1. Proportions must remain strictly uniform (scaleX == scaleY == 1.0f) with zero snout/head distortion
                     assertTrue(
                         "Expected uniform scale at progress=$progress, peak=$isPeak, reduced=$isReduced",
                         transform.isUniformScale
@@ -1182,6 +1202,8 @@ class GuildHallSceneTest {
                         transform.scaleY,
                         0.0001f
                     )
+                    assertEquals("scaleX must remain strictly 1.0f (no expansion or compression)", 1.0f, transform.scaleX, 0.0001f)
+                    assertEquals("scaleY must remain strictly 1.0f (no expansion or compression)", 1.0f, transform.scaleY, 0.0001f)
 
                     // 2. Base/paws must remain grounded (pivotY = 1.0f, pivotX = 0.5f)
                     assertTrue(
@@ -1196,8 +1218,68 @@ class GuildHallSceneTest {
                     assertEquals(0f, transform.shearX, 0.0001f)
                     assertEquals(0f, transform.shearY, 0.0001f)
                     assertTrue(transform.isUndistorted)
+                    assertTrue("Base transform must remain strictly fixed across all frames", transform.isFixedBase)
                 }
             }
+        }
+    }
+
+    @Test
+    fun allStations_keepBaseTransformAndBoundsFixedOnTap() {
+        val roster = listOf(
+            member("Korga", 60, WowClass.WARRIOR, rankId = 0, avgIlvl = 67),
+            member("Wita", 60, WowClass.PRIEST, rankId = 1, avgIlvl = 64),
+            member("Mirella", 60, WowClass.MAGE, rankId = 2, avgIlvl = 63),
+            member("Pip", 50, WowClass.HUNTER, rankId = 3, avgIlvl = 45)
+        )
+        val state = GuildHallSceneResolver.resolve(
+            guild = guildRecord(roster, lastCheckedMs = baseNowMs - 2 * 60_000L),
+            resolvedMembers = emptyList(),
+            nowMs = baseNowMs
+        )
+
+        composeRule.mainClock.autoAdvance = false
+        try {
+            composeRule.setContent {
+                MaruTheme(darkTheme = true) {
+                    GuildHallSceneCard(sceneState = state, reducedMotion = false)
+                }
+            }
+            composeRule.mainClock.advanceTimeByFrame()
+
+            // Station 1: Bench Dog (Slot 1)
+            val benchRestBounds = composeRule.onNodeWithTag("guild_hall_sprite_slot_1", useUnmergedTree = true)
+                .getUnclippedBoundsInRoot()
+            composeRule.onNodeWithTag("guild_hall_crew_shiba_1", useUnmergedTree = true).performClick()
+            composeRule.mainClock.advanceTimeBy(180L)
+            val benchPeakBounds = composeRule.onNodeWithTag("guild_hall_sprite_slot_1", useUnmergedTree = true)
+                .getUnclippedBoundsInRoot()
+            assertEquals("Bench dog paws/base must not move", benchRestBounds.bottom.value, benchPeakBounds.bottom.value, 0.01f)
+            assertEquals("Bench dog left must not move", benchRestBounds.left.value, benchPeakBounds.left.value, 0.01f)
+            composeRule.mainClock.advanceTimeBy(300L)
+
+            // Station 2: Scribe (Slot 2)
+            val scribeRestBounds = composeRule.onNodeWithTag("guild_hall_sprite_slot_2", useUnmergedTree = true)
+                .getUnclippedBoundsInRoot()
+            composeRule.onNodeWithTag("guild_hall_crew_shiba_2", useUnmergedTree = true).performClick()
+            composeRule.mainClock.advanceTimeBy(180L)
+            val scribePeakBounds = composeRule.onNodeWithTag("guild_hall_sprite_slot_2", useUnmergedTree = true)
+                .getUnclippedBoundsInRoot()
+            assertEquals("Scribe base must not move", scribeRestBounds.bottom.value, scribePeakBounds.bottom.value, 0.01f)
+            assertEquals("Scribe left must not move", scribeRestBounds.left.value, scribePeakBounds.left.value, 0.01f)
+            composeRule.mainClock.advanceTimeBy(300L)
+
+            // Station 3: Curled Hearth Dog
+            val hearthRestBounds = composeRule.onNodeWithTag("guild_hall_sprite_hearth", useUnmergedTree = true)
+                .getUnclippedBoundsInRoot()
+            composeRule.onNodeWithTag("guild_hall_hearth_shiba_0", useUnmergedTree = true).performClick()
+            composeRule.mainClock.advanceTimeBy(150L)
+            val hearthFlickBounds = composeRule.onNodeWithTag("guild_hall_sprite_hearth", useUnmergedTree = true)
+                .getUnclippedBoundsInRoot()
+            assertEquals("Hearth dog body/rug base must not move", hearthRestBounds.bottom.value, hearthFlickBounds.bottom.value, 0.01f)
+            assertEquals("Hearth dog left must not move", hearthRestBounds.left.value, hearthFlickBounds.left.value, 0.01f)
+        } finally {
+            composeRule.mainClock.autoAdvance = true
         }
     }
 
@@ -1246,6 +1328,50 @@ class GuildHallSceneTest {
 
             Settings.Global.putFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f)
             assertFalse("Expected system animator enabled when ANIMATOR_DURATION_SCALE is 1f", isAnimatorDurationScaleDisabled(context))
+        } finally {
+            Settings.Global.putFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f)
+        }
+    }
+
+    @Test
+    fun returningFromAndroidSettings_updatesReducedMotionOnResume() {
+        val roster = listOf(
+            member("Korga", 60, WowClass.WARRIOR, rankId = 0, avgIlvl = 67),
+            member("Wita", 60, WowClass.PRIEST, rankId = 1, avgIlvl = 64)
+        )
+        val state = GuildHallSceneResolver.resolve(
+            guild = guildRecord(roster, lastCheckedMs = baseNowMs - 2 * 60_000L),
+            resolvedMembers = emptyList(),
+            nowMs = baseNowMs
+        )
+        val context = composeRule.activity
+        try {
+            // 1. Initial launch with animations enabled
+            Settings.Global.putFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f)
+
+            composeRule.setContent {
+                MaruTheme(darkTheme = true) {
+                    GuildHallSceneCard(sceneState = state)
+                }
+            }
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("guild_hall_scene_card")
+                .assert(stateDescriptionContains("reducedMotion:false|ambientActive:true"))
+
+            // 2. User backgrounded Maru, went to Android Settings -> Developer Options -> turned animation off
+            Settings.Global.putFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 0f)
+
+            // 3. User backgrounds Maru (ON_PAUSE) and returns from Settings (ON_RESUME)
+            composeRule.runOnIdle {
+                val lifecycleRegistry = composeRule.activity.lifecycle as? LifecycleRegistry
+                lifecycleRegistry?.handleLifecycleEvent(Lifecycle.Event.ON_PAUSE)
+                lifecycleRegistry?.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
+            }
+            composeRule.waitForIdle()
+
+            // 4. Scene card immediately picks up reduced motion and freezes ambient animations
+            composeRule.onNodeWithTag("guild_hall_scene_card")
+                .assert(stateDescriptionContains("reducedMotion:true|ambientActive:false"))
         } finally {
             Settings.Global.putFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f)
         }

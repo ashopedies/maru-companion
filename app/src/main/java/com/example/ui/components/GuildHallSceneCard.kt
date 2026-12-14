@@ -751,7 +751,8 @@ fun GuildHallSceneCard(
                                 ambientTintAlpha = if (isQuietHall) 0.24f else 0.08f,
                                 ambientTintColor = if (isQuietHall) Color(0xFF1A120D) else GuildHallWarmShadow,
                                 pulseProgress = reactionSnapshot.hearthDogPulse,
-                                reducedMotion = effectiveReducedMotion
+                                reducedMotion = effectiveReducedMotion,
+                                testTag = "guild_hall_sprite_hearth"
                             )
                         }
                     }
@@ -797,7 +798,8 @@ fun GuildHallSceneCard(
                                 ambientTintAlpha = if (isQuietHall) 0.22f else 0.05f,
                                 ambientTintColor = if (isQuietHall) Color(0xFF1A120D) else GuildHallWarmShadow,
                                 pulseProgress = reactionSnapshot.slot2Pulse,
-                                reducedMotion = effectiveReducedMotion
+                                reducedMotion = effectiveReducedMotion,
+                                testTag = "guild_hall_sprite_slot_2"
                             )
                         }
 
@@ -836,7 +838,7 @@ fun GuildHallSceneCard(
                                         contentDescription = if (event != null) {
                                              "Painted ledger bookmark for ${event.memberName} ${event.levelChangeLabel}"
                                         } else {
-                                            "Painted ledger bookmark"
+                                             "Painted ledger bookmark"
                                         }
                                         stateDescription = if (reactionSnapshot.isCelebratingLevelUp) {
                                             "marking"
@@ -862,7 +864,8 @@ fun GuildHallSceneCard(
                             ambientTintAlpha = if (isQuietHall) 0.19f else 0.03f,
                             ambientTintColor = if (isQuietHall) Color(0xFF1B120C) else GuildHallWarmShadow,
                             pulseProgress = reactionSnapshot.slot0Pulse,
-                            reducedMotion = effectiveReducedMotion
+                            reducedMotion = effectiveReducedMotion,
+                            testTag = "guild_hall_sprite_slot_0"
                         )
 
                         // 4D. Slot 1 (CRAFT_BENCH): Foreground-left Black-and-Tan Shiba on oak bench
@@ -880,7 +883,8 @@ fun GuildHallSceneCard(
                                 ambientTintAlpha = if (isQuietHall) 0.18f else 0.03f,
                                 ambientTintColor = if (isQuietHall) Color(0xFF1A120C) else GuildHallWarmShadow,
                                 pulseProgress = reactionSnapshot.slot1Pulse,
-                                reducedMotion = effectiveReducedMotion
+                                reducedMotion = effectiveReducedMotion,
+                                testTag = "guild_hall_sprite_slot_1"
                             )
                         }
 
@@ -1169,6 +1173,12 @@ data class GuildHallTapTransform(
 
     val isUndistorted: Boolean
         get() = isUniformScale && rotationZ == 0f && shearX == 0f && shearY == 0f
+
+    val isFixedBase: Boolean
+        get() = kotlin.math.abs(scaleX - 1.0f) < 0.0001f &&
+            kotlin.math.abs(scaleY - 1.0f) < 0.0001f &&
+            rotationZ == 0f && shearX == 0f && shearY == 0f &&
+            pivotY >= 0.99f && kotlin.math.abs(pivotX - 0.5f) < 0.0001f
 }
 
 /**
@@ -1260,7 +1270,8 @@ private fun AlignedPoseSceneSprite(
     ambientTintAlpha: Float = 0f,
     ambientTintColor: Color = GuildHallWarmShadow,
     pulseProgress: Float = 0f,
-    reducedMotion: Boolean = false
+    reducedMotion: Boolean = false,
+    testTag: String? = null
 ) {
     val density = LocalDensity.current
     val spriteHeightPx = vp.artHeightPx * heightFraction
@@ -1300,6 +1311,7 @@ private fun AlignedPoseSceneSprite(
                 scaleY = transform.scaleY
                 rotationZ = transform.rotationZ
             }
+            .then(if (testTag != null) Modifier.testTag(testTag) else Modifier)
     )
 }
 
