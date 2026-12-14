@@ -601,9 +601,10 @@ jobs:
                 --latest
             fi
           elif [ "${BUILD_VARIANT}" = "debug" ]; then
+            BUILD_TIMESTAMP_UTC="$(date -u +%Y%m%d-%H%M%SZ)"
             TAG="build-debug-${SHORT_SHA}-${RUN_ID_TAG}"
-            ASSET_NAME="maru-debug-${SHORT_SHA}-${RUN_ID_TAG}.apk"
-            TITLE="Maru Debug ${SHORT_SHA} (run #${GITHUB_RUN_NUMBER}.${GITHUB_RUN_ATTEMPT})"
+            ASSET_NAME="${BUILD_TIMESTAMP_UTC}-maru-debug-${SHORT_SHA}-${RUN_ID_TAG}.apk"
+            TITLE="${BUILD_TIMESTAMP_UTC} Maru Debug ${SHORT_SHA} (run #${GITHUB_RUN_NUMBER}.${GITHUB_RUN_ATTEMPT})"
             NOTES=$(cat <<EOF
           Permanent debug APK built from commit \`${SHORT_SHA}\` (\`${GITHUB_SHA}\`) on \`${GITHUB_REF_NAME}\` (run #${GITHUB_RUN_NUMBER}, attempt ${GITHUB_RUN_ATTEMPT}).
 
