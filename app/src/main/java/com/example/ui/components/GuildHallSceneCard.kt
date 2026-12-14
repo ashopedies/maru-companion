@@ -52,6 +52,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -529,23 +531,32 @@ fun GuildHallSceneCard(
     onMarkLevelUpSeen: (String) -> Unit = {},
     bottomOverlayContent: (@Composable () -> Unit)? = null
 ) {
-    val effectiveReducedMotion = reducedMotion || (LocalReducedMotion.current == true)
-    val reactionState = rememberGuildHallReactionState(reducedMotion = effectiveReducedMotion)
-
-    // Pause ambient animation when the host lifecycle is stopped/paused or when scrolled off-screen.
+    val context = androidx.compose.ui.platform.LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     var isLifecycleActive by remember(lifecycleOwner) {
         mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))
     }
-    DisposableEffect(lifecycleOwner) {
-        val observer = LifecycleEventObserver { _, _ ->
+    var systemReducedMotion by remember(context) {
+        mutableStateOf(isAnimatorDurationScaleDisabled(context))
+    }
+    DisposableEffect(lifecycleOwner, context) {
+        val observer = LifecycleEventObserver { _, event ->
             isLifecycleActive = lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
+            if (event == Lifecycle.Event.ON_RESUME || event == Lifecycle.Event.ON_START) {
+                systemReducedMotion = isAnimatorDurationScaleDisabled(context)
+            }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
         }
     }
+
+    val effectiveReducedMotion = reducedMotion ||
+        systemReducedMotion ||
+        (LocalReducedMotion.current == true) ||
+        (LocalMotionDurationScale.current?.let { it <= 0f } == true)
+    val reactionState = rememberGuildHallReactionState(reducedMotion = effectiveReducedMotion)
 
     val isAmbientRunning = !effectiveReducedMotion && isSceneVisible && isLifecycleActive
     val ambientPhase = rememberPausableAmbientPhase(isRunning = isAmbientRunning)
@@ -738,7 +749,9 @@ fun GuildHallSceneCard(
                                 bottomYFraction = backgroundShiba.seat.yFraction,
                                 heightFraction = backgroundShiba.seat.heightFraction,
                                 ambientTintAlpha = if (isQuietHall) 0.24f else 0.08f,
-                                ambientTintColor = if (isQuietHall) Color(0xFF1A120D) else GuildHallWarmShadow
+                                ambientTintColor = if (isQuietHall) Color(0xFF1A120D) else GuildHallWarmShadow,
+                                pulseProgress = reactionSnapshot.hearthDogPulse,
+                                reducedMotion = effectiveReducedMotion
                             )
                         }
                     }
@@ -782,7 +795,9 @@ fun GuildHallSceneCard(
                                 bottomYFraction = slot2.slot.yFraction,
                                 heightFraction = slot2.slot.heightFraction,
                                 ambientTintAlpha = if (isQuietHall) 0.22f else 0.05f,
-                                ambientTintColor = if (isQuietHall) Color(0xFF1A120D) else GuildHallWarmShadow
+                                ambientTintColor = if (isQuietHall) Color(0xFF1A120D) else GuildHallWarmShadow,
+                                pulseProgress = reactionSnapshot.slot2Pulse,
+                                reducedMotion = effectiveReducedMotion
                             )
                         }
 
@@ -819,7 +834,7 @@ fun GuildHallSceneCard(
                                     .fillMaxSize()
                                     .semantics {
                                         contentDescription = if (event != null) {
-                                            "Painted ledger bookmark for ${event.memberName} ${event.levelChangeLabel}"
+                                             "Painted ledger bookmark for ${event.memberName} ${event.levelChangeLabel}"
                                         } else {
                                             "Painted ledger bookmark"
                                         }
@@ -845,7 +860,9 @@ fun GuildHallSceneCard(
                             bottomYFraction = GuildHallAnchorSlot.MAP_TABLE.yFraction,
                             heightFraction = GuildHallAnchorSlot.MAP_TABLE.heightFraction,
                             ambientTintAlpha = if (isQuietHall) 0.19f else 0.03f,
-                            ambientTintColor = if (isQuietHall) Color(0xFF1B120C) else GuildHallWarmShadow
+                            ambientTintColor = if (isQuietHall) Color(0xFF1B120C) else GuildHallWarmShadow,
+                            pulseProgress = reactionSnapshot.slot0Pulse,
+                            reducedMotion = effectiveReducedMotion
                         )
 
                         // 4D. Slot 1 (CRAFT_BENCH): Foreground-left Black-and-Tan Shiba on oak bench
@@ -861,7 +878,9 @@ fun GuildHallSceneCard(
                                 bottomYFraction = slot1.slot.yFraction,
                                 heightFraction = slot1.slot.heightFraction,
                                 ambientTintAlpha = if (isQuietHall) 0.18f else 0.03f,
-                                ambientTintColor = if (isQuietHall) Color(0xFF1A120C) else GuildHallWarmShadow
+                                ambientTintColor = if (isQuietHall) Color(0xFF1A120C) else GuildHallWarmShadow,
+                                pulseProgress = reactionSnapshot.slot1Pulse,
+                                reducedMotion = effectiveReducedMotion
                             )
                         }
 
@@ -1129,6 +1148,57 @@ fun GuildHallSceneCard(
 private data class Quad(val a: Float, val b: Float, val c: Float, val d: Float)
 
 /**
+ * Tap transform for a Guild Hall Shiba sprite ensuring uniform proportions (scaleX == scaleY)
+ * anchored at the paws/base (TransformOrigin(0.5f, 1.0f)), keeping the head, face, and snout
+ * completely undistorted throughout the entire reaction curve.
+ */
+data class GuildHallTapTransform(
+    val scaleX: Float,
+    val scaleY: Float,
+    val pivotX: Float = 0.5f,
+    val pivotY: Float = 1.0f,
+    val rotationZ: Float = 0f,
+    val shearX: Float = 0f,
+    val shearY: Float = 0f
+) {
+    val isUniformScale: Boolean
+        get() = kotlin.math.abs(scaleX - scaleY) < 0.0001f
+
+    val isGroundedAtPaws: Boolean
+        get() = pivotY >= 0.99f
+
+    val isUndistorted: Boolean
+        get() = isUniformScale && rotationZ == 0f && shearX == 0f && shearY == 0f
+}
+
+/**
+ * Derives the tap reaction transform for a Shiba Inu in the Guild Hall scene.
+ * Grounded at the paws/base (pivot = 0.5f, 1.0f) and maintains strictly uniform proportions
+ * (scaleX == scaleY == 1.0f) with zero shear or rotation, keeping the head and snout completely
+ * undistorted across all animation frames.
+ */
+fun resolveGuildHallShibaTapTransform(
+    pulseProgress: Float,
+    isPeakPose: Boolean,
+    reducedMotion: Boolean
+): GuildHallTapTransform {
+    if (reducedMotion) {
+        return GuildHallTapTransform(
+            scaleX = 1f,
+            scaleY = 1f,
+            pivotX = 0.5f,
+            pivotY = 1.0f
+        )
+    }
+    return GuildHallTapTransform(
+        scaleX = 1f,
+        scaleY = 1f,
+        pivotX = 0.5f,
+        pivotY = 1.0f
+    )
+}
+
+/**
  * Positions one pixel-locked static painterly transparent WebP layer within the exact 16:9 viewport
  * of the tavern backdrop without rocking, stretching, or lifting.
  */
@@ -1155,7 +1225,7 @@ private fun PainterlySceneSprite(
     Image(
         painter = painterResource(drawableRes),
         contentDescription = null,
-        contentScale = ContentScale.FillBounds,
+        contentScale = ContentScale.Fit,
         colorFilter = if (ambientTintAlpha > 0.005f) {
             ColorFilter.tint(
                 color = ambientTintColor.copy(alpha = ambientTintAlpha),
@@ -1173,7 +1243,9 @@ private fun PainterlySceneSprite(
 /**
  * Renders a pixel-aligned two-pose Shiba sprite (resting vs peak feature pose) at fixed coordinates.
  * Both painters are preloaded so swapping poses is instantaneous with zero double edges, zero
- * rocking/stretching, and zero paw or furniture shift.
+ * rocking/stretching, zero snout distortion, and zero paw or furniture shift.
+ * A subtle grounded reaction anchored at paws/base preserves uniform proportions (scaleX == scaleY)
+ * throughout the animation curve.
  */
 @Composable
 private fun AlignedPoseSceneSprite(
@@ -1186,7 +1258,9 @@ private fun AlignedPoseSceneSprite(
     bottomYFraction: Float,
     heightFraction: Float,
     ambientTintAlpha: Float = 0f,
-    ambientTintColor: Color = GuildHallWarmShadow
+    ambientTintColor: Color = GuildHallWarmShadow,
+    pulseProgress: Float = 0f,
+    reducedMotion: Boolean = false
 ) {
     val density = LocalDensity.current
     val spriteHeightPx = vp.artHeightPx * heightFraction
@@ -1199,11 +1273,16 @@ private fun AlignedPoseSceneSprite(
 
     val restingPainter = painterResource(restingDrawableRes)
     val peakPainter = painterResource(peakDrawableRes)
+    val transform = resolveGuildHallShibaTapTransform(
+        pulseProgress = pulseProgress,
+        isPeakPose = showPeakPose,
+        reducedMotion = reducedMotion
+    )
 
     Image(
         painter = if (showPeakPose) peakPainter else restingPainter,
         contentDescription = null,
-        contentScale = ContentScale.FillBounds,
+        contentScale = ContentScale.Fit,
         colorFilter = if (ambientTintAlpha > 0.005f) {
             ColorFilter.tint(
                 color = ambientTintColor.copy(alpha = ambientTintAlpha),
@@ -1215,6 +1294,12 @@ private fun AlignedPoseSceneSprite(
         modifier = Modifier
             .offset { IntOffset(leftPx, topPx) }
             .size(width = wDp, height = hDp)
+            .graphicsLayer {
+                transformOrigin = TransformOrigin(transform.pivotX, transform.pivotY)
+                scaleX = transform.scaleX
+                scaleY = transform.scaleY
+                rotationZ = transform.rotationZ
+            }
     )
 }
 

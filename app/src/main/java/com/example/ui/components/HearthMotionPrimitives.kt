@@ -22,10 +22,16 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
@@ -60,21 +66,43 @@ internal val AlchemyEmerald = Color(0xFF4ADE80)
 
 /**
  * Optional app- or test-level reduced-motion override. When `null`, [rememberReducedMotion]
- * falls back to Compose inspection mode and Android's system animator duration scale.
+ * falls back to [LocalMotionDurationScale], Compose inspection mode, and Android's system animator duration scale.
  */
 val LocalReducedMotion = staticCompositionLocalOf<Boolean?> { null }
 
 /**
+ * Optional CompositionLocal for motion duration scale (e.g. 0f = animations disabled / reduced motion).
+ */
+val LocalMotionDurationScale = staticCompositionLocalOf<Float?> { null }
+
+/**
  * Resolves whether animations should be suppressed based on an optional explicit override,
- * [LocalReducedMotion], Compose inspection mode, or Android's system animator duration scale.
+ * [LocalReducedMotion], [LocalMotionDurationScale], Compose inspection mode, or Android's system animator duration scale.
+ * Automatically refreshes system animator duration scale when returning from the background.
  */
 @Composable
 fun rememberReducedMotion(override: Boolean? = null): Boolean {
     if (override != null) return override
     LocalReducedMotion.current?.let { return it }
+    LocalMotionDurationScale.current?.let { return it <= 0f }
     if (LocalInspectionMode.current) return true
     val context = LocalContext.current
-    return remember(context) { isAnimatorDurationScaleDisabled(context) }
+    var isSystemDisabled by remember(context) {
+        mutableStateOf(isAnimatorDurationScaleDisabled(context))
+    }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, context) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME || event == Lifecycle.Event.ON_START) {
+                isSystemDisabled = isAnimatorDurationScaleDisabled(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
+    return isSystemDisabled
 }
 
 internal fun isAnimatorDurationScaleDisabled(context: Context): Boolean = runCatching {

@@ -39,8 +39,13 @@ import com.example.domain.WowFaction
 import com.example.domain.WowRegion
 import com.example.domain.WowRuleset
 import com.example.ui.MaruUiState
+import android.provider.Settings
 import com.example.ui.components.GuildHallSceneCard
+import com.example.ui.components.GuildHallTapTransform
+import com.example.ui.components.LocalMotionDurationScale
 import com.example.ui.components.LocalReducedMotion
+import com.example.ui.components.isAnimatorDurationScaleDisabled
+import com.example.ui.components.resolveGuildHallShibaTapTransform
 import com.example.ui.screens.GuildScreen
 import com.example.ui.theme.MaruTheme
 import org.junit.Assert.assertEquals
@@ -1149,5 +1154,100 @@ class GuildHallSceneTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("guild_hall_scene_card")
             .assert(stateDescriptionContains("ambientActive:false"))
+    }
+
+    @Test
+    fun shibaTapTransform_preservesUniformProportionsAndGroundedBaseAcrossEntireCurve() {
+        val testProgressSteps = listOf(0.0f, 0.15f, 0.35f, 0.5f, 0.72f, 0.88f, 1.0f)
+        val peakFlags = listOf(false, true)
+        val reducedMotionFlags = listOf(false, true)
+
+        for (progress in testProgressSteps) {
+            for (isPeak in peakFlags) {
+                for (isReduced in reducedMotionFlags) {
+                    val transform = resolveGuildHallShibaTapTransform(
+                        pulseProgress = progress,
+                        isPeakPose = isPeak,
+                        reducedMotion = isReduced
+                    )
+
+                    // 1. Proportions must remain strictly uniform (scaleX == scaleY) with zero snout/head distortion
+                    assertTrue(
+                        "Expected uniform scale at progress=$progress, peak=$isPeak, reduced=$isReduced",
+                        transform.isUniformScale
+                    )
+                    assertEquals(
+                        "scaleX and scaleY must match exactly to prevent snout warping",
+                        transform.scaleX,
+                        transform.scaleY,
+                        0.0001f
+                    )
+
+                    // 2. Base/paws must remain grounded (pivotY = 1.0f, pivotX = 0.5f)
+                    assertTrue(
+                        "Expected grounded paws anchor at progress=$progress, peak=$isPeak, reduced=$isReduced",
+                        transform.isGroundedAtPaws
+                    )
+                    assertEquals(0.5f, transform.pivotX, 0.0001f)
+                    assertEquals(1.0f, transform.pivotY, 0.0001f)
+
+                    // 3. Zero shear or rotation distortion across the entire curve
+                    assertEquals(0f, transform.rotationZ, 0.0001f)
+                    assertEquals(0f, transform.shearX, 0.0001f)
+                    assertEquals(0f, transform.shearY, 0.0001f)
+                    assertTrue(transform.isUndistorted)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun guildHallTap_respectsLocalMotionDurationScaleAndAndroidAnimatorSetting() {
+        val roster = listOf(
+            member("Korga", 60, WowClass.WARRIOR, rankId = 0, avgIlvl = 67),
+            member("Wita", 60, WowClass.PRIEST, rankId = 1, avgIlvl = 64),
+            member("Mirella", 60, WowClass.MAGE, rankId = 2, avgIlvl = 63),
+            member("Pip", 50, WowClass.HUNTER, rankId = 3, avgIlvl = 45)
+        )
+        val state = GuildHallSceneResolver.resolve(
+            guild = guildRecord(roster, lastCheckedMs = baseNowMs - 2 * 60_000L),
+            resolvedMembers = emptyList(),
+            nowMs = baseNowMs
+        )
+
+        // Verify LocalMotionDurationScale <= 0f suppresses animations and enters reduced motion mode
+        composeRule.setContent {
+            CompositionLocalProvider(LocalMotionDurationScale provides 0f) {
+                MaruTheme(darkTheme = true) {
+                    GuildHallSceneCard(sceneState = state)
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Card reflects reduced motion and paused ambient animation
+        composeRule.onNodeWithTag("guild_hall_scene_card")
+            .assert(stateDescriptionContains("reducedMotion:true|ambientActive:false"))
+
+        // Tap each of the Shiba stations in reduced-motion mode — all reactions fire reliably without distortion
+        composeRule.onNodeWithTag("guild_hall_crew_shiba_0", useUnmergedTree = true).performClick()
+        composeRule.onNodeWithTag("guild_hall_crew_shiba_1", useUnmergedTree = true).performClick()
+        composeRule.onNodeWithTag("guild_hall_crew_shiba_2", useUnmergedTree = true).performClick()
+        composeRule.onNodeWithTag("guild_hall_hearth_shiba_0", useUnmergedTree = true).performClick()
+
+        composeRule.onNodeWithTag("guild_hall_scene_card")
+            .assert(stateDescriptionContains("reactions:4"))
+
+        // Verify Android system animator duration scale detection
+        val context = composeRule.activity
+        try {
+            Settings.Global.putFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 0f)
+            assertTrue("Expected system animator disabled when ANIMATOR_DURATION_SCALE is 0f", isAnimatorDurationScaleDisabled(context))
+
+            Settings.Global.putFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f)
+            assertFalse("Expected system animator enabled when ANIMATOR_DURATION_SCALE is 1f", isAnimatorDurationScaleDisabled(context))
+        } finally {
+            Settings.Global.putFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f)
+        }
     }
 }
