@@ -1350,6 +1350,11 @@ private fun RecipeContextCard(
                 }
 
                 val breakdownParts = buildList {
+                    recipe.cachedFallbackAgeLabel?.let { ageLabel ->
+                        add("Cached AH quote · $ageLabel")
+                    } ?: if (recipe.usesCachedFallbackPrice) {
+                        add(recipe.priceBasisLabel)
+                    } else Unit
                     recipe.cashOutlayNowCopper?.let { add("Purchases per craft · ${formatGoldCompact(it)}") }
                     recipe.ahFeeCopper?.let { add("Auction fee (5%) · ${formatGoldCompact(it)}") }
                     recipe.estimatedNetProceedsCopper?.let { add("Proceeds after fee · ${formatGoldCompact(it)}") }

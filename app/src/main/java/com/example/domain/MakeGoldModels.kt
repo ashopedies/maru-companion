@@ -317,11 +317,14 @@ data class CraftGoldOpportunity(
     val depositCautionNote: String? = null,
     val cachedFallbackAgeLabel: String? = null,
     val isScannedFromAddon: Boolean = false,
-    val isScannedUnlearned: Boolean = false
+    val isScannedUnlearned: Boolean = false,
+    val usesCachedFallbackPrice: Boolean = false
 ) {
     val isEligibleForPersonalSuggestion: Boolean
         get() = isRecipeConfirmedKnown &&
             !isStale &&
+            !usesCachedFallbackPrice &&
+            cachedFallbackAgeLabel == null &&
             estimatedEconomicMarginCopper != null &&
             estimatedEconomicMarginCopper > 0L
 

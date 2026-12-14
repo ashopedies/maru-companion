@@ -282,15 +282,17 @@ fun MakeGoldScreen(
                 (opp.spec.name.contains(filter.searchQuery, true) || opp.spec.profession.contains(filter.searchQuery, true) ||
                     opp.reagents.any { it.itemName.contains(filter.searchQuery, true) })
         }.sortedWith(
-            compareByDescending<CraftGoldOpportunity> {
-                if (craftOrder == CraftOrder.GAIN) it.isEligibleForPersonalSuggestion else false
-            }.thenByDescending {
-                when (craftOrder) {
-                    CraftOrder.GAIN -> it.estimatedEconomicMarginCopper?.toDouble()
-                    CraftOrder.MARGIN -> it.marginPercent
-                    CraftOrder.PRICE -> it.finishedUnitBuyoutCopper?.toDouble()
-                }
-            }.thenBy { it.spec.name }
+            if (craftOrder == CraftOrder.GAIN) {
+                MakeGoldEngine.craftGainComparator()
+            } else {
+                compareByDescending<CraftGoldOpportunity> {
+                    when (craftOrder) {
+                        CraftOrder.GAIN -> it.estimatedEconomicMarginCopper?.toDouble()
+                        CraftOrder.MARGIN -> it.marginPercent
+                        CraftOrder.PRICE -> it.finishedUnitBuyoutCopper?.toDouble()
+                    }
+                }.thenBy { it.spec.name }
+            }
         )
     }
     if (editMaterials && activeChar != null) {
@@ -1539,7 +1541,10 @@ private fun CraftOpportunityCard(
             val totalToBuy = opp.reagents.sumOf { it.toBuyQty }
             val hasAnyOwned = totalOwned > 0
             val hasPresenceOnly = opp.reagents.any { it.isPresenceOnly }
-            val hasRowCues = (spend != null && netProceeds != null) || opp.thinSupplyWarning != null || opp.isStale
+            val hasRowCues = (spend != null && netProceeds != null) ||
+                opp.thinSupplyWarning != null ||
+                opp.isStale ||
+                opp.usesCachedFallbackPrice
             if (hasRowCues) {
                 FlowRow(
                     modifier = Modifier.fillMaxWidth(),
@@ -1569,6 +1574,25 @@ private fun CraftOpportunityCard(
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.SemiBold,
                                 color = MaterialTheme.maruColors.volatilityAmber,
+                                maxLines = 1,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                    } else if (opp.usesCachedFallbackPrice) {
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.75f),
+                            border = BorderStroke(
+                                0.75.dp,
+                                MaterialTheme.maruColors.cardBorder
+                            ),
+                            modifier = Modifier.testTag("craft_cached_badge_${opp.spec.finishedItemId}")
+                        ) {
+                            Text(
+                                text = opp.cachedFallbackAgeLabel?.let { "Cached · $it" } ?: "Cached quote",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                             )
@@ -1674,7 +1698,11 @@ private fun CraftOpportunityCard(
                     val unit = opp.finishedUnitBuyoutCopper
                     Text(
                         text = if (unit == null) "No asking price" else
-                            "${formatGoldCompact(unit)} each" + if (opp.isStale) " · ${MakeGoldEngine.formatObservationAge(opp.observedAtEpochMs, nowMs, true)}" else " · asking price",
+                            "${formatGoldCompact(unit)} each" + when {
+                                opp.isStale -> " · ${MakeGoldEngine.formatObservationAge(opp.observedAtEpochMs, nowMs, true)}"
+                                opp.usesCachedFallbackPrice -> " · ${opp.cachedFallbackAgeLabel ?: "cached quote"}"
+                                else -> " · asking price"
+                            },
                         style = MaterialTheme.typography.bodySmall.copy(fontFamily = maruTabularFontFamily())
                     )
                     val vendorMatsCount = opp.reagents.count { it.buySource == "Vendor" }

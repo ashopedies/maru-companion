@@ -113,6 +113,14 @@ object MakeGoldEngine {
         return ageMs <= CACHED_FALLBACK_MAX_AGE_MS
     }
 
+    private fun MarketItemSnapshot.isCurrentFreshCraftQuoteFor(
+        region: WowRegion,
+        ruleset: WowRuleset
+    ): Boolean =
+        isFreshVerifiedUnitBuyoutFor(region, ruleset) &&
+            !sourceLabel.startsWith("Cached", ignoreCase = true) &&
+            !sourceLabel.startsWith("AHledger avg", ignoreCase = true)
+
 
     val supportedProfessions: List<String> = listOf(
         "Alchemy",
@@ -935,6 +943,15 @@ object MakeGoldEngine {
         MakeGoldSort.NAME -> opportunities.sortedBy { it.spec.primaryItemName }
     }
 
+    fun craftGainComparator(): Comparator<CraftGoldOpportunity> =
+        compareByDescending<CraftGoldOpportunity> { it.isEligibleForPersonalSuggestion }
+            .thenByDescending { it.estimatedEconomicMarginCopper?.toDouble() }
+            .thenBy { it.spec.name }
+
+    fun sortCraftOpportunitiesForGain(
+        opportunities: List<CraftGoldOpportunity>
+    ): List<CraftGoldOpportunity> = opportunities.sortedWith(craftGainComparator())
+
     /**
      * Demand assessment strictly requires observed sales volume evidence.
      * Listings and asking prices alone ALWAYS return DEMAND_UNKNOWN.
@@ -1120,7 +1137,9 @@ object MakeGoldEngine {
             val suppliedReagentsByProf = mutableMapOf<String, MutableList<String>>()
             var oldestCachedObsMs: Long? = null
             var usedRollingAvgFallback = false
+            var usedCachedFallbackPrice = false
             fun noteFallbackSnapshot(snap: MarketItemSnapshot) {
+                usedCachedFallbackPrice = true
                 if (snap.sourceLabel.startsWith("AHledger avg", ignoreCase = true)) {
                     usedRollingAvgFallback = true
                 } else {
@@ -1144,18 +1163,23 @@ object MakeGoldEngine {
                 val ownedQty = exactCount.coerceAtMost(reqQty)
                 val isPresenceOnly = profile?.isMaterialPresentWithoutExactCount(matId) == true
                 val toBuyQty = (reqQty - ownedQty).coerceAtLeast(0)
-                val freshAuctionUnit = matSnap?.takeIf { it.isFreshVerifiedUnitBuyoutFor(region, ruleset) }?.minBuyoutCopper
-                val cachedAuctionUnit = if (freshAuctionUnit == null) {
-                    matSnap?.takeIf { it.isUsableCachedFallbackFor(region, ruleset, nowMs) }?.also {
-                        noteFallbackSnapshot(it)
-                    }?.minBuyoutCopper
+                val freshAuctionUnit = matSnap?.takeIf {
+                    it.isCurrentFreshCraftQuoteFor(region, ruleset)
+                }?.minBuyoutCopper
+                val cachedAuctionSnap = if (freshAuctionUnit == null) {
+                    matSnap?.takeIf { it.isUsableCachedFallbackFor(region, ruleset, nowMs) }
                 } else {
                     null
                 }
+                val cachedAuctionUnit = cachedAuctionSnap?.minBuyoutCopper
                 val auctionUnit = freshAuctionUnit ?: cachedAuctionUnit
                 val vendor = vendorPrices[matId]
                 val useVendor = vendor != null && (auctionUnit == null || vendor <= auctionUnit)
+                if (!useVendor && cachedAuctionSnap != null) {
+                    noteFallbackSnapshot(cachedAuctionSnap)
+                }
                 val unitBuyout = if (useVendor) vendor else auctionUnit
+                val effectiveAuctionUnit = if (useVendor && freshAuctionUnit == null) null else auctionUnit
                 val supplier = reagentSupplierProfession[matId]?.takeIf { profName ->
                     !profName.equals(spec.profession, ignoreCase = true) &&
                         profile?.hasProfession(profName) == true
@@ -1172,7 +1196,7 @@ object MakeGoldEngine {
                     unitBuyoutCopper = unitBuyout,
                     fullOpportunityCostCopper = unitBuyout?.times(reqQty),
                     cashOutlayCopper = if (toBuyQty == 0) 0L else unitBuyout?.times(toBuyQty),
-                    auctionUnit = auctionUnit,
+                    auctionUnit = effectiveAuctionUnit,
                     buySource = if (useVendor) "Vendor" else "AH",
                     suppliedByProfession = supplier,
                     listingCount = matSnap?.quantity,
@@ -1190,24 +1214,29 @@ object MakeGoldEngine {
             // 3. Batch economics (requires confirmed yield + fresh verified, 7-day cached, or AHledger avg fallback quotes)
             val yieldQty = spec.confirmedOutputQuantity?.takeIf { it > 0 }
             val finishedFreshUnit = finishedSnap?.takeIf {
-                it.isFreshVerifiedUnitBuyoutFor(region, ruleset)
+                it.isCurrentFreshCraftQuoteFor(region, ruleset)
             }?.minBuyoutCopper
-            val finishedCachedUnit = if (finishedFreshUnit == null) {
-                finishedSnap?.takeIf { it.isUsableCachedFallbackFor(region, ruleset, nowMs) }?.also {
-                    noteFallbackSnapshot(it)
-                }?.minBuyoutCopper
+            val finishedCachedSnap = if (finishedFreshUnit == null) {
+                finishedSnap?.takeIf { it.isUsableCachedFallbackFor(region, ruleset, nowMs) }
             } else {
                 null
             }
+            if (finishedCachedSnap != null) {
+                noteFallbackSnapshot(finishedCachedSnap)
+            }
+            val finishedCachedUnit = finishedCachedSnap?.minBuyoutCopper
             val finishedResolvedUnit = finishedFreshUnit ?: finishedCachedUnit
             val allReagentsPriced = reagentBreakdowns.isNotEmpty() &&
                 reagentBreakdowns.all { it.unitBuyoutCopper != null }
 
             val canComputeEconomics = yieldQty != null && finishedResolvedUnit != null && allReagentsPriced
+            val actuallyUsedCachedFallback = canComputeEconomics &&
+                (usedCachedFallbackPrice || usedRollingAvgFallback || oldestCachedObsMs != null)
             val cachedFallbackAgeLabel = when {
                 !canComputeEconomics -> null
                 oldestCachedObsMs != null -> formatLastSeenAge(oldestCachedObsMs, nowMs)
                 usedRollingAvgFallback -> "AHledger avg · 0 listed"
+                usedCachedFallbackPrice -> "Cached AH quote"
                 else -> null
             }
             val grossProceeds = if (canComputeEconomics) finishedResolvedUnit!! * yieldQty!! else null
@@ -1384,7 +1413,8 @@ object MakeGoldEngine {
                 depositCautionNote = depositCautionNote,
                 cachedFallbackAgeLabel = cachedFallbackAgeLabel,
                 isScannedFromAddon = isScannedFromAddon,
-                isScannedUnlearned = isScannedUnlearned
+                isScannedUnlearned = isScannedUnlearned,
+                usesCachedFallbackPrice = actuallyUsedCachedFallback
             )
         }
     }

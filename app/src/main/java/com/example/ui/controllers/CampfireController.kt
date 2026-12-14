@@ -179,6 +179,8 @@ internal class CampfireController(
                     nowMs = clockMillis()
                 ).filter {
                     !it.isStale &&
+                        !it.usesCachedFallbackPrice &&
+                        it.cachedFallbackAgeLabel == null &&
                         it.isRecipeConfirmedKnown &&
                         it.markedGain != null &&
                         profProfile.hasProfession(it.spec.profession)
@@ -500,6 +502,8 @@ internal class CampfireController(
                                 profile?.hasProfession(it.spec.profession) == true &&
                                     it.isRecipeConfirmedKnown &&
                                     !it.isStale &&
+                                    !it.usesCachedFallbackPrice &&
+                                    it.cachedFallbackAgeLabel == null &&
                                     it.markedGain != null
                             }
                             val margins = crafts.associate {

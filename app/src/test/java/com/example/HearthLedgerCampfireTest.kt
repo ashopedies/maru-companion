@@ -2,6 +2,7 @@ package com.example
 
 import android.content.Context
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -1176,7 +1177,54 @@ class HearthLedgerCampfireTest {
     }
 
     @Test
-    fun campfire_craftObservation_showsCachedSnapshotAge_andYieldsPriorityToFreshGuildMoment() {
+    fun campfire_historicalCraftSnapshot_displaysExplicitSourceAndAgeLabel() {
+        val hero = CampfirePreviewSamples.sampleShaman
+        val nowMs = CampfirePreviewSamples.SAMPLE_NOW_MS
+        val fourHoursAgo = nowMs - 4L * 60L * 60L * 1000L
+
+        val syncState = CampfirePreviewSamples.quietShamanState().copy(
+            activeCharacter = hero,
+            marketLastSyncedMs = fourHoursAgo,
+            sessionSummary = CampfireSync(
+                gear = hero,
+                previousGear = hero,
+                marketTime = fourHoursAgo,
+                checked = fourHoursAgo,
+                gearObserved = nowMs,
+                hasNewResult = true,
+                destinationKind = CampfireDestinationKind.VIEW_CRAFT,
+                destinationRecipeId = 246948,
+                destinationRecipeName = "Distilled Firewater",
+                destinationRecipeGain = -10_100L,
+                lines = listOf("Selling the materials earns 1g 1s more per batch.")
+            )
+        )
+
+        composeRule.setContent {
+            MaruTheme(darkTheme = true) {
+                CampfireScreen(
+                    uiState = syncState,
+                    onNavigateTab = {},
+                    onOpenGold = {},
+                    onOpenCraft = { _, _, _ -> },
+                    onPreviewFixInSim = { _, _ -> },
+                    onInspectMarketItem = {},
+                    onOpenQuickPriceCheck = {},
+                    isOfflineOverride = false,
+                    reducedMotionOverride = true,
+                    nowMs = nowMs
+                )
+            }
+        }
+
+        composeRule.onNode(hasScrollAction()).performScrollToNode(hasTestTag("campfire_craft_observation_row"))
+        composeRule.onNodeWithTag("campfire_craft_source_age", useUnmergedTree = true)
+            .assertIsDisplayed()
+            .assertTextEquals("Cached AH snapshot · 4h ago")
+    }
+
+    @Test
+    fun campfire_freshGuildMoment_takesVisualPriorityAboveCachedCraftSnapshot() {
         val hero = CampfirePreviewSamples.sampleShaman
         val nowMs = CampfirePreviewSamples.SAMPLE_NOW_MS
         val fourHoursAgo = nowMs - 4L * 60L * 60L * 1000L
@@ -1234,34 +1282,155 @@ class HearthLedgerCampfireTest {
 
         composeRule.setContent {
             MaruTheme(darkTheme = true) {
-                CampfireScreen(
-                    uiState = syncState,
-                    onNavigateTab = {},
-                    onOpenGold = {},
-                    onOpenCraft = { _, _, _ -> },
-                    onPreviewFixInSim = { _, _ -> },
-                    onInspectMarketItem = {},
-                    onOpenQuickPriceCheck = {},
-                    isOfflineOverride = false,
-                    reducedMotionOverride = true,
-                    nowMs = nowMs
-                )
+                Box(modifier = Modifier.width(360.dp).height(900.dp)) {
+                    CampfireScreen(
+                        uiState = syncState,
+                        onNavigateTab = {},
+                        onOpenGold = {},
+                        onOpenCraft = { _, _, _ -> },
+                        onPreviewFixInSim = { _, _ -> },
+                        onInspectMarketItem = {},
+                        onOpenQuickPriceCheck = {},
+                        isOfflineOverride = false,
+                        reducedMotionOverride = true,
+                        nowMs = nowMs
+                    )
+                }
             }
         }
 
-        // Cached craft card shows explicit snapshot source & age
+        // Fresh guildmate level-up appears visually above the secondary cached craft estimate
+        composeRule.onNode(hasScrollAction()).performScrollToNode(hasTestTag("campfire_guild_moment"))
+        val guildBounds = composeRule.onNodeWithTag("campfire_guild_moment").getUnclippedBoundsInRoot()
         composeRule.onNode(hasScrollAction()).performScrollToNode(hasTestTag("campfire_craft_observation_row"))
+        val craftBounds = composeRule.onNodeWithTag("campfire_craft_observation_row").getUnclippedBoundsInRoot()
         composeRule.onNodeWithTag("campfire_craft_source_age", useUnmergedTree = true)
             .assertIsDisplayed()
             .assertTextEquals("Cached AH snapshot · 4h ago")
-
-        // Fresh guildmate level-up appears visually above the cached craft estimate
-        val guildBounds = composeRule.onNodeWithTag("campfire_guild_moment").getUnclippedBoundsInRoot()
-        val craftBounds = composeRule.onNodeWithTag("campfire_craft_observation_row").getUnclippedBoundsInRoot()
         assertTrue(
             "Fresh guild progress must appear above cached craft estimate (guildTop=${guildBounds.top}, craftTop=${craftBounds.top})",
             guildBounds.top < craftBounds.top
         )
+    }
+
+    @Test
+    fun recipeDetails_cachedReagentQuote_keepsHistoricalEstimateAndAgeVisible() {
+        val hero = CampfirePreviewSamples.sampleShaman
+        val nowMs = CampfirePreviewSamples.SAMPLE_NOW_MS
+        val threeDaysAgo = nowMs - 3L * 24L * 60L * 60L * 1000L
+        val spec = com.example.domain.GoldCraftSpec(
+            finishedItemId = 13452,
+            name = "Elixir of the Mongoose",
+            profession = "Alchemy",
+            requiredSkill = 280,
+            reagents = listOf(13465 to 2, 13466 to 2, 8925 to 1),
+            confirmedOutputQuantity = 1
+        )
+        val market = mapOf(
+            13452 to MarketItemSnapshot(
+                itemId = 13452,
+                name = "Elixir of the Mongoose",
+                category = "Consumable",
+                rarity = ItemRarity.COMMON,
+                minBuyoutCopper = 65_000L,
+                marketAvg7dCopper = 60_000L,
+                quantity = 8,
+                volatilityPct = 5.0,
+                pctVsAvg = 8.3,
+                dealScore = null,
+                provenance = QuoteProvenance.VERIFIED_UNIT_BUYOUT,
+                observedRegion = WowRegion.EU,
+                observedRuleset = WowRuleset.Normal,
+                observedAtEpochMs = nowMs - 60_000L,
+                isStale = false,
+                sourceLabel = "AHledger"
+            ),
+            13465 to MarketItemSnapshot(
+                itemId = 13465,
+                name = "Mountain Silversage",
+                category = "Trade Goods",
+                rarity = ItemRarity.COMMON,
+                minBuyoutCopper = 10_000L,
+                marketAvg7dCopper = 10_000L,
+                quantity = 20,
+                volatilityPct = 5.0,
+                pctVsAvg = 0.0,
+                dealScore = null,
+                provenance = QuoteProvenance.VERIFIED_UNIT_BUYOUT,
+                observedRegion = WowRegion.EU,
+                observedRuleset = WowRuleset.Normal,
+                observedAtEpochMs = nowMs - 60_000L,
+                isStale = false,
+                sourceLabel = "AHledger"
+            ),
+            13466 to MarketItemSnapshot(
+                itemId = 13466,
+                name = "Plaguebloom",
+                category = "Trade Goods",
+                rarity = ItemRarity.COMMON,
+                minBuyoutCopper = 8_000L,
+                marketAvg7dCopper = 8_000L,
+                quantity = 4,
+                volatilityPct = 10.0,
+                pctVsAvg = 0.0,
+                dealScore = null,
+                provenance = QuoteProvenance.VERIFIED_UNIT_BUYOUT,
+                observedRegion = WowRegion.EU,
+                observedRuleset = WowRuleset.Normal,
+                observedAtEpochMs = threeDaysAgo,
+                isStale = true,
+                isCarriedForward = true,
+                sourceLabel = "Cached · Last seen 3d ago"
+            )
+        )
+        val profile = com.example.domain.CharacterProfessionProfile(
+            characterId = hero.id,
+            professions = listOf(com.example.domain.CharacterProfessionEntry("Alchemy", 300)),
+            knownRecipeIds = setOf(13452),
+            ownedMaterials = mapOf(13465 to 2, 13466 to 2)
+        )
+        val opp = com.example.domain.MakeGoldEngine.evaluateCrafts(
+            character = hero,
+            profile = profile,
+            marketMap = market,
+            region = WowRegion.EU,
+            ruleset = WowRuleset.Normal,
+            specs = listOf(spec),
+            nowMs = nowMs
+        ).single()
+
+        assertTrue(opp.usesCachedFallbackPrice)
+        assertEquals("Last seen 3d ago", opp.cachedFallbackAgeLabel)
+        assertFalse(opp.isEligibleForPersonalSuggestion)
+        assertTrue(opp.estimatedEconomicMarginCopper != null && opp.estimatedEconomicMarginCopper!! > 0L)
+
+        val uiState = CampfirePreviewSamples.quietShamanState().copy(
+            activeCharacter = hero,
+            activeProfessionProfile = profile,
+            marketItems = market,
+            craftGoldOpportunities = listOf(opp)
+        )
+        val sheetData = com.example.ui.components.buildUnifiedItemSheetData(
+            itemId = 13452,
+            uiState = uiState,
+            nowMs = nowMs
+        )
+
+        composeRule.setContent {
+            MaruTheme(darkTheme = true) {
+                com.example.ui.components.MaruItemDetailSheetContent(
+                    data = sheetData,
+                    showCompare = false,
+                    onToggleCompare = {},
+                    onClose = {}
+                )
+            }
+        }
+
+        composeRule.onNodeWithTag("item_sheet_recipe_math_13452", useUnmergedTree = true)
+            .performScrollTo()
+            .assertIsDisplayed()
+            .assertTextContains("Cached AH quote · Last seen 3d ago", substring = true)
     }
 
     @Test
