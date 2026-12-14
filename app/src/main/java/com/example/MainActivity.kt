@@ -641,6 +641,7 @@ internal fun MaruCompanionShell(viewModel: MaruViewModel) {
                                                 },
                                                 onSearchGuilds = viewModel::searchArmoryGuilds,
                                                 onUnfollowGuild = viewModel::unfollowGuild,
+                                                onAcknowledgeGuildHallEvent = viewModel::acknowledgeHearthArrival,
                                                 listState = guildListState,
                                                 nowMs = guildNowMs
                                             )

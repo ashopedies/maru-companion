@@ -146,19 +146,19 @@ enum class GuildShibaPosture(
 ) {
     STUDYING_WAR_MAP(
         activityLabel = "studying the war map and brass compass",
-        reactionHint = "leans closer over the parchment route"
+        reactionHint = "turns an ear and glances up from the war map"
     ),
     TENDING_CLASS_GEAR(
         activityLabel = "tending class gear on the oak bench",
-        reactionHint = "perks an ear as the gear catches warm hearthlight"
+        reactionHint = "perks an ear while warm hearthlight catches the gear"
     ),
     WRITING_BY_LANTERN(
         activityLabel = "jotting ledger notes beside the brass lantern",
-        reactionHint = "pauses the quill while the lantern warms"
+        reactionHint = "makes two crisp ink strokes across the guild ledger"
     ),
     CURLED_BY_HEARTH(
         activityLabel = "curled up peacefully on the braided hearth rug",
-        reactionHint = "settles deeper into the warm firelight"
+        reactionHint = "flicks an ear sleepily in the warm firelight"
     )
 }
 
@@ -330,10 +330,22 @@ data class GuildHallSceneState(
     val timeAmbience: GuildHallTimeAmbience,
     val syncFreshness: Float,
     val ambientWarmth: Float,
-    val twilightCoolness: Float
+    val twilightCoolness: Float,
+    /** Latest confirmed guildmate level-up in stored history (supplies the single painted ledger bookmark). */
+    val latestConfirmedLevelUp: GuildLevelUpEvent? = null,
+    /** Independent Guild Hall acknowledgement key so Campfire and Guild Hall never prematurely consume each other. */
+    val levelUpSeenKey: String? = null,
+    /** True when the latest confirmed level-up is still within the existing celebration freshness window (24h). */
+    val isFreshLevelUpForCelebration: Boolean = false,
+    /** True only when a fresh confirmed level-up has not yet been seen in the Guild Hall. */
+    val hasPendingLevelUpCelebration: Boolean = false
 ) {
     val isActiveHall: Boolean
         get() = activityState == GuildHallActivityState.ACTIVE
+
+    /** True whenever cached history holds a confirmed guildmate level-up to mark with a single painted bookmark. */
+    val hasLedgerBookmark: Boolean
+        get() = latestConfirmedLevelUp != null
 
     /**
      * Total Shibas rendered in the room:
@@ -350,6 +362,17 @@ object GuildHallSceneResolver {
     const val MAX_BACKGROUND_HEARTH_SHIBAS = 1
     const val RECENT_SYNC_ACTIVE_WINDOW_MS = 15 * 60_000L
     const val ACTIVITY_EVENT_WINDOW_MS = 24 * 60 * 60_000L
+    /** Reuses the existing 24-hour guild level-up freshness window for live ledger celebrations. */
+    const val LEVEL_UP_CELEBRATION_WINDOW_MS = GuildLedger.CAMPFIRE_LEVEL_UP_EXPIRY_MS
+    private const val HALL_LEVEL_UP_SEEN_PREFIX = "guild_hall_levelup|"
+
+    /**
+     * Stable, Guild-Hall-scoped acknowledgement key derived from [GuildLevelUpEvent.arrivalKey].
+     * Kept distinct from Campfire's raw [GuildLevelUpEvent.arrivalKey] so a level-up first noticed
+     * on Campfire still celebrates once in the Guild Hall (and vice versa).
+     */
+    fun guildHallLevelUpSeenKey(event: GuildLevelUpEvent): String =
+        "$HALL_LEVEL_UP_SEEN_PREFIX${event.arrivalKey}"
 
     private val classPropSpecs: Map<WowClass, GuildClassPropSpec> = mapOf(
         WowClass.WARRIOR to GuildClassPropSpec(
@@ -472,7 +495,9 @@ object GuildHallSceneResolver {
         ownedCharacters: List<ForeverCharacter> = emptyList(),
         isSyncingGuild: Boolean = false,
         nowMs: Long,
-        timeZone: TimeZone = TimeZone.getDefault()
+        timeZone: TimeZone = TimeZone.getDefault(),
+        activeCharacterName: String? = null,
+        acknowledgedArrivalKeys: Set<String> = emptySet()
     ): GuildHallSceneState {
         val timeAmbience = resolveTimeAmbience(nowMs, timeZone)
         val lastCheckedMs = guild?.lastCheckedAtEpochMs ?: guild?.latest?.observedAtEpochMs
@@ -651,6 +676,22 @@ object GuildHallSceneResolver {
             )
         }
 
+        // Latest confirmed guildmate level-up from stored history (works for any guildmate, even
+        // one without a visible dog or detected on Campfire first).
+        val latestConfirmedLevelUp = GuildLedger.latestGuildmateLevelUp(
+            guild = guild,
+            nowMs = nowMs,
+            activeCharacterName = activeCharacterName,
+            maxAgeMs = GuildLedger.MILESTONE_EXPIRY_MS
+        )
+        val levelUpSeenKey = latestConfirmedLevelUp?.let(::guildHallLevelUpSeenKey)
+        val isFreshLevelUpForCelebration = latestConfirmedLevelUp != null &&
+            latestConfirmedLevelUp.observedAtEpochMs > 0L &&
+            (nowMs - latestConfirmedLevelUp.observedAtEpochMs) in 0L..LEVEL_UP_CELEBRATION_WINDOW_MS
+        val hasPendingLevelUpCelebration = isFreshLevelUpForCelebration &&
+            levelUpSeenKey != null &&
+            levelUpSeenKey !in acknowledgedArrivalKeys
+
         return GuildHallSceneState(
             guildName = guild.name,
             activityState = activityState,
@@ -665,7 +706,11 @@ object GuildHallSceneResolver {
             timeAmbience = timeAmbience,
             syncFreshness = syncFreshness,
             ambientWarmth = ambientWarmth,
-            twilightCoolness = twilightCoolness
+            twilightCoolness = twilightCoolness,
+            latestConfirmedLevelUp = latestConfirmedLevelUp,
+            levelUpSeenKey = levelUpSeenKey,
+            isFreshLevelUpForCelebration = isFreshLevelUpForCelebration,
+            hasPendingLevelUpCelebration = hasPendingLevelUpCelebration
         )
     }
 

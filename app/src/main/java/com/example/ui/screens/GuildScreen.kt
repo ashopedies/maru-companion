@@ -65,6 +65,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.foundation.gestures.animateScrollBy
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.getValue
@@ -131,6 +132,7 @@ fun GuildScreen(
     onRefreshGuildProfiles: (guildKey: String) -> Unit = {},
     onSearchGuilds: (WowRegion, String) -> Unit = { _, _ -> },
     onUnfollowGuild: (String) -> Unit = {},
+    onAcknowledgeGuildHallEvent: (String) -> Unit = {},
     listState: LazyListState = rememberLazyListState(),
     isOfflineOverride: Boolean? = null,
     nowMs: Long? = null
@@ -262,6 +264,8 @@ fun GuildScreen(
         resolvedMembers,
         uiState.characters,
         uiState.syncingGuildKey,
+        activeHero?.name,
+        uiState.acknowledgedArrivalKeys,
         currentNowMs
     ) {
         GuildHallSceneResolver.resolve(
@@ -269,8 +273,17 @@ fun GuildScreen(
             resolvedMembers = resolvedMembers,
             ownedCharacters = uiState.characters,
             isSyncingGuild = guild != null && uiState.syncingGuildKey == guild.guildKey,
-            nowMs = currentNowMs
+            nowMs = currentNowMs,
+            activeCharacterName = activeHero?.name,
+            acknowledgedArrivalKeys = uiState.acknowledgedArrivalKeys
         )
+    }
+
+    val isHeaderVisible by remember(listState) {
+        derivedStateOf {
+            val visibleItems = listState.layoutInfo.visibleItemsInfo
+            visibleItems.isEmpty() || visibleItems.any { it.key == "guild_header" }
+        }
     }
 
     val filteredRoster = remember(reconciledLatest, searchQuery, nearLevelOnly, activeLevel, activeHero?.name, activeSlug) {
@@ -360,6 +373,8 @@ fun GuildScreen(
                 guild = reconciledGuild,
                 guildHallSceneState = guildHallSceneState,
                 reducedMotion = reducedMotion,
+                isSceneVisible = isHeaderVisible,
+                onMarkLevelUpSeen = onAcknowledgeGuildHallEvent,
                 marketContextLabel = marketContextLabel,
                 isOffline = isOffline,
                 isSyncingGuild = guild != null && uiState.syncingGuildKey == guild.guildKey,
@@ -1446,6 +1461,8 @@ private fun GuildScreenHeaderCard(
     guild: FollowedGuildRecord?,
     guildHallSceneState: GuildHallSceneState,
     reducedMotion: Boolean,
+    isSceneVisible: Boolean = true,
+    onMarkLevelUpSeen: (String) -> Unit = {},
     marketContextLabel: String,
     isOffline: Boolean,
     isSyncingGuild: Boolean,
@@ -1481,6 +1498,8 @@ private fun GuildScreenHeaderCard(
                     sceneState = guildHallSceneState,
                     reducedMotion = reducedMotion,
                     embedded = true,
+                    isSceneVisible = isSceneVisible,
+                    onMarkLevelUpSeen = onMarkLevelUpSeen,
                     bottomOverlayContent = {
                         Row(
                             modifier = Modifier.fillMaxWidth(),

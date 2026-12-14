@@ -2,6 +2,9 @@ package com.example
 
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
@@ -14,12 +17,14 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import com.example.data.ActiveGuildSelection
 import com.example.data.FollowedGuildRecord
 import com.example.data.GuildAnchorPropTier
 import com.example.data.GuildHallActivityReason
 import com.example.data.GuildHallActivityState
 import com.example.data.GuildHallSceneResolver
 import com.example.data.GuildHallTimeAmbience
+import com.example.data.GuildLedger
 import com.example.data.GuildMilestone
 import com.example.data.GuildMilestoneKind
 import com.example.data.GuildRosterMemberSnapshot
@@ -34,11 +39,13 @@ import com.example.domain.WowFaction
 import com.example.domain.WowRegion
 import com.example.domain.WowRuleset
 import com.example.ui.MaruUiState
+import com.example.ui.components.GuildHallSceneCard
 import com.example.ui.components.LocalReducedMotion
 import com.example.ui.screens.GuildScreen
 import com.example.ui.theme.MaruTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -633,5 +640,514 @@ class GuildHallSceneTest {
         composeRule.onAllNodesWithTag("guild_hall_crew_shiba_3", useUnmergedTree = true).assertCountEquals(0)
         composeRule.onNodeWithTag("guild_hall_hearth_shiba_0", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onAllNodesWithTag("guild_hall_hearth_shiba_1", useUnmergedTree = true).assertCountEquals(0)
+    }
+
+    @Test
+    fun freshConfirmedLevelUp_celebratesOnceAtLedgerEvenWithoutScribeOrVisibleDog() {
+        // Small 2-member guild (no slot 2 scribe visible) where guildmate friend leveled up
+        val twoMemberRoster = listOf(
+            member("Drug", 54, WowClass.SHAMAN, rankId = 0, avgIlvl = 52),
+            member("Wita", 52, WowClass.PRIEST, rankId = 1, avgIlvl = 48)
+        )
+        val freshMilestone = GuildMilestone(
+            kind = GuildMilestoneKind.LEVEL_UP,
+            headline = "Wita reached Lv 52 (+1)",
+            detail = "Up from Lv 51 · Priest",
+            characterSlug = "wita",
+            memberName = "Wita",
+            fromLevel = 51,
+            toLevel = 52,
+            detectedAtMillis = baseNowMs - 2 * 60 * 60_000L // 2h ago (fresh within 24h)
+        )
+        val guild = guildRecord(
+            members = twoMemberRoster,
+            lastCheckedMs = baseNowMs - 2 * 60 * 60_000L,
+            milestones = listOf(freshMilestone)
+        )
+        val hero = ForeverCharacter(
+            id = "drug_id",
+            name = "Drug",
+            region = WowRegion.EU,
+            ruleset = WowRuleset.Normal,
+            faction = WowFaction.HORDE,
+            wowClass = WowClass.SHAMAN,
+            spec = "Enhancement",
+            level = 54,
+            averageItemLevel = 52,
+            sourceType = CharacterSourceType.BLIZZARD_ARMORY
+        )
+
+        // Also verify resolver handles a leveled-up guildmate who is NOT one of the 3 visible dogs
+        val fiveMemberRoster = listOf(
+            member("Korga", 60, WowClass.WARRIOR, rankId = 0, avgIlvl = 68),
+            member("Mirella", 60, WowClass.MAGE, rankId = 1, avgIlvl = 65),
+            member("Drug", 54, WowClass.SHAMAN, rankId = 2, avgIlvl = 52),
+            member("Vex", 45, WowClass.ROGUE, rankId = 3, avgIlvl = 40),
+            member("Pip", 29, WowClass.HUNTER, rankId = 4, avgIlvl = 24)
+        )
+        val offTableLevelUp = GuildMilestone(
+            kind = GuildMilestoneKind.LEVEL_UP,
+            headline = "Pip reached Lv 29 (+1)",
+            detail = "Up from Lv 28 · Hunter",
+            characterSlug = "pip",
+            memberName = "Pip",
+            fromLevel = 28,
+            toLevel = 29,
+            detectedAtMillis = baseNowMs - 45 * 60_000L
+        )
+        val offTableState = GuildHallSceneResolver.resolve(
+            guild = guildRecord(fiveMemberRoster, milestones = listOf(offTableLevelUp)),
+            resolvedMembers = emptyList(),
+            nowMs = baseNowMs,
+            activeCharacterName = "Drug"
+        )
+        assertTrue(offTableState.anchors.none { it.member.name == "Pip" })
+        assertTrue(offTableState.hasLedgerBookmark)
+        assertTrue(offTableState.hasPendingLevelUpCelebration)
+        assertEquals("Pip", offTableState.latestConfirmedLevelUp?.memberName)
+
+        var acknowledgedKeys by mutableStateOf(emptySet<String>())
+        val ackCalls = mutableListOf<String>()
+
+        composeRule.setContent {
+            MaruTheme(darkTheme = true) {
+                GuildScreen(
+                    uiState = MaruUiState(
+                        activeCharacter = hero,
+                        characters = listOf(hero),
+                        followedGuilds = listOf(guild),
+                        selectedManualGuildKey = guildKey,
+                        acknowledgedArrivalKeys = acknowledgedKeys
+                    ),
+                    searchQuery = "",
+                    onSearchQueryChange = {},
+                    nearLevelOnly = false,
+                    onNearLevelOnlyChange = {},
+                    onFollowGuild = { _, _, _ -> },
+                    onSyncGuild = {},
+                    onSelectManualGuild = {},
+                    onInspectGuildmate = { _, _, _ -> },
+                    onOpenArmory = {},
+                    onAcknowledgeGuildHallEvent = { key ->
+                        ackCalls += key
+                        acknowledgedKeys = acknowledgedKeys + key
+                    },
+                    isOfflineOverride = false,
+                    nowMs = baseNowMs
+                )
+            }
+        }
+
+        composeRule.waitForIdle()
+        // Scribe slot 2 is absent in this 2-member guild, yet the ledger reaction & bookmark still appear
+        composeRule.onAllNodesWithTag("guild_hall_crew_shiba_2", useUnmergedTree = true).assertCountEquals(0)
+        composeRule.onNodeWithTag("guild_hall_ledger_bookmark", useUnmergedTree = true)
+            .assertIsDisplayed()
+            .assertContentDescriptionContains("Wita", substring = true)
+            .assertContentDescriptionContains("Lv 51 → 52", substring = true)
+        composeRule.onNodeWithTag("guild_hall_scene_card")
+            .assert(stateDescriptionContains("bookmark:true|levelUpCelebrations:1"))
+
+        val expectedEvent = GuildLedger.latestGuildmateLevelUp(guild, baseNowMs, "Drug")
+        assertNotNull(expectedEvent)
+        val expectedHallKey = GuildHallSceneResolver.guildHallLevelUpSeenKey(expectedEvent!!)
+        assertEquals(listOf(expectedHallKey), ackCalls)
+        assertTrue(expectedHallKey in acknowledgedKeys)
+    }
+
+    @Test
+    fun levelUpDetectedOnCampfireFirst_stillCelebratesOnceInGuildHallWithoutCrossConsuming() {
+        val roster = listOf(
+            member("Drug", 54, WowClass.SHAMAN, rankId = 0, avgIlvl = 52),
+            member("Wita", 53, WowClass.PRIEST, rankId = 1, avgIlvl = 49)
+        )
+        val milestone = GuildMilestone(
+            kind = GuildMilestoneKind.LEVEL_UP,
+            headline = "Wita reached Lv 53 (+1)",
+            detail = "Up from Lv 52 · Priest",
+            characterSlug = "wita",
+            memberName = "Wita",
+            fromLevel = 52,
+            toLevel = 53,
+            detectedAtMillis = baseNowMs - 3 * 60 * 60_000L
+        )
+        val guild = guildRecord(
+            members = roster,
+            lastCheckedMs = baseNowMs - 3 * 60 * 60_000L,
+            milestones = listOf(milestone)
+        )
+        val event = GuildLedger.latestGuildmateLevelUp(guild, baseNowMs, "Drug")!!
+
+        // Campfire already saw and acknowledged event.arrivalKey first
+        val campfireAcknowledged = setOf(event.arrivalKey)
+        val hallStateAfterCampfire = GuildHallSceneResolver.resolve(
+            guild = guild,
+            resolvedMembers = emptyList(),
+            nowMs = baseNowMs,
+            activeCharacterName = "Drug",
+            acknowledgedArrivalKeys = campfireAcknowledged
+        )
+        assertTrue(hallStateAfterCampfire.hasLedgerBookmark)
+        assertTrue(hallStateAfterCampfire.hasPendingLevelUpCelebration)
+
+        // Conversely, acknowledging the Guild Hall key does NOT consume Campfire's pending arrival
+        val guildHallOnlyAcknowledged = setOf(GuildHallSceneResolver.guildHallLevelUpSeenKey(event))
+        val selection = ActiveGuildSelection(
+            verifiedGuildName = guild.name,
+            verifiedGuildRegion = guild.region,
+            verifiedGuildKey = guild.guildKey,
+            resolvedGuild = guild,
+            isManuallySelected = false,
+            hasOtherFollowedGuilds = false
+        )
+        assertNotNull(
+            GuildLedger.pendingGuildLevelUpArrival(
+                selection = selection,
+                activeCharacterName = "Drug",
+                acknowledgedArrivalKeys = guildHallOnlyAcknowledged,
+                nowMs = baseNowMs
+            )
+        )
+
+        var keys by mutableStateOf(campfireAcknowledged)
+        val hero = ForeverCharacter(
+            id = "drug_id",
+            name = "Drug",
+            region = WowRegion.EU,
+            ruleset = WowRuleset.Normal,
+            faction = WowFaction.HORDE,
+            wowClass = WowClass.SHAMAN,
+            spec = "Enhancement",
+            level = 54,
+            averageItemLevel = 52,
+            sourceType = CharacterSourceType.BLIZZARD_ARMORY
+        )
+
+        composeRule.setContent {
+            MaruTheme(darkTheme = true) {
+                GuildScreen(
+                    uiState = MaruUiState(
+                        activeCharacter = hero,
+                        characters = listOf(hero),
+                        followedGuilds = listOf(guild),
+                        selectedManualGuildKey = guildKey,
+                        acknowledgedArrivalKeys = keys
+                    ),
+                    searchQuery = "",
+                    onSearchQueryChange = {},
+                    nearLevelOnly = false,
+                    onNearLevelOnlyChange = {},
+                    onFollowGuild = { _, _, _ -> },
+                    onSyncGuild = {},
+                    onSelectManualGuild = {},
+                    onInspectGuildmate = { _, _, _ -> },
+                    onOpenArmory = {},
+                    onAcknowledgeGuildHallEvent = { k -> keys = keys + k },
+                    isOfflineOverride = false,
+                    nowMs = baseNowMs
+                )
+            }
+        }
+
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("guild_hall_scene_card")
+            .assert(stateDescriptionContains("bookmark:true|levelUpCelebrations:1"))
+        assertTrue(GuildHallSceneResolver.guildHallLevelUpSeenKey(event) in keys)
+    }
+
+    @Test
+    fun repeatVisitAndIdenticalSync_doNotReplayAndKeepBookmarkFromCachedData() {
+        val roster = listOf(
+            member("Drug", 54, WowClass.SHAMAN, rankId = 0, avgIlvl = 52),
+            member("Wita", 52, WowClass.PRIEST, rankId = 1, avgIlvl = 48),
+            member("Korga", 60, WowClass.WARRIOR, rankId = 2, avgIlvl = 64)
+        )
+        val milestone = GuildMilestone(
+            kind = GuildMilestoneKind.LEVEL_UP,
+            headline = "Wita reached Lv 52 (+1)",
+            detail = "Up from Lv 51 · Priest",
+            characterSlug = "wita",
+            memberName = "Wita",
+            fromLevel = 51,
+            toLevel = 52,
+            detectedAtMillis = baseNowMs - 60 * 60_000L
+        )
+        val initialGuild = guildRecord(
+            members = roster,
+            lastCheckedMs = baseNowMs - 60 * 60_000L,
+            milestones = listOf(milestone)
+        )
+        // Sync identical data again — should keep original milestone timestamp and emit zero new celebrations
+        val syncedIdenticalGuild = GuildLedger.recordSync(
+            existing = initialGuild,
+            incoming = initialGuild.latest!!.copy(observedAtEpochMs = baseNowMs)
+        )
+        val event = GuildLedger.latestGuildmateLevelUp(syncedIdenticalGuild, baseNowMs, "Drug")!!
+        val seenKey = GuildHallSceneResolver.guildHallLevelUpSeenKey(event)
+        val hero = ForeverCharacter(
+            id = "drug_id",
+            name = "Drug",
+            region = WowRegion.EU,
+            ruleset = WowRuleset.Normal,
+            faction = WowFaction.HORDE,
+            wowClass = WowClass.SHAMAN,
+            spec = "Enhancement",
+            level = 54,
+            averageItemLevel = 52,
+            sourceType = CharacterSourceType.BLIZZARD_ARMORY
+        )
+
+        var showGuild by mutableStateOf(true)
+        var ackKeys by mutableStateOf(setOf(seenKey))
+        var ackCount = 0
+
+        composeRule.setContent {
+            MaruTheme(darkTheme = true) {
+                if (showGuild) {
+                    GuildScreen(
+                        uiState = MaruUiState(
+                            activeCharacter = hero,
+                            characters = listOf(hero),
+                            followedGuilds = listOf(syncedIdenticalGuild),
+                            selectedManualGuildKey = guildKey,
+                            acknowledgedArrivalKeys = ackKeys
+                        ),
+                        searchQuery = "",
+                        onSearchQueryChange = {},
+                        nearLevelOnly = false,
+                        onNearLevelOnlyChange = {},
+                        onFollowGuild = { _, _, _ -> },
+                        onSyncGuild = {},
+                        onSelectManualGuild = {},
+                        onInspectGuildmate = { _, _, _ -> },
+                        onOpenArmory = {},
+                        onAcknowledgeGuildHallEvent = { k ->
+                            ackCount += 1
+                            ackKeys = ackKeys + k
+                        },
+                        isOfflineOverride = true, // verify cached bookmark works offline
+                        nowMs = baseNowMs
+                    )
+                }
+            }
+        }
+
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("guild_hall_ledger_bookmark", useUnmergedTree = true)
+            .assertIsDisplayed()
+            .assert(stateDescriptionContains("settled"))
+        composeRule.onNodeWithTag("guild_hall_scene_card")
+            .assert(stateDescriptionContains("bookmark:true|levelUpCelebrations:0"))
+        assertEquals(0, ackCount)
+
+        // Close and reopen the Guild tab — still no replay, bookmark persists from cached data
+        composeRule.runOnIdle { showGuild = false }
+        composeRule.waitForIdle()
+        composeRule.runOnIdle { showGuild = true }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("guild_hall_ledger_bookmark", useUnmergedTree = true)
+            .assertIsDisplayed()
+            .assert(stateDescriptionContains("settled"))
+        composeRule.onNodeWithTag("guild_hall_scene_card")
+            .assert(stateDescriptionContains("bookmark:true|levelUpCelebrations:0"))
+        assertEquals(0, ackCount)
+    }
+
+    @Test
+    fun olderHistoryLevelUp_suppliesBookmarkWithoutRetrospectiveCelebration() {
+        val roster = listOf(
+            member("Drug", 54, WowClass.SHAMAN, rankId = 0, avgIlvl = 52),
+            member("Wita", 52, WowClass.PRIEST, rankId = 1, avgIlvl = 48)
+        )
+        // 3 days old: outside 24h celebration window, still inside 7-day stored history
+        val olderMilestone = GuildMilestone(
+            kind = GuildMilestoneKind.LEVEL_UP,
+            headline = "Wita reached Lv 52 (+1)",
+            detail = "Up from Lv 51 · Priest",
+            characterSlug = "wita",
+            memberName = "Wita",
+            fromLevel = 51,
+            toLevel = 52,
+            detectedAtMillis = baseNowMs - 3L * 24L * 60L * 60_000L
+        )
+        val guild = guildRecord(
+            members = roster,
+            lastCheckedMs = baseNowMs - 4 * 60 * 60_000L,
+            milestones = listOf(olderMilestone)
+        )
+
+        val state = GuildHallSceneResolver.resolve(
+            guild = guild,
+            resolvedMembers = emptyList(),
+            nowMs = baseNowMs,
+            activeCharacterName = "Drug",
+            acknowledgedArrivalKeys = emptySet() // first launch after updating
+        )
+        assertTrue(state.hasLedgerBookmark)
+        assertFalse(state.isFreshLevelUpForCelebration)
+        assertFalse(state.hasPendingLevelUpCelebration)
+
+        composeRule.setContent {
+            MaruTheme(darkTheme = true) {
+                GuildHallSceneCard(sceneState = state)
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("guild_hall_ledger_bookmark", useUnmergedTree = true)
+            .assertIsDisplayed()
+            .assert(stateDescriptionContains("settled"))
+        composeRule.onNodeWithTag("guild_hall_scene_card")
+            .assert(stateDescriptionContains("bookmark:true|levelUpCelebrations:0"))
+    }
+
+    @Test
+    fun freshLevelUp_underReducedMotion_showsFinishedBookmarkImmediatelyWithoutCelebrationAnimation() {
+        val roster = listOf(
+            member("Drug", 54, WowClass.SHAMAN, rankId = 0, avgIlvl = 52),
+            member("Wita", 55, WowClass.PRIEST, rankId = 1, avgIlvl = 51),
+            member("Korga", 60, WowClass.WARRIOR, rankId = 2, avgIlvl = 64)
+        )
+        val freshMilestone = GuildMilestone(
+            kind = GuildMilestoneKind.LEVEL_UP,
+            headline = "Wita reached Lv 55 (+1)",
+            detail = "Up from Lv 54 · Priest",
+            characterSlug = "wita",
+            memberName = "Wita",
+            fromLevel = 54,
+            toLevel = 55,
+            detectedAtMillis = baseNowMs - 20 * 60_000L
+        )
+        val guild = guildRecord(
+            members = roster,
+            lastCheckedMs = baseNowMs - 20 * 60_000L,
+            milestones = listOf(freshMilestone)
+        )
+        val hero = ForeverCharacter(
+            id = "drug_id",
+            name = "Drug",
+            region = WowRegion.EU,
+            ruleset = WowRuleset.Normal,
+            faction = WowFaction.HORDE,
+            wowClass = WowClass.SHAMAN,
+            spec = "Enhancement",
+            level = 54,
+            averageItemLevel = 52,
+            sourceType = CharacterSourceType.BLIZZARD_ARMORY
+        )
+        val markedKeys = mutableListOf<String>()
+
+        composeRule.setContent {
+            CompositionLocalProvider(LocalReducedMotion provides true) {
+                MaruTheme(darkTheme = true) {
+                    GuildScreen(
+                        uiState = MaruUiState(
+                            activeCharacter = hero,
+                            characters = listOf(hero),
+                            followedGuilds = listOf(guild),
+                            selectedManualGuildKey = guildKey
+                        ),
+                        searchQuery = "",
+                        onSearchQueryChange = {},
+                        nearLevelOnly = false,
+                        onNearLevelOnlyChange = {},
+                        onFollowGuild = { _, _, _ -> },
+                        onSyncGuild = {},
+                        onSelectManualGuild = {},
+                        onInspectGuildmate = { _, _, _ -> },
+                        onOpenArmory = {},
+                        onAcknowledgeGuildHallEvent = { markedKeys += it },
+                        isOfflineOverride = false,
+                        nowMs = baseNowMs
+                    )
+                }
+            }
+        }
+
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("guild_hall_ledger_bookmark", useUnmergedTree = true)
+            .assertIsDisplayed()
+            .assert(stateDescriptionContains("settled"))
+        composeRule.onNodeWithTag("guild_hall_scene_card")
+            .assert(stateDescriptionContains("reducedMotion:true|ambientActive:false|bookmark:true|levelUpCelebrations:0"))
+        assertEquals(1, markedKeys.size)
+    }
+
+    @Test
+    fun orangeMapReaderTap_holdsPeakPoseAndRepeatedTapsNeverQueue() {
+        val roster = listOf(
+            member("Korga", 60, WowClass.WARRIOR, rankId = 0, avgIlvl = 67),
+            member("Wita", 60, WowClass.PRIEST, rankId = 1, avgIlvl = 64),
+            member("Mirella", 60, WowClass.MAGE, rankId = 2, avgIlvl = 63)
+        )
+        val state = GuildHallSceneResolver.resolve(
+            guild = guildRecord(roster, lastCheckedMs = baseNowMs - 2 * 60_000L),
+            resolvedMembers = emptyList(),
+            nowMs = baseNowMs
+        )
+
+        composeRule.mainClock.autoAdvance = false
+        try {
+            composeRule.setContent {
+                MaruTheme(darkTheme = true) {
+                    GuildHallSceneCard(sceneState = state, reducedMotion = false)
+                }
+            }
+            composeRule.mainClock.advanceTimeByFrame()
+
+            // Resting pose before tap
+            composeRule.onNodeWithTag("guild_hall_crew_shiba_0", useUnmergedTree = true)
+                .assert(stateDescriptionContains("pose:rest"))
+
+            // Rapidly tap 5 times: should never queue 5 sequential holds (~1600ms)
+            repeat(5) {
+                composeRule.onNodeWithTag("guild_hall_crew_shiba_0", useUnmergedTree = true).performClick()
+                composeRule.mainClock.advanceTimeBy(30L)
+            }
+
+            // Peak pose is held cleanly around ~200 ms after the final tap
+            composeRule.mainClock.advanceTimeBy(180L)
+            composeRule.onNodeWithTag("guild_hall_crew_shiba_0", useUnmergedTree = true)
+                .assert(stateDescriptionContains("pose:peak"))
+
+            // Within one single gesture window (~450ms total after final tap), the Shiba settles back to rest
+            composeRule.mainClock.advanceTimeBy(300L)
+            composeRule.onNodeWithTag("guild_hall_crew_shiba_0", useUnmergedTree = true)
+                .assert(stateDescriptionContains("pose:rest"))
+        } finally {
+            composeRule.mainClock.autoAdvance = true
+        }
+    }
+
+    @Test
+    fun guildHallScene_pausesAmbientAnimationWhenOffScreen() {
+        val roster = listOf(
+            member("Korga", 60, WowClass.WARRIOR, rankId = 0, avgIlvl = 67),
+            member("Wita", 60, WowClass.PRIEST, rankId = 1, avgIlvl = 64)
+        )
+        val state = GuildHallSceneResolver.resolve(
+            guild = guildRecord(roster, lastCheckedMs = baseNowMs - 2 * 60_000L),
+            resolvedMembers = emptyList(),
+            nowMs = baseNowMs
+        )
+        var visible by mutableStateOf(true)
+
+        composeRule.setContent {
+            MaruTheme(darkTheme = true) {
+                GuildHallSceneCard(
+                    sceneState = state,
+                    reducedMotion = false,
+                    isSceneVisible = visible
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("guild_hall_scene_card")
+            .assert(stateDescriptionContains("ambientActive:true"))
+
+        composeRule.runOnIdle { visible = false }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("guild_hall_scene_card")
+            .assert(stateDescriptionContains("ambientActive:false"))
     }
 }

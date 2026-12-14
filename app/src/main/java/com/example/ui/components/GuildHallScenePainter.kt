@@ -5,7 +5,10 @@ import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
 import com.example.data.GuildAnchorPropTier
 import com.example.data.GuildHallAnchorSlot
@@ -27,6 +30,17 @@ internal val GuildHallLanternCore = Color(0xFFFFE4A4)
 internal val GuildHallTwilightBlue = Color(0xFF284276)
 internal val GuildHallDawnPeach = Color(0xFFF0B272)
 
+private val LedgerInkDark = Color(0xFF26170F)
+private val LedgerInkWet = Color(0xFF472C1A)
+private val LedgerQuillShaft = Color(0xFFEBD9B8)
+private val LedgerQuillBarb = Color(0xFFD6BE96)
+private val LedgerQuillOutline = Color(0xFF2F1E12)
+private val BookmarkCrimsonDark = Color(0xFF6B1818)
+private val BookmarkCrimsonMid = Color(0xFFA62626)
+private val BookmarkCrimsonHighlight = Color(0xFFCC3B33)
+private val BookmarkGoldTrim = Color(0xFFE7B65A)
+private val BookmarkOutline = Color(0xFF2B130E)
+
 internal data class GuildHallArtViewport(
     val artWidthPx: Float,
     val artHeightPx: Float,
@@ -47,7 +61,14 @@ internal data class GuildHallReactionSnapshot(
     val slot2Pulse: Float = 0f,
     val hearthDogPulse: Float = 0f,
     val hearthFlare: Float = 0f,
-    val lanternFlare: Float = 0f
+    val lanternFlare: Float = 0f,
+    val slot0PeakPose: Boolean = false,
+    val slot1PeakPose: Boolean = false,
+    val slot2PeakPose: Boolean = false,
+    val hearthEarFlickPose: Boolean = false,
+    val ledgerStrokeProgress: Float = 0f,
+    val ledgerBookmarkProgress: Float = 0f,
+    val isCelebratingLevelUp: Boolean = false
 ) {
     fun pulseForSlot(slotIndex: Int): Float = when (slotIndex) {
         0 -> slot0Pulse
@@ -58,8 +79,7 @@ internal data class GuildHallReactionSnapshot(
 }
 
 /**
- * Smooth periodic micro-shift envelope (`0f..1f`) that occurs calmly once per ambient cycle,
- * staggered by [phaseOffset], giving subtle organic life (slight ear/head tilt or settle) without jitter.
+ * Smooth periodic micro-shift envelope (`0f..1f`) retained for subtle lighting shimmer.
  */
 internal fun gentleIdleShiftPulse(ambientPhase: Float, phaseOffset: Float, reducedMotion: Boolean): Float {
     if (reducedMotion) return 0f
@@ -269,6 +289,375 @@ internal fun DrawScope.drawGroundedContactShadow(
 }
 
 /**
+ * Painterly foreground overlay on the open Guild Ledger (aligned directly to `guild_hall_war_table.webp`):
+ * 1. When a confirmed guildmate level-up exists in history, paints one crimson-and-gold silk
+ *    ribbon bookmark tucked into the ledger spine and draping neatly over the bottom cover edge.
+ * 2. When the scribe is tapped or a fresh confirmed level-up is being recorded (even if no scribe
+ *    dog is present in a small 1-2 member guild), animates two short ink strokes across the open
+ *    right parchment page with visible dark-sepia ink flowing from the quill tip.
+ */
+internal fun DrawScope.drawGuildHallLedgerMarkAndQuill(
+    vp: GuildHallArtViewport,
+    sceneState: GuildHallSceneState,
+    reactions: GuildHallReactionSnapshot
+) {
+    val u = vp.unit()
+    if (u <= 0f) return
+
+    // 1. One painted crimson-and-gold ribbon bookmark for the latest confirmed guildmate level-up
+    val showBookmark = sceneState.hasLedgerBookmark
+    val bookmarkAlpha = when {
+        !showBookmark -> 0f
+        reactions.isCelebratingLevelUp -> reactions.ledgerBookmarkProgress.coerceIn(0f, 1f)
+        else -> 1f
+    }
+    if (bookmarkAlpha > 0.01f) {
+        drawPaintedLedgerBookmark(
+            vp = vp,
+            revealProgress = bookmarkAlpha,
+            isQuietHall = !sceneState.isActiveHall,
+            celebrationGleam = if (reactions.isCelebratingLevelUp) {
+                sin(bookmarkAlpha * PI).toFloat().coerceIn(0f, 1f)
+            } else {
+                0f
+            }
+        )
+    }
+
+    // 2. Two short writing strokes with visible ink at the quill tip on the open right ledger page
+    val strokeP = reactions.ledgerStrokeProgress.coerceIn(0f, 1f)
+    if (strokeP > 0.005f) {
+        drawLedgerWritingStrokesAndQuill(
+            vp = vp,
+            progress = strokeP,
+            isLevelUpEntry = reactions.isCelebratingLevelUp
+        )
+    }
+}
+
+private fun DrawScope.drawPaintedLedgerBookmark(
+    vp: GuildHallArtViewport,
+    revealProgress: Float,
+    isQuietHall: Boolean,
+    celebrationGleam: Float
+) {
+    val u = vp.unit()
+    val alpha = revealProgress.coerceIn(0f, 1f)
+    val dimFactor = if (isQuietHall) 0.84f else 1.0f
+
+    // Spine anchor: runs down the ledger center binding from (0.835, 0.746) to bottom spine (0.801, 0.834),
+    // then drapes over the front cover into the clean oak gap between the brass ring and inkwell.
+    val topSpine = vp.point(0.835f, 0.746f)
+    val midSpine = vp.point(0.818f, 0.790f)
+    val creaseEdge = vp.point(0.801f, 0.834f)
+    val tailTipLeft = vp.point(0.793f, 0.862f)
+    val tailNotch = vp.point(0.799f, 0.856f)
+    val tailTipRight = vp.point(0.804f, 0.865f)
+
+    // Smoothly unfurl the tail slightly during fresh celebration reveal
+    val tailReach = 0.65f + 0.35f * alpha
+    fun lerpOffset(a: Offset, b: Offset, t: Float): Offset = Offset(
+        x = a.x + (b.x - a.x) * t,
+        y = a.y + (b.y - a.y) * t
+    )
+
+    val tipL = lerpOffset(creaseEdge, tailTipLeft, tailReach)
+    val notch = lerpOffset(creaseEdge, tailNotch, tailReach)
+    val tipR = lerpOffset(creaseEdge, tailTipRight, tailReach)
+
+    val halfWTop = u * 0.0066f
+    val halfWCrease = u * 0.0088f
+
+    val ribbonPath = Path().apply {
+        moveTo(topSpine.x - halfWTop * 0.85f, topSpine.y - halfWTop * 0.35f)
+        lineTo(topSpine.x + halfWTop * 0.85f, topSpine.y + halfWTop * 0.35f)
+        quadraticTo(
+            midSpine.x + halfWCrease * 0.85f, midSpine.y + halfWCrease * 0.30f,
+            creaseEdge.x + halfWCrease * 0.90f, creaseEdge.y + halfWCrease * 0.25f
+        )
+        lineTo(tipR.x, tipR.y)
+        lineTo(notch.x, notch.y)
+        lineTo(tipL.x, tipL.y)
+        lineTo(creaseEdge.x - halfWCrease * 0.85f, creaseEdge.y - halfWCrease * 0.25f)
+        quadraticTo(
+            midSpine.x - halfWCrease * 0.80f, midSpine.y - halfWCrease * 0.30f,
+            topSpine.x - halfWTop * 0.85f, topSpine.y - halfWTop * 0.35f
+        )
+        close()
+    }
+
+    // Soft grounded shadow under the silk ribbon on parchment and oak
+    val shadowOffset = Offset(u * 0.0035f, u * 0.0045f)
+    val shadowPath = Path().apply {
+        addPath(ribbonPath, shadowOffset)
+    }
+    drawPath(
+        path = shadowPath,
+        color = Color(0xFF0E0704).copy(alpha = 0.40f * alpha)
+    )
+
+    // Painterly crimson silk body with warm top-to-bottom lantern shading
+    drawPath(
+        path = ribbonPath,
+        brush = Brush.linearGradient(
+            colors = listOf(
+                BookmarkCrimsonDark.copy(alpha = alpha * dimFactor),
+                BookmarkCrimsonMid.copy(alpha = alpha * dimFactor),
+                BookmarkCrimsonHighlight.copy(alpha = alpha * dimFactor),
+                BookmarkCrimsonDark.copy(alpha = alpha * dimFactor)
+            ),
+            start = topSpine,
+            end = tipR
+        )
+    )
+
+    // Fine gold-thread weave down the ribbon center
+    val stitchPath = Path().apply {
+        moveTo(topSpine.x, topSpine.y)
+        quadraticTo(midSpine.x, midSpine.y, creaseEdge.x, creaseEdge.y)
+        lineTo(notch.x, notch.y - u * 0.0025f)
+    }
+    drawPath(
+        path = stitchPath,
+        color = BookmarkGoldTrim.copy(alpha = 0.76f * alpha * dimFactor),
+        style = Stroke(width = (u * 0.0032f).coerceAtLeast(1.0f), cap = StrokeCap.Round)
+    )
+
+    // Crisp hand-inked dark umber outline matching the ledger brushwork
+    drawPath(
+        path = ribbonPath,
+        color = BookmarkOutline.copy(alpha = 0.86f * alpha),
+        style = Stroke(
+            width = (u * 0.0030f).coerceAtLeast(1.0f),
+            cap = StrokeCap.Round,
+            join = StrokeJoin.Round
+        )
+    )
+
+    // Brief warm lantern sheen as the bookmark settles on a fresh level-up
+    if (celebrationGleam > 0.02f) {
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(
+                    GuildHallLanternCore.copy(alpha = 0.38f * celebrationGleam),
+                    GuildHallGoldRim.copy(alpha = 0.18f * celebrationGleam),
+                    Color.Transparent
+                ),
+                center = creaseEdge,
+                radius = u * 0.085f
+            ),
+            radius = u * 0.085f,
+            center = creaseEdge,
+            blendMode = BlendMode.Screen
+        )
+    }
+}
+
+private fun DrawScope.drawLedgerWritingStrokesAndQuill(
+    vp: GuildHallArtViewport,
+    progress: Float,
+    isLevelUpEntry: Boolean
+) {
+    val u = vp.unit()
+    // Two distinct short ink strokes on the open right parchment page aligned with the ledger's isometric lines:
+    // Stroke 1: progress 0.06..0.42
+    // Brief lift & move down to next line: progress 0.42..0.52
+    // Stroke 2: progress 0.52..0.86
+    // Gentle lift & fade: progress 0.86..1.00
+    val s1Start = vp.point(0.831f, 0.779f)
+    val s1End = vp.point(0.863f, 0.796f)
+    val s2Start = vp.point(0.824f, 0.796f)
+    val s2End = vp.point(0.854f, 0.812f)
+
+    val s1Frac = ((progress - 0.06f) / 0.36f).coerceIn(0f, 1f)
+    val s2Frac = ((progress - 0.52f) / 0.34f).coerceIn(0f, 1f)
+    val quillAlpha = when {
+        progress < 0.08f -> (progress / 0.08f).coerceIn(0f, 1f)
+        progress > 0.88f -> ((1f - progress) / 0.12f).coerceIn(0f, 1f)
+        else -> 1f
+    }
+    val inkFade = if (progress > 0.90f) ((1f - progress) / 0.10f).coerceIn(0f, 1f) else 1f
+    val strokeWidth = (u * 0.0040f).coerceAtLeast(1.3f)
+
+    fun strokePoint(start: Offset, end: Offset, t: Float, waveAmp: Float): Offset {
+        val x = start.x + (end.x - start.x) * t
+        val y = start.y + (end.y - start.y) * t + sin(t * 3.0 * PI).toFloat() * waveAmp
+        return Offset(x, y)
+    }
+
+    // Draw first sepia ink stroke progressively
+    if (s1Frac > 0.01f) {
+        val p1 = Path().apply {
+            moveTo(s1Start.x, s1Start.y)
+            val steps = 8
+            for (i in 1..steps) {
+                val frac = (i.toFloat() / steps) * s1Frac
+                val pt = strokePoint(s1Start, s1End, frac, u * 0.0018f)
+                lineTo(pt.x, pt.y)
+            }
+        }
+        drawPath(
+            path = p1,
+            color = LedgerInkDark.copy(alpha = 0.86f * inkFade),
+            style = Stroke(width = strokeWidth, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        )
+    }
+
+    // Draw second sepia ink stroke progressively
+    if (s2Frac > 0.01f) {
+        val p2 = Path().apply {
+            moveTo(s2Start.x, s2Start.y)
+            val steps = 8
+            for (i in 1..steps) {
+                val frac = (i.toFloat() / steps) * s2Frac
+                val pt = strokePoint(s2Start, s2End, frac, u * 0.0016f)
+                lineTo(pt.x, pt.y)
+            }
+        }
+        drawPath(
+            path = p2,
+            color = LedgerInkDark.copy(alpha = 0.86f * inkFade),
+            style = Stroke(width = strokeWidth, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        )
+    }
+
+    // Compute current quill nib position across the two strokes + lift between them
+    val nibPos: Offset
+    val nibLiftPx: Float
+    val writingNow: Boolean
+    when {
+        progress < 0.06f -> {
+            val t = (progress / 0.06f).coerceIn(0f, 1f)
+            nibPos = s1Start
+            nibLiftPx = u * 0.016f * (1f - t)
+            writingNow = false
+        }
+        progress <= 0.42f -> {
+            nibPos = strokePoint(s1Start, s1End, s1Frac, u * 0.0018f)
+            nibLiftPx = 0f
+            writingNow = true
+        }
+        progress < 0.52f -> {
+            val t = ((progress - 0.42f) / 0.10f).coerceIn(0f, 1f)
+            nibPos = Offset(
+                x = s1End.x + (s2Start.x - s1End.x) * t,
+                y = s1End.y + (s2Start.y - s1End.y) * t
+            )
+            nibLiftPx = u * 0.015f * sin(t * PI).toFloat()
+            writingNow = false
+        }
+        progress <= 0.86f -> {
+            nibPos = strokePoint(s2Start, s2End, s2Frac, u * 0.0016f)
+            nibLiftPx = 0f
+            writingNow = true
+        }
+        else -> {
+            val t = ((progress - 0.86f) / 0.14f).coerceIn(0f, 1f)
+            nibPos = s2End
+            nibLiftPx = u * 0.018f * t
+            writingNow = false
+        }
+    }
+
+    val activeNib = Offset(nibPos.x, nibPos.y - nibLiftPx)
+
+    // Visible wet sepia ink bead right at the quill tip while touching the parchment
+    if (writingNow) {
+        drawCircle(
+            color = LedgerInkDark.copy(alpha = 0.92f * quillAlpha),
+            radius = (u * 0.0056f).coerceAtLeast(1.8f),
+            center = activeNib
+        )
+        drawCircle(
+            color = LedgerInkWet.copy(alpha = 0.72f * quillAlpha),
+            radius = (u * 0.0030f).coerceAtLeast(1.0f),
+            center = Offset(activeNib.x - u * 0.0012f, activeNib.y - u * 0.0012f)
+        )
+        // Warm lantern gleam catching the wet ink on the parchment
+        val gleamRadius = u * (if (isLevelUpEntry) 0.055f else 0.038f)
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(
+                    GuildHallLanternCore.copy(alpha = (if (isLevelUpEntry) 0.42f else 0.28f) * quillAlpha),
+                    GuildHallGoldRim.copy(alpha = 0.14f * quillAlpha),
+                    Color.Transparent
+                ),
+                center = activeNib,
+                radius = gleamRadius
+            ),
+            radius = gleamRadius,
+            center = activeNib,
+            blendMode = BlendMode.Screen
+        )
+    }
+
+    // Slender, gracefully curved painterly feather quill matching the tabletop quill's sepia-and-parchment palette
+    val featherTip = Offset(activeNib.x + u * 0.056f, activeNib.y - u * 0.072f)
+    val featherMid = Offset(activeNib.x + u * 0.031f, activeNib.y - u * 0.042f)
+    val quillShadow = Path().apply {
+        moveTo(nibPos.x, nibPos.y + u * 0.002f)
+        quadraticTo(
+            featherMid.x + u * 0.004f, featherMid.y + u * 0.015f,
+            featherTip.x + u * 0.006f, featherTip.y + u * 0.022f
+        )
+    }
+    drawPath(
+        path = quillShadow,
+        color = Color(0xFF140A05).copy(alpha = 0.20f * quillAlpha),
+        style = Stroke(width = (u * 0.0065f).coerceAtLeast(1.5f), cap = StrokeCap.Round)
+    )
+
+    val plumePath = Path().apply {
+        moveTo(activeNib.x + u * 0.014f, activeNib.y - u * 0.018f)
+        quadraticTo(
+            featherMid.x - u * 0.007f, featherMid.y - u * 0.011f,
+            featherTip.x, featherTip.y
+        )
+        quadraticTo(
+            featherMid.x + u * 0.010f, featherMid.y + u * 0.004f,
+            activeNib.x + u * 0.017f, activeNib.y - u * 0.016f
+        )
+        close()
+    }
+    drawPath(
+        path = plumePath,
+        brush = Brush.linearGradient(
+            colors = listOf(
+                LedgerQuillBarb.copy(alpha = 0.88f * quillAlpha),
+                LedgerQuillShaft.copy(alpha = 0.90f * quillAlpha)
+            ),
+            start = activeNib,
+            end = featherTip
+        )
+    )
+    drawPath(
+        path = plumePath,
+        color = LedgerQuillOutline.copy(alpha = 0.78f * quillAlpha),
+        style = Stroke(width = (u * 0.0026f).coerceAtLeast(0.9f), join = StrokeJoin.Round)
+    )
+
+    // Delicate curved rachis / shaft down to the ink-dipped nib
+    val shaftPath = Path().apply {
+        moveTo(activeNib.x, activeNib.y)
+        quadraticTo(featherMid.x, featherMid.y, featherTip.x, featherTip.y)
+    }
+    drawPath(
+        path = shaftPath,
+        color = LedgerQuillShaft.copy(alpha = 0.94f * quillAlpha),
+        style = Stroke(width = (u * 0.0036f).coerceAtLeast(1.1f), cap = StrokeCap.Round)
+    )
+    // Dark ink-dipped nib point
+    val nibBase = Offset(activeNib.x + u * 0.011f, activeNib.y - u * 0.014f)
+    drawLine(
+        color = LedgerInkDark.copy(alpha = 0.96f * quillAlpha),
+        start = activeNib,
+        end = nibBase,
+        strokeWidth = (u * 0.0044f).coerceAtLeast(1.3f),
+        cap = StrokeCap.Round
+    )
+}
+
+/**
  * Subtle, painterly class-colored ambient rim & prop shimmer aligned to each prominent anchor's
  * work station (zero flat stickers, badges, hearts, or 4-point stars).
  */
@@ -296,7 +685,7 @@ internal fun DrawScope.drawGuildHallClassAndLightingRim(
         val propFocus = when (anchor.slot) {
             GuildHallAnchorSlot.MAP_TABLE -> vp.point(0.675f, 0.720f)       // parchment map & brass compass
             GuildHallAnchorSlot.CRAFT_BENCH -> vp.point(0.320f, 0.725f)     // carved totem & leather quiver on bench
-            GuildHallAnchorSlot.LANTERN_SIDE -> vp.point(0.835f, 0.735f)    // open guild ledger & lantern edge
+            GuildHallAnchorSlot.LANTERN_SIDE -> vp.point(0.835f, 0.785f)    // open guild ledger & lantern edge
         }
 
         val baseAlpha = when {
