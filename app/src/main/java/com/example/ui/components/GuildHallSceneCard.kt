@@ -101,6 +101,7 @@ private const val BENCH_TAIL_WAG_HOLD_MS = 340L
 private const val SCRIBE_PAW_INIT_HOLD_MS = 420L
 private const val REDUCED_MOTION_HOLD_MS = 420L
 private const val HEARTH_EAR_FLICK_HOLD_MS = 300L
+private const val HEARTH_TAP_EMBER_DURATION_MS = 420
 private const val SCRIBE_STROKES_DURATION_MS = 920
 private const val LEVEL_UP_STROKES_DURATION_MS = 960
 private const val BOOKMARK_UNFURL_DURATION_MS = 360
@@ -126,12 +127,14 @@ internal class GuildHallSceneReactionState(
     private val lanternFlareAnim = Animatable(0f)
     private val ledgerStrokeAnim = Animatable(0f)
     private val ledgerBookmarkAnim = Animatable(1f)
+    private val hearthTapEmberAnim = Animatable(0f)
 
     private var slot0Job: Job? = null
     private var slot1Job: Job? = null
     private var slot2Job: Job? = null
     private var slot2PawJob: Job? = null
     private var hearthDogJob: Job? = null
+    private var hearthTapEmberJob: Job? = null
     private var hearthFlareJob: Job? = null
     private var lanternFlareJob: Job? = null
     private var levelUpJob: Job? = null
@@ -141,6 +144,7 @@ internal class GuildHallSceneReactionState(
     private var slot2Token = 0
     private var slot2PawToken = 0
     private var hearthDogToken = 0
+    private var hearthTapEmberToken = 0
     private var levelUpToken = 0
 
     var slot0PeakPose by mutableStateOf(false)
@@ -179,6 +183,7 @@ internal class GuildHallSceneReactionState(
         slot1PeakPose = slot1PeakPose,
         slot2PeakPose = slot2PeakPose,
         hearthEarFlickPose = hearthEarFlickPose,
+        hearthTapEmberProgress = hearthTapEmberAnim.value,
         ledgerStrokeProgress = ledgerStrokeAnim.value,
         ledgerBookmarkProgress = ledgerBookmarkAnim.value,
         isCelebratingLevelUp = isCelebratingLevelUp
@@ -209,6 +214,7 @@ internal class GuildHallSceneReactionState(
         lastReactionTarget = "hearth_shiba_${shiba.seat.seatIndex}"
         lastReactionSummary = "${shiba.coat.label} hearth Shiba ${shiba.posture.reactionHint}"
         triggerHearthEarFlick(holdMs = HEARTH_EAR_FLICK_HOLD_MS)
+        triggerHearthTapEmbers()
     }
 
     /**
@@ -350,6 +356,27 @@ internal class GuildHallSceneReactionState(
             delay(if (reducedMotionProvider()) REDUCED_MOTION_HOLD_MS else holdMs)
             if (token == hearthDogToken) {
                 hearthEarFlickPose = false
+            }
+        }
+    }
+
+    private fun triggerHearthTapEmbers() {
+        hearthTapEmberJob?.cancel()
+        val token = ++hearthTapEmberToken
+        if (reducedMotionProvider()) {
+            hearthTapEmberJob = scope.launch {
+                hearthTapEmberAnim.snapTo(0f)
+            }
+            return
+        }
+        hearthTapEmberJob = scope.launch {
+            hearthTapEmberAnim.snapTo(0f)
+            hearthTapEmberAnim.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(durationMillis = HEARTH_TAP_EMBER_DURATION_MS, easing = LinearEasing)
+            )
+            if (token == hearthTapEmberToken) {
+                hearthTapEmberAnim.snapTo(0f)
             }
         }
     }
@@ -696,7 +723,7 @@ fun GuildHallSceneCard(
                                 centerXFraction = backgroundShiba.seat.xFraction,
                                 bottomYFraction = backgroundShiba.seat.yFraction,
                                 heightFraction = backgroundShiba.seat.heightFraction,
-                                multiplyTintColor = if (isQuietHall) Color(0xFFC8BEB2) else null,
+                                multiplyTintColor = if (isQuietHall) Color(0xFFD6CCC0) else null,
                                 pulseProgress = 0f,
                                 reducedMotion = effectiveReducedMotion,
                                 testTag = "guild_hall_sprite_hearth"
@@ -929,6 +956,9 @@ fun GuildHallSceneCard(
                                     }
                                 )
                                 append(if (reactionSnapshot.hearthEarFlickPose) "|pose:peak" else "|pose:rest")
+                                val hasActiveEmbers = !effectiveReducedMotion &&
+                                    reactionSnapshot.hearthTapEmberProgress in 0.005f..0.995f
+                                append("|embers:$hasActiveEmbers")
                             },
                             onClick = { reactionState.triggerHearthShiba(backgroundShiba) },
                             testTag = "guild_hall_hearth_shiba_${backgroundShiba.seat.seatIndex}"

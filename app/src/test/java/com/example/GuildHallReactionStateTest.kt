@@ -12,6 +12,7 @@ import com.example.data.GuildShibaPosture
 import com.example.domain.WowClass
 import com.example.ui.components.GuildHallSceneReactionState
 import com.example.ui.components.resolveGuildHallShibaTapTransform
+import com.example.ui.components.resolveHearthTapGrateEmbers
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
@@ -118,14 +119,29 @@ class GuildHallReactionStateTest {
         assertFalse("Scribe paw should settle after strokes finish", endSnap.slot2PeakPose)
         assertEquals(0f, endSnap.ledgerStrokeProgress, 0.001f)
 
-        // 4. Sleeping hearth dog flicks ear gently while staying asleep, then settles
+        // 4. Sleeping hearth dog flicks ear gently while staying asleep and raising 1-2 tiny grate embers (zero flash), then settles
         state.triggerHearthShiba(hearthDog)
         runCurrent()
         assertEquals("hearth_shiba_0", state.lastReactionTarget)
         assertTrue("Hearth dog should flick ear on tap", state.hearthEarFlickPose)
-        advanceTimeBy(340L)
+        assertEquals("Dog tap must never trigger a room/fire flare", 0f, state.snapshot().hearthFlare, 0.0001f)
+        advanceTimeBy(160L)
+        runCurrent()
+        val hearthMidSnap = state.snapshot()
+        assertTrue(
+            "Hearth tap should emit localized grate embers while ear flicks",
+            hearthMidSnap.hearthTapEmberProgress in 0.005f..0.995f
+        )
+        assertTrue(
+            "Grate ember helper should yield 1-2 sparks mid-rise",
+            resolveHearthTapGrateEmbers(hearthMidSnap.hearthTapEmberProgress, isActiveHall = false).size in 1..2
+        )
+        advanceTimeBy(180L)
         runCurrent()
         assertFalse("Hearth dog should settle back to sleep after ear flick", state.hearthEarFlickPose)
+        advanceTimeBy(120L)
+        runCurrent()
+        assertEquals("Tap embers must fade out cleanly after ~420ms", 0f, state.snapshot().hearthTapEmberProgress, 0.001f)
         assertEquals(4, state.reactionCount)
     }
 
@@ -173,7 +189,7 @@ class GuildHallReactionStateTest {
         assertFalse("Rapid scribe taps must not queue multiple stroke cycles", state.slot2PeakPose)
         assertEquals(0f, state.snapshot().ledgerStrokeProgress, 0.001f)
 
-        // Rapidly tap hearth dog 5 times: must settle ~300ms after the LAST tap
+        // Rapidly tap hearth dog 5 times: must settle ~300ms after the LAST tap with no ember stacking (~420ms from last tap)
         repeat(5) {
             state.triggerHearthShiba(hearthDog)
             advanceTimeBy(40L)
@@ -183,6 +199,14 @@ class GuildHallReactionStateTest {
         advanceTimeBy(280L)
         runCurrent()
         assertFalse("Rapid hearth taps must not queue additional ear flicks", state.hearthEarFlickPose)
+        advanceTimeBy(160L)
+        runCurrent()
+        assertEquals(
+            "Rapid hearth taps must replace rather than stack grate ember cycles",
+            0f,
+            state.snapshot().hearthTapEmberProgress,
+            0.001f
+        )
     }
 
     @Test
@@ -209,7 +233,7 @@ class GuildHallReactionStateTest {
         assertEquals(1f, state.snapshot().ledgerBookmarkProgress, 0.001f)
         assertEquals(0f, state.snapshot().ledgerStrokeProgress, 0.001f)
 
-        // Tapping each of the 4 dogs gives a calm static pose beat without continuous ink playback
+        // Tapping each of the 4 dogs gives a calm static pose beat without continuous ink playback or tap sparks
         state.triggerAnchor(mapDog)
         state.triggerAnchor(benchDog)
         state.triggerAnchor(scribeDog)
@@ -220,6 +244,7 @@ class GuildHallReactionStateTest {
         assertTrue(state.slot2PeakPose)
         assertTrue(state.hearthEarFlickPose)
         assertEquals(0f, state.snapshot().ledgerStrokeProgress, 0.001f)
+        assertEquals(0f, state.snapshot().hearthTapEmberProgress, 0.001f)
 
         advanceTimeBy(460L)
         runCurrent()
@@ -243,6 +268,35 @@ class GuildHallReactionStateTest {
                     assertTrue(tx.isUniformScale)
                     assertTrue(tx.isGroundedAtPaws)
                     assertTrue(tx.isUndistorted)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun hearthTapGrateEmbers_stayStrictlyInsideFireplaceGrateAndSkipAmbientFlick() = runTest {
+        val frameScope = CoroutineScope(coroutineContext + TestFrameClock())
+        val state = GuildHallSceneReactionState(scope = frameScope, reducedMotionProvider = { false })
+
+        // Ambient sleeping ear flick must remain spark-free
+        state.triggerAmbientHearthEarFlick()
+        runCurrent()
+        assertTrue(state.hearthEarFlickPose)
+        assertEquals(0f, state.snapshot().hearthTapEmberProgress, 0.001f)
+
+        // Geometry check across entire ember lifecycle in both Quiet and Active Halls
+        assertTrue(resolveHearthTapGrateEmbers(0f, isActiveHall = false).isEmpty())
+        assertTrue(resolveHearthTapGrateEmbers(1f, isActiveHall = true).isEmpty())
+
+        for (isActive in listOf(false, true)) {
+            for (p in listOf(0.08f, 0.25f, 0.45f, 0.65f, 0.85f)) {
+                val embers = resolveHearthTapGrateEmbers(progress = p, isActiveHall = isActive)
+                assertTrue("Expected 1-2 sparks at progress=$p", embers.size in 1..2)
+                for (ember in embers) {
+                    assertTrue("Ember x=${ember.xFraction} must stay inside grate width", ember.xFraction in 0.405f..0.445f)
+                    assertTrue("Ember y=${ember.yFraction} must stay inside stone arch height", ember.yFraction in 0.32f..0.485f)
+                    assertTrue("Ember radius must remain tiny", ember.radiusFraction in 0.003f..0.008f)
+                    assertTrue("Ember alpha must stay in (0..1]", ember.alpha in 0f..1f)
                 }
             }
         }

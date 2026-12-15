@@ -1174,15 +1174,15 @@ class GuildHallSceneTest {
             }
             composeRule.mainClock.advanceTimeBy(150L)
             composeRule.onNodeWithTag("guild_hall_hearth_shiba_0", useUnmergedTree = true)
-                .assert(stateDescriptionContains("pose:peak"))
+                .assert(stateDescriptionContains("pose:peak|embers:true"))
             val hearthPeakBounds = composeRule.onNodeWithTag("guild_hall_sprite_hearth", useUnmergedTree = true)
                 .getUnclippedBoundsInRoot()
             assertEquals("Hearth dog contact point must stay fixed at ear flick", hearthRestBounds.bottom.value, hearthPeakBounds.bottom.value, 0.01f)
             assertEquals("Hearth dog left must stay fixed at ear flick", hearthRestBounds.left.value, hearthPeakBounds.left.value, 0.01f)
 
-            composeRule.mainClock.advanceTimeBy(220L)
+            composeRule.mainClock.advanceTimeBy(290L)
             composeRule.onNodeWithTag("guild_hall_hearth_shiba_0", useUnmergedTree = true)
-                .assert(stateDescriptionContains("pose:rest"))
+                .assert(stateDescriptionContains("pose:rest|embers:false"))
         } finally {
             composeRule.mainClock.autoAdvance = true
         }
@@ -1401,6 +1401,9 @@ class GuildHallSceneTest {
         composeRule.onNodeWithTag("guild_hall_crew_shiba_2", useUnmergedTree = true).performClick()
         composeRule.onNodeWithTag("guild_hall_hearth_shiba_0", useUnmergedTree = true).performClick()
 
+        composeRule.onNodeWithTag("guild_hall_hearth_shiba_0", useUnmergedTree = true)
+            .assert(stateDescriptionContains("reacted"))
+            .assert(stateDescriptionContains("embers:false"))
         composeRule.onNodeWithTag("guild_hall_scene_card")
             .assert(stateDescriptionContains("reactions:4"))
 

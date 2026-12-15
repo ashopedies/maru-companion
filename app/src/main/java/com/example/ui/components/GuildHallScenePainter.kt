@@ -66,6 +66,7 @@ internal data class GuildHallReactionSnapshot(
     val slot1PeakPose: Boolean = false,
     val slot2PeakPose: Boolean = false,
     val hearthEarFlickPose: Boolean = false,
+    val hearthTapEmberProgress: Float = 0f,
     val ledgerStrokeProgress: Float = 0f,
     val ledgerBookmarkProgress: Float = 0f,
     val isCelebratingLevelUp: Boolean = false
@@ -243,6 +244,16 @@ internal fun DrawScope.drawGuildHallBackgroundAtmosphere(
         blendMode = BlendMode.Screen
     )
 
+    // 2b. Tiny localized sparks rising strictly inside the fireplace grate when the sleeping Shiba is tapped.
+    // Drawn without any radial room/fire flash so the ear flick stays primary and clean.
+    if (!reducedMotion && reactions.hearthTapEmberProgress in 0.005f..0.995f) {
+        drawHearthTapGrateEmbers(
+            vp = vp,
+            progress = reactions.hearthTapEmberProgress,
+            isActiveHall = sceneState.isActiveHall
+        )
+    }
+
     // 3. Subtle Guild Lv 60 Milestone Banner warm illumination on the back-right stone wall
     if (sceneState.sixtyTier != GuildSixtyMilestoneTier.NONE) {
         val bannerX = if (sceneState.isActiveHall) 0.84f else 0.725f
@@ -261,6 +272,103 @@ internal fun DrawScope.drawGuildHallBackgroundAtmosphere(
             ),
             radius = bannerRadius,
             center = bannerCenter,
+            blendMode = BlendMode.Screen
+        )
+    }
+}
+
+internal data class HearthTapEmberSample(
+    val xFraction: Float,
+    val yFraction: Float,
+    val radiusFraction: Float,
+    val alpha: Float
+)
+
+/**
+ * Computes up to two tiny localized sparks rising from inside the fireplace grate
+ * while the sleeping hearth Shiba flicks its ear on tap. Kept strictly inside the
+ * stone arch opening (`x in 0.405..0.445`, `y in 0.32..0.485`) with zero broad halo or room flash.
+ */
+internal fun resolveHearthTapGrateEmbers(
+    progress: Float,
+    isActiveHall: Boolean
+): List<HearthTapEmberSample> {
+    if (progress !in 0.005f..0.995f) return emptyList()
+    val hallVisibility = if (isActiveHall) 0.96f else 0.88f
+    val samples = ArrayList<HearthTapEmberSample>(2)
+
+    // Ember 1: primary tiny spark rising from the center-right grate logs up into the darker stone arch
+    val t1 = (progress / 0.88f).coerceIn(0f, 1f)
+    if (t1 in 0.01f..0.99f) {
+        val fade1 = sin(t1 * PI).toFloat().coerceIn(0f, 1f).pow(0.70f)
+        val sway1 = 0.0055f * sin(t1 * 1.5f * PI).toFloat()
+        samples.add(
+            HearthTapEmberSample(
+                xFraction = 0.420f + sway1,
+                yFraction = 0.470f - 0.132f * t1,
+                radiusFraction = 0.0062f,
+                alpha = hallVisibility * fade1
+            )
+        )
+    }
+
+    // Ember 2: slightly delayed smaller spark curling upward on the right side of the grate
+    val t2 = ((progress - 0.14f) / 0.84f).coerceIn(0f, 1f)
+    if (t2 in 0.01f..0.99f) {
+        val fade2 = sin(t2 * PI).toFloat().coerceIn(0f, 1f).pow(0.75f)
+        val sway2 = -0.0045f * sin(t2 * 1.4f * PI).toFloat()
+        samples.add(
+            HearthTapEmberSample(
+                xFraction = 0.431f + sway2,
+                yFraction = 0.476f - 0.118f * t2,
+                radiusFraction = 0.0048f,
+                alpha = hallVisibility * 0.90f * fade2
+            )
+        )
+    }
+
+    return samples
+}
+
+private fun DrawScope.drawHearthTapGrateEmbers(
+    vp: GuildHallArtViewport,
+    progress: Float,
+    isActiveHall: Boolean
+) {
+    val u = vp.unit()
+    if (u <= 0f) return
+    val samples = resolveHearthTapGrateEmbers(progress = progress, isActiveHall = isActiveHall)
+    for (ember in samples) {
+        val pos = vp.point(ember.xFraction, ember.yFraction)
+        val coreR = (u * ember.radiusFraction).coerceIn(1.4f, 3.8f)
+        val haloR = coreR * 2.1f
+        val alpha = ember.alpha.coerceIn(0f, 1f)
+
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(
+                    GuildHallAmberFlame.copy(alpha = (alpha * 0.62f).coerceAtMost(0.78f)),
+                    Color.Transparent
+                ),
+                center = pos,
+                radius = haloR
+            ),
+            radius = haloR,
+            center = pos,
+            blendMode = BlendMode.Screen
+        )
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(
+                    Color(0xFFFFFCE6).copy(alpha = (alpha * 0.98f).coerceAtMost(1f)),
+                    GuildHallLanternCore.copy(alpha = (alpha * 0.68f).coerceAtMost(0.82f)),
+                    Color.Transparent
+                ),
+                center = pos,
+                radius = coreR
+            ),
+            radius = coreR,
+            center = pos,
             blendMode = BlendMode.Screen
         )
     }
