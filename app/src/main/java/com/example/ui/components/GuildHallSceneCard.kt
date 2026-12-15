@@ -1208,8 +1208,8 @@ fun resolveGuildHallShibaTapTransform(
 /**
  * Positions one pixel-locked static painterly transparent WebP layer within the exact 16:9 viewport
  * of the tavern backdrop without rocking, stretching, or lifting.
- * Uses [BlendMode.Multiply] for quiet-room dimming so deep ink shadows stay rich and never lift
- * into brown haze.
+ * Uses [BlendMode.Modulate] for quiet-room dimming so deep ink shadows stay rich and transparent
+ * pixels remain 100% transparent instead of being filled by the tint color.
  */
 @Composable
 private fun PainterlySceneSprite(
@@ -1238,7 +1238,7 @@ private fun PainterlySceneSprite(
         colorFilter = multiplyTintColor?.let {
             ColorFilter.tint(
                 color = it,
-                blendMode = BlendMode.Multiply
+                blendMode = BlendMode.Modulate
             )
         },
         modifier = Modifier
@@ -1292,7 +1292,7 @@ private fun AlignedPoseSceneSprite(
         colorFilter = multiplyTintColor?.let {
             ColorFilter.tint(
                 color = it,
-                blendMode = BlendMode.Multiply
+                blendMode = BlendMode.Modulate
             )
         },
         modifier = Modifier

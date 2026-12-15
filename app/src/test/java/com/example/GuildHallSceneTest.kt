@@ -1474,4 +1474,98 @@ class GuildHallSceneTest {
             Settings.Global.putFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f)
         }
     }
+
+    @Test
+    fun foregroundGuildDrawables_haveTransparentAlphaAndQuietHallRendersWithoutTintBoxes() {
+        val context = composeRule.activity
+        val drawables = listOf(
+            "guild_hall_war_table" to R.drawable.guild_hall_war_table,
+            "guild_shiba_map_study" to R.drawable.guild_shiba_map_study,
+            "guild_shiba_map_study_peak" to R.drawable.guild_shiba_map_study_peak,
+            "guild_shiba_bench_tending" to R.drawable.guild_shiba_bench_tending,
+            "guild_shiba_bench_tending_peak" to R.drawable.guild_shiba_bench_tending_peak,
+            "guild_shiba_lantern_scribe" to R.drawable.guild_shiba_lantern_scribe,
+            "guild_shiba_lantern_scribe_peak" to R.drawable.guild_shiba_lantern_scribe_peak,
+            "guild_shiba_lantern_scribe_paw_rest" to R.drawable.guild_shiba_lantern_scribe_paw_rest,
+            "guild_shiba_lantern_scribe_paw_peak" to R.drawable.guild_shiba_lantern_scribe_paw_peak,
+            "guild_shiba_hearth_curled" to R.drawable.guild_shiba_hearth_curled,
+            "guild_shiba_hearth_curled_peak" to R.drawable.guild_shiba_hearth_curled_peak,
+        )
+        val opts = android.graphics.BitmapFactory.Options().apply { inScaled = false }
+        drawables.forEach { (name, resId) ->
+            val bmp = android.graphics.BitmapFactory.decodeResource(context.resources, resId, opts)
+            assertNotNull("Failed to decode $name", bmp)
+            val w = bmp!!.width
+            val h = bmp.height
+            assertTrue("$name must have an alpha channel", bmp.hasAlpha())
+            val cornerAlphas = listOf(
+                android.graphics.Color.alpha(bmp.getPixel(0, 0)),
+                android.graphics.Color.alpha(bmp.getPixel(w - 1, 0)),
+                android.graphics.Color.alpha(bmp.getPixel(0, h - 1)),
+                android.graphics.Color.alpha(bmp.getPixel(w - 1, h - 1)),
+            )
+            assertEquals("$name corner pixels must have alpha == 0", listOf(0, 0, 0, 0), cornerAlphas)
+        }
+
+        // Render Quiet Hall and confirm Modulate tinting leaves transparent areas dark (no #D6CCC0 / #CFC5B8 boxes)
+        val roster = listOf(
+            member("Drug", 56, WowClass.SHAMAN, rankId = 1),
+            member("Gloria", 45, WowClass.HUNTER, rankId = 2),
+            member("Wita", 20, WowClass.PRIEST, rankId = 3),
+            member("Tor", 18, WowClass.MAGE, rankId = 4),
+        )
+        val quietState = GuildHallSceneResolver.resolve(
+            guild = guildRecord(roster, lastCheckedMs = baseNowMs - (2 * 60 * 60_000L)),
+            resolvedMembers = emptyList(),
+            nowMs = baseNowMs,
+        )
+        composeRule.setContent {
+            MaruTheme(darkTheme = true) {
+                GuildHallSceneCard(sceneState = quietState, reducedMotion = true)
+            }
+        }
+        composeRule.waitForIdle()
+
+        val bounds = composeRule.onNodeWithTag("guild_hall_artwork_container", useUnmergedTree = true)
+            .getUnclippedBoundsInRoot()
+        val decor = composeRule.activity.window.decorView
+        val bitmap = android.graphics.Bitmap.createBitmap(
+            decor.width.coerceAtLeast(1),
+            decor.height.coerceAtLeast(1),
+            android.graphics.Bitmap.Config.ARGB_8888,
+        )
+        val canvas = android.graphics.Canvas(bitmap)
+        composeRule.runOnUiThread {
+            decor.draw(canvas)
+        }
+        val density = composeRule.density.density
+        val leftPx = bounds.left.value * density
+        val topPx = bounds.top.value * density
+        val widthPx = (bounds.right.value - bounds.left.value) * density
+        val heightPx = (bounds.bottom.value - bounds.top.value) * density
+
+        fun pixelLuma(fx: Float, fy: Float): Int {
+            val px = (leftPx + widthPx * fx).toInt().coerceIn(0, bitmap.width - 1)
+            val py = (topPx + heightPx * fy).toInt().coerceIn(0, bitmap.height - 1)
+            val argb = bitmap.getPixel(px, py)
+            val r = (argb ushr 16) and 0xFF
+            val g = (argb ushr 8) and 0xFF
+            val b = argb and 0xFF
+            return (r + g + b) / 3
+        }
+
+        // Sample points inside sprite bounding boxes that must stay transparent over the dark tavern room
+        val samplePoints = listOf(
+            "bench_topLeft" to (0.14f to 0.56f),
+            "map_topLeft" to (0.56f to 0.39f),
+            "scribe_paw_box" to (0.92f to 0.54f),
+        )
+        samplePoints.forEach { (label, coords) ->
+            val luma = pixelLuma(coords.first, coords.second)
+            assertTrue(
+                "Expected dark tavern background at $label (not opaque grey tint box), got luma=$luma",
+                luma < 90,
+            )
+        }
+    }
 }
