@@ -44,6 +44,7 @@ internal class ArmoryCharacterController(
     private val onSyncRetrievedArmoryProfessions: (String, ArmoryProfilePreview) -> Unit,
     private val onPropagateGuildMemberArmoryLevel: suspend (WowRegion, String, ArmoryProfilePreview, Long) -> Unit,
     private val onCharacterMarketChanged: (ForeverCharacter) -> Unit,
+    private val onMarketPoolChanged: (WowRegion, WowRuleset, WowFaction) -> Unit,
     private val onRefreshMarketAndNews: (WowRegion, WowRuleset, WowFaction) -> Unit,
     private val onRefreshInspectedItemHistoryIfOpen: suspend (WowRegion, WowRuleset, WowFaction) -> Unit
 ) {
@@ -436,6 +437,7 @@ internal class ArmoryCharacterController(
                 localState.update { it.copy(errorBanner = error.message ?: "Could not save market.") }
                 return@launch
             }
+            onMarketPoolChanged(region, ruleset, faction)
             if (!autoFetchOnInit) onRefreshMarketAndNews(region, ruleset, faction)
             onRefreshInspectedItemHistoryIfOpen(region, ruleset, faction)
             localState.update {
