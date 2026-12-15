@@ -150,11 +150,11 @@ enum class GuildShibaPosture(
     ),
     TENDING_CLASS_GEAR(
         activityLabel = "tending class gear on the oak bench",
-        reactionHint = "perks an ear while warm hearthlight catches the gear"
+        reactionHint = "gives its curled tail one short wag on the oak bench"
     ),
     WRITING_BY_LANTERN(
         activityLabel = "jotting ledger notes beside the brass lantern",
-        reactionHint = "makes two crisp ink strokes across the guild ledger"
+        reactionHint = "dips a paw to start two crisp ink strokes across the guild ledger"
     ),
     CURLED_BY_HEARTH(
         activityLabel = "curled up peacefully on the braided hearth rug",

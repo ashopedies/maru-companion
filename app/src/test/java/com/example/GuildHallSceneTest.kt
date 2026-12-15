@@ -1081,7 +1081,7 @@ class GuildHallSceneTest {
     }
 
     @Test
-    fun mapReaderAndBenchStaySteadyOnTap_whileScribeAndHearthAnimateWithoutQueuing() {
+    fun allFourShibasReactDistinctlyOnTap_withFixedBoundsAndNoQueuing() {
         val roster = listOf(
             member("Korga", 60, WowClass.WARRIOR, rankId = 0, avgIlvl = 67),
             member("Wita", 60, WowClass.PRIEST, rankId = 1, avgIlvl = 64),
@@ -1103,46 +1103,69 @@ class GuildHallSceneTest {
             }
             composeRule.mainClock.advanceTimeByFrame()
 
-            // 1. Orange map-reader (slot 0) and black-and-tan bench dog (slot 1) stay still in resting artwork on tap
+            // 1. Orange map-reader (slot 0): looks up & turns near ear cleanly, keeps bounds/paws fixed, never queues
             val mapRestBounds = composeRule.onNodeWithTag("guild_hall_sprite_slot_0", useUnmergedTree = true)
                 .getUnclippedBoundsInRoot()
-            val benchRestBounds = composeRule.onNodeWithTag("guild_hall_sprite_slot_1", useUnmergedTree = true)
-                .getUnclippedBoundsInRoot()
-
-            composeRule.onNodeWithTag("guild_hall_crew_shiba_0", useUnmergedTree = true).performClick()
-            composeRule.onNodeWithTag("guild_hall_crew_shiba_1", useUnmergedTree = true).performClick()
-            composeRule.mainClock.advanceTimeBy(180L)
-
+            repeat(4) {
+                composeRule.onNodeWithTag("guild_hall_crew_shiba_0", useUnmergedTree = true).performClick()
+                composeRule.mainClock.advanceTimeBy(40L)
+            }
+            composeRule.mainClock.advanceTimeBy(160L)
             composeRule.onNodeWithTag("guild_hall_crew_shiba_0", useUnmergedTree = true)
-                .assert(stateDescriptionContains("pose:rest"))
-            composeRule.onNodeWithTag("guild_hall_crew_shiba_1", useUnmergedTree = true)
-                .assert(stateDescriptionContains("pose:rest"))
+                .assert(stateDescriptionContains("pose:peak"))
             val mapTapBounds = composeRule.onNodeWithTag("guild_hall_sprite_slot_0", useUnmergedTree = true)
-                .getUnclippedBoundsInRoot()
-            val benchTapBounds = composeRule.onNodeWithTag("guild_hall_sprite_slot_1", useUnmergedTree = true)
                 .getUnclippedBoundsInRoot()
             assertEquals("Map-reader bottom must stay fixed on tap", mapRestBounds.bottom.value, mapTapBounds.bottom.value, 0.01f)
             assertEquals("Map-reader top must stay fixed on tap", mapRestBounds.top.value, mapTapBounds.top.value, 0.01f)
             assertEquals("Map-reader left must stay fixed on tap", mapRestBounds.left.value, mapTapBounds.left.value, 0.01f)
+            // After the single replaced hold duration finishes (~380ms from last tap), it settles cleanly without queuing
+            composeRule.mainClock.advanceTimeBy(260L)
+            composeRule.onNodeWithTag("guild_hall_crew_shiba_0", useUnmergedTree = true)
+                .assert(stateDescriptionContains("pose:rest"))
+
+            // 2. Black-and-tan bench dog (slot 1): gives one short tail wag, keeps seated body & bench fixed, never queues
+            val benchRestBounds = composeRule.onNodeWithTag("guild_hall_sprite_slot_1", useUnmergedTree = true)
+                .getUnclippedBoundsInRoot()
+            repeat(4) {
+                composeRule.onNodeWithTag("guild_hall_crew_shiba_1", useUnmergedTree = true).performClick()
+                composeRule.mainClock.advanceTimeBy(40L)
+            }
+            composeRule.mainClock.advanceTimeBy(140L)
+            composeRule.onNodeWithTag("guild_hall_crew_shiba_1", useUnmergedTree = true)
+                .assert(stateDescriptionContains("pose:peak"))
+            val benchTapBounds = composeRule.onNodeWithTag("guild_hall_sprite_slot_1", useUnmergedTree = true)
+                .getUnclippedBoundsInRoot()
             assertEquals("Bench dog bottom must stay fixed on tap", benchRestBounds.bottom.value, benchTapBounds.bottom.value, 0.01f)
             assertEquals("Bench dog top must stay fixed on tap", benchRestBounds.top.value, benchTapBounds.top.value, 0.01f)
+            composeRule.mainClock.advanceTimeBy(240L)
+            composeRule.onNodeWithTag("guild_hall_crew_shiba_1", useUnmergedTree = true)
+                .assert(stateDescriptionContains("pose:rest"))
 
-            // 2. White scribe (slot 2) writes quill ink strokes while keeping face, body, and paws steady
+            // 3. White scribe (slot 2): paw visibly initiates Stroke 1 while quill/ink animate & face/body stay steady
             val scribeRestBounds = composeRule.onNodeWithTag("guild_hall_sprite_slot_2", useUnmergedTree = true)
                 .getUnclippedBoundsInRoot()
-            composeRule.onNodeWithTag("guild_hall_crew_shiba_2", useUnmergedTree = true).performClick()
-            composeRule.mainClock.advanceTimeBy(200L)
+            val scribePawRestBounds = composeRule.onNodeWithTag("guild_hall_sprite_slot_2_paw", useUnmergedTree = true)
+                .getUnclippedBoundsInRoot()
+            repeat(3) {
+                composeRule.onNodeWithTag("guild_hall_crew_shiba_2", useUnmergedTree = true).performClick()
+                composeRule.mainClock.advanceTimeBy(30L)
+            }
+            composeRule.mainClock.advanceTimeBy(180L)
             composeRule.onNodeWithTag("guild_hall_crew_shiba_2", useUnmergedTree = true)
-                .assert(stateDescriptionContains("pose:rest|writing:true"))
+                .assert(stateDescriptionContains("pose:peak|writing:true"))
             val scribeWritingBounds = composeRule.onNodeWithTag("guild_hall_sprite_slot_2", useUnmergedTree = true)
                 .getUnclippedBoundsInRoot()
+            val scribePawWritingBounds = composeRule.onNodeWithTag("guild_hall_sprite_slot_2_paw", useUnmergedTree = true)
+                .getUnclippedBoundsInRoot()
             assertEquals("Scribe face/body must stay steady while writing", scribeRestBounds.top.value, scribeWritingBounds.top.value, 0.01f)
-            assertEquals("Scribe paws/base must stay steady while writing", scribeRestBounds.bottom.value, scribeWritingBounds.bottom.value, 0.01f)
+            assertEquals("Scribe base must stay steady while writing", scribeRestBounds.bottom.value, scribeWritingBounds.bottom.value, 0.01f)
+            assertEquals("Scribe foreground paw layer must stay pixel-aligned", scribePawRestBounds.top.value, scribePawWritingBounds.top.value, 0.01f)
+            assertEquals("Scribe foreground paw layer must stay pixel-aligned", scribePawRestBounds.left.value, scribePawWritingBounds.left.value, 0.01f)
             composeRule.mainClock.advanceTimeBy(900L)
             composeRule.onNodeWithTag("guild_hall_crew_shiba_2", useUnmergedTree = true)
                 .assert(stateDescriptionContains("pose:rest|writing:false"))
 
-            // 3. Sleeping hearth dog keeps its ear-flick animation and repeated taps never queue
+            // 4. Sleeping hearth dog keeps its gentle ear-flick animation and repeated taps never queue
             val hearthRestBounds = composeRule.onNodeWithTag("guild_hall_sprite_hearth", useUnmergedTree = true)
                 .getUnclippedBoundsInRoot()
             repeat(5) {

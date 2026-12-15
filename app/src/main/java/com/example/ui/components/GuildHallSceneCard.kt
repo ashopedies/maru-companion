@@ -96,7 +96,9 @@ private const val ASPECT_BENCH_TENDING = 480f / 447f
 private const val ASPECT_LANTERN_SCRIBE = 419f / 460f
 private const val ASPECT_HEARTH_CURLED = 360f / 239f
 
-private const val PEAK_POSE_HOLD_MS = 320L
+private const val MAP_READER_PEAK_HOLD_MS = 380L
+private const val BENCH_TAIL_WAG_HOLD_MS = 340L
+private const val SCRIBE_PAW_INIT_HOLD_MS = 420L
 private const val REDUCED_MOTION_HOLD_MS = 420L
 private const val HEARTH_EAR_FLICK_HOLD_MS = 300L
 private const val SCRIBE_STROKES_DURATION_MS = 920
@@ -105,12 +107,12 @@ private const val BOOKMARK_UNFURL_DURATION_MS = 360
 
 /**
  * Self-contained tactile visual reaction controller for the painterly Guild Hall scene.
- * - Sleeping hearth Shiba: calm ear-flick pose switch with fixed body, paws & contact shadow.
- * - White lantern scribe & confirmed guildmate level-ups: quill ink strokes across the open
- *   Guild Ledger and a single persistent painted silk bookmark while the scribe's face, body,
- *   and paws stay completely steady.
- * - Orange map-reader & black-and-tan bench dog: stay still in their resting artwork on tap
- *   with zero head/body transforms, pose masks, or decorative light sweeps.
+ * - Orange map-reader (slot 0): looks up from the war map and turns its near ear cleanly, then settles.
+ * - Black-and-tan bench dog (slot 1): gives its curled tail one short wag with seated body and bench still.
+ * - White lantern scribe (slot 2) & confirmed guildmate level-ups: dips its connected writing paw onto
+ *   the ledger to visibly initiate the first of two quill ink strokes while keeping its face steady, plus
+ *   a single persistent painted silk bookmark for confirmed level-ups.
+ * - Sleeping hearth Shiba: calm ear-flick pose switch while staying asleep with fixed body, paws & shadow.
  * - Hearth & brass lantern hotspots: localized warmth strictly at the fireplace / lantern glass.
  *
  * Repeated taps cancel and replace any in-flight gesture for that station rather than queuing.
@@ -125,20 +127,34 @@ internal class GuildHallSceneReactionState(
     private val ledgerStrokeAnim = Animatable(0f)
     private val ledgerBookmarkAnim = Animatable(1f)
 
+    private var slot0Job: Job? = null
+    private var slot1Job: Job? = null
     private var slot2Job: Job? = null
+    private var slot2PawJob: Job? = null
     private var hearthDogJob: Job? = null
     private var hearthFlareJob: Job? = null
     private var lanternFlareJob: Job? = null
     private var levelUpJob: Job? = null
 
+    private var slot0Token = 0
+    private var slot1Token = 0
     private var slot2Token = 0
+    private var slot2PawToken = 0
     private var hearthDogToken = 0
     private var levelUpToken = 0
 
+    var slot0PeakPose by mutableStateOf(false)
+        private set
+    var slot1PeakPose by mutableStateOf(false)
+        private set
+    private var slot2PawPeakHold by mutableStateOf(false)
     var hearthEarFlickPose by mutableStateOf(false)
         private set
     var isCelebratingLevelUp by mutableStateOf(false)
         private set
+
+    val slot2PeakPose: Boolean
+        get() = slot2PawPeakHold || (ledgerStrokeAnim.value in 0.005f..0.48f)
 
     var reactionCount by mutableIntStateOf(0)
         private set
@@ -159,9 +175,9 @@ internal class GuildHallSceneReactionState(
         hearthDogPulse = 0f,
         hearthFlare = hearthFlareAnim.value,
         lanternFlare = lanternFlareAnim.value,
-        slot0PeakPose = false,
-        slot1PeakPose = false,
-        slot2PeakPose = false,
+        slot0PeakPose = slot0PeakPose,
+        slot1PeakPose = slot1PeakPose,
+        slot2PeakPose = slot2PeakPose,
         hearthEarFlickPose = hearthEarFlickPose,
         ledgerStrokeProgress = ledgerStrokeAnim.value,
         ledgerBookmarkProgress = ledgerBookmarkAnim.value,
@@ -169,7 +185,9 @@ internal class GuildHallSceneReactionState(
     )
 
     fun isSlotHighlighted(slotIndex: Int): Boolean = when (slotIndex) {
-        2 -> ledgerStrokeAnim.value > 0.005f || isCelebratingLevelUp
+        0 -> slot0PeakPose
+        1 -> slot1PeakPose
+        2 -> slot2PeakPose || ledgerStrokeAnim.value > 0.005f || isCelebratingLevelUp
         else -> false
     }
 
@@ -179,11 +197,10 @@ internal class GuildHallSceneReactionState(
         lastReactionTarget = "anchor_$slotIndex"
         lastReactionSummary = "${anchor.shortName} ${anchor.posture.reactionHint}"
 
-        // Map-reader (slot 0) and bench dog (slot 1) remain steady in their resting artwork with no
-        // head/body transforms or decorative light sweeps; scribe (slot 2) writes quill ink strokes
-        // across the open ledger while keeping its face, body, and paws completely steady.
-        if (slotIndex == 2) {
-            triggerScribeWritingGesture()
+        when (slotIndex) {
+            0 -> triggerMapReaderGlance()
+            1 -> triggerBenchTailWag()
+            2 -> triggerScribeWritingGesture()
         }
     }
 
@@ -241,6 +258,8 @@ internal class GuildHallSceneReactionState(
         if (reducedMotionProvider()) {
             isCelebratingLevelUp = false
             slot2Job?.cancel()
+            slot2PawJob?.cancel()
+            slot2PawPeakHold = false
             levelUpJob?.cancel()
             scope.launch {
                 ledgerStrokeAnim.snapTo(0f)
@@ -252,8 +271,11 @@ internal class GuildHallSceneReactionState(
         levelUpCelebrationCount += 1
         levelUpJob?.cancel()
         slot2Job?.cancel()
+        slot2PawJob?.cancel()
+        slot2PawPeakHold = false
         val token = ++levelUpToken
         ++slot2Token
+        ++slot2PawToken
         levelUpJob = scope.launch {
             isCelebratingLevelUp = true
             ledgerBookmarkAnim.snapTo(0f)
@@ -296,6 +318,30 @@ internal class GuildHallSceneReactionState(
         lastReactionSummary = "guild hall settles quietly in the warm firelight"
     }
 
+    private fun triggerMapReaderGlance() {
+        slot0Job?.cancel()
+        val token = ++slot0Token
+        slot0Job = scope.launch {
+            slot0PeakPose = true
+            delay(if (reducedMotionProvider()) REDUCED_MOTION_HOLD_MS else MAP_READER_PEAK_HOLD_MS)
+            if (token == slot0Token) {
+                slot0PeakPose = false
+            }
+        }
+    }
+
+    private fun triggerBenchTailWag() {
+        slot1Job?.cancel()
+        val token = ++slot1Token
+        slot1Job = scope.launch {
+            slot1PeakPose = true
+            delay(if (reducedMotionProvider()) REDUCED_MOTION_HOLD_MS else BENCH_TAIL_WAG_HOLD_MS)
+            if (token == slot1Token) {
+                slot1PeakPose = false
+            }
+        }
+    }
+
     private fun triggerHearthEarFlick(holdMs: Long) {
         hearthDogJob?.cancel()
         val token = ++hearthDogToken
@@ -310,7 +356,20 @@ internal class GuildHallSceneReactionState(
 
     private fun triggerScribeWritingGesture() {
         slot2Job?.cancel()
+        slot2PawJob?.cancel()
         val token = ++slot2Token
+        val pawToken = ++slot2PawToken
+
+        // Immediately dip the scribe's connected paw onto the ledger to visibly initiate Stroke 1
+        // (holds cleanly under reduced motion without continuous ink-stroke playback).
+        slot2PawJob = scope.launch {
+            slot2PawPeakHold = true
+            delay(if (reducedMotionProvider()) REDUCED_MOTION_HOLD_MS else SCRIBE_PAW_INIT_HOLD_MS)
+            if (pawToken == slot2PawToken) {
+                slot2PawPeakHold = false
+            }
+        }
+
         slot2Job = scope.launch {
             if (reducedMotionProvider()) {
                 delay(REDUCED_MOTION_HOLD_MS)
@@ -673,7 +732,7 @@ fun GuildHallSceneCard(
                         }
 
                         // 4A. Slot 2 (LANTERN_SIDE): Cream-White scribe Shiba behind right edge of war table.
-                        // Keeps face, body, and paws steady in resting artwork while quill ink animates on the ledger.
+                        // Keeps face, ears, hood, cloak, and body completely steady behind the brass lantern.
                         if (slot2 != null) {
                             PainterlySceneSprite(
                                 drawableRes = R.drawable.guild_shiba_lantern_scribe,
@@ -697,6 +756,26 @@ fun GuildHallSceneCard(
                             heightFraction = 0.520f,
                             multiplyTintColor = if (isQuietHall) Color(0xFFD6CCC0) else null
                         )
+
+                        // 4B-1. Connected writing forearm & paw for Slot 2 resting on the oak war tabletop
+                        // cleanly to the left of the brass lantern; dips onto the Guild Ledger to visibly
+                        // initiate the first quill stroke while the scribe's face remains steady.
+                        if (slot2 != null) {
+                            AlignedPoseSceneSprite(
+                                restingDrawableRes = R.drawable.guild_shiba_lantern_scribe_paw_rest,
+                                peakDrawableRes = R.drawable.guild_shiba_lantern_scribe_paw_peak,
+                                showPeakPose = reactionSnapshot.slot2PeakPose,
+                                aspectRatio = ASPECT_LANTERN_SCRIBE,
+                                vp = viewport,
+                                centerXFraction = slot2.slot.xFraction,
+                                bottomYFraction = slot2.slot.yFraction,
+                                heightFraction = slot2.slot.heightFraction,
+                                multiplyTintColor = if (isQuietHall) Color(0xFFCFC5B8) else null,
+                                pulseProgress = 0f,
+                                reducedMotion = effectiveReducedMotion,
+                                testTag = "guild_hall_sprite_slot_2_paw"
+                            )
+                        }
 
                         // 4B-2. Foreground Guild Ledger overlay: visible two-stroke quill ink + single painted bookmark
                         // Layered above the war table so it reads crisply even when no scribe dog is seated.
@@ -734,29 +813,37 @@ fun GuildHallSceneCard(
                         }
 
                         // 4C. Slot 0 (MAP_TABLE): Red-Orange Shiba over the war map (or solo quiet Maru if empty).
-                        // Uses steady resting artwork with full head silhouette visible and zero tap transforms.
-                        PainterlySceneSprite(
-                            drawableRes = R.drawable.guild_shiba_map_study,
+                        // Looks up from the map and turns its near ear cleanly on tap while paws & armor stay anchored.
+                        AlignedPoseSceneSprite(
+                            restingDrawableRes = R.drawable.guild_shiba_map_study,
+                            peakDrawableRes = R.drawable.guild_shiba_map_study_peak,
+                            showPeakPose = reactionSnapshot.slot0PeakPose,
                             aspectRatio = ASPECT_MAP_STUDY,
                             vp = viewport,
                             centerXFraction = GuildHallAnchorSlot.MAP_TABLE.xFraction,
                             bottomYFraction = GuildHallAnchorSlot.MAP_TABLE.yFraction,
                             heightFraction = GuildHallAnchorSlot.MAP_TABLE.heightFraction,
                             multiplyTintColor = if (isQuietHall) Color(0xFFD6CCC0) else null,
+                            pulseProgress = 0f,
+                            reducedMotion = effectiveReducedMotion,
                             testTag = "guild_hall_sprite_slot_0"
                         )
 
                         // 4D. Slot 1 (CRAFT_BENCH): Foreground-left Black-and-Tan Shiba on oak bench.
-                        // Uses steady resting artwork with full head silhouette visible and zero tap transforms.
+                        // Gives one short wag of its curled tail on tap while seated body, paws, and bench stay fixed.
                         if (slot1 != null) {
-                            PainterlySceneSprite(
-                                drawableRes = R.drawable.guild_shiba_bench_tending,
+                            AlignedPoseSceneSprite(
+                                restingDrawableRes = R.drawable.guild_shiba_bench_tending,
+                                peakDrawableRes = R.drawable.guild_shiba_bench_tending_peak,
+                                showPeakPose = reactionSnapshot.slot1PeakPose,
                                 aspectRatio = ASPECT_BENCH_TENDING,
                                 vp = viewport,
                                 centerXFraction = slot1.slot.xFraction,
                                 bottomYFraction = slot1.slot.yFraction,
                                 heightFraction = slot1.slot.heightFraction,
                                 multiplyTintColor = if (isQuietHall) Color(0xFFD6CCC0) else null,
+                                pulseProgress = 0f,
+                                reducedMotion = effectiveReducedMotion,
                                 testTag = "guild_hall_sprite_slot_1"
                             )
                         }
@@ -856,6 +943,12 @@ fun GuildHallSceneCard(
                             1 -> Quad(0.228f, 0.74f, 0.34f, 0.38f)
                             else -> Quad(0.885f, 0.52f, 0.22f, 0.24f)
                         }
+                        val isSlotPeak = when (anchor.slot.slotIndex) {
+                            0 -> reactionSnapshot.slot0PeakPose
+                            1 -> reactionSnapshot.slot1PeakPose
+                            2 -> reactionSnapshot.slot2PeakPose
+                            else -> false
+                        }
                         val isScribeWriting = anchor.slot.slotIndex == 2 &&
                             (reactionSnapshot.ledgerStrokeProgress > 0.005f || reactionSnapshot.isCelebratingLevelUp)
                         SceneTactileHotspot(
@@ -874,7 +967,7 @@ fun GuildHallSceneCard(
                                         "focused"
                                     }
                                 )
-                                append("|pose:rest")
+                                append(if (isSlotPeak) "|pose:peak" else "|pose:rest")
                                 if (anchor.slot.slotIndex == 2) {
                                     append("|writing:$isScribeWriting")
                                 }
