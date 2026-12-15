@@ -61,6 +61,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.SemanticsPropertyKey
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -105,6 +106,16 @@ private const val HEARTH_TAP_EMBER_DURATION_MS = 420
 private const val SCRIBE_STROKES_DURATION_MS = 920
 private const val LEVEL_UP_STROKES_DURATION_MS = 960
 private const val BOOKMARK_UNFURL_DURATION_MS = 360
+
+/**
+ * Test-only semantics keys carrying the Guild Hall scene's raw diagnostics.
+ * Published on the [Surface] node instead of [androidx.compose.ui.semantics.SemanticsProperties.StateDescription]
+ * so the pipe-delimited debug string never leaks into a screen reader's spoken state.
+ * Unit tests read it back via a dedicated semantics matcher (never via a screen reader).
+ */
+internal object GuildHallSemantics {
+    val diagnostics = SemanticsPropertyKey<String>("guildHallDiagnostics")
+}
 
 /**
  * Self-contained tactile visual reaction controller for the painterly Guild Hall scene.
@@ -588,7 +599,7 @@ fun GuildHallSceneCard(
             .fillMaxWidth()
             .testTag("guild_hall_scene_card")
             .semantics {
-                stateDescription = buildString {
+                this[GuildHallSemantics.diagnostics] = buildString {
                     append("reactions:${reactionState.reactionCount}")
                     append("|target:${reactionState.lastReactionTarget}")
                     append("|reducedMotion:$effectiveReducedMotion")

@@ -43,6 +43,7 @@ import android.provider.Settings
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleRegistry
 import com.example.ui.components.GuildHallSceneCard
+import com.example.ui.components.GuildHallSemantics
 import com.example.ui.components.GuildHallTapTransform
 import com.example.ui.components.LocalMotionDurationScale
 import com.example.ui.components.LocalReducedMotion
@@ -77,6 +78,17 @@ class GuildHallSceneTest {
     private fun stateDescriptionContains(expectedSubstring: String): SemanticsMatcher =
         SemanticsMatcher("StateDescription contains '$expectedSubstring'") { node ->
             val value = node.config.getOrElseNullable(SemanticsProperties.StateDescription) { null }
+            value?.contains(expectedSubstring) == true
+        }
+
+    /**
+     * Reads the Guild Hall card's raw diagnostics off the test-only [GuildHallSemantics.diagnostics] key.
+     * These pipe-delimited debug values are deliberately NOT exposed via stateDescription,
+     * so a screen reader never speaks them. Only this matcher knows they exist.
+     */
+    private fun diagnosticsContains(expectedSubstring: String): SemanticsMatcher =
+        SemanticsMatcher("GuildHall diagnostics contains '$expectedSubstring'") { node ->
+            val value = node.config.getOrElseNullable(GuildHallSemantics.diagnostics) { null }
             value?.contains(expectedSubstring) == true
         }
 
@@ -502,11 +514,11 @@ class GuildHallSceneTest {
         // Tapping any dog, hearth, lantern, legend plaque, or scene surface triggers ONLY in-scene tactile reactions
         composeRule.onNodeWithTag("guild_hall_crew_shiba_0", useUnmergedTree = true).performClick()
         composeRule.onNodeWithTag("guild_hall_scene_card")
-            .assert(stateDescriptionContains("reactions:1|target:anchor_0"))
+            .assert(diagnosticsContains("reactions:1|target:anchor_0"))
 
         composeRule.onNodeWithTag("guild_hall_crew_shiba_1", useUnmergedTree = true).performClick()
         composeRule.onNodeWithTag("guild_hall_scene_card")
-            .assert(stateDescriptionContains("reactions:2|target:anchor_1"))
+            .assert(diagnosticsContains("reactions:2|target:anchor_1"))
 
         composeRule.onNodeWithTag("guild_hall_crew_shiba_2", useUnmergedTree = true).performClick()
         composeRule.onNodeWithTag("guild_hall_hearth_shiba_0", useUnmergedTree = true).performClick()
@@ -516,7 +528,7 @@ class GuildHallSceneTest {
         composeRule.onNodeWithTag("guild_hall_scene_surface", useUnmergedTree = true).performClick()
 
         composeRule.onNodeWithTag("guild_hall_scene_card")
-            .assert(stateDescriptionContains("reactions:8|target:scene"))
+            .assert(diagnosticsContains("reactions:8|target:scene"))
 
         // Critical: zero WoW character links or inspection sheets opened by tapping the scene or plaques
         assertTrue("Expected zero character inspect callbacks from Guild Hall scene, got $inspected", inspected.isEmpty())
@@ -577,7 +589,7 @@ class GuildHallSceneTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("guild_hall_scene_card")
             .assertIsDisplayed()
-            .assert(stateDescriptionContains("reducedMotion:true"))
+            .assert(diagnosticsContains("reducedMotion:true"))
         composeRule.onNodeWithTag("guild_hall_state_quiet", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithTag("guild_hall_status_text", useUnmergedTree = true)
             .assertTextContains("Quiet Hall", substring = true)
@@ -596,7 +608,7 @@ class GuildHallSceneTest {
 
         // Calm reduced-motion tap reaction registers without opening character profile
         composeRule.onNodeWithTag("guild_hall_scene_card")
-            .assert(stateDescriptionContains("reactions:1|target:anchor_0|reducedMotion:true"))
+            .assert(diagnosticsContains("reactions:1|target:anchor_0|reducedMotion:true"))
         assertTrue(inspected.isEmpty())
     }
 
@@ -753,7 +765,7 @@ class GuildHallSceneTest {
             .assertContentDescriptionContains("Wita", substring = true)
             .assertContentDescriptionContains("Lv 51 → 52", substring = true)
         composeRule.onNodeWithTag("guild_hall_scene_card")
-            .assert(stateDescriptionContains("bookmark:true|levelUpCelebrations:1"))
+            .assert(diagnosticsContains("bookmark:true|levelUpCelebrations:1"))
 
         val expectedEvent = GuildLedger.latestGuildmateLevelUp(guild, baseNowMs, "Drug")
         assertNotNull(expectedEvent)
@@ -858,7 +870,7 @@ class GuildHallSceneTest {
 
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("guild_hall_scene_card")
-            .assert(stateDescriptionContains("bookmark:true|levelUpCelebrations:1"))
+            .assert(diagnosticsContains("bookmark:true|levelUpCelebrations:1"))
         assertTrue(GuildHallSceneResolver.guildHallLevelUpSeenKey(event) in keys)
     }
 
@@ -944,7 +956,7 @@ class GuildHallSceneTest {
             .assertIsDisplayed()
             .assert(stateDescriptionContains("settled"))
         composeRule.onNodeWithTag("guild_hall_scene_card")
-            .assert(stateDescriptionContains("bookmark:true|levelUpCelebrations:0"))
+            .assert(diagnosticsContains("bookmark:true|levelUpCelebrations:0"))
         assertEquals(0, ackCount)
 
         // Close and reopen the Guild tab — still no replay, bookmark persists from cached data
@@ -957,7 +969,7 @@ class GuildHallSceneTest {
             .assertIsDisplayed()
             .assert(stateDescriptionContains("settled"))
         composeRule.onNodeWithTag("guild_hall_scene_card")
-            .assert(stateDescriptionContains("bookmark:true|levelUpCelebrations:0"))
+            .assert(diagnosticsContains("bookmark:true|levelUpCelebrations:0"))
         assertEquals(0, ackCount)
     }
 
@@ -1005,7 +1017,7 @@ class GuildHallSceneTest {
             .assertIsDisplayed()
             .assert(stateDescriptionContains("settled"))
         composeRule.onNodeWithTag("guild_hall_scene_card")
-            .assert(stateDescriptionContains("bookmark:true|levelUpCelebrations:0"))
+            .assert(diagnosticsContains("bookmark:true|levelUpCelebrations:0"))
     }
 
     @Test
@@ -1076,7 +1088,7 @@ class GuildHallSceneTest {
             .assertIsDisplayed()
             .assert(stateDescriptionContains("settled"))
         composeRule.onNodeWithTag("guild_hall_scene_card")
-            .assert(stateDescriptionContains("reducedMotion:true|ambientActive:false|bookmark:true|levelUpCelebrations:0"))
+            .assert(diagnosticsContains("reducedMotion:true|ambientActive:false|bookmark:true|levelUpCelebrations:0"))
         assertEquals(1, markedKeys.size)
     }
 
@@ -1252,12 +1264,12 @@ class GuildHallSceneTest {
         }
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("guild_hall_scene_card")
-            .assert(stateDescriptionContains("ambientActive:true"))
+            .assert(diagnosticsContains("ambientActive:true"))
 
         composeRule.runOnIdle { visible = false }
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("guild_hall_scene_card")
-            .assert(stateDescriptionContains("ambientActive:false"))
+            .assert(diagnosticsContains("ambientActive:false"))
     }
 
     @Test
@@ -1393,7 +1405,7 @@ class GuildHallSceneTest {
 
         // Card reflects reduced motion and paused ambient animation
         composeRule.onNodeWithTag("guild_hall_scene_card")
-            .assert(stateDescriptionContains("reducedMotion:true|ambientActive:false"))
+            .assert(diagnosticsContains("reducedMotion:true|ambientActive:false"))
 
         // Tap each of the Shiba stations in reduced-motion mode — all reactions fire reliably without distortion
         composeRule.onNodeWithTag("guild_hall_crew_shiba_0", useUnmergedTree = true).performClick()
@@ -1405,7 +1417,7 @@ class GuildHallSceneTest {
             .assert(stateDescriptionContains("reacted"))
             .assert(stateDescriptionContains("embers:false"))
         composeRule.onNodeWithTag("guild_hall_scene_card")
-            .assert(stateDescriptionContains("reactions:4"))
+            .assert(diagnosticsContains("reactions:4"))
 
         // Verify Android system animator duration scale detection
         val context = composeRule.activity
@@ -1443,7 +1455,7 @@ class GuildHallSceneTest {
             }
             composeRule.waitForIdle()
             composeRule.onNodeWithTag("guild_hall_scene_card")
-                .assert(stateDescriptionContains("reducedMotion:false|ambientActive:true"))
+                .assert(diagnosticsContains("reducedMotion:false|ambientActive:true"))
 
             // 2. User backgrounded Maru, went to Android Settings -> Developer Options -> turned animation off
             Settings.Global.putFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 0f)
@@ -1458,7 +1470,7 @@ class GuildHallSceneTest {
 
             // 4. Scene card immediately picks up reduced motion and freezes ambient animations
             composeRule.onNodeWithTag("guild_hall_scene_card")
-                .assert(stateDescriptionContains("reducedMotion:true|ambientActive:false"))
+                .assert(diagnosticsContains("reducedMotion:true|ambientActive:false"))
         } finally {
             Settings.Global.putFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f)
         }
