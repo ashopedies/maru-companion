@@ -44,7 +44,6 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleRegistry
 import com.example.ui.components.GuildHallSceneCard
 import com.example.ui.components.GuildHallSemantics
-import com.example.ui.components.GuildHallTapTransform
 import com.example.ui.components.LocalMotionDurationScale
 import com.example.ui.components.LocalReducedMotion
 import com.example.ui.components.isAnimatorDurationScaleDisabled
@@ -99,7 +98,7 @@ class GuildHallSceneTest {
         rankId: Int = 3,
         avgIlvl: Int? = null,
         lastSeenMs: Long? = null,
-        armoryUrl: String? = "https://worldofwarcraft.blizzard.com/en-gb/character/eu/forever/${name.lowercase()}"
+        armoryUrl: String? = "https://worldofwarcraft.blizzard.com/en-gb/character/eu/forever/${name.lowercase()}",
     ) = GuildRosterMemberSnapshot(
         characterSlug = name.lowercase().replace(" ", "-"),
         name = name,
@@ -114,7 +113,7 @@ class GuildHallSceneTest {
     private fun guildRecord(
         members: List<GuildRosterMemberSnapshot>,
         previousMembers: List<GuildRosterMemberSnapshot>? = null,
-        lastCheckedMs: Long = baseNowMs - 2 * 60 * 60_000L, // 2h ago -> Quiet by default
+        lastCheckedMs: Long = baseNowMs - (2 * 60 * 60_000L), // 2h ago -> Quiet by default
         syncCount: Int = 2,
         milestones: List<GuildMilestone> = emptyList()
     ): FollowedGuildRecord {
@@ -749,7 +748,7 @@ class GuildHallSceneTest {
                     onOpenArmory = {},
                     onAcknowledgeGuildHallEvent = { key ->
                         ackCalls += key
-                        acknowledgedKeys = acknowledgedKeys + key
+                        acknowledgedKeys += key
                     },
                     isOfflineOverride = false,
                     nowMs = baseNowMs
@@ -861,7 +860,7 @@ class GuildHallSceneTest {
                     onSelectManualGuild = {},
                     onInspectGuildmate = { _, _, _ -> },
                     onOpenArmory = {},
-                    onAcknowledgeGuildHallEvent = { k -> keys = keys + k },
+                    onAcknowledgeGuildHallEvent = { k -> keys += k },
                     isOfflineOverride = false,
                     nowMs = baseNowMs
                 )
@@ -916,7 +915,7 @@ class GuildHallSceneTest {
             sourceType = CharacterSourceType.BLIZZARD_ARMORY
         )
 
-        var showGuild by mutableStateOf(true)
+        var showGuild by mutableStateOf(value = true)
         var ackKeys by mutableStateOf(setOf(seenKey))
         var ackCount = 0
 
@@ -942,7 +941,7 @@ class GuildHallSceneTest {
                         onOpenArmory = {},
                         onAcknowledgeGuildHallEvent = { k ->
                             ackCount += 1
-                            ackKeys = ackKeys + k
+                            ackKeys += k
                         },
                         isOfflineOverride = true, // verify cached bookmark works offline
                         nowMs = baseNowMs

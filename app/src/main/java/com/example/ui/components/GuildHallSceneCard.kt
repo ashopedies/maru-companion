@@ -59,9 +59,9 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsPropertyKey
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.SemanticsPropertyKey
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -89,6 +89,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
+import kotlin.time.Duration.Companion.milliseconds
 
 private const val GUILD_HALL_NATIVE_ASPECT = 1280f / 714f
 private const val ASPECT_WAR_TABLE = 720f / 401f
@@ -132,7 +133,7 @@ internal object GuildHallSemantics {
 @Stable
 internal class GuildHallSceneReactionState(
     private val scope: CoroutineScope,
-    private val reducedMotionProvider: () -> Boolean
+    private val reducedMotionProvider: () -> Boolean,
 ) {
     private val hearthFlareAnim = Animatable(0f)
     private val lanternFlareAnim = Animatable(0f)
@@ -158,7 +159,7 @@ internal class GuildHallSceneReactionState(
     private var hearthTapEmberToken = 0
     private var levelUpToken = 0
 
-    var slot0PeakPose by mutableStateOf(false)
+    var slot0PeakPose by mutableStateOf(value = false)
         private set
     var slot1PeakPose by mutableStateOf(false)
         private set
@@ -224,7 +225,7 @@ internal class GuildHallSceneReactionState(
         reactionCount += 1
         lastReactionTarget = "hearth_shiba_${shiba.seat.seatIndex}"
         lastReactionSummary = "${shiba.coat.label} hearth Shiba ${shiba.posture.reactionHint}"
-        triggerHearthEarFlick(holdMs = HEARTH_EAR_FLICK_HOLD_MS)
+        triggerHearthEarFlick()
         triggerHearthTapEmbers()
     }
 
@@ -237,7 +238,7 @@ internal class GuildHallSceneReactionState(
         val token = ++hearthDogToken
         hearthDogJob = scope.launch {
             hearthEarFlickPose = true
-            delay(280L)
+            delay(280.milliseconds)
             if (token == hearthDogToken) {
                 hearthEarFlickPose = false
             }
@@ -306,7 +307,7 @@ internal class GuildHallSceneReactionState(
                 targetValue = 1f,
                 animationSpec = tween(durationMillis = BOOKMARK_UNFURL_DURATION_MS, easing = FastOutSlowInEasing)
             )
-            delay(220L)
+            delay(220.milliseconds)
 
             if (token == levelUpToken) {
                 ledgerStrokeAnim.snapTo(0f)
@@ -319,14 +320,14 @@ internal class GuildHallSceneReactionState(
         reactionCount += 1
         lastReactionTarget = "hearth"
         lastReactionSummary = "hearth flames and embers brighten softly"
-        triggerHearthWarmth(peak = 1.0f)
+        triggerHearthWarmth()
     }
 
     fun triggerLantern() {
         reactionCount += 1
         lastReactionTarget = "lantern"
         lastReactionSummary = "brass lantern casts a warmer amber glow"
-        triggerLanternWarmth(peak = 1.0f)
+        triggerLanternWarmth()
     }
 
     fun triggerSceneSurface() {
@@ -340,7 +341,7 @@ internal class GuildHallSceneReactionState(
         val token = ++slot0Token
         slot0Job = scope.launch {
             slot0PeakPose = true
-            delay(if (reducedMotionProvider()) REDUCED_MOTION_HOLD_MS else MAP_READER_PEAK_HOLD_MS)
+            delay((if (reducedMotionProvider()) REDUCED_MOTION_HOLD_MS else MAP_READER_PEAK_HOLD_MS).milliseconds)
             if (token == slot0Token) {
                 slot0PeakPose = false
             }
@@ -352,19 +353,19 @@ internal class GuildHallSceneReactionState(
         val token = ++slot1Token
         slot1Job = scope.launch {
             slot1PeakPose = true
-            delay(if (reducedMotionProvider()) REDUCED_MOTION_HOLD_MS else BENCH_TAIL_WAG_HOLD_MS)
+            delay((if (reducedMotionProvider()) REDUCED_MOTION_HOLD_MS else BENCH_TAIL_WAG_HOLD_MS).milliseconds)
             if (token == slot1Token) {
                 slot1PeakPose = false
             }
         }
     }
 
-    private fun triggerHearthEarFlick(holdMs: Long) {
+    private fun triggerHearthEarFlick() {
         hearthDogJob?.cancel()
         val token = ++hearthDogToken
         hearthDogJob = scope.launch {
             hearthEarFlickPose = true
-            delay(if (reducedMotionProvider()) REDUCED_MOTION_HOLD_MS else holdMs)
+            delay((if (reducedMotionProvider()) REDUCED_MOTION_HOLD_MS else HEARTH_EAR_FLICK_HOLD_MS).milliseconds)
             if (token == hearthDogToken) {
                 hearthEarFlickPose = false
             }
@@ -402,7 +403,7 @@ internal class GuildHallSceneReactionState(
         // (holds cleanly under reduced motion without continuous ink-stroke playback).
         slot2PawJob = scope.launch {
             slot2PawPeakHold = true
-            delay(if (reducedMotionProvider()) REDUCED_MOTION_HOLD_MS else SCRIBE_PAW_INIT_HOLD_MS)
+            delay((if (reducedMotionProvider()) REDUCED_MOTION_HOLD_MS else SCRIBE_PAW_INIT_HOLD_MS).milliseconds)
             if (pawToken == slot2PawToken) {
                 slot2PawPeakHold = false
             }
@@ -410,7 +411,7 @@ internal class GuildHallSceneReactionState(
 
         slot2Job = scope.launch {
             if (reducedMotionProvider()) {
-                delay(REDUCED_MOTION_HOLD_MS)
+                delay(REDUCED_MOTION_HOLD_MS.milliseconds)
             } else if (!isCelebratingLevelUp) {
                 ledgerStrokeAnim.snapTo(0f)
                 ledgerStrokeAnim.animateTo(
@@ -424,25 +425,25 @@ internal class GuildHallSceneReactionState(
         }
     }
 
-    private fun triggerHearthWarmth(peak: Float) {
+    private fun triggerHearthWarmth() {
         hearthFlareJob?.cancel()
-        hearthFlareJob = launchFlareEnvelope(hearthFlareAnim, peak)
+        hearthFlareJob = launchFlareEnvelope(hearthFlareAnim)
     }
 
-    private fun triggerLanternWarmth(peak: Float) {
+    private fun triggerLanternWarmth() {
         lanternFlareJob?.cancel()
-        lanternFlareJob = launchFlareEnvelope(lanternFlareAnim, peak)
+        lanternFlareJob = launchFlareEnvelope(lanternFlareAnim)
     }
 
-    private fun launchFlareEnvelope(anim: Animatable<Float, *>, peak: Float): Job =
+    private fun launchFlareEnvelope(anim: Animatable<Float, *>): Job =
         scope.launch {
             if (reducedMotionProvider()) {
-                anim.snapTo(peak * 0.55f)
-                delay(REDUCED_MOTION_HOLD_MS)
+                anim.snapTo(0.55f)
+                delay(REDUCED_MOTION_HOLD_MS.milliseconds)
                 anim.snapTo(0f)
             } else {
                 anim.animateTo(
-                    targetValue = peak,
+                    targetValue = 1.0f,
                     animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing)
                 )
                 anim.animateTo(
@@ -459,7 +460,7 @@ internal fun rememberGuildHallReactionState(reducedMotion: Boolean): GuildHallSc
     val reducedMotionRef = remember { mutableStateOf(reducedMotion) }
     reducedMotionRef.value = reducedMotion
     return remember(scope) {
-        GuildHallSceneReactionState(scope = scope, reducedMotionProvider = { reducedMotionRef.value })
+        GuildHallSceneReactionState(scope = scope) { reducedMotionRef.value }
     }
 }
 
@@ -509,8 +510,8 @@ private fun rememberPausableAmbientPhase(isRunning: Boolean): Float {
 @Composable
 fun GuildHallSceneCard(
     sceneState: GuildHallSceneState,
-    reducedMotion: Boolean = rememberReducedMotion(),
     modifier: Modifier = Modifier,
+    reducedMotion: Boolean = rememberReducedMotion(),
     embedded: Boolean = false,
     artworkHeight: Dp? = null,
     isSceneVisible: Boolean = true,
@@ -548,10 +549,10 @@ fun GuildHallSceneCard(
     val ambientPhase = rememberPausableAmbientPhase(isRunning = isAmbientRunning)
 
     val anchors = sceneState.anchors.take(GuildHallSceneResolver.MAX_ANCHORS)
-    val slot0 = anchors.firstOrNull { it.slot == GuildHallAnchorSlot.MAP_TABLE }
     val slot1 = anchors.firstOrNull { it.slot == GuildHallAnchorSlot.CRAFT_BENCH }
     val slot2 = anchors.firstOrNull { it.slot == GuildHallAnchorSlot.LANTERN_SIDE }
     val backgroundShiba = sceneState.backgroundShibas
+        .asSequence()
         .take(GuildHallSceneResolver.MAX_BACKGROUND_HEARTH_SHIBAS)
         .firstOrNull()
 
@@ -575,7 +576,7 @@ fun GuildHallSceneCard(
         if (!isAmbientRunning) return@LaunchedEffect
         var step = 0
         while (true) {
-            delay(if (step == 0) 9_000L else 13_000L)
+            delay((if (step == 0) 9_000L else 13_000L).milliseconds)
             if (backgroundShiba != null && (step % 2 == 0 || slot2 == null || !sceneState.isActiveHall)) {
                 reactionState.triggerAmbientHearthEarFlick()
             } else if (slot2 != null && sceneState.isActiveHall) {
@@ -1184,8 +1185,8 @@ data class GuildHallTapTransform(
  * undistorted across all animation frames.
  */
 fun resolveGuildHallShibaTapTransform(
-    pulseProgress: Float,
-    isPeakPose: Boolean,
+    @Suppress("UNUSED_PARAMETER") pulseProgress: Float,
+    @Suppress("UNUSED_PARAMETER") isPeakPose: Boolean,
     reducedMotion: Boolean
 ): GuildHallTapTransform {
     if (reducedMotion) {
