@@ -97,6 +97,7 @@ class AhLedgerMarket(
                 var failure: String? = null
                 var status: Int? = null
                 var fetchedFreshPayload = false
+                var skippedRowCount = 0
                 var snapshotFingerprint: String? = null
                 var outcome = MarketRefreshOutcome.VERIFIED_QUOTES
                 fun request(path: String) = Request.Builder().url("https://api.ahledger.com/v1/$path")
@@ -162,6 +163,15 @@ class AhLedgerMarket(
                                     }
                                     writeCarriedForward(market, carriedQuotes)
                                     table = parsed
+                                    skippedRowCount = parsed.skippedRows
+                                    if (skippedRowCount > 0) {
+                                        runCatching {
+                                            android.util.Log.w(
+                                                "AhLedgerMarket",
+                                                "AHL1 $market: skipped $skippedRowCount malformed row(s), committed ${parsed.rows.size} row(s)"
+                                            )
+                                        }
+                                    }
                                     fetchedFreshPayload = true
                                     snapshotFingerprint = computeSnapshotKey(raw, etag, parsed.observed)
                                 }
@@ -300,6 +310,17 @@ class AhLedgerMarket(
                 }
                 if (failure == null && count == 0) outcome = MarketRefreshOutcome.EMPTY_ZERO_QUOTES
                 val isFresh = fetchedFreshPayload && failure == null && count > 0
+                val technicalDetails = when {
+                    failure != null -> failure
+                    skippedRowCount > 0 ->
+                        "$summary · Skipped $skippedRowCount malformed ${if (skippedRowCount == 1) "row" else "rows"}"
+                    else -> summary
+                }
+                val retainedAt = if ((failure != null || outcome == MarketRefreshOutcome.EMPTY_ZERO_QUOTES) && scan > 0L) {
+                    scan
+                } else {
+                    null
+                }
                 MarketFetchBundle(
                     region = region,
                     ruleset = ruleset,
@@ -313,12 +334,13 @@ class AhLedgerMarket(
                         region = region,
                         ruleset = ruleset,
                         playerSummary = summary,
-                        technicalDetails = failure ?: summary,
+                        technicalDetails = technicalDetails,
                         endpointLabel = "AHledger · $market",
                         httpStatus = status,
                         responseFormatSummary = "AHL1",
                         usableQuoteCount = count,
-                        attemptedAtEpochMs = now
+                        attemptedAtEpochMs = now,
+                        retainedVerifiedAtEpochMs = retainedAt
                     ),
                     faction = faction,
                     isFreshFeedObservation = isFresh,

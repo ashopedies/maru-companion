@@ -33,7 +33,12 @@ public final class LedgerScanStore {
         if (parsed.observed > now + 300000) throw new IOException("Future scan timestamp");
         if (!directory.isDirectory() && !directory.mkdirs() && !directory.isDirectory()) throw new IOException("Cannot create scan directory");
         File target = file(market);
-        LedgerTable previous = read(market);
+        LedgerTable previous = null;
+        try {
+            previous = read(market);
+        } catch (IllegalArgumentException ignored) {
+            previous = null;
+        }
         if (previous != null && parsed.observed < previous.observed) throw new IOException("Older scan received");
         File staging = File.createTempFile("scan-", ".tmp", directory);
         try {
