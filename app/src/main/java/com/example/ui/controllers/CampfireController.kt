@@ -183,6 +183,7 @@ internal class CampfireController(
                         it.cachedFallbackAgeLabel == null &&
                         it.isRecipeConfirmedKnown &&
                         it.markedGain != null &&
+                        it.reagents.any { r -> r.ownedQty > 0 && !MakeGoldEngine.isVendorSourcedItem(r.itemId) } &&
                         profProfile.hasProfession(it.spec.profession)
                 }.maxByOrNull { abs(it.markedGain ?: 0L) }
             } else null
@@ -504,7 +505,8 @@ internal class CampfireController(
                                     !it.isStale &&
                                     !it.usesCachedFallbackPrice &&
                                     it.cachedFallbackAgeLabel == null &&
-                                    it.markedGain != null
+                                    it.markedGain != null &&
+                                    it.reagents.any { r -> r.ownedQty > 0 && !MakeGoldEngine.isVendorSourcedItem(r.itemId) }
                             }
                             val margins = crafts.associate {
                                 it.comparisonKey(hero.faction) to requireNotNull(it.markedGain)

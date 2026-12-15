@@ -753,7 +753,8 @@ internal class GoldController(
         val unknownIds = candidateIds
             .distinct()
             .filter { itemId ->
-                MakeGoldEngine.recipesForReagent(itemId).isEmpty() &&
+                !MakeGoldEngine.isVendorSourcedItem(itemId) &&
+                    MakeGoldEngine.recipesForReagent(itemId).isEmpty() &&
                     itemId !in knownLookups
             }
             .toList()
@@ -803,8 +804,9 @@ internal class GoldController(
     }
 
     fun recordMaterialVerdicts(observations: Map<String, MaterialVerdictObservation>) {
-        if (observations.isEmpty()) return
-        personalStore.recordMaterialVerdictObservations(observations)
+        val filtered = filterNonVendorMaterialVerdicts(observations)
+        if (filtered.isEmpty()) return
+        personalStore.recordMaterialVerdictObservations(filtered)
     }
 
     fun pinFarmOpportunity(opp: FarmGoldOpportunity) {
@@ -1261,3 +1263,11 @@ internal class GoldController(
         }
     }
 }
+
+internal fun filterNonVendorMaterialVerdicts(
+    observations: Map<String, MaterialVerdictObservation>
+): Map<String, MaterialVerdictObservation> = observations.filterKeys { key ->
+    val itemId = key.substringAfterLast('|').toIntOrNull()
+    itemId == null || !MakeGoldEngine.isVendorSourcedItem(itemId)
+}
+

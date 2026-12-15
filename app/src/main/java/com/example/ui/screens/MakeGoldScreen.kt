@@ -232,7 +232,10 @@ fun MakeGoldScreen(
         }
     }
     var editMaterials by remember(activeChar?.id) { mutableStateOf(false) }
-    val markedIds = activeProfile?.allMarkedMaterialIds().orEmpty()
+    val markedIds = activeProfile?.allMarkedMaterialIds()
+        .orEmpty()
+        .filterNot(MakeGoldEngine::isVendorSourcedItem)
+        .toSet()
     val eligible = remember(uiState.craftGoldOpportunities, activeProfile) {
         uiState.craftGoldOpportunities.filter {
             it.readiness == OpportunityReadiness.READY_NOW &&
@@ -297,10 +300,11 @@ fun MakeGoldScreen(
     }
     if (editMaterials && activeChar != null) {
         MaterialPicker(markedIds, onClose = { editMaterials = false }, onSave = { selected ->
+            val cleanSelected = selected.filterNot(MakeGoldEngine::isVendorSourcedItem).toSet()
             val retainedOwned = activeProfile?.ownedMaterials.orEmpty()
                 .filterValues { it > 0 }
-                .filterKeys { it in selected }
-            val nextPresent = selected - retainedOwned.keys
+                .filterKeys { it in cleanSelected || MakeGoldEngine.isVendorSourcedItem(it) }
+            val nextPresent = cleanSelected - retainedOwned.keys
             if (onSaveMaterialPresence != null) {
                 onSaveMaterialPresence(activeChar.id, retainedOwned, nextPresent)
             } else {
@@ -333,7 +337,10 @@ fun MakeGoldScreen(
         if (materialView && activeProfessionRows != null && activeChar != null && materialDecisions.isNotEmpty()) {
             val observations = buildMap<String, com.example.data.MaterialVerdictObservation> {
                 materialDecisions.forEach { decision ->
-                    if (decision.verdict == MaterialVerdict.KEEP || decision.verdict == MaterialVerdict.SELL) {
+                    if (!MakeGoldEngine.isVendorSourcedItem(decision.id) &&
+                        !decision.isKnownVendorOrCoal &&
+                        (decision.verdict == MaterialVerdict.KEEP || decision.verdict == MaterialVerdict.SELL)
+                    ) {
                         val obsTs = decision.best?.observedAtEpochMs ?: uiState.marketLastSyncedMs
                         if (obsTs > 0L) {
                             val key = com.example.data.MaterialVerdictObservation.key(
@@ -1753,8 +1760,14 @@ private fun CraftOpportunityCard(
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     opp.reagents.forEach { mat ->
-                        val priceText = mat.unitBuyoutCopper?.let { formatGoldCompact(it) } ?: "No quote"
-                        val sourceLabel = if (mat.buySource == "Vendor") "Vendor (NPC)" else mat.buySource
+                        val isVendor = mat.buySource == "Vendor" || MakeGoldEngine.isVendorSourcedItem(mat.itemId)
+                        val resolvedUnitPrice = if (isVendor) {
+                            MakeGoldEngine.vendorPriceFor(mat.itemId) ?: mat.unitBuyoutCopper
+                        } else {
+                            mat.unitBuyoutCopper
+                        }
+                        val priceText = resolvedUnitPrice?.let { formatGoldCompact(it) } ?: "No quote"
+                        val sourceLabel = if (isVendor) "Vendor (NPC)" else mat.buySource
                         val supplyNote = mat.suppliedByProfession?.let { " · via $it" }.orEmpty()
                         val stockNote = when {
                             mat.ownedQty > 0 -> " · ${mat.ownedQty} owned · ${mat.toBuyQty} to buy"
@@ -1765,8 +1778,8 @@ private fun CraftOpportunityCard(
                         Text(
                             text = "• ${mat.requiredQty}x ${mat.itemName} @ $priceText · $sourceLabel$supplyNote$stockNote",
                             style = MaterialTheme.typography.bodySmall,
-                            fontWeight = if (mat.buySource == "Vendor") FontWeight.SemiBold else FontWeight.Normal,
-                            color = if (mat.buySource == "Vendor") {
+                            fontWeight = if (isVendor) FontWeight.SemiBold else FontWeight.Normal,
+                            color = if (isVendor) {
                                 MaterialTheme.maruColors.dealGreen
                             } else {
                                 MaterialTheme.colorScheme.primary
@@ -2033,7 +2046,11 @@ private fun MaterialPicker(initial: Set<Int>, onClose: () -> Unit, onSave: (Set<
     var search by remember { mutableStateOf("") }
     val catalog = remember {
         val inputs = MakeGoldEngine.defaultCraftSpecs.flatMap { recipe -> recipe.reagents.map { it.first } }.toSet()
-        ForeverCatalog.trackedMarketItems.filter { it.category == "Trade Goods" || it.category == "Enchants" || it.itemId in inputs }
+        ForeverCatalog.trackedMarketItems
+            .filter {
+                !MakeGoldEngine.isVendorSourcedItem(it.itemId) &&
+                    (it.category == "Trade Goods" || it.category == "Enchants" || it.itemId in inputs)
+            }
             .sortedBy { it.name }
     }
     ModalBottomSheet(onDismissRequest = onClose) {

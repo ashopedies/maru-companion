@@ -1311,9 +1311,18 @@ private fun RecipeContextCard(
 
                 recipe.reagents.forEach { mat ->
                     val marked = mat.ownedQty > 0
-                    val unitPrice = if (marked || mat.isPresenceOnly) (mat.auctionUnit ?: mat.unitBuyoutCopper) else mat.unitBuyoutCopper
+                    val isVendor = mat.buySource == "Vendor" || MakeGoldEngine.isVendorSourcedItem(mat.itemId)
+                    val unitPrice = if (isVendor) {
+                        MakeGoldEngine.vendorPriceFor(mat.itemId) ?: mat.unitBuyoutCopper
+                    } else if (marked || mat.isPresenceOnly) {
+                        mat.auctionUnit ?: mat.unitBuyoutCopper
+                    } else {
+                        mat.unitBuyoutCopper
+                    }
                     val priceText = unitPrice?.let { "${formatGoldCompact(it)} ea" } ?: "Missing (#${mat.itemId})"
                     val sourceTag = when {
+                        isVendor && marked -> "Vendor · bank (${mat.ownedQty}/${mat.requiredQty})"
+                        isVendor -> "Vendor"
                         marked -> "bank (${mat.ownedQty}/${mat.requiredQty})"
                         mat.isPresenceOnly -> "present · qty unknown"
                         else -> mat.buySource

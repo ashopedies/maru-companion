@@ -260,51 +260,41 @@ class MyMaterialsAndQuoteFixesTest {
     }
 
     @Test
-    fun coalDoesNotShowNoCraftingRecipe_whileHearthstoneRetainsNoCraftingRecipe() {
+    fun coalIsExcludedAsVendorReagent_otherProfessionItemGroupsSeparately_andHearthstoneRetainsNoCraftingRecipe() {
         assertTrue(ForeverCatalog.trackedMarketItems.any { it.itemId == 3857 && it.name == "Coal" })
+        assertTrue(MakeGoldEngine.isVendorSourcedItem(3857))
         assertTrue(MakeGoldEngine.recipesForReagent(3857).any { it.profession == "Mining" && it.name == "Smelt Steel" })
 
         val alchemistProfile = CharacterProfessionProfile(
             characterId = "char_alch",
             professions = listOf(CharacterProfessionEntry("Alchemy", 300)),
-            ownedMaterials = mapOf(3857 to 5, 6948 to 1)
+            ownedMaterials = mapOf(3857 to 5, 3575 to 4, 6948 to 1)
         )
         val decisions = rankMaterials(
-            ids = setOf(3857, 6948),
+            ids = setOf(3857, 3575, 6948),
             eligible = emptyList(),
             book = emptyList(),
             profile = alchemistProfile
         )
-        val coalDecision = decisions.first { it.id == 3857 }
+        // Coal (3857) is an NPC vendor reagent and must be excluded from My materials
+        assertTrue("Coal (3857) must be excluded from My materials", decisions.none { it.id == 3857 })
+        val ironBarDecision = decisions.first { it.id == 3575 }
         val hearthstoneDecision = decisions.first { it.id == 6948 }
 
-        val coalLabel = materialStatusLabel(coalDecision, showVerdict = false)
-        assertFalse("Coal (3857) must not show 'No crafting recipe'", coalLabel.contains("no crafting recipe", ignoreCase = true))
-        assertTrue(coalDecision.isOtherProfessionOrVendorOnly)
-        assertTrue(coalLabel.contains("Vendor reagent", ignoreCase = true))
-        assertTrue(coalLabel.contains("Mining"))
-
-        // Defensive check for Coal named with 2700
-        val coal2700Decision = MaterialDecision(
-            id = 2700,
-            name = "Coal",
-            recipes = emptyList(),
-            best = null,
-            verdict = MaterialVerdict.UNKNOWN,
-            unpriced = emptyList(),
-            otherProfessions = listOf("Mining"),
-            isVendorReagent = true
-        )
-        assertFalse(materialStatusLabel(coal2700Decision, showVerdict = false).contains("no crafting recipe", ignoreCase = true))
+        val ironLabel = materialStatusLabel(ironBarDecision, showVerdict = false)
+        assertTrue(ironBarDecision.isOtherProfessionOrVendorOnly)
+        assertTrue(ironLabel.contains("Mining"))
+        assertFalse(ironLabel.contains("no crafting recipe", ignoreCase = true))
 
         // Hearthstone (6948) still keeps "No crafting recipe"
         assertEquals("No crafting recipe", materialStatusLabel(hearthstoneDecision, showVerdict = false))
 
-        // With Mining, Coal (3857) evaluates Smelt Steel cleanly when Iron Bar & Steel Bar are priced
+        // With Mining, Smelt Steel still prices Coal (3857) at its 5s NPC vendor cost,
+        // while Coal itself stays excluded from My materials.
         val minerProfile = CharacterProfessionProfile(
             characterId = "char_miner",
             professions = listOf(CharacterProfessionEntry("Mining", 300)),
-            ownedMaterials = mapOf(3857 to 5)
+            ownedMaterials = mapOf(3857 to 5, 3575 to 4)
         )
         val minerCrafts = MakeGoldEngine.evaluateCrafts(
             character = hero("char_miner", "Smelter", WowClass.WARRIOR),
@@ -317,21 +307,39 @@ class MyMaterialsAndQuoteFixesTest {
             ruleset = WowRuleset.Normal,
             nowMs = fixedNowMs
         )
-        val coalMinerDecision = rankMaterials(
-            ids = setOf(3857),
+        val smeltSteel = minerCrafts.first { it.spec.finishedItemId == 3859 }
+        val coalReagent = smeltSteel.reagents.first { it.itemId == 3857 }
+        assertEquals("Vendor", coalReagent.buySource)
+        assertEquals(500L, coalReagent.unitBuyoutCopper)
+
+        val minerDecisions = rankMaterials(
+            ids = setOf(3857, 3575),
             eligible = minerCrafts.filter { it.readiness == OpportunityReadiness.READY_NOW },
             book = emptyList(),
             profile = minerProfile
-        ).single()
-        assertEquals(MaterialVerdict.KEEP, coalMinerDecision.verdict)
-        assertTrue(materialStatusLabel(coalMinerDecision, showVerdict = false).contains("Smelt Steel"))
+        )
+        assertTrue("Coal (3857) stays excluded from My materials even for Miners", minerDecisions.none { it.id == 3857 })
+        val ironMinerDecision = minerDecisions.single { it.id == 3575 }
+        assertEquals(MaterialVerdict.KEEP, ironMinerDecision.verdict)
+        assertTrue(materialStatusLabel(ironMinerDecision, showVerdict = false).contains("Smelt Steel"))
 
-        // Verify UI grouping puts Coal outside "No crafting recipe"
+        // Verify UI grouping puts non-vendor other-profession item outside "No crafting recipe"
+        // and defensively hides Coal even if passed directly in rows.
+        val syntheticCoalDecision = MaterialDecision(
+            id = 3857,
+            name = "Coal",
+            recipes = emptyList(),
+            best = null,
+            verdict = MaterialVerdict.UNKNOWN,
+            unpriced = emptyList(),
+            otherProfessions = listOf("Mining"),
+            isVendorReagent = true
+        )
         composeRule.setContent {
             MaruTheme {
                 LazyColumn {
                     materialRows(
-                        rows = listOf(coalDecision, hearthstoneDecision),
+                        rows = listOf(syntheticCoalDecision, ironBarDecision, hearthstoneDecision),
                         order = MaterialOrder.RECOMMENDED,
                         onOrder = {},
                         onFarm = {}
@@ -340,9 +348,9 @@ class MyMaterialsAndQuoteFixesTest {
             }
         }
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("Other professions & vendor (1)", substring = true).assertIsDisplayed().performClick()
-        composeRule.onNodeWithTag("material_row_3857").assertIsDisplayed()
-        composeRule.onNodeWithText("Vendor reagent · Used by Mining").assertIsDisplayed()
+        assertEquals(0, composeRule.onAllNodesWithTag("material_row_3857").fetchSemanticsNodes().size)
+        composeRule.onNodeWithText("Other professions (1)", substring = true).assertIsDisplayed().performClick()
+        composeRule.onNodeWithTag("material_row_3575").assertIsDisplayed()
         composeRule.onNodeWithText("No crafting recipe (1)", substring = true).assertIsDisplayed()
         assertEquals(0, composeRule.onAllNodesWithTag("material_row_6948").fetchSemanticsNodes().size)
     }

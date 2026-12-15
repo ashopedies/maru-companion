@@ -35,6 +35,7 @@ import com.example.domain.CharacterStats
 import com.example.domain.EquippedSlotItem
 import com.example.domain.GearScore
 import com.example.domain.GearSlot
+import com.example.domain.MakeGoldEngine
 import com.example.domain.UpgradeCandidateResult
 import com.example.domain.WowClass
 import com.example.domain.WowFaction
@@ -78,7 +79,13 @@ private data class CraftVerdictKey(
  */
 internal fun countDistinctMaterialCrafts(decisions: List<MaterialDecision>): Int =
     decisions
-        .filter { it.verdict == MaterialVerdict.KEEP && it.best != null && (it.best.markedGain ?: 0L) > 0L }
+        .filter {
+            !it.isKnownVendorOrCoal &&
+                !MakeGoldEngine.isVendorSourcedItem(it.id) &&
+                it.verdict == MaterialVerdict.KEEP &&
+                it.best != null &&
+                (it.best.markedGain ?: 0L) > 0L
+        }
         .map { decision ->
             val best = requireNotNull(decision.best)
             CraftVerdictKey(
@@ -104,12 +111,15 @@ internal fun resolveGoldMaterialsObservation(
     ruleset: WowRuleset,
     faction: WowFaction
 ): MaruSingleObservation? {
-    if (decisions.isEmpty()) return null
+    val nonVendorDecisions = decisions.filterNot {
+        it.isKnownVendorOrCoal || MakeGoldEngine.isVendorSourcedItem(it.id)
+    }
+    if (nonVendorDecisions.isEmpty()) return null
 
     // 1. Scan-to-scan verdict flip (strictly verified across 2 comparable timestamps)
     if (!characterId.isNullOrBlank()) {
         val definitive = setOf(MaterialVerdict.KEEP.name, MaterialVerdict.SELL.name)
-        val flipped = decisions
+        val flipped = nonVendorDecisions
             .mapNotNull { decision ->
                 if (decision.verdict.name !in definitive) return@mapNotNull null
                 val key = MaterialVerdictObservation.key(characterId, region, ruleset, faction, decision.id)
@@ -158,7 +168,7 @@ internal fun resolveGoldMaterialsObservation(
     }
 
     // 2. Shared recipe deduplication across 2+ listed materials
-    val sharedGroup = decisions
+    val sharedGroup = nonVendorDecisions
         .filter { it.verdict == MaterialVerdict.KEEP && it.best != null && (it.best.markedGain ?: 0L) > 0L }
         .groupBy { decision ->
             val best = requireNotNull(decision.best)

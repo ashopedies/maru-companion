@@ -193,11 +193,13 @@ internal fun rankMaterials(ids: Set<Int>, eligible: List<CraftGoldOpportunity>, 
     val byMaterial = ownedBook.flatMap { row ->
         row[3].split(", ").map { part -> key(part.substringAfter("× ")) to row }
     }.groupBy({ it.first }, { it.second })
-    return ids.map { id ->
+    return ids.mapNotNull { id ->
+        if (com.example.domain.MakeGoldEngine.isVendorSourcedItem(id)) return@mapNotNull null
         val recipes = byInput[id].orEmpty().sortedWith(compareByDescending<CraftGoldOpportunity> { it.markedGain }.thenBy { it.spec.name })
         val material = names[id]
             ?: com.example.domain.ItemDisplayResolver.verifiedEnglishBaseName(id)
             ?: "Item #$id"
+        if (material.equals("Coal", ignoreCase = true)) return@mapNotNull null
         val modeled = recipes.flatMap { recipe ->
             val profession = key(recipe.spec.profession)
             val namesForRecipe = listOfNotNull(recipe.spec.name, names[recipe.spec.finishedItemId])
@@ -238,8 +240,6 @@ internal fun rankMaterials(ids: Set<Int>, eligible: List<CraftGoldOpportunity>, 
             .filter { prof -> profile?.hasProfession(prof) != true }
             .distinct()
             .sorted()
-        val isVendorReagent = com.example.domain.MakeGoldEngine.vendorPriceFor(id) != null ||
-            material.equals("Coal", ignoreCase = true)
         MaterialDecision(
             id = id,
             name = material,
@@ -248,7 +248,7 @@ internal fun rankMaterials(ids: Set<Int>, eligible: List<CraftGoldOpportunity>, 
             verdict = verdict,
             unpriced = reasons,
             otherProfessions = otherProfessions,
-            isVendorReagent = isVendorReagent,
+            isVendorReagent = false,
             isPresenceOnly = isPresenceOnly
         )
     }
@@ -277,7 +277,10 @@ internal fun LazyListScope.materialRows(
     onClickObservation: ((com.example.ui.components.MaruSingleObservation) -> Unit)? = null,
     recipeFilter: MaterialRecipeFilter = MaterialRecipeFilter.ALL
 ) {
-    if (rows.isEmpty()) {
+    val visibleRows = rows.filterNot {
+        it.isKnownVendorOrCoal || com.example.domain.MakeGoldEngine.isVendorSourcedItem(it.id)
+    }
+    if (visibleRows.isEmpty()) {
         item("empty_materials") {
             Text(
                 text = "Scan your bank or choose Edit materials to compare selling ingredients with crafting.",
@@ -297,7 +300,7 @@ internal fun LazyListScope.materialRows(
         }
     }
     item("material_sort") { GoldMenu("Sort · ${order.label}", MaterialOrder.entries, { it.label }, onOrder) }
-    val filteredRows = filterMaterialDecisionsByRecipeStatus(rows, recipeFilter)
+    val filteredRows = filterMaterialDecisionsByRecipeStatus(visibleRows, recipeFilter)
     if (filteredRows.isEmpty()) {
         item("empty_filtered_materials") {
             Text(
@@ -362,7 +365,7 @@ internal fun LazyListScope.materialRows(
     if (otherOrVendor.isNotEmpty()) item("other_profession_or_vendor_materials") {
         var open by rememberSaveable { mutableStateOf(false) }
         Column {
-            TextButton({ open = !open }) { Text("Other professions & vendor (${otherOrVendor.size}) " + if (open) "▴" else "▾") }
+            TextButton({ open = !open }) { Text("Other professions (${otherOrVendor.size}) " + if (open) "▴" else "▾") }
             if (open) otherOrVendor.forEach { row -> key(row.id) { MaterialRow(row, false, false, onFarm, onInspectMaterial) } }
         }
     }
@@ -560,8 +563,18 @@ private fun MaterialRow(
                     }
                     recipe.reagents.forEach { mat ->
                         val marked = mat.ownedQty > 0
-                        val price = if (marked || mat.isPresenceOnly) (mat.auctionUnit ?: mat.unitBuyoutCopper) else mat.unitBuyoutCopper
+                        val isVendor = mat.buySource == "Vendor" ||
+                            com.example.domain.MakeGoldEngine.isVendorSourcedItem(mat.itemId)
+                        val price = if (isVendor) {
+                            com.example.domain.MakeGoldEngine.vendorPriceFor(mat.itemId) ?: mat.unitBuyoutCopper
+                        } else if (marked || mat.isPresenceOnly) {
+                            mat.auctionUnit ?: mat.unitBuyoutCopper
+                        } else {
+                            mat.unitBuyoutCopper
+                        }
                         val sourceNote = when {
+                            isVendor && marked -> "Vendor · bank (${mat.ownedQty} owned · ${mat.toBuyQty} to buy)"
+                            isVendor -> "Vendor"
                             marked -> "bank (${mat.ownedQty} owned · ${mat.toBuyQty} to buy)"
                             mat.isPresenceOnly -> "present (qty unknown · ${mat.toBuyQty} to buy)"
                             else -> mat.buySource

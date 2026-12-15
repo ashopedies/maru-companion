@@ -261,9 +261,9 @@ object ProactiveSynthesizer {
             for ((matId, qty) in recipe.reagents) {
                 if (qty <= 0) return@mapNotNull null
                 val matSnap = marketMap[matId]
-                val ahUnit = matSnap?.takeIf { it.isFreshVerifiedUnitBuyoutFor(region, ruleset) }?.minBuyoutCopper
                 val vendorUnit = MakeGoldEngine.vendorPriceFor(matId)
-                val useVendor = vendorUnit != null && (ahUnit == null || vendorUnit <= ahUnit)
+                val useVendor = vendorUnit != null
+                val ahUnit = if (useVendor) null else matSnap?.takeIf { it.isFreshVerifiedUnitBuyoutFor(region, ruleset) }?.minBuyoutCopper
                 val matUnit = if (useVendor) vendorUnit else ahUnit
                 if (matUnit == null) return@mapNotNull null
                 val matName = matSnap?.name
@@ -390,9 +390,9 @@ object ProactiveSynthesizer {
                     it.observedRegion == region &&
                     it.observedRuleset == ruleset
             }
-            val ahUnit = matchingQuote?.minBuyoutCopper
             val vendorUnit = MakeGoldEngine.vendorPriceFor(itemId)
-            val useVendor = vendorUnit != null && (ahUnit == null || vendorUnit <= ahUnit)
+            val useVendor = vendorUnit != null
+            val ahUnit = if (useVendor) null else matchingQuote?.minBuyoutCopper
             val unit = if (useVendor) vendorUnit else ahUnit
             val total = unit?.let { it * qty }
             val pctVsAvg = if (useVendor) null else matchingQuote?.takeIf { !it.isStale }?.pctVsAvg

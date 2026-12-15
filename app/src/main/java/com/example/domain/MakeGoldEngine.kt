@@ -58,6 +58,10 @@ object MakeGoldEngine {
         6260 to 50L,      // Blue Dye
         6261 to 1000L,    // Orange Dye
         10290 to 2500L,   // Pink Dye
+        // Engineering stocks & Enchanting rod
+        4399 to 200L,     // Wooden Stock
+        4400 to 2000L,    // Heavy Stock
+        6217 to 124L,     // Copper Rod
         // Cooking spices, drinks, flour & vendor staples
         2678 to 2L,       // Mild Spices
         2692 to 40L,      // Hot Spices
@@ -80,6 +84,9 @@ object MakeGoldEngine {
 
     /** Returns the standard stocked NPC vendor price in copper for known trade reagents (e.g., vials), or null. */
     fun vendorPriceFor(itemId: Int): Long? = vendorPrices[itemId]
+
+    /** Returns true when the item's primary/known source is a stocked NPC vendor. */
+    fun isVendorSourcedItem(itemId: Int): Boolean = vendorPrices.containsKey(itemId)
 
     fun formatLastSeenAge(observedAtEpochMs: Long?, nowMs: Long): String {
         if (observedAtEpochMs == null || observedAtEpochMs <= 0L) return "Last seen recently"
@@ -1163,23 +1170,26 @@ object MakeGoldEngine {
                 val ownedQty = exactCount.coerceAtMost(reqQty)
                 val isPresenceOnly = profile?.isMaterialPresentWithoutExactCount(matId) == true
                 val toBuyQty = (reqQty - ownedQty).coerceAtLeast(0)
-                val freshAuctionUnit = matSnap?.takeIf {
-                    it.isCurrentFreshCraftQuoteFor(region, ruleset)
-                }?.minBuyoutCopper
-                val cachedAuctionSnap = if (freshAuctionUnit == null) {
+                val vendor = vendorPrices[matId]
+                val useVendor = vendor != null
+                val freshAuctionUnit = if (useVendor) {
+                    null
+                } else {
+                    matSnap?.takeIf {
+                        it.isCurrentFreshCraftQuoteFor(region, ruleset)
+                    }?.minBuyoutCopper
+                }
+                val cachedAuctionSnap = if (!useVendor && freshAuctionUnit == null) {
                     matSnap?.takeIf { it.isUsableCachedFallbackFor(region, ruleset, nowMs) }
                 } else {
                     null
                 }
                 val cachedAuctionUnit = cachedAuctionSnap?.minBuyoutCopper
-                val auctionUnit = freshAuctionUnit ?: cachedAuctionUnit
-                val vendor = vendorPrices[matId]
-                val useVendor = vendor != null && (auctionUnit == null || vendor <= auctionUnit)
+                val auctionUnit = if (useVendor) null else (freshAuctionUnit ?: cachedAuctionUnit)
                 if (!useVendor && cachedAuctionSnap != null) {
                     noteFallbackSnapshot(cachedAuctionSnap)
                 }
                 val unitBuyout = if (useVendor) vendor else auctionUnit
-                val effectiveAuctionUnit = if (useVendor && freshAuctionUnit == null) null else auctionUnit
                 val supplier = reagentSupplierProfession[matId]?.takeIf { profName ->
                     !profName.equals(spec.profession, ignoreCase = true) &&
                         profile?.hasProfession(profName) == true
@@ -1196,10 +1206,10 @@ object MakeGoldEngine {
                     unitBuyoutCopper = unitBuyout,
                     fullOpportunityCostCopper = unitBuyout?.times(reqQty),
                     cashOutlayCopper = if (toBuyQty == 0) 0L else unitBuyout?.times(toBuyQty),
-                    auctionUnit = effectiveAuctionUnit,
+                    auctionUnit = auctionUnit,
                     buySource = if (useVendor) "Vendor" else "AH",
                     suppliedByProfession = supplier,
-                    listingCount = matSnap?.quantity,
+                    listingCount = if (useVendor) null else matSnap?.quantity,
                     isPresenceOnly = isPresenceOnly
                 )
             }
@@ -1287,9 +1297,9 @@ object MakeGoldEngine {
 
             val marked = reagentBreakdowns.filter { it.ownedQty > 0 }
             val markedGain = if (netProceeds != null && cashOutlay != null && marked.isNotEmpty() &&
-                marked.all { it.auctionUnit != null || vendorPrices[it.itemId] != null }) {
+                marked.all { vendorPrices[it.itemId] != null || it.auctionUnit != null }) {
                 val netResale = marked.sumOf {
-                    val unitVal = it.auctionUnit ?: requireNotNull(vendorPrices[it.itemId])
+                    val unitVal = vendorPrices[it.itemId] ?: requireNotNull(it.auctionUnit)
                     val gross = it.ownedQty * unitVal
                     gross - (gross * spec.ahFeeRate).roundToLong()
                 }
@@ -1693,8 +1703,10 @@ object MakeGoldEngine {
             missing[opp.spec.finishedItemId] = opp.spec.name
         }
         opp.reagents.forEach { mat ->
-            val needsQuote = if (mat.ownedQty > 0) {
-                mat.auctionUnit == null && vendorPriceFor(mat.itemId) == null
+            val needsQuote = if (vendorPriceFor(mat.itemId) != null) {
+                false
+            } else if (mat.ownedQty > 0) {
+                mat.auctionUnit == null
             } else {
                 mat.unitBuyoutCopper == null
             }
