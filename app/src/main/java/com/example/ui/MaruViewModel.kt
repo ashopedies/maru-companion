@@ -250,6 +250,9 @@ class MaruViewModel(
         onCharacterMarketChanged = { selected ->
             goldController.onCharacterMarketChanged(selected)
         },
+        onMarketPoolChanged = { region, ruleset, faction ->
+            goldController.onMarketPoolChanged(region, ruleset, faction)
+        },
         onRefreshMarketAndNews = { region, ruleset, faction ->
             goldController.refreshMarketAndNews(region, ruleset, faction)
         },

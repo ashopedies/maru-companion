@@ -17,7 +17,9 @@ import com.example.data.local.MarketPriceObservationInput
 import com.example.data.local.MaruLocalDatabase
 import com.example.domain.ItemPriceHistoryRecord
 import com.example.domain.ItemRarity
+import com.example.domain.MarketAlertKind
 import com.example.domain.MarketItemSnapshot
+import com.example.domain.PriceHistoryPeriod
 import com.example.domain.PriceMeasure
 import com.example.domain.QuoteProvenance
 import com.example.domain.WowFaction
@@ -41,6 +43,7 @@ import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -62,17 +65,29 @@ class AuctionPriceHistoryRaceTest {
         val returned: CompletableDeferred<Unit> = CompletableDeferred()
     )
 
+    private class PendingMarketWindowLoad(
+        val marketKey: String,
+        val minObservedAtEpochMs: Long,
+        @Volatile var failOnRelease: Throwable? = null,
+        val gate: CompletableDeferred<Unit> = CompletableDeferred(),
+        val returned: CompletableDeferred<Unit> = CompletableDeferred()
+    )
+
     /**
      * Wraps [InMemoryMarketHistoryStore] so tests can deterministically hold and release
-     * [loadItemHistory] calls out of order. Captures the delegate record before gating delivery
-     * so slow pre-sync reads return old data even when delivered after a newer sync.
+     * [loadItemHistory] and [loadMarketHistories] calls out of order. Captures the delegate
+     * record before gating delivery so slow pre-sync reads return old data even when delivered
+     * after a newer sync.
      */
     private class GatedMarketHistoryStore(
         private val delegate: InMemoryMarketHistoryStore = InMemoryMarketHistoryStore()
     ) : MarketHistoryStore by delegate {
         val pendingLoads = CopyOnWriteArrayList<PendingLoad>()
+        val pendingWindowLoads = CopyOnWriteArrayList<PendingMarketWindowLoad>()
         @Volatile
         var gateItemLoads: Boolean = true
+        @Volatile
+        var gateMarketWindowLoads: Boolean = false
 
         override suspend fun loadItemHistory(
             marketKey: String,
@@ -93,12 +108,51 @@ class AuctionPriceHistoryRaceTest {
             }
         }
 
+        override suspend fun loadMarketHistories(
+            marketKey: String,
+            minObservedAtEpochMs: Long,
+            priceMeasure: PriceMeasure
+        ): Map<Int, ItemPriceHistoryRecord> {
+            if (!gateMarketWindowLoads) {
+                return delegate.loadMarketHistories(marketKey, minObservedAtEpochMs, priceMeasure)
+            }
+            val preRead = delegate.loadMarketHistories(marketKey, minObservedAtEpochMs, priceMeasure)
+            val pending = PendingMarketWindowLoad(
+                marketKey = marketKey,
+                minObservedAtEpochMs = minObservedAtEpochMs
+            )
+            pendingWindowLoads.add(pending)
+            return withContext(NonCancellable) {
+                pending.gate.await()
+                val failure = pending.failOnRelease
+                pending.returned.complete(Unit)
+                if (failure != null) throw failure
+                preRead
+            }
+        }
+
         suspend fun awaitPendingLoad(marketKey: String, itemId: Int, occurrence: Int = 1): PendingLoad {
             return withTimeout(10_000L) {
                 var found: PendingLoad? = null
                 while (found == null) {
                     Shadows.shadowOf(Looper.getMainLooper()).idle()
                     val matches = pendingLoads.filter { it.marketKey == marketKey && it.itemId == itemId }
+                    if (matches.size >= occurrence) {
+                        found = matches[occurrence - 1]
+                    } else {
+                        delay(10)
+                    }
+                }
+                found
+            }
+        }
+
+        suspend fun awaitPendingWindowLoad(marketKey: String, occurrence: Int = 1): PendingMarketWindowLoad {
+            return withTimeout(10_000L) {
+                var found: PendingMarketWindowLoad? = null
+                while (found == null) {
+                    Shadows.shadowOf(Looper.getMainLooper()).idle()
+                    val matches = pendingWindowLoads.filter { it.marketKey == marketKey }
                     if (matches.size >= occurrence) {
                         found = matches[occurrence - 1]
                     } else {
@@ -528,5 +582,182 @@ class AuctionPriceHistoryRaceTest {
             uiJob.cancel()
             harness.close(context)
         }
+    }
+
+    private fun verifiedBundle(
+        region: WowRegion,
+        ruleset: WowRuleset,
+        faction: WowFaction,
+        itemId: Int,
+        itemName: String,
+        priceCopper: Long,
+        nowMs: Long,
+        snapshotKey: String
+    ): MarketFetchBundle = MarketFetchBundle(
+        region = region,
+        ruleset = ruleset,
+        items = mapOf(
+            itemId to MarketItemSnapshot(
+                itemId = itemId,
+                name = itemName,
+                category = "Trade Goods",
+                rarity = ItemRarity.UNCOMMON,
+                minBuyoutCopper = priceCopper,
+                marketAvg7dCopper = null,
+                quantity = 6,
+                volatilityPct = 10.0,
+                pctVsAvg = null,
+                dealScore = null,
+                provenance = QuoteProvenance.VERIFIED_UNIT_BUYOUT,
+                observedAtEpochMs = nowMs,
+                observedRegion = region,
+                observedRuleset = ruleset,
+                isStale = false,
+                isCarriedForward = false,
+                sourceLabel = "AHledger"
+            )
+        ),
+        sourceSummary = "AHledger · ${region.code} ${ruleset.apiName}",
+        lastSyncedEpochMs = nowMs,
+        isLiveApi = true,
+        refreshFailed = false,
+        diagnostics = MarketRefreshDiagnostics(
+            outcome = MarketRefreshOutcome.VERIFIED_QUOTES,
+            region = region,
+            ruleset = ruleset,
+            playerSummary = "Verified",
+            technicalDetails = "HTTP 200",
+            endpointLabel = "AHledger",
+            httpStatus = 200,
+            usableQuoteCount = 1,
+            attemptedAtEpochMs = nowMs
+        ),
+        faction = faction,
+        isFreshFeedObservation = true,
+        snapshotKey = snapshotKey
+    )
+
+    private suspend fun kotlinx.coroutines.CoroutineScope.runSlowMarketAReleaseRace(
+        tag: String,
+        lateFailure: Throwable?
+    ) {
+        val nowMs = 1_750_000_000_000L
+        val hourMs = 60L * 60_000L
+        val harness = createHarness(tag, nowMs)
+        val uiJob = launch { harness.vm.uiState.collect() }
+        try {
+            val marketA = marketHistoryKey(WowRegion.EU, WowRuleset.Normal, WowFaction.HORDE)
+            val marketB = marketHistoryKey(WowRegion.US, WowRuleset.PvP, WowFaction.ALLIANCE)
+
+            // Seed 4 historical quotes within the default 1-week window for both Market A and Market B
+            for (i in 1..4) {
+                seedItemPrice(
+                    harness.store,
+                    WowRegion.EU,
+                    WowRuleset.Normal,
+                    WowFaction.HORDE,
+                    itemId = 7067,
+                    priceCopper = 100_000L,
+                    observedAtMs = nowMs - (6 - i) * 6 * hourMs,
+                    snapshotKey = "a_seed_$i"
+                )
+                seedItemPrice(
+                    harness.store,
+                    WowRegion.US,
+                    WowRuleset.PvP,
+                    WowFaction.ALLIANCE,
+                    itemId = 12811,
+                    priceCopper = 400_000L,
+                    observedAtMs = nowMs - (6 - i) * 6 * hourMs,
+                    snapshotKey = "b_seed_$i"
+                )
+            }
+
+            harness.store.gateMarketWindowLoads = true
+
+            // 1. Trigger Market A sync and hold A's weekly history load open
+            harness.bundles.addLast(
+                verifiedBundle(
+                    region = WowRegion.EU,
+                    ruleset = WowRuleset.Normal,
+                    faction = WowFaction.HORDE,
+                    itemId = 7067,
+                    itemName = "Elemental Earth",
+                    priceCopper = 60_000L,
+                    nowMs = nowMs,
+                    snapshotKey = "a_live"
+                )
+            )
+            harness.vm.refreshMarketAndNews(WowRegion.EU, WowRuleset.Normal, WowFaction.HORDE)
+            val loadA = harness.store.awaitPendingWindowLoad(marketA)
+            assertEquals(nowMs - PriceHistoryPeriod.ONE_WEEK.windowMs, loadA.minObservedAtEpochMs)
+
+            // 2. Switch to Market B while A's history request is still pending
+            harness.bundles.addLast(
+                verifiedBundle(
+                    region = WowRegion.US,
+                    ruleset = WowRuleset.PvP,
+                    faction = WowFaction.ALLIANCE,
+                    itemId = 12811,
+                    itemName = "Righteous Orb",
+                    priceCopper = 580_000L,
+                    nowMs = nowMs,
+                    snapshotKey = "b_live"
+                )
+            )
+            harness.vm.updateRegionRulesetFaction(WowRegion.US, WowRuleset.PvP, WowFaction.ALLIANCE)
+            val loadB = harness.store.awaitPendingWindowLoad(marketB)
+            assertEquals(nowMs - PriceHistoryPeriod.ONE_WEEK.windowMs, loadB.minObservedAtEpochMs)
+
+            // 3. Complete Market B first and verify B's weekly radar alert appears
+            loadB.gate.complete(Unit)
+            loadB.returned.await()
+            awaitCondition {
+                harness.vm.uiState.value.marketRadarSummary.alerts.any { it.itemId == 12811 }
+            }
+            val beforeRelease = harness.vm.uiState.value.marketRadarSummary
+            assertEquals(1, beforeRelease.totalCount)
+            assertEquals(12811, beforeRelease.alerts.first().itemId)
+            assertEquals(MarketAlertKind.SPIKE, beforeRelease.alerts.first().kind)
+
+            // 4. Release slow Market A second (either late success or late failure)
+            loadA.failOnRelease = lateFailure
+            loadA.gate.complete(Unit)
+            loadA.returned.await()
+            settleMainLooper()
+
+            // 5. Market B remains active and B's history stays available to the weekly radar
+            assertEquals(WowRegion.US, harness.vm.uiState.value.region)
+            assertEquals(WowRuleset.PvP, harness.vm.uiState.value.ruleset)
+            assertEquals(WowFaction.ALLIANCE, harness.vm.uiState.value.faction)
+            val afterRelease = harness.vm.uiState.value.marketRadarSummary
+            assertEquals(1, afterRelease.totalCount)
+            assertEquals(12811, afterRelease.alerts.first().itemId)
+            assertEquals(MarketAlertKind.SPIKE, afterRelease.alerts.first().kind)
+
+            // Re-evaluating the radar via preference update still sees B's 1-week history
+            harness.vm.togglePinnedMarketAlertItem(12811)
+            awaitCondition { harness.vm.uiState.value.marketRadarSummary.pinnedCount == 1 }
+            assertTrue(harness.vm.uiState.value.marketRadarSummary.alerts.any { it.itemId == 12811 && it.isPinned })
+        } finally {
+            uiJob.cancel()
+            harness.close(context)
+        }
+    }
+
+    @Test
+    fun switchingMarketsWhileWeeklyRadarHistoryPending_slowFirstMarketSucceedingLate_keepsSecondMarketHistoryForRadar(): Unit = runBlocking {
+        runSlowMarketAReleaseRace(
+            tag = "radar_window_late_success",
+            lateFailure = null
+        )
+    }
+
+    @Test
+    fun switchingMarketsWhileWeeklyRadarHistoryPending_slowFirstMarketFailingLate_keepsSecondMarketHistoryForRadar(): Unit = runBlocking {
+        runSlowMarketAReleaseRace(
+            tag = "radar_window_late_failure",
+            lateFailure = IllegalStateException("Simulated slow history failure for Market A")
+        )
     }
 }
