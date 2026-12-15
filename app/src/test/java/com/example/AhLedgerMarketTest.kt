@@ -102,4 +102,62 @@ class AhLedgerMarketTest {
         assertEquals(t1, afterPartial.items.getValue(13464).observedAtEpochMs)
         assertFalse(afterPartial.items.getValue(13464).isStale)
     }
+
+    @Test
+    fun http200WithIncompleteOrTrailingBlankRowReportsUnrecognizedResponseAndMarksCachedQuotesStale() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        context.getSharedPreferences("ahledger_tables_v1", Context.MODE_PRIVATE).edit().clear().commit()
+        java.io.File(context.filesDir, "auction-scans").deleteRecursively()
+        val t1Sec = 1796570085L
+        val t1Ms = t1Sec * 1000L
+        var now = t1Ms + 1_000L
+        val directory = """{"markets":[{"id":"forever.normal.horde.eu","game":"forever","region":"eu","faction":"horde","ruleset":"normal"}]}"""
+        var payload = "AHL1|forever/normal/horde/eu|$t1Sec|2\n" +
+            "13468:132700:125090:745:138365:112669:60000:451300:6542\n" +
+            "13464:42000:40000:200:45000:39000:25000:100000:1200"
+        val http = OkHttpClient.Builder().addInterceptor { chain ->
+            val req = chain.request()
+            val body = if (req.url.encodedPath.endsWith("/markets")) directory else payload
+            Response.Builder().request(req).protocol(Protocol.HTTP_1_1).code(200).message("OK")
+                .body(body.toResponseBody()).build()
+        }.build()
+
+        val market = AhLedgerMarket(context, http) { now }
+        val initial = market.load(WowRegion.EU, WowRuleset.Normal, WowFaction.HORDE, true)
+        assertFalse(initial.refreshFailed)
+        assertFalse(initial.items.getValue(13468).isStale)
+
+        // Advance past 60s retry window; server returns HTTP 200 with one valid row and one truncated row (3 fields instead of 9).
+        now += 70_000L
+        val t2Sec = t1Sec + 70L
+        payload = "AHL1|forever/normal/horde/eu|$t2Sec|2\n" +
+            "13468:140000:130000:800:142000:120000:60000:451300:6542\n" +
+            "13464:42000:40000"
+        val afterTruncated = market.load(WowRegion.EU, WowRuleset.Normal, WowFaction.HORDE, true)
+
+        assertTrue(afterTruncated.refreshFailed)
+        assertEquals(200, afterTruncated.diagnostics.httpStatus)
+        assertEquals("AHL1", afterTruncated.diagnostics.responseFormatSummary)
+        assertEquals(com.example.data.MarketRefreshOutcome.UNRECOGNIZED_FORMAT_OR_UNITS, afterTruncated.diagnostics.outcome)
+        assertEquals("Unrecognized response", afterTruncated.diagnostics.outcome.label)
+        assertEquals("Incomplete price row", afterTruncated.diagnostics.technicalDetails)
+        assertTrue(afterTruncated.diagnostics.usableQuoteCount > 0)
+
+        // Cached quotes are retained from t1, not updated to t2, and marked stale (STALE QUOTE).
+        val blackLotus = afterTruncated.items.getValue(13468)
+        assertEquals(125090L, blackLotus.minBuyoutCopper)
+        assertEquals(t1Ms, blackLotus.observedAtEpochMs)
+        assertTrue(blackLotus.isStale)
+
+        // Advance past retry window again; a trailing blank line (\n\n) also triggers "Incomplete price row".
+        now += 70_000L
+        payload = "AHL1|forever/normal/horde/eu|${t2Sec + 70L}|1\n" +
+            "13468:140000:130000:800:142000:120000:60000:451300:6542\n\n"
+        val afterBlankLine = market.load(WowRegion.EU, WowRuleset.Normal, WowFaction.HORDE, true)
+        assertTrue(afterBlankLine.refreshFailed)
+        assertEquals(200, afterBlankLine.diagnostics.httpStatus)
+        assertEquals("Unrecognized response", afterBlankLine.diagnostics.outcome.label)
+        assertEquals("Incomplete price row", afterBlankLine.diagnostics.technicalDetails)
+        assertTrue(afterBlankLine.items.getValue(13468).isStale)
+    }
 }
