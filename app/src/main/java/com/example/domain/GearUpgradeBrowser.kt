@@ -326,39 +326,65 @@ object GearUpgradeBrowser {
     const val CURATED_UPGRADE_LIMIT = 18
     const val CURATED_PER_SLOT_LIMIT = 3
 
+    private fun isPricedForSort(entry: GearBrowserEntry, sortOrder: GearUpgradeSortOrder): Boolean = when (sortOrder) {
+        GearUpgradeSortOrder.BEST_VALUE ->
+            entry.ptsPerGold != null && (entry.offer.ahPriceCopper ?: 0L) > 0L
+        GearUpgradeSortOrder.LOWEST_GOLD ->
+            entry.offer.ahPriceCopper != null
+        GearUpgradeSortOrder.LARGEST_GAIN -> true
+    }
+
+    private fun entryComparator(sortOrder: GearUpgradeSortOrder): Comparator<GearBrowserEntry> = when (sortOrder) {
+        GearUpgradeSortOrder.BEST_VALUE -> compareByDescending<GearBrowserEntry> {
+            isPricedForSort(it, GearUpgradeSortOrder.BEST_VALUE)
+        }
+            .thenByDescending { it.ptsPerGold ?: Double.NEGATIVE_INFINITY }
+            .thenByDescending { it.displayedDelta }
+            .thenByDescending { it.gainPercent }
+            .thenBy { it.offer.item.itemId }
+        GearUpgradeSortOrder.LARGEST_GAIN -> compareByDescending<GearBrowserEntry> { it.displayedDelta }
+            .thenByDescending { it.gainPercent }
+            .thenByDescending { it.ptsPerGold ?: -1.0 }
+            .thenBy { it.offer.item.itemId }
+        GearUpgradeSortOrder.LOWEST_GOLD -> compareByDescending<GearBrowserEntry> {
+            isPricedForSort(it, GearUpgradeSortOrder.LOWEST_GOLD)
+        }
+            .thenBy { it.offer.ahPriceCopper ?: Long.MAX_VALUE }
+            .thenByDescending { it.displayedDelta }
+            .thenByDescending { it.gainPercent }
+            .thenBy { it.offer.item.itemId }
+    }
+
     /**
-     * Curates an upgrade pool down to the top [maxTotal] highest-impact upgrades with per-slot
-     * diversity (at most [maxPerSlot] candidates per slot, prioritizing each slot's #1 best
-     * upgrade before adding runner-ups) so dozens of marginal greens in one slot never drown out
-     * major weapons, chest, or legs upgrades.
+     * Curates an upgrade pool down to the top [maxTotal] candidates under [sortOrder] with per-slot
+     * diversity (at most [maxPerSlot] candidates per slot, prioritizing each slot's #1 candidate
+     * before adding runner-ups, and keeping unpriced items behind priced entries in price-based
+     * views) so dozens of items in one slot never drown out other gear slots.
      */
     fun curateUpgradeEntries(
         entries: List<GearBrowserEntry>,
         maxTotal: Int = CURATED_UPGRADE_LIMIT,
-        maxPerSlot: Int = CURATED_PER_SLOT_LIMIT
+        maxPerSlot: Int = CURATED_PER_SLOT_LIMIT,
+        sortOrder: GearUpgradeSortOrder = GearUpgradeSortOrder.LARGEST_GAIN
     ): List<GearBrowserEntry> {
         if (entries.isEmpty() || maxTotal <= 0 || maxPerSlot <= 0) return emptyList()
+        val comparator = entryComparator(sortOrder)
         val perSlotRanked = entries
             .groupBy { it.filterSlot }
             .values
             .map { slotEntries ->
-                slotEntries.sortedWith(
-                    compareByDescending<GearBrowserEntry> { it.displayedDelta }
-                        .thenByDescending { it.gainPercent }
-                        .thenByDescending { it.ptsPerGold ?: -1.0 }
-                        .thenBy { it.offer.item.itemId }
-                ).take(maxPerSlot)
+                slotEntries.sortedWith(comparator).take(maxPerSlot)
             }
         return perSlotRanked
             .flatMap { slotTop ->
                 slotTop.mapIndexed { slotRank, entry -> slotRank to entry }
             }
             .sortedWith(
-                compareBy<Pair<Int, GearBrowserEntry>> { it.first }
-                    .thenByDescending { it.second.displayedDelta }
-                    .thenByDescending { it.second.gainPercent }
-                    .thenByDescending { it.second.ptsPerGold ?: -1.0 }
-                    .thenBy { it.second.offer.item.itemId }
+                compareByDescending<Pair<Int, GearBrowserEntry>> { (_, entry) ->
+                    isPricedForSort(entry, sortOrder)
+                }
+                    .thenBy { (slotRank, _) -> slotRank }
+                    .thenComparator { (_, a), (_, b) -> comparator.compare(a, b) }
             )
             .take(maxTotal)
             .map { it.second }
@@ -380,27 +406,11 @@ object GearUpgradeBrowser {
             matchesNonSlotFilters(entry, sourceFilter, categoryFilter, weaponSubtypeFilter, maxGoldFilter, armorTypeFilter) &&
                 (slotFilter == GearFilterSlot.ALL || entry.filterSlot == slotFilter)
         }
-        val curated = curateUpgradeEntries(
+        return curateUpgradeEntries(
             entries = filtered,
             maxTotal = maxTotal,
-            maxPerSlot = maxPerSlot
-        )
-        return when (sortOrder) {
-            GearUpgradeSortOrder.BEST_VALUE -> curated.sortedWith(
-                compareByDescending<GearBrowserEntry> { it.ptsPerGold ?: -1.0 }
-                    .thenByDescending { it.displayedDelta }
-                    .thenBy { it.offer.item.itemId }
-            )
-            GearUpgradeSortOrder.LARGEST_GAIN -> curated.sortedWith(
-                compareByDescending<GearBrowserEntry> { it.displayedDelta }
-                    .thenByDescending { it.gainPercent }
-                    .thenBy { it.offer.item.itemId }
-            )
-            GearUpgradeSortOrder.LOWEST_GOLD -> curated.sortedWith(
-                compareBy<GearBrowserEntry> { it.offer.ahPriceCopper ?: Long.MAX_VALUE }
-                    .thenByDescending { it.displayedDelta }
-                    .thenBy { it.offer.item.itemId }
-            )
-        }
+            maxPerSlot = maxPerSlot,
+            sortOrder = sortOrder
+        ).sortedWith(entryComparator(sortOrder))
     }
 }

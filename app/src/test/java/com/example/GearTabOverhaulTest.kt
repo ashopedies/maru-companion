@@ -363,15 +363,193 @@ class GearTabOverhaulTest {
         assertEquals(13006, curatedGain.first().offer.item.itemId)
         assertTrue(curatedGain.any { it.offer.item.itemId == 91_001 })
 
-        // Re-ranking the curated pool by LOWEST_GOLD keeps the curated set and sorts by gold ascending
+        // Curating by LOWEST_GOLD selects the cheapest rings for the per-slot cap and sorts unpriced drops after priced AH items
         val curatedByGold = GearUpgradeBrowser.filterAndSortEntries(
             entries = floodedPool,
             sourceFilter = GearUpgradeSourceFilter.ALL,
             categoryFilter = GearCategoryFilter.ALL,
             sortOrder = GearUpgradeSortOrder.LOWEST_GOLD
         )
-        assertEquals(curatedGain.map { it.offer.item.itemId }.toSet(), curatedByGold.map { it.offer.item.itemId }.toSet())
+        val curatedByGoldIds = curatedByGold.map { it.offer.item.itemId }.toSet()
+        assertTrue(curatedByGold.size <= GearUpgradeBrowser.CURATED_UPGRADE_LIMIT)
+        assertTrue(curatedByGold.count { it.filterSlot == GearFilterSlot.FINGER } <= GearUpgradeBrowser.CURATED_PER_SLOT_LIMIT)
+        assertNotEquals(curatedGain.map { it.offer.item.itemId }.toSet(), curatedByGoldIds)
+        assertFalse("4g ring should be displaced by 1g rings under LOWEST_GOLD curation", 1447 in curatedByGoldIds)
+        assertTrue(13006 in curatedByGoldIds)
+        assertTrue(91_001 in curatedByGoldIds)
         assertEquals(10_000L, curatedByGold.first().offer.ahPriceCopper)
+        assertNull("Unpriced dungeon drop must not rank ahead of priced AH offers", curatedByGold.last().offer.ahPriceCopper)
+        assertEquals(91_001, curatedByGold.last().offer.item.itemId)
+    }
+
+    @Test
+    fun level56Shaman_fourQualifyingAhUpgradesInOneSlot_shortlistsBySelectedSortAndKeepsUnpricedBelowPriced() {
+        val shaman56 = testCharacter(
+            wowClass = WowClass.SHAMAN,
+            spec = "Enhancement",
+            level = 56,
+            equipped = listOf(
+                EquippedSlotItem(
+                    slot = GearSlot.WAIST,
+                    itemId = 95_000,
+                    name = "Worn Mail Belt",
+                    itemLevel = 44,
+                    rarity = ItemRarity.UNCOMMON,
+                    stats = CharacterStats(strength = 3.0, stamina = 3.0, armor = 120.0)
+                )
+            )
+        )
+        val scorer = gearScoreFor(shaman56, SimConfig(levelingMode = true, leveling = true, bossLevelDelta = 0), saved = null)
+        val equippedBySlot = shaman56.equippedItems.associateBy { it.slot }
+
+        fun makeAhWaistCandidate(id: Int, name: String, reqLevel: Int, strength: Double, agility: Double, priceCopper: Long): com.example.domain.GearBrowserEntry {
+            val item = CatalogItem(
+                itemId = id,
+                name = name,
+                slot = GearSlot.WAIST,
+                itemLevel = reqLevel + 5,
+                requiredLevel = reqLevel,
+                rarity = ItemRarity.RARE,
+                acquireType = ItemAcquireType.AH_BOE,
+                sourceLocation = "Auction House",
+                bossOrQuestName = "World BoE Drop",
+                suitableClasses = setOf(WowClass.SHAMAN),
+                expectedOutscaleLevel = 61,
+                armorType = ArmorType.MAIL,
+                stats = CharacterStats(strength = strength, agility = agility, stamina = 8.0, armor = 190.0)
+            )
+            val worn = equippedBySlot.getValue(GearSlot.WAIST)
+            val swap = scorer.explainSwap(worn.stats, item.stats, currentHit = null, slot = GearSlot.WAIST)!!
+            val offer = UpgradeCandidateResult(
+                item = item,
+                currentItemName = worn.name,
+                metricDelta = swap.totalDeltaPoints,
+                pctGain = swap.gainPercent,
+                metricUnit = "pts",
+                longevityLabel = swap.summaryLine,
+                ahPriceCopper = priceCopper,
+                copperPerDps = null,
+                equippedScore = swap.equippedScore,
+                candidateScore = swap.candidateScore
+            )
+            return GearUpgradeBrowser.wrapAhOffer(offer, scorer, equippedBySlot, currentHit = null)
+        }
+
+        // Level-51 item: smaller raw +pts than the other 3, but cheapest (1g) and best pts/g
+        val lv51BudgetBelt = makeAhWaistCandidate(95_051, "Budget Earthbind Cord", 51, strength = 9.0, agility = 6.0, priceCopper = 10_000L)
+        val lv53Belt = makeAhWaistCandidate(95_053, "Stormhide Girdle", 53, strength = 13.0, agility = 10.0, priceCopper = 400_000L)
+        val lv54Belt = makeAhWaistCandidate(95_054, "Warlord's Chain Belt", 54, strength = 15.0, agility = 12.0, priceCopper = 500_000L)
+        val lv56Belt = makeAhWaistCandidate(95_056, "Tempestforged Waistguard", 56, strength = 18.0, agility = 14.0, priceCopper = 600_000L)
+
+        // Sanity-check raw gain vs pts/g relationship
+        assertTrue(lv51BudgetBelt.displayedDelta < lv53Belt.displayedDelta)
+        assertTrue(lv53Belt.displayedDelta < lv54Belt.displayedDelta)
+        assertTrue(lv54Belt.displayedDelta < lv56Belt.displayedDelta)
+        assertTrue((lv51BudgetBelt.ptsPerGold ?: 0.0) > (lv53Belt.ptsPerGold ?: 0.0))
+        assertTrue((lv51BudgetBelt.ptsPerGold ?: 0.0) > (lv54Belt.ptsPerGold ?: 0.0))
+        assertTrue((lv51BudgetBelt.ptsPerGold ?: 0.0) > (lv56Belt.ptsPerGold ?: 0.0))
+
+        // Unpriced dungeon drop in the same slot (and another slot) to confirm price-based views keep unpriced entries behind priced ones
+        val dungeonBeltItem = CatalogItem(
+            itemId = 95_099,
+            name = "Dungeon Mail Sash",
+            slot = GearSlot.WAIST,
+            itemLevel = 58,
+            requiredLevel = 54,
+            rarity = ItemRarity.RARE,
+            acquireType = ItemAcquireType.DUNGEON,
+            sourceLocation = "BRD",
+            bossOrQuestName = "Drop",
+            suitableClasses = setOf(WowClass.SHAMAN),
+            expectedOutscaleLevel = 60,
+            armorType = ArmorType.MAIL,
+            stats = CharacterStats(strength = 12.0, agility = 9.0, stamina = 8.0, armor = 200.0)
+        )
+        val dungeonBelt = GearUpgradeBrowser.wrapAhOffer(
+            UpgradeCandidateResult(dungeonBeltItem, "Worn Mail Belt", 15.0, 20.0, "pts", "", ahPriceCopper = null, copperPerDps = null),
+            scorer, equippedBySlot, currentHit = null
+        )
+        val otherSlotBoots = CatalogItem(
+            itemId = 95_100,
+            name = "Slagwalker Sabatons",
+            slot = GearSlot.FEET,
+            itemLevel = 57,
+            requiredLevel = 54,
+            rarity = ItemRarity.RARE,
+            acquireType = ItemAcquireType.AH_BOE,
+            sourceLocation = "Auction House",
+            bossOrQuestName = "World BoE Drop",
+            suitableClasses = setOf(WowClass.SHAMAN),
+            expectedOutscaleLevel = 60,
+            armorType = ArmorType.MAIL,
+            stats = CharacterStats(strength = 11.0, agility = 10.0, stamina = 8.0, armor = 210.0)
+        )
+        val bootsEntry = GearUpgradeBrowser.wrapAhOffer(
+            UpgradeCandidateResult(otherSlotBoots, "Empty slot", 22.0, 10.0, "pts", "", ahPriceCopper = 250_000L, copperPerDps = null),
+            scorer, equippedBySlot, currentHit = null
+        )
+
+        val ahOnlyPool = listOf(lv51BudgetBelt, lv53Belt, lv54Belt, lv56Belt, bootsEntry)
+        val mixedPool = ahOnlyPool + dungeonBelt
+
+        // 1. Best pts/g puts Lv 51 budget belt into the 3-per-slot shortlist and ranks it #1
+        val bestValueAh = GearUpgradeBrowser.filterAndSortEntries(
+            entries = ahOnlyPool,
+            sourceFilter = GearUpgradeSourceFilter.AH,
+            categoryFilter = GearCategoryFilter.ALL,
+            sortOrder = GearUpgradeSortOrder.BEST_VALUE
+        )
+        assertEquals(GearUpgradeBrowser.CURATED_PER_SLOT_LIMIT, bestValueAh.count { it.filterSlot == GearFilterSlot.WAIST })
+        assertTrue("Lv 51 cheapest/highest-pts/g item must make Best pts/g shortlist", bestValueAh.any { it.offer.item.itemId == 95_051 })
+        assertEquals(95_051, bestValueAh.first().offer.item.itemId)
+        assertTrue("Slot diversity keeps other slot upgrade", bestValueAh.any { it.offer.item.itemId == 95_100 })
+
+        // 2. Lowest gold puts Lv 51 budget belt into the 3-per-slot shortlist and selects the 3 cheapest waist items
+        val lowestGoldAh = GearUpgradeBrowser.filterAndSortEntries(
+            entries = ahOnlyPool,
+            sourceFilter = GearUpgradeSourceFilter.AH,
+            categoryFilter = GearCategoryFilter.ALL,
+            sortOrder = GearUpgradeSortOrder.LOWEST_GOLD
+        )
+        assertEquals(
+            setOf(95_051, 95_053, 95_054),
+            lowestGoldAh.filter { it.filterSlot == GearFilterSlot.WAIST }.map { it.offer.item.itemId }.toSet()
+        )
+        assertEquals(95_051, lowestGoldAh.first().offer.item.itemId)
+
+        // 3. Price-based views keep unpriced entries behind all priced AH entries
+        val bestValueMixed = GearUpgradeBrowser.filterAndSortEntries(
+            entries = mixedPool,
+            sourceFilter = GearUpgradeSourceFilter.ALL,
+            categoryFilter = GearCategoryFilter.ALL,
+            sortOrder = GearUpgradeSortOrder.BEST_VALUE
+        )
+        assertTrue(bestValueMixed.any { it.offer.item.itemId == 95_051 })
+        val firstUnpricedInValue = bestValueMixed.indexOfFirst { it.offer.ahPriceCopper == null }
+        val lastPricedInValue = bestValueMixed.indexOfLast { it.offer.ahPriceCopper != null }
+        assertTrue(firstUnpricedInValue == -1 || firstUnpricedInValue > lastPricedInValue)
+
+        val lowestGoldMixed = GearUpgradeBrowser.filterAndSortEntries(
+            entries = mixedPool,
+            sourceFilter = GearUpgradeSourceFilter.ALL,
+            categoryFilter = GearCategoryFilter.ALL,
+            sortOrder = GearUpgradeSortOrder.LOWEST_GOLD
+        )
+        assertTrue(lowestGoldMixed.any { it.offer.item.itemId == 95_051 })
+        val firstUnpricedInGold = lowestGoldMixed.indexOfFirst { it.offer.ahPriceCopper == null }
+        val lastPricedInGold = lowestGoldMixed.indexOfLast { it.offer.ahPriceCopper != null }
+        assertTrue(firstUnpricedInGold == -1 || firstUnpricedInGold > lastPricedInGold)
+
+        // 4. Largest +pts still selects the three strongest items in the waist slot (excluding Lv 51)
+        val largestGainAh = GearUpgradeBrowser.filterAndSortEntries(
+            entries = ahOnlyPool,
+            sourceFilter = GearUpgradeSourceFilter.AH,
+            categoryFilter = GearCategoryFilter.ALL,
+            sortOrder = GearUpgradeSortOrder.LARGEST_GAIN
+        )
+        val waistIdsByGain = largestGainAh.filter { it.filterSlot == GearFilterSlot.WAIST }.map { it.offer.item.itemId }
+        assertEquals(listOf(95_056, 95_054, 95_053), waistIdsByGain)
+        assertFalse(95_051 in waistIdsByGain)
     }
 
     @Test

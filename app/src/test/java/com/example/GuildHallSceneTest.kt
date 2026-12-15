@@ -1485,7 +1485,6 @@ class GuildHallSceneTest {
             "guild_shiba_bench_tending" to R.drawable.guild_shiba_bench_tending,
             "guild_shiba_bench_tending_peak" to R.drawable.guild_shiba_bench_tending_peak,
             "guild_shiba_lantern_scribe" to R.drawable.guild_shiba_lantern_scribe,
-            "guild_shiba_lantern_scribe_peak" to R.drawable.guild_shiba_lantern_scribe_peak,
             "guild_shiba_lantern_scribe_paw_rest" to R.drawable.guild_shiba_lantern_scribe_paw_rest,
             "guild_shiba_lantern_scribe_paw_peak" to R.drawable.guild_shiba_lantern_scribe_paw_peak,
             "guild_shiba_hearth_curled" to R.drawable.guild_shiba_hearth_curled,
