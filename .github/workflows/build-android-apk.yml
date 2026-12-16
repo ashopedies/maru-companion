@@ -698,3 +698,45 @@ jobs:
               } >> "${GITHUB_STEP_SUMMARY}"
             fi
           fi
+
+      # Temporary cleanup step: remove once historical `build-debug-*` releases have been cleared.
+      - name: Clean up legacy build-debug-* GitHub Releases
+        if: github.event_name == 'workflow_dispatch' && steps.variant.outputs.variant == 'debug'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ "${BUILD_VARIANT:-}" != "debug" ]; then
+            echo "Skipping legacy debug release cleanup for variant '${BUILD_VARIANT:-}'."
+            exit 0
+          fi
+
+          deleted_count=0
+          deleted_tags=()
+
+          while IFS= read -r tag; do
+            [ -z "${tag}" ] && continue
+            # Safety guard: never touch semver/versioned v* tags or anything outside build-debug-*
+            if [[ "${tag}" == v* ]] || [[ "${tag}" != build-debug-* ]]; then
+              continue
+            fi
+
+            echo "Deleting legacy debug release: ${tag}"
+            gh release delete "${tag}" --repo "${GITHUB_REPOSITORY}" --yes --cleanup-tag
+            deleted_tags+=("${tag}")
+            deleted_count=$((deleted_count + 1))
+          done < <(gh release list --repo "${GITHUB_REPOSITORY}" --limit 200 --json tagName --jq '.[].tagName')
+
+          echo "Deleted ${deleted_count} legacy build-debug-* release(s)."
+
+          if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+            {
+              echo "### Legacy Debug Release Cleanup"
+              echo ""
+              echo "- **Deleted old \`build-debug-*\` releases:** ${deleted_count}"
+              if [ "${deleted_count}" -gt 0 ]; then
+                echo "- **Removed tags:** $(printf '`%s` ' "${deleted_tags[@]}")"
+              fi
+              echo ""
+            } >> "${GITHUB_STEP_SUMMARY}"
+          fi
