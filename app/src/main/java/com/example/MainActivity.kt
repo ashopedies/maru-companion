@@ -307,6 +307,14 @@ internal fun MaruCompanionShell(viewModel: MaruViewModel) {
         }
     }
 
+    val linkedLuaFilesLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris ->
+        if (uris.isNotEmpty()) {
+            viewModel.linkAndSyncLuaUris(uris.map { it.toString() })
+        }
+    }
+
     val exportTransferLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/json")
     ) { uri ->
@@ -569,6 +577,8 @@ internal fun MaruCompanionShell(viewModel: MaruViewModel) {
                                             onImportMaruBridgeLua = { viewModel.importMaruBridgeLua(it) },
                                             onLinkMaruBridgeUri = { viewModel.linkAndImportMaruBridgeUri(it) },
                                             onSyncLinkedMaruBridgeNow = { viewModel.checkLinkedMaruBridgeAutoSync(force = true) },
+                                            onPickLinkedLuaFiles = { linkedLuaFilesLauncher.launch(arrayOf("*/*")) },
+                                            onSyncAllLinkedLuaFiles = { viewModel.syncAllLinkedLuaFiles() },
                                             onSelectRadarSensitivity = viewModel::setMarketAlertSensitivity,
                                             onTogglePinRadarItem = viewModel::togglePinnedMarketAlertItem,
                                             onToggleWatchItem = viewModel::toggleWatchItem,
@@ -923,7 +933,13 @@ internal fun MaruCompanionShell(viewModel: MaruViewModel) {
                     maruBridgeLink = uiState.maruBridgeLink,
                     isSyncingMaruBridge = uiState.isSyncingMaruBridge,
                     onSyncLinkedMaruBridgeNow = { viewModel.checkLinkedMaruBridgeAutoSync(force = true) },
-                    onSelectMaruBridgeFile = { maruBridgeFileLauncher.launch(arrayOf("*/*")) }
+                    onSelectMaruBridgeFile = { maruBridgeFileLauncher.launch(arrayOf("*/*")) },
+                    linkedLuaFiles = uiState.linkedLuaFiles,
+                    isSyncingLinkedLuaFiles = uiState.isSyncingLinkedLuaFiles,
+                    linkedLuaSyncSummary = uiState.linkedLuaSyncSummary,
+                    onPickLinkedLuaFiles = { linkedLuaFilesLauncher.launch(arrayOf("*/*")) },
+                    onSyncAllLinkedLuaFiles = { viewModel.syncAllLinkedLuaFiles() },
+                    onRemoveLinkedLuaFile = viewModel::removeLinkedLuaFile
                 )
             }
         }

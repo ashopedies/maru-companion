@@ -114,6 +114,7 @@ data class PersonalLocalState(
     val maruGreetingHistory: MaruGreetingMemory = MaruGreetingMemory(),
     val cloudBackup: CloudBackupMetadata = CloudBackupMetadata(),
     val maruBridgeLink: MaruBridgeLinkMetadata? = null,
+    val linkedLuaFiles: List<LinkedLuaFile> = emptyList(),
     val marketRadar: MarketRadarPreferences = MarketRadarPreferences(),
     val watchedItems: List<WatchedItemRecord> = emptyList()
 ) {
@@ -234,6 +235,10 @@ interface PersonalStore {
     fun mergeTransferPersonalState(incoming: PersonalLocalState) {}
     fun updateCloudBackupMetadata(transform: (CloudBackupMetadata) -> CloudBackupMetadata)
     fun saveMaruBridgeLink(metadata: MaruBridgeLinkMetadata?) {}
+    fun saveLinkedLuaFiles(files: List<LinkedLuaFile>) {}
+    fun upsertLinkedLuaFiles(incoming: List<LinkedLuaFile>) {}
+    fun updateLinkedLuaFile(uriString: String, transform: (LinkedLuaFile) -> LinkedLuaFile) {}
+    fun removeLinkedLuaFile(uriString: String) {}
     fun updateMarketRadar(transform: (MarketRadarPreferences) -> MarketRadarPreferences) {}
     fun saveWatchedItem(record: WatchedItemRecord) {}
     fun removeWatchedItem(itemId: Int) {}
@@ -639,6 +644,34 @@ class InMemoryPersonalStore(
 
     override fun saveMaruBridgeLink(metadata: MaruBridgeLinkMetadata?) {
         _state.update { cur -> cur.copy(maruBridgeLink = metadata) }
+    }
+
+    override fun saveLinkedLuaFiles(files: List<LinkedLuaFile>) {
+        val cleaned = normalizeLinkedLuaFiles(files)
+        _state.update { cur -> cur.copy(linkedLuaFiles = cleaned) }
+    }
+
+    override fun upsertLinkedLuaFiles(incoming: List<LinkedLuaFile>) {
+        _state.update { cur ->
+            cur.copy(linkedLuaFiles = upsertLinkedLuaFilesList(cur.linkedLuaFiles, incoming))
+        }
+    }
+
+    override fun updateLinkedLuaFile(uriString: String, transform: (LinkedLuaFile) -> LinkedLuaFile) {
+        if (uriString.isBlank()) return
+        _state.update { cur ->
+            val updated = cur.linkedLuaFiles.map { entry ->
+                if (entry.uriString == uriString) transform(entry) else entry
+            }
+            cur.copy(linkedLuaFiles = normalizeLinkedLuaFiles(updated))
+        }
+    }
+
+    override fun removeLinkedLuaFile(uriString: String) {
+        if (uriString.isBlank()) return
+        _state.update { cur ->
+            cur.copy(linkedLuaFiles = cur.linkedLuaFiles.filterNot { it.uriString == uriString })
+        }
     }
 
     override fun updateMarketRadar(transform: (MarketRadarPreferences) -> MarketRadarPreferences) {
@@ -1189,6 +1222,46 @@ class SharedPreferencesPersonalStore(
         editor.apply()
     }
 
+    override fun saveLinkedLuaFiles(files: List<LinkedLuaFile>) {
+        val cleaned = normalizeLinkedLuaFiles(files)
+        _state.update { cur -> cur.copy(linkedLuaFiles = cleaned) }
+        persistLinkedLuaFiles(cleaned)
+    }
+
+    override fun upsertLinkedLuaFiles(incoming: List<LinkedLuaFile>) {
+        val merged = upsertLinkedLuaFilesList(_state.value.linkedLuaFiles, incoming)
+        _state.update { cur -> cur.copy(linkedLuaFiles = merged) }
+        persistLinkedLuaFiles(merged)
+    }
+
+    override fun updateLinkedLuaFile(uriString: String, transform: (LinkedLuaFile) -> LinkedLuaFile) {
+        if (uriString.isBlank()) return
+        val updated = normalizeLinkedLuaFiles(
+            _state.value.linkedLuaFiles.map { entry ->
+                if (entry.uriString == uriString) transform(entry) else entry
+            }
+        )
+        _state.update { cur -> cur.copy(linkedLuaFiles = updated) }
+        persistLinkedLuaFiles(updated)
+    }
+
+    override fun removeLinkedLuaFile(uriString: String) {
+        if (uriString.isBlank()) return
+        val filtered = _state.value.linkedLuaFiles.filterNot { it.uriString == uriString }
+        _state.update { cur -> cur.copy(linkedLuaFiles = filtered) }
+        persistLinkedLuaFiles(filtered)
+    }
+
+    private fun persistLinkedLuaFiles(files: List<LinkedLuaFile>) {
+        val editor = prefs.edit()
+        if (files.isEmpty()) {
+            editor.remove(KEY_LINKED_LUA_FILES)
+        } else {
+            editor.putString(KEY_LINKED_LUA_FILES, encodeLinkedLuaFilesJson(files))
+        }
+        editor.apply()
+    }
+
     override fun updateMarketRadar(transform: (MarketRadarPreferences) -> MarketRadarPreferences) {
         val current = _state.value
         val updated = transform(current.marketRadar)
@@ -1510,6 +1583,7 @@ class SharedPreferencesPersonalStore(
             characterOrder = savedOrder,
             cloudBackup = decodeCloudBackupMetadata(prefs.getString(KEY_CLOUD_BACKUP_META, null)),
             maruBridgeLink = decodeMaruBridgeLinkMetadata(prefs.getString(KEY_MARUBRIDGE_LINK_META, null)),
+            linkedLuaFiles = decodeLinkedLuaFilesJson(prefs.getString(KEY_LINKED_LUA_FILES, null)),
             marketRadar = resolvedRadar,
             watchedItems = resolvedWatched
         )
@@ -2068,6 +2142,51 @@ class SharedPreferencesPersonalStore(
         }.getOrNull()
     }
 
+    private fun encodeLinkedLuaFilesJson(files: List<LinkedLuaFile>): String {
+        val arr = JSONArray()
+        files.forEach { file ->
+            if (file.uriString.isBlank()) return@forEach
+            arr.put(
+                JSONObject()
+                    .put("uriString", file.uriString)
+                    .put("displayName", file.displayName)
+                    .put("detectedKind", file.detectedKind ?: JSONObject.NULL)
+                    .put("lastSyncedAtMs", file.lastSyncedAtMs ?: JSONObject.NULL)
+                    .put("lastError", file.lastError ?: JSONObject.NULL)
+            )
+        }
+        return arr.toString()
+    }
+
+    private fun decodeLinkedLuaFilesJson(raw: String?): List<LinkedLuaFile> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            val list = ArrayList<LinkedLuaFile>(arr.length())
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val uri = obj.optString("uriString").trim().takeIf { it.isNotBlank() && it != "null" } ?: continue
+                val display = obj.optString("displayName").trim()
+                    .takeIf { it.isNotBlank() && it != "null" }
+                    ?: "SavedVariables.lua"
+                val kind = if (obj.isNull("detectedKind")) null
+                else obj.optString("detectedKind").trim().takeIf { it.isNotBlank() && it != "null" }
+                val syncedAt = if (obj.isNull("lastSyncedAtMs")) null
+                else obj.optLong("lastSyncedAtMs", 0L).takeIf { it > 0L }
+                val error = if (obj.isNull("lastError")) null
+                else obj.optString("lastError").trim().takeIf { it.isNotBlank() && it != "null" }
+                list += LinkedLuaFile(
+                    uriString = uri,
+                    displayName = display,
+                    detectedKind = kind,
+                    lastSyncedAtMs = syncedAt,
+                    lastError = error
+                )
+            }
+            normalizeLinkedLuaFiles(list)
+        }.getOrDefault(emptyList())
+    }
+
     private fun encodeMarketRadarPreferences(prefsModel: MarketRadarPreferences): String {
         val pinnedArr = JSONArray()
         prefsModel.pinnedItemIds.filter { it > 0 }.sorted().forEach { pinnedArr.put(it) }
@@ -2189,6 +2308,7 @@ class SharedPreferencesPersonalStore(
         private const val KEY_SAVED_ARMORY_PROFILE = "saved_armory_profile_json"
         private const val KEY_CLOUD_BACKUP_META = "cloud_backup_metadata_json"
         private const val KEY_MARUBRIDGE_LINK_META = "marubridge_link_metadata_json"
+        private const val KEY_LINKED_LUA_FILES = "linked_lua_files_json"
         private const val KEY_MARKET_RADAR_PREFS = "market_radar_prefs_json"
         private const val KEY_MAIN_CHARACTER_ID = "roster_main_character_id"
         private const val KEY_CHARACTER_ORDER = "roster_character_order_json"
@@ -2278,6 +2398,45 @@ internal fun decodeCampfireSyncJson(
         guildOutcome = decodeOutcome("guildOutcome"),
         marketOutcome = decodeOutcome("marketOutcome")
     )
+}
+
+internal fun normalizeLinkedLuaFiles(files: List<LinkedLuaFile>): List<LinkedLuaFile> {
+    val byUri = LinkedHashMap<String, LinkedLuaFile>()
+    files.forEach { entry ->
+        val uri = entry.uriString.trim()
+        if (uri.isBlank()) return@forEach
+        val name = entry.displayName.trim().ifBlank { "SavedVariables.lua" }
+        byUri[uri] = entry.copy(
+            uriString = uri,
+            displayName = name,
+            detectedKind = entry.detectedKind?.trim()?.takeIf { it.isNotBlank() },
+            lastSyncedAtMs = entry.lastSyncedAtMs?.takeIf { it > 0L },
+            lastError = entry.lastError?.trim()?.takeIf { it.isNotBlank() }
+        )
+    }
+    return byUri.values.toList()
+}
+
+internal fun upsertLinkedLuaFilesList(
+    existing: List<LinkedLuaFile>,
+    incoming: List<LinkedLuaFile>
+): List<LinkedLuaFile> {
+    val byUri = LinkedHashMap<String, LinkedLuaFile>()
+    normalizeLinkedLuaFiles(existing).forEach { byUri[it.uriString] = it }
+    normalizeLinkedLuaFiles(incoming).forEach { inc ->
+        val prev = byUri[inc.uriString]
+        byUri[inc.uriString] = if (prev == null) {
+            inc
+        } else {
+            prev.copy(
+                displayName = inc.displayName.ifBlank { prev.displayName },
+                detectedKind = inc.detectedKind ?: prev.detectedKind,
+                lastSyncedAtMs = inc.lastSyncedAtMs ?: prev.lastSyncedAtMs,
+                lastError = inc.lastError
+            )
+        }
+    }
+    return byUri.values.toList()
 }
 
 /**

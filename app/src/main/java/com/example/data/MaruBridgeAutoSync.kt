@@ -36,6 +36,18 @@ data class MaruBridgeLinkMetadata(
     }
 }
 
+/**
+ * Device-local metadata for any linked WoW: Forever SavedVariables `.lua` file
+ * (`Syndicator.lua`, `TrainerSpells.lua`, `Poise.lua`, `MaruBridge.lua`).
+ */
+data class LinkedLuaFile(
+    val uriString: String,
+    val displayName: String,
+    val detectedKind: String? = null,
+    val lastSyncedAtMs: Long? = null,
+    val lastError: String? = null
+)
+
 data class MaruBridgeDocumentSnapshot(
     val displayName: String,
     val lastModifiedEpochMs: Long?,
@@ -64,6 +76,16 @@ interface MaruBridgeDocumentReader {
      * provider accepted the persistable grant, false if unsupported or denied (non-fatal).
      */
     fun takePersistableReadPermission(uriString: String): Boolean
+
+    /**
+     * Releases a previously persisted read permission for [uriString], ignoring any provider errors.
+     */
+    fun releasePersistableReadPermission(uriString: String) {}
+
+    /**
+     * Resolves a human-readable filename for [uriString] (e.g. via `OpenableColumns.DISPLAY_NAME`).
+     */
+    fun resolveDisplayName(uriString: String): String? = null
 
     /**
      * Queries display metadata and reads the UTF-8 contents of [uriString] along with its
@@ -120,6 +142,40 @@ class ContentResolverMaruBridgeReader(
         } catch (_: Throwable) {
             false
         }
+    }
+
+    override fun releasePersistableReadPermission(uriString: String) {
+        val uri = runCatching { Uri.parse(uriString) }.getOrNull() ?: return
+        try {
+            appContext.contentResolver.releasePersistableUriPermission(
+                uri,
+                Intent.FLAG_GRANT_READ_URI_PERMISSION
+            )
+        } catch (_: Throwable) {
+            // Best-effort cleanup; ignore providers that do not track persistable grants.
+        }
+    }
+
+    override fun resolveDisplayName(uriString: String): String? {
+        val uri = runCatching { Uri.parse(uriString) }.getOrNull() ?: return null
+        val queried = runCatching {
+            appContext.contentResolver.query(
+                uri,
+                arrayOf(OpenableColumns.DISPLAY_NAME),
+                null,
+                null,
+                null
+            )?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    if (idx >= 0 && !cursor.isNull(idx)) {
+                        cursor.getString(idx)?.trim()?.takeIf { it.isNotBlank() }
+                    } else null
+                } else null
+            }
+        }.getOrNull()
+        return queried
+            ?: uri.lastPathSegment?.substringAfterLast('/')?.takeIf { it.isNotBlank() }
     }
 
     override suspend fun readDocument(uriString: String): MaruBridgeReadResult =

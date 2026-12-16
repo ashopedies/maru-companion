@@ -7,6 +7,7 @@ import com.example.data.CampfireSync
 import com.example.data.CloudBackupMetadata
 import com.example.data.FollowedGuildRecord
 import com.example.data.GuildRosterMemberSnapshot
+import com.example.data.LinkedLuaFile
 import com.example.data.MarketRefreshDiagnostics
 import com.example.data.MaruBridgeLinkMetadata
 import com.example.data.SavedArmoryProfileRecord
@@ -117,6 +118,9 @@ data class MaruUiState(
     val phoneTransferError: String? = null,
     val maruBridgeLink: MaruBridgeLinkMetadata? = null,
     val isSyncingMaruBridge: Boolean = false,
+    val linkedLuaFiles: List<LinkedLuaFile> = emptyList(),
+    val isSyncingLinkedLuaFiles: Boolean = false,
+    val linkedLuaSyncSummary: String? = null,
     val ahUpgradeScan: com.example.data.UpgradeScanResult? = null,
     val isAhUpgradeScanFromFullIndex: Boolean = false,
     val isScanningAhUpgrades: Boolean = false,

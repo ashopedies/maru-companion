@@ -72,6 +72,7 @@ import com.example.data.ArmoryGuildSearchCandidate
 import com.example.data.CloudBackupMetadata
 import com.example.data.FollowedGuildRecord
 import com.example.data.GuildLedger
+import com.example.data.LinkedLuaFile
 import com.example.data.MaruBridgeLinkMetadata
 import com.example.domain.AppearanceSettings
 import com.example.domain.CharacterPlayIntent
@@ -149,6 +150,12 @@ fun SettingsBottomSheet(
     isSyncingMaruBridge: Boolean = false,
     onSyncLinkedMaruBridgeNow: (() -> Unit)? = null,
     onSelectMaruBridgeFile: (() -> Unit)? = null,
+    linkedLuaFiles: List<LinkedLuaFile> = emptyList(),
+    isSyncingLinkedLuaFiles: Boolean = false,
+    linkedLuaSyncSummary: String? = null,
+    onPickLinkedLuaFiles: (() -> Unit)? = null,
+    onSyncAllLinkedLuaFiles: (() -> Unit)? = null,
+    onRemoveLinkedLuaFile: ((String) -> Unit)? = null,
     activeCharacterId: String? = null,
     activePairing: GuildCharacterPairing? = null,
     pairedMember: ResolvedGuildMember? = null,
@@ -1109,8 +1116,37 @@ fun SettingsBottomSheet(
 
             HorizontalDivider(color = MaterialTheme.maruColors.cardBorder)
 
-            // --- MARUBRIDGE ADDON AUTO-SYNC SECTION ---
-            if (onSelectMaruBridgeFile != null) {
+            // --- LUA SYNC FILES (MULTI-FILE SAVEDVARIABLES) ---
+            if (onPickLinkedLuaFiles != null || linkedLuaFiles.isNotEmpty()) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.CloudDone,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                    Text(
+                        text = "Lua Sync Files",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+                LinkedLuaFilesCard(
+                    linkedFiles = linkedLuaFiles,
+                    isSyncing = isSyncingLinkedLuaFiles,
+                    lastSyncSummary = linkedLuaSyncSummary,
+                    onLinkFiles = { onPickLinkedLuaFiles?.invoke() },
+                    onSyncAllNow = { onSyncAllLinkedLuaFiles?.invoke() },
+                    onRemoveFile = { uri -> onRemoveLinkedLuaFile?.invoke(uri) },
+                    testTagPrefix = "settings_linked_lua"
+                )
+                HorizontalDivider(color = MaterialTheme.maruColors.cardBorder)
+            }
+
+            // --- LEGACY SINGLE-FILE MARUBRIDGE AUTO-SYNC ---
+            if (maruBridgeLink != null || (onPickLinkedLuaFiles == null && onSelectMaruBridgeFile != null)) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -1131,10 +1167,10 @@ fun SettingsBottomSheet(
                         link = maruBridgeLink,
                         isSyncing = isSyncingMaruBridge,
                         onSyncNow = { onSyncLinkedMaruBridgeNow?.invoke() },
-                        onChangeFile = onSelectMaruBridgeFile,
+                        onChangeFile = { onSelectMaruBridgeFile?.invoke() },
                         testTagPrefix = "settings_marubridge"
                     )
-                } else {
+                } else if (onSelectMaruBridgeFile != null) {
                     Surface(
                         shape = RoundedCornerShape(14.dp),
                         color = MaterialTheme.colorScheme.surfaceVariant,

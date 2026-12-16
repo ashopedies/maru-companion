@@ -163,6 +163,8 @@ fun MakeGoldScreen(
     onImportMaruBridgeLua: ((String) -> Unit)? = null,
     onLinkMaruBridgeUri: ((String) -> Unit)? = null,
     onSyncLinkedMaruBridgeNow: (() -> Unit)? = null,
+    onPickLinkedLuaFiles: (() -> Unit)? = null,
+    onSyncAllLinkedLuaFiles: (() -> Unit)? = null,
     onSelectRadarSensitivity: (MarketAlertSensitivity) -> Unit = {},
     onTogglePinRadarItem: (Int) -> Unit = {},
     onToggleWatchItem: (Int, String?, WatchSourceKind, String?) -> Unit = { id, _, _, _ ->
@@ -610,7 +612,7 @@ fun MakeGoldScreen(
             }
             if (materialView) {
                 val linkedBridge = uiState.maruBridgeLink
-                val canPickMaruBridge = onLinkMaruBridgeUri != null || onImportMaruBridgeLua != null
+                val canPickMaruBridge = onLinkMaruBridgeUri != null || onImportMaruBridgeLua != null || onPickLinkedLuaFiles != null
                 if (activeChar != null) {
                     item("bank_import_scrolling_row") {
                         BankImport(
@@ -655,14 +657,37 @@ fun MakeGoldScreen(
                     } else {
                         item("material_actions") {
                             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
                                     TextButton({ editMaterials = true }) { Text("Edit materials") }
                                     if (canPickMaruBridge && linkedBridge == null) {
                                         TextButton(
-                                            onClick = { luaFileLauncher.launch(arrayOf("*/*")) },
+                                            onClick = {
+                                                if (onPickLinkedLuaFiles != null) {
+                                                    onPickLinkedLuaFiles()
+                                                } else {
+                                                    luaFileLauncher.launch(arrayOf("*/*"))
+                                                }
+                                            },
                                             modifier = Modifier.testTag("import_recipes_lua_button")
                                         ) {
-                                            Text("Import recipes (.lua)")
+                                            Text(if (onPickLinkedLuaFiles != null) "+ Link .lua files" else "Import recipes (.lua)")
+                                        }
+                                    }
+                                    if (uiState.linkedLuaFiles.isNotEmpty() && onSyncAllLinkedLuaFiles != null) {
+                                        TextButton(
+                                            onClick = onSyncAllLinkedLuaFiles,
+                                            enabled = !uiState.isSyncingLinkedLuaFiles,
+                                            modifier = Modifier.testTag("gold_sync_all_lua_button")
+                                        ) {
+                                            Text(
+                                                if (uiState.isSyncingLinkedLuaFiles) "Syncing Lua…"
+                                                else "Sync all (${uiState.linkedLuaFiles.size})"
+                                            )
                                         }
                                     }
                                 }
@@ -727,14 +752,37 @@ fun MakeGoldScreen(
                 if (activeChar != null && hasSavedBankSnapshot) {
                     item("material_actions") {
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
                                 TextButton({ editMaterials = true }) { Text("Edit materials") }
                                 if (canPickMaruBridge && linkedBridge == null) {
                                     TextButton(
-                                        onClick = { luaFileLauncher.launch(arrayOf("*/*")) },
+                                        onClick = {
+                                            if (onPickLinkedLuaFiles != null) {
+                                                onPickLinkedLuaFiles()
+                                            } else {
+                                                luaFileLauncher.launch(arrayOf("*/*"))
+                                            }
+                                        },
                                         modifier = Modifier.testTag("import_recipes_lua_button")
                                     ) {
-                                        Text("Import recipes (.lua)")
+                                        Text(if (onPickLinkedLuaFiles != null) "+ Link .lua files" else "Import recipes (.lua)")
+                                    }
+                                }
+                                if (uiState.linkedLuaFiles.isNotEmpty() && onSyncAllLinkedLuaFiles != null) {
+                                    TextButton(
+                                        onClick = onSyncAllLinkedLuaFiles,
+                                        enabled = !uiState.isSyncingLinkedLuaFiles,
+                                        modifier = Modifier.testTag("gold_sync_all_lua_button")
+                                    ) {
+                                        Text(
+                                            if (uiState.isSyncingLinkedLuaFiles) "Syncing Lua…"
+                                            else "Sync all (${uiState.linkedLuaFiles.size})"
+                                        )
                                     }
                                 }
                             }

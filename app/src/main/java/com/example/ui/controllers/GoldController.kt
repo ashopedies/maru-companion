@@ -1,7 +1,9 @@
 package com.example.ui.controllers
 
+import android.net.Uri
 import com.example.data.AhLedgerMarket
 import com.example.data.DEFAULT_MARUBRIDGE_AUTO_SYNC_THROTTLE_MS
+import com.example.data.LinkedLuaFile
 import com.example.data.MarketFetchBundle
 import com.example.data.MarketRefreshOutcome
 import com.example.data.MaruBridgeAutoSyncOutcome
@@ -1044,6 +1046,186 @@ internal class GoldController(
         } finally {
             localState.update { it.copy(isSyncingMaruBridge = false) }
         }
+    }
+
+    fun linkAndSyncLuaUris(uriStrings: List<String>) {
+        scope.launch {
+            linkAndSyncLuaUrisSuspend(uriStrings)
+        }
+    }
+
+    suspend fun linkAndSyncLuaUrisSuspend(uriStrings: List<String>): Result<String> {
+        val reader = maruBridgeReader
+            ?: return Result.failure(IllegalStateException("File sync reader is unavailable."))
+        val distinctUris = uriStrings.map { it.trim() }.filter { it.isNotBlank() }.distinct()
+        if (distinctUris.isEmpty()) {
+            return Result.failure(IllegalArgumentException("No .lua files selected."))
+        }
+        val entries = distinctUris.map { uriString ->
+            reader.takePersistableReadPermission(uriString)
+            val fallbackName = runCatching {
+                Uri.parse(uriString).lastPathSegment?.substringAfterLast('/')?.takeIf { it.isNotBlank() }
+            }.getOrNull()
+                ?: uriString.substringAfterLast('/').takeIf { it.isNotBlank() && !it.contains(':') }
+                ?: "SavedVariables.lua"
+            val resolvedName = reader.resolveDisplayName(uriString)?.takeIf { it.isNotBlank() }
+                ?: fallbackName
+            LinkedLuaFile(
+                uriString = uriString,
+                displayName = resolvedName,
+                lastError = null
+            )
+        }
+        personalStore.upsertLinkedLuaFiles(entries)
+        return syncLinkedLuaFilesSuspend(targetUris = distinctUris.toSet(), silent = false)
+    }
+
+    fun syncAllLinkedLuaFiles(silent: Boolean = false) {
+        scope.launch {
+            syncAllLinkedLuaFilesSuspend(silent = silent)
+        }
+    }
+
+    suspend fun syncAllLinkedLuaFilesSuspend(silent: Boolean = false): Result<String> =
+        syncLinkedLuaFilesSuspend(targetUris = null, silent = silent)
+
+    private suspend fun syncLinkedLuaFilesSuspend(
+        targetUris: Set<String>?,
+        silent: Boolean
+    ): Result<String> {
+        val reader = maruBridgeReader
+            ?: return Result.failure(IllegalStateException("File sync reader is unavailable."))
+        val linked = personalStore.state.value.linkedLuaFiles
+        val targets = if (targetUris == null) {
+            linked
+        } else {
+            linked.filter { it.uriString in targetUris }
+        }
+        if (targets.isEmpty()) {
+            val msg = "No linked .lua files to sync."
+            if (!silent) localState.update { it.copy(errorBanner = msg) }
+            return Result.failure(IllegalStateException(msg))
+        }
+        localState.update { it.copy(isSyncingLinkedLuaFiles = true) }
+        return try {
+            val state = uiStateProvider()
+            if (marketHistoryWindowFlow.value.first != marketHistoryKey(state.region, state.ruleset, state.faction)) {
+                refreshMarketHistoryWindow(state.region, state.ruleset, state.faction)
+            }
+            var successCount = 0
+            val detectedKinds = mutableListOf<String>()
+            val failureMessages = mutableListOf<String>()
+
+            targets.forEach { file ->
+                val readOutcome = runCatching { reader.readDocument(file.uriString) }
+                val read = readOutcome.getOrElse { err ->
+                    if (err is SecurityException) {
+                        MaruBridgeReadResult.PermissionRevoked("Access expired — re-select file")
+                    } else {
+                        MaruBridgeReadResult.Unavailable(
+                            err.localizedMessage ?: "Access expired — re-select file"
+                        )
+                    }
+                }
+                when (read) {
+                    is MaruBridgeReadResult.Success -> {
+                        val snap = read.snapshot
+                        val name = snap.displayName.takeIf { it.isNotBlank() } ?: file.displayName
+                        val detectedFormat = SavedVariablesImportRouter.detectFormat(snap.content)
+                        val imported = importMaruBridgeLua(snap.content, silent = true)
+                        val resolvedKind = when {
+                            detectedFormat != SavedVariablesFormat.UNKNOWN -> detectedFormat.displayName
+                            imported.isSuccess -> SavedVariablesFormat.MARU_BRIDGE.displayName
+                            else -> file.detectedKind
+                        }
+                        if (imported.isSuccess) {
+                            val syncedAt = clockMillis()
+                            personalStore.updateLinkedLuaFile(file.uriString) { cur ->
+                                cur.copy(
+                                    displayName = name,
+                                    detectedKind = resolvedKind,
+                                    lastSyncedAtMs = syncedAt,
+                                    lastError = null
+                                )
+                            }
+                            successCount += 1
+                            if (!resolvedKind.isNullOrBlank()) {
+                                detectedKinds += resolvedKind
+                            }
+                        } else {
+                            val errMsg = imported.exceptionOrNull()?.message
+                                ?.takeIf { it.isNotBlank() }
+                                ?: "Could not import Lua file."
+                            personalStore.updateLinkedLuaFile(file.uriString) { cur ->
+                                cur.copy(
+                                    displayName = name,
+                                    detectedKind = resolvedKind,
+                                    lastError = errMsg
+                                )
+                            }
+                            failureMessages += "$name: $errMsg"
+                        }
+                    }
+                    is MaruBridgeReadResult.PermissionRevoked -> {
+                        val errMsg = "Access expired — re-select file"
+                        personalStore.updateLinkedLuaFile(file.uriString) { cur ->
+                            cur.copy(lastError = errMsg)
+                        }
+                        failureMessages += "${file.displayName}: $errMsg"
+                    }
+                    is MaruBridgeReadResult.Unavailable -> {
+                        val normalizedErr = if (
+                            read.reason.contains("could not be opened", ignoreCase = true) ||
+                            read.reason.contains("revoked", ignoreCase = true) ||
+                            read.reason.contains("permission", ignoreCase = true)
+                        ) {
+                            "Access expired — re-select file"
+                        } else {
+                            read.reason.ifBlank { "Access expired — re-select file" }
+                        }
+                        personalStore.updateLinkedLuaFile(file.uriString) { cur ->
+                            cur.copy(lastError = normalizedErr)
+                        }
+                        failureMessages += "${file.displayName}: $normalizedErr"
+                    }
+                }
+            }
+
+            val total = targets.size
+            val noun = if (total == 1) "Lua file" else "Lua files"
+            val summary = if (failureMessages.isEmpty()) {
+                val kindsSuffix = detectedKinds.distinct().takeIf { it.isNotEmpty() }
+                    ?.joinToString(", ")
+                    ?.let { " ($it)" }
+                    .orEmpty()
+                "Synced $successCount/$total $noun$kindsSuffix"
+            } else {
+                val failCount = failureMessages.size
+                "Synced $successCount/$total $noun · $failCount need${if (failCount == 1) "s" else ""} attention"
+            }
+
+            localState.update { cur ->
+                cur.copy(
+                    linkedLuaSyncSummary = summary,
+                    statusMessage = if (!silent && successCount > 0) summary else cur.statusMessage,
+                    errorBanner = if (!silent && successCount == 0) failureMessages.firstOrNull() ?: summary else if (!silent) null else cur.errorBanner
+                )
+            }
+
+            if (successCount > 0 || failureMessages.isEmpty()) {
+                Result.success(summary)
+            } else {
+                Result.failure(IllegalStateException(failureMessages.first()))
+            }
+        } finally {
+            localState.update { it.copy(isSyncingLinkedLuaFiles = false) }
+        }
+    }
+
+    fun removeLinkedLuaFile(uriString: String) {
+        if (uriString.isBlank()) return
+        maruBridgeReader?.releasePersistableReadPermission(uriString)
+        personalStore.removeLinkedLuaFile(uriString)
     }
 
     fun resolveUnknownScannedMaterials(

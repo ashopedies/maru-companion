@@ -443,6 +443,8 @@ class MaruViewModel(
             inspectingMarketItemId = local.inspectingMarketItemId,
             pendingCraftJump = local.pendingCraftJump,
             isSyncingMaruBridge = local.isSyncingMaruBridge,
+            isSyncingLinkedLuaFiles = local.isSyncingLinkedLuaFiles,
+            linkedLuaSyncSummary = local.linkedLuaSyncSummary,
             statusMessage = local.statusMessage,
             errorBanner = local.errorBanner ?: repoError
         )
@@ -651,6 +653,7 @@ class MaruViewModel(
             phoneTransferStatus = backupUi.transferStatus,
             phoneTransferError = backupUi.transferError,
             maruBridgeLink = personal.maruBridgeLink,
+            linkedLuaFiles = personal.linkedLuaFiles,
             marketRadarPrefs = personal.marketRadar,
             watchedItems = personal.watchedItems
         )
@@ -792,6 +795,7 @@ class MaruViewModel(
                 signedInGoogleUid = initialSignedInUid?.takeIf { it.isNotBlank() },
                 cloudBackupMetadata = personalStore.state.value.cloudBackup,
                 maruBridgeLink = personalStore.state.value.maruBridgeLink,
+                linkedLuaFiles = personalStore.state.value.linkedLuaFiles,
                 marketRadarPrefs = personalStore.state.value.marketRadar,
                 watchedItems = personalStore.state.value.watchedItems
             )
@@ -931,6 +935,21 @@ class MaruViewModel(
         silent: Boolean = !force
     ): MaruBridgeAutoSyncOutcome =
         goldController.checkLinkedMaruBridgeAutoSyncSuspend(force = force, silent = silent)
+
+    fun linkAndSyncLuaUris(uriStrings: List<String>) =
+        goldController.linkAndSyncLuaUris(uriStrings)
+
+    suspend fun linkAndSyncLuaUrisSuspend(uriStrings: List<String>): Result<String> =
+        goldController.linkAndSyncLuaUrisSuspend(uriStrings)
+
+    fun syncAllLinkedLuaFiles(silent: Boolean = false) =
+        goldController.syncAllLinkedLuaFiles(silent = silent)
+
+    suspend fun syncAllLinkedLuaFilesSuspend(silent: Boolean = false): Result<String> =
+        goldController.syncAllLinkedLuaFilesSuspend(silent = silent)
+
+    fun removeLinkedLuaFile(uriString: String) =
+        goldController.removeLinkedLuaFile(uriString)
 
     fun resolveUnknownScannedMaterials(ownedMaterials: Map<Int, Int>) =
         goldController.resolveUnknownScannedMaterials(ownedMaterials)
