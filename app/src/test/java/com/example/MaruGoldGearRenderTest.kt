@@ -653,11 +653,13 @@ class MaruGoldGearRenderTest {
         composeRule.onNodeWithTag("sim_lazy_column").performScrollToNode(hasTestTag("downrank_section"))
         composeRule.onNodeWithTag("downrank_section").assertIsDisplayed()
 
-        // 5. Gear - AH upgrades (trade-off observation, clean AHledger alignment, Pawn % badges, 1-tap comparison sheet)
+        // 5. Gear - AH upgrades (single-item top Maru callout, clean AHledger alignment, Pawn % badges, 1-tap comparison sheet)
+        composeRule.onNodeWithTag("sim_lazy_column").performScrollToNode(hasTestTag("gear_top_maru_callout"))
+        composeRule.onNodeWithTag("gear_top_maru_callout", useUnmergedTree = true).assertIsDisplayed()
+        assertTrue(composeRule.onAllNodes(hasTestTag("gear_single_maru_observation"), useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
         composeRule.onNodeWithTag("sim_lazy_column").performScrollToNode(hasTestTag("gear_upgrade_card_${ringOffer.itemId}"))
         assertTrue(composeRule.onAllNodes(hasTestTag("gear_upgrade_maru_why_${ringOffer.itemId}"), useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
         assertTrue(composeRule.onAllNodes(hasTestTag("gear_upgrade_compare_${ringOffer.itemId}"), useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
-        composeRule.onNodeWithTag("gear_single_maru_observation", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onAllNodes(hasText("+5%"), useUnmergedTree = true).onFirst().assertIsDisplayed()
         assertTrue(
             "AH upgrade card should show Pawn % badge rather than +14.60 pts",

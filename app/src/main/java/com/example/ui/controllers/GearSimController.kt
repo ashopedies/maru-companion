@@ -258,4 +258,7 @@ internal class GearSimController(
     }
 
     fun setEnchantReminders(enabled: Boolean) = personalStore.setEnchantReminders(enabled)
+
+    fun setIgnoreRareTrinketsRingsRelicsForUpgradePrompts(enabled: Boolean) =
+        personalStore.setIgnoreRareTrinketsRingsRelicsForUpgradePrompts(enabled)
 }

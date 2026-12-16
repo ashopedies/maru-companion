@@ -33,6 +33,7 @@ import com.example.R
 import com.example.data.MaterialVerdictObservation
 import com.example.domain.CharacterStats
 import com.example.domain.EquippedSlotItem
+import com.example.domain.GearMaruCallout
 import com.example.domain.GearScore
 import com.example.domain.GearSlot
 import com.example.domain.MakeGoldEngine
@@ -315,3 +316,78 @@ internal fun MaruSingleObservationCard(
         }
     }
 }
+
+@Composable
+internal fun GearTopMaruCalloutBanner(
+    callout: GearMaruCallout,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val mascot = LocalMaruMascot.current
+    val badgeRes = resolveObservationBadgeDrawableRes(
+        activeClass = mascot.activeClass,
+        matchClassLook = mascot.matchClassLook
+    )
+    val accentBorderColor = when (callout) {
+        is GearMaruCallout.PowerJump -> MaterialTheme.maruColors.coinGold.copy(alpha = 0.55f)
+        is GearMaruCallout.LaggingSlot -> if (callout.isExtremeRelic) {
+            MaterialTheme.maruColors.volatilityAmber.copy(alpha = 0.65f)
+        } else {
+            MaterialTheme.colorScheme.primary.copy(alpha = 0.40f)
+        }
+    }
+    val actionContentDescription = when (callout) {
+        is GearMaruCallout.PowerJump -> "Inspect ${callout.itemName}"
+        is GearMaruCallout.LaggingSlot -> "Filter ${callout.slotLabel} upgrades"
+    }
+
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f),
+        border = BorderStroke(1.dp, accentBorderColor),
+        modifier = modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .testTag("gear_top_maru_callout")
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(30.dp)
+                    .clip(CircleShape)
+                    .border(1.25.dp, MaterialTheme.maruColors.coinGold.copy(alpha = 0.75f), CircleShape)
+                    .testTag("observation_merchant_badge")
+            ) {
+                Image(
+                    painter = painterResource(badgeRes),
+                    contentDescription = "Maru gear callout",
+                    contentScale = ContentScale.Crop,
+                    alignment = Alignment.TopCenter,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+            Text(
+                text = callout.message,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 4,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("gear_top_maru_callout_text")
+            )
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                contentDescription = actionContentDescription,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(18.dp)
+            )
+        }
+    }
+}
+

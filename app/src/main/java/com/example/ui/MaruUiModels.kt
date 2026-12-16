@@ -96,6 +96,7 @@ data class MaruUiState(
     val marketRadarPrefs: MarketRadarPreferences = MarketRadarPreferences(),
     val settingsSheetOpen: Boolean = false,
     val enchantReminders: Boolean = true,
+    val ignoreRareTrinketsRingsRelicsForUpgradePrompts: Boolean = true,
     val levelingSelection: Set<String>? = null,
     val appearance: AppearanceSettings = AppearanceSettings(),
     val activeProfessionProfile: CharacterProfessionProfile? = null,

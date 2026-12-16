@@ -583,6 +583,7 @@ class MaruViewModel(
             simResult = computed.simResultOverride ?: workspace.simResult,
             downrankRows = computed.downrankRows,
             enchantReminders = personal.enchantReminders,
+            ignoreRareTrinketsRingsRelicsForUpgradePrompts = personal.ignoreRareTrinketsRingsRelicsForUpgradePrompts,
             levelingSelection = computed.levelingSelection,
             settingsSheetOpen = settingsOpen,
             sessionSummary = activeChar?.let { char ->
@@ -1001,6 +1002,9 @@ class MaruViewModel(
     ) = gearSimController.updateSimConfig(fightStyle, bossLevelDelta, fightDurationSec, toggleBuffFlag)
 
     fun setEnchantReminders(enabled: Boolean) = gearSimController.setEnchantReminders(enabled)
+
+    fun setIgnoreRareTrinketsRingsRelicsForUpgradePrompts(enabled: Boolean) =
+        gearSimController.setIgnoreRareTrinketsRingsRelicsForUpgradePrompts(enabled)
 
     // -------------------------------------------------------------------------
     // Armory & Character Roster Delegation

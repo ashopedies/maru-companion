@@ -857,6 +857,8 @@ internal fun MaruCompanionShell(viewModel: MaruViewModel) {
                 SettingsBottomSheet(
                     enchantReminders = uiState.enchantReminders,
                     onEnchantReminders = viewModel::setEnchantReminders,
+                    ignoreRareTrinketsRingsRelicsForUpgradePrompts = uiState.ignoreRareTrinketsRingsRelicsForUpgradePrompts,
+                    onIgnoreRareTrinketsRingsRelicsForUpgradePrompts = viewModel::setIgnoreRareTrinketsRingsRelicsForUpgradePrompts,
                     professionNames = uiState.activeProfessionProfile?.professions.orEmpty().map { it.name },
                     levelingSelection = uiState.levelingSelection,
                     onLevelingProfession = { name, enabled ->

@@ -33,6 +33,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkBorder
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Button
@@ -80,6 +81,9 @@ import com.example.domain.DownrankSpellRow
 import com.example.domain.EquippedSlotItem
 import com.example.domain.ForeverCatalog
 import com.example.domain.GearCategoryFilter
+import com.example.domain.GearFilterSlot
+import com.example.domain.GearMaruCallout
+import com.example.domain.GearMaruVoice
 import com.example.domain.GearScore
 import com.example.domain.GearUpgradeBrowser
 import com.example.domain.GearUpgradeSortOrder
@@ -98,18 +102,17 @@ import com.example.ui.components.CompactExternalLinkButton
 import com.example.ui.components.CompactStatCapsSummary
 import com.example.ui.components.GearCategorySegmentedRow
 import com.example.ui.components.GearSourceAndSortBar
+import com.example.ui.components.GearTopMaruCalloutBanner
 import com.example.ui.components.HearthItemSummaryRow
 import com.example.ui.components.HearthMetaPill
 import com.example.ui.components.HearthScanProgressArc
 import com.example.ui.components.MaruCard
 import com.example.ui.components.MaruGuideBanner
 import com.example.ui.components.MaruItemDetailSheet
-import com.example.ui.components.MaruSingleObservationCard
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.SpecMicroIcon
 import com.example.ui.components.buildUpgradeOfferSheetData
 import com.example.ui.components.rememberReducedMotion
-import com.example.ui.components.resolveAhUpgradeTradeoffObservation
 import com.example.ui.theme.maruColors
 import com.example.ui.theme.maruTabularFontFamily
 import java.text.DateFormat
@@ -128,7 +131,8 @@ fun SimScreen(
     onLoadItemPriceHistory: (suspend (Int) -> com.example.domain.ItemPriceHistoryRecord?)? = null,
     onToggleWatchItem: ((Int) -> Unit)? = null,
     modifier: Modifier = Modifier,
-    listState: androidx.compose.foundation.lazy.LazyListState = androidx.compose.foundation.lazy.rememberLazyListState()
+    listState: androidx.compose.foundation.lazy.LazyListState = androidx.compose.foundation.lazy.rememberLazyListState(),
+    currentEpochDay: Long? = null
 ) {
     val activeChar = uiState.activeCharacter
     val simResult = uiState.simResult
@@ -362,6 +366,7 @@ fun SimScreen(
     var sourceFilterName by rememberSaveable(activeChar.id) { mutableStateOf(GearUpgradeSourceFilter.ALL.name) }
     var sortOrderName by rememberSaveable(activeChar.id) { mutableStateOf(GearUpgradeSortOrder.BEST_VALUE.name) }
     var categoryFilterName by rememberSaveable(activeChar.id) { mutableStateOf(GearCategoryFilter.ALL.name) }
+    var focusedSlotFilterName by rememberSaveable(activeChar.id) { mutableStateOf<String?>(null) }
     var capBarsExpanded by rememberSaveable(activeChar.id) { mutableStateOf(false) }
 
     val sourceFilter = remember(sourceFilterName) {
@@ -373,7 +378,12 @@ fun SimScreen(
     val categoryFilter = remember(categoryFilterName) {
         GearCategoryFilter.entries.firstOrNull { it.name == categoryFilterName } ?: GearCategoryFilter.ALL
     }
-    val displayedEntries = remember(
+    val focusedSlotFilter = remember(focusedSlotFilterName) {
+        focusedSlotFilterName?.let { name ->
+            GearFilterSlot.entries.firstOrNull { it.name == name && it != GearFilterSlot.ALL }
+        }
+    }
+    val baseDisplayedEntries = remember(
         combinedEntries,
         sourceFilter,
         categoryFilter,
@@ -386,6 +396,26 @@ fun SimScreen(
             sortOrder = sortOrder
         )
     }
+    val displayedEntries = remember(
+        combinedEntries,
+        baseDisplayedEntries,
+        sourceFilter,
+        categoryFilter,
+        focusedSlotFilter,
+        sortOrder
+    ) {
+        if (focusedSlotFilter == null) {
+            baseDisplayedEntries
+        } else {
+            GearUpgradeBrowser.filterAndSortEntries(
+                entries = combinedEntries,
+                sourceFilter = sourceFilter,
+                slotFilter = focusedSlotFilter,
+                categoryFilter = categoryFilter,
+                sortOrder = sortOrder
+            )
+        }
+    }
 
     val liveStatCaps = remember(activeChar, simResult.totalStats, effectiveConfig, activeScorer.role) {
         SimEngine.computeStatCaps(
@@ -396,17 +426,23 @@ fun SimScreen(
         )
     }
     val marketPoolLabel = "${activeChar.region.code} ${activeChar.ruleset.apiName} · ${activeChar.faction.label}"
-    val ahTradeoffObservation = remember(offers, activeScorer, equippedBySlot, currentHitPct, sourceFilter, categoryFilter) {
-        if (sourceFilter == GearUpgradeSourceFilter.DUNGEONS) {
-            null
-        } else {
-            resolveAhUpgradeTradeoffObservation(
-                offers = offers.filter { ClassEquipmentRules.matchesCategory(it.item, categoryFilter) },
-                scorer = activeScorer,
-                equippedBySlot = equippedBySlot,
-                currentHit = currentHitPct
-            )
-        }
+    val resolvedEpochDay = currentEpochDay ?: remember { GearMaruVoice.currentLocalDateEpochDay() }
+    val topMaruCallout = remember(
+        activeChar,
+        baseDisplayedEntries,
+        categoryFilter,
+        uiState.ignoreRareTrinketsRingsRelicsForUpgradePrompts,
+        uiState.marketItems,
+        resolvedEpochDay
+    ) {
+        GearMaruVoice.resolveTopCallout(
+            character = activeChar,
+            displayedEntries = baseDisplayedEntries,
+            categoryFilter = categoryFilter,
+            ignoreRareTrinketsRingsRelics = uiState.ignoreRareTrinketsRingsRelicsForUpgradePrompts,
+            marketItems = uiState.marketItems,
+            epochDay = resolvedEpochDay
+        )
     }
 
     var inspectedOfferHistory by remember(activeChar.id) {
@@ -749,12 +785,74 @@ fun SimScreen(
                 // Filter Row 2: Single clean All | Armor | Weapons category segmented row
                 GearCategorySegmentedRow(
                     categoryFilter = categoryFilter,
-                    onSelectCategory = { categoryFilterName = it.name }
+                    onSelectCategory = { nextCategory ->
+                        categoryFilterName = nextCategory.name
+                        focusedSlotFilterName = null
+                    }
+                )
+
+                if (focusedSlotFilter != null) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        FilterChip(
+                            selected = true,
+                            onClick = { focusedSlotFilterName = null },
+                            label = {
+                                Text("Slot: ${focusedSlotFilter.displayLabel(activeChar.wowClass)}")
+                            },
+                            trailingIcon = {
+                                Icon(
+                                    imageVector = Icons.Filled.Close,
+                                    contentDescription = "Clear slot filter",
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            },
+                            modifier = Modifier.testTag("gear_focused_slot_chip")
+                        )
+                    }
+                }
+            }
+        }
+
+        if (topMaruCallout != null) {
+            item(key = "gear_top_maru_callout") {
+                GearTopMaruCalloutBanner(
+                    callout = topMaruCallout,
+                    onClick = {
+                        when (val activeCallout = topMaruCallout) {
+                            is GearMaruCallout.PowerJump -> {
+                                baseDisplayedEntries
+                                    .firstOrNull { it.offer.item.itemId == activeCallout.targetItemId }
+                                    ?.let { target ->
+                                        inspectedOffer = target.offer
+                                    }
+                            }
+                            is GearMaruCallout.LaggingSlot -> {
+                                val targetFilterSlot = GearFilterSlot.fromGearSlot(activeCallout.slot)
+                                focusedSlotFilterName = targetFilterSlot.name
+                                if (sourceFilter != GearUpgradeSourceFilter.ALL) {
+                                    val hasCurrentSourceMatch = GearUpgradeBrowser.filterAndSortEntries(
+                                        entries = combinedEntries,
+                                        sourceFilter = sourceFilter,
+                                        slotFilter = targetFilterSlot,
+                                        categoryFilter = categoryFilter,
+                                        sortOrder = sortOrder
+                                    ).isNotEmpty()
+                                    if (!hasCurrentSourceMatch) {
+                                        sourceFilterName = GearUpgradeSourceFilter.ALL.name
+                                    }
+                                }
+                            }
+                        }
+                    }
                 )
             }
         }
 
-        if (displayedEntries.isEmpty() && combinedEntries.isNotEmpty()) {
+        if (displayedEntries.isEmpty() && (combinedEntries.isNotEmpty() || focusedSlotFilter != null)) {
             item(key = "ah_upgrade_filtered_empty") {
                 MaruCard(
                     modifier = Modifier.fillMaxWidth(),
@@ -762,13 +860,18 @@ fun SimScreen(
                 ) {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(
-                            text = "No upgrades match your active source or category filter.",
+                            text = if (focusedSlotFilter != null) {
+                                "No upgrades found for ${focusedSlotFilter.displayLabel(activeChar.wowClass)} in this scan."
+                            } else {
+                                "No upgrades match your active source or category filter."
+                            },
                             style = MaterialTheme.typography.bodyMedium
                         )
                         TextButton(
                             onClick = {
                                 sourceFilterName = GearUpgradeSourceFilter.ALL.name
                                 categoryFilterName = GearCategoryFilter.ALL.name
+                                focusedSlotFilterName = null
                             }
                         ) {
                             Text("Clear filters")
@@ -778,47 +881,7 @@ fun SimScreen(
             }
         }
 
-        val topEntries = if (ahTradeoffObservation != null) displayedEntries.take(1) else displayedEntries
-        val remainingEntries = if (ahTradeoffObservation != null) displayedEntries.drop(1) else emptyList()
-
-        // Top Ranked Upgrade Card surfaced directly above the fold, followed by Maru's merchant tip
-        items(topEntries, key = { "${if (it.isAhOffer) "ah" else "cat"}_${it.offer.item.itemId}" }) { entry ->
-            GearUpgradeEntryCard(
-                entry = entry,
-                activeChar = activeChar,
-                equippedBySlot = equippedBySlot,
-                marketItems = uiState.marketItems,
-                scan = scan,
-                isLiveMarketApi = uiState.isLiveMarketApi,
-                currentHitPct = currentHitPct,
-                isWatched = entry.offer.item.itemId in uiState.watchedItemIds ||
-                    entry.offer.item.itemId in uiState.marketRadarPrefs.pinnedItemIds,
-                reducedMotion = reducedMotion,
-                onInspect = { inspectedOffer = entry.offer },
-                onToggleWatchItem = onToggleWatchItem,
-                onOpenAhledger = { itemId, itemName ->
-                    uri.openUri(
-                        "https://ahledger.com/items/$itemId-" +
-                            itemName.lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-')
-                    )
-                }
-            )
-        }
-
-        if (ahTradeoffObservation != null) {
-            item(key = "ah_upgrade_maru_observation") {
-                MaruSingleObservationCard(
-                    observation = ahTradeoffObservation,
-                    onClick = {
-                        offers.firstOrNull { it.item.itemId == ahTradeoffObservation.targetItemId }?.let { target ->
-                            inspectedOffer = target
-                        }
-                    }
-                )
-            }
-        }
-
-        items(remainingEntries, key = { "${if (it.isAhOffer) "ah" else "cat"}_${it.offer.item.itemId}" }) { entry ->
+        items(displayedEntries, key = { "${if (it.isAhOffer) "ah" else "cat"}_${it.offer.item.itemId}" }) { entry ->
             GearUpgradeEntryCard(
                 entry = entry,
                 activeChar = activeChar,

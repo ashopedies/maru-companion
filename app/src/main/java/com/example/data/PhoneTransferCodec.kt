@@ -353,6 +353,10 @@ object PhoneTransferCodec {
 
         return JSONObject()
             .put("enchantReminders", state.enchantReminders)
+            .put(
+                "ignoreRareTrinketsRingsRelicsForUpgradePrompts",
+                state.ignoreRareTrinketsRingsRelicsForUpgradePrompts
+            )
             .put("appearance", appearanceObj)
             .put("mainCharacterId", state.mainCharacterId ?: JSONObject.NULL)
             .put("characterOrder", JSONArray(state.characterOrder))
@@ -667,6 +671,10 @@ object PhoneTransferCodec {
 
         return PersonalLocalState(
             enchantReminders = obj.optBoolean("enchantReminders", true),
+            ignoreRareTrinketsRingsRelicsForUpgradePrompts = obj.optBoolean(
+                "ignoreRareTrinketsRingsRelicsForUpgradePrompts",
+                true
+            ),
             appearance = appearance,
             mainCharacterId = optNullableString(obj, "mainCharacterId"),
             characterOrder = order.distinct(),

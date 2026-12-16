@@ -105,6 +105,8 @@ fun SettingsBottomSheet(
     onDismiss: () -> Unit,
     enchantReminders: Boolean = true,
     onEnchantReminders: (Boolean) -> Unit = {},
+    ignoreRareTrinketsRingsRelicsForUpgradePrompts: Boolean = true,
+    onIgnoreRareTrinketsRingsRelicsForUpgradePrompts: (Boolean) -> Unit = {},
     professionNames: List<String> = emptyList(),
     levelingSelection: Set<String>? = null,
     onLevelingProfession: (String, Boolean) -> Unit = { _, _ -> },
@@ -336,6 +338,47 @@ fun SettingsBottomSheet(
                             )
                         }
                     }
+                }
+            }
+
+            // --- GEAR & UPGRADE PREFERENCES SECTION ---
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("settings_gear_preferences_section"),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = "Gear & upgrade prompts",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = 12.dp)
+                    ) {
+                        Text(
+                            text = "Ignore Rare+ trinkets, rings & relics in upgrade prompts",
+                            style = MaterialTheme.typography.bodyLarge,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = "Skip blue/epic trinkets, rings, and totems/relics when flagging outdated item levels.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = ignoreRareTrinketsRingsRelicsForUpgradePrompts,
+                        onCheckedChange = onIgnoreRareTrinketsRingsRelicsForUpgradePrompts,
+                        modifier = Modifier.testTag("switch_ignore_rare_trinkets_rings_relics")
+                    )
                 }
             }
 

@@ -83,6 +83,7 @@ data class MaterialVerdictObservation(
 
 data class PersonalLocalState(
     val enchantReminders: Boolean = true,
+    val ignoreRareTrinketsRingsRelicsForUpgradePrompts: Boolean = true,
     val levelingSelections: Map<String, Set<String>> = emptyMap(),
     val playIntents: Map<String, CharacterPlayIntent> = emptyMap(),
     val appearance: AppearanceSettings = AppearanceSettings(),
@@ -190,6 +191,7 @@ interface PersonalStore {
     val state: StateFlow<PersonalLocalState>
 
     fun setEnchantReminders(enabled: Boolean)
+    fun setIgnoreRareTrinketsRingsRelicsForUpgradePrompts(enabled: Boolean) {}
     fun setLevelingSelection(characterId: String, names: Set<String>)
     fun setPlayIntent(characterId: String, intent: CharacterPlayIntent) {}
     fun ignoreCampfireFind(characterId: String, itemId: Int) {}
@@ -339,6 +341,10 @@ class InMemoryPersonalStore(
 
     override fun setEnchantReminders(enabled: Boolean) {
         _state.update { cur -> cur.copy(enchantReminders = enabled) }
+    }
+
+    override fun setIgnoreRareTrinketsRingsRelicsForUpgradePrompts(enabled: Boolean) {
+        _state.update { cur -> cur.copy(ignoreRareTrinketsRingsRelicsForUpgradePrompts = enabled) }
     }
 
     override fun setLevelingSelection(characterId: String, names: Set<String>) {
@@ -692,6 +698,11 @@ class SharedPreferencesPersonalStore(
     override fun setEnchantReminders(enabled: Boolean) {
         _state.update { cur -> cur.copy(enchantReminders = enabled) }
         prefs.edit().putBoolean("reminders.enchants", enabled).apply()
+    }
+
+    override fun setIgnoreRareTrinketsRingsRelicsForUpgradePrompts(enabled: Boolean) {
+        _state.update { cur -> cur.copy(ignoreRareTrinketsRingsRelicsForUpgradePrompts = enabled) }
+        prefs.edit().putBoolean(KEY_IGNORE_RARE_TRINKETS_RINGS_RELICS, enabled).apply()
     }
 
     override fun setLevelingSelection(characterId: String, names: Set<String>) {
@@ -1083,6 +1094,10 @@ class SharedPreferencesPersonalStore(
     private fun persistFullState(state: PersonalLocalState) {
         val editor = prefs.edit()
         editor.putBoolean("reminders.enchants", state.enchantReminders)
+        editor.putBoolean(
+            KEY_IGNORE_RARE_TRINKETS_RINGS_RELICS,
+            state.ignoreRareTrinketsRingsRelicsForUpgradePrompts
+        )
         editor.putBoolean(KEY_USE_CLASS_COLOR, state.appearance.useClassColor)
         editor.putBoolean(KEY_MATCH_MARU_LOOK, state.appearance.matchMaruClassLook)
         editor.putBoolean(KEY_DARK_THEME, state.appearance.darkTheme)
@@ -1459,6 +1474,10 @@ class SharedPreferencesPersonalStore(
 
         return PersonalLocalState(
             enchantReminders = prefs.getBoolean("reminders.enchants", true),
+            ignoreRareTrinketsRingsRelicsForUpgradePrompts = prefs.getBoolean(
+                KEY_IGNORE_RARE_TRINKETS_RINGS_RELICS,
+                true
+            ),
             levelingSelections = prefs.all.keys.filter { it.startsWith("leveling.selection.") }.associate {
                 it.removePrefix("leveling.selection.") to prefs.getStringSet(it, emptySet()).orEmpty().toSet()
             },
@@ -2160,6 +2179,7 @@ class SharedPreferencesPersonalStore(
         private const val KEY_DARK_THEME = "appearance_dark_theme"
         private const val KEY_SHOW_RESET_TIMERS = "appearance_show_reset_timers"
         private const val KEY_FONT_CHOICE = "appearance_font_choice"
+        private const val KEY_IGNORE_RARE_TRINKETS_RINGS_RELICS = "gear.ignore_rare_trinkets_rings_relics"
         private const val KEY_PROFESSION_PROFILES = "character_profession_profiles_json"
         private const val KEY_FARM_RUN_LOGS = "farm_run_logs_json"
         private const val KEY_CACHED_FARM_DROPS = "cached_farm_drop_observations_json"
@@ -2499,6 +2519,7 @@ internal fun mergePersonalStateIdempotent(
 
     return current.copy(
         enchantReminders = incoming.enchantReminders,
+        ignoreRareTrinketsRingsRelicsForUpgradePrompts = incoming.ignoreRareTrinketsRingsRelicsForUpgradePrompts,
         appearance = incoming.appearance,
         mainCharacterId = mergedMain,
         characterOrder = mergedOrder,

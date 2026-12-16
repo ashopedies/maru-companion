@@ -656,8 +656,10 @@ class GearTabOverhaulTest {
             useUnmergedTree = true
         ).assertIsDisplayed()
 
-        // Merchant badge differs from avatar and renders in observation callout
-        composeRule.onNodeWithTag("sim_lazy_column").performScrollToNode(hasTestTag("gear_single_maru_observation"))
+        // Top Maru callout replaces the removed middle two-item banner and renders Maru's merchant badge
+        assertTrue(composeRule.onAllNodes(hasTestTag("gear_single_maru_observation"), useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
+        composeRule.onNodeWithTag("sim_lazy_column").performScrollToNode(hasTestTag("gear_top_maru_callout"))
+        composeRule.onNodeWithTag("gear_top_maru_callout", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithTag("observation_merchant_badge", useUnmergedTree = true).assertIsDisplayed()
 
         // Toggle Stat Cap Bars open
