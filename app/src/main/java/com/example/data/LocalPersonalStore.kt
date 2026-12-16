@@ -331,29 +331,6 @@ private fun syncWatchedItemsForRadarPins(
     return (retained + added).distinctBy { it.itemId }.take(80)
 }
 
-private fun syncWatchedItemsForRadarPins(
-    currentWatched: List<WatchedItemRecord>,
-    targetPinnedIds: Set<Int>
-): List<WatchedItemRecord> {
-    val existingById = currentWatched.associateBy { it.itemId }
-    val retained = currentWatched.filter { it.itemId in targetPinnedIds }
-    val added = targetPinnedIds
-        .asSequence()
-        .filter { it > 0 && it !in existingById }
-        .sorted()
-        .map { id ->
-            WatchedItemRecord(
-                itemId = id,
-                itemName = ItemDisplayResolver.verifiedEnglishBaseName(id) ?: "Item #$id",
-                baselineBuyoutCopper = null,
-                watchedAtEpochMs = 0L,
-                sourceKind = WatchSourceKind.MARKET
-            )
-        }
-        .toList()
-    return (retained + added).distinctBy { it.itemId }.take(80)
-}
-
 class InMemoryPersonalStore(
     initial: PersonalLocalState = PersonalLocalState()
 ) : PersonalStore {
