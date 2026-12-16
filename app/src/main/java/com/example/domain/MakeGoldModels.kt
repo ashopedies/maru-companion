@@ -374,11 +374,35 @@ data class FarmGoldOpportunity(
 
 enum class MakeGoldSegment(val label: String) {
     PROFESSIONS("My materials"),
-    FARM("Farm"),
     CRAFT("Crafting"),
     MARKET("Market"),
-    PINNED("Pinned")
+    WATCH("Watch")
 }
+
+enum class MarketSortOrder(val label: String) {
+    PCT_VS_AVG("% vs avg"),
+    ASKING_PRICE("Asking price"),
+    LISTINGS("Listings"),
+    FOREVER_DROP_RATE("Forever drop %"),
+    NAME("Name")
+}
+
+enum class WatchSourceKind(val label: String) {
+    MARKET("Market"),
+    CRAFT("Crafting"),
+    FARM("Farm"),
+    GEAR("Gear"),
+    MIGRATED("Saved")
+}
+
+data class WatchedItemRecord(
+    val itemId: Int,
+    val itemName: String,
+    val baselineBuyoutCopper: Long? = null,
+    val watchedAtEpochMs: Long = 0L,
+    val sourceKind: WatchSourceKind = WatchSourceKind.MARKET,
+    val sourceNote: String? = null
+)
 
 enum class MakeGoldSort(val label: String) {
     READINESS("Readiness"),
@@ -393,7 +417,10 @@ data class MakeGoldFilterState(
     val readyOnly: Boolean = false,
     val searchQuery: String = "",
     val sort: MakeGoldSort = MakeGoldSort.ASKING_PRICE,
-    val expandedOpportunityId: String? = null
+    val expandedOpportunityId: String? = null,
+    val marketCategory: String = "All",
+    val marketSort: MarketSortOrder = MarketSortOrder.PCT_VS_AVG,
+    val focusedWatchItemId: Int? = null
 )
 
 data class WowheadReagentRecipeRef(

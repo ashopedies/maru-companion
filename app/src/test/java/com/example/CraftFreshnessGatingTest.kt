@@ -451,21 +451,21 @@ class CraftFreshnessGatingTest {
             )
             advanceUntilIdle()
 
-            val cachedBankMemory = personal.state.value.sketchbookMemories
-                .firstOrNull { it.kind == SketchbookMemoryKind.BANK_INSIGHT }
-            assertNotNull(cachedBankMemory)
+            val syncKey = com.example.data.CampfireMemory.key(hero)
             assertNull(
-                "Cached-reagent craft must NOT be promoted in observeHeroProfessionsAndBank",
-                cachedBankMemory!!.recipeId
+                "Campfire must not emit unsolicited BANK_INSIGHT craft memories on bank import",
+                personal.state.value.sketchbookMemories.firstOrNull { it.kind == SketchbookMemoryKind.BANK_INSIGHT }
             )
+            val firstBankHash = personal.state.value.characterHearthBaselines[syncKey]?.lastBankImportHash
+            assertNotNull("Bank import hash baseline should still be tracked", firstBankHash)
 
-            // Path 1 recovers when Plaguebloom becomes current verified (with a fresh reagent bank change)
+            // When Plaguebloom becomes current verified (with a fresh reagent bank change),
+            // Gold -> Crafting evaluates fresh profit while Campfire stays quiet (no BANK_INSIGHT)
             nowMs += 60_000L
             marketItems = mapOf(
                 13452 to freshSnap(13452, "Elixir of the Mongoose", 70_000L, nowMs - 30_000L),
                 13465 to freshSnap(13465, "Mountain Silversage", 10_000L, nowMs - 30_000L),
                 13466 to freshSnap(13466, "Plaguebloom", 10_000L, nowMs - 30_000L),
-                // Unused historical AH quote on vendor Crystal Vial must NOT block promotion
                 8925 to cachedSnap(8925, "Crystal Vial", 4_500L, nowMs - threeDaysMs)
             )
             vm.syncAndCompare()
@@ -479,25 +479,21 @@ class CraftFreshnessGatingTest {
             )
             advanceUntilIdle()
 
-            val currentBankMemory = personal.state.value.sketchbookMemories
-                .firstOrNull { it.kind == SketchbookMemoryKind.BANK_INSIGHT }
-            assertEquals(13452, currentBankMemory?.recipeId)
-            assertEquals("Elixir of the Mongoose", currentBankMemory?.recipeName)
-
-            // Path 2 (syncAndCompare margin flip): establish current profitable baseline, then flip via CACHED Plaguebloom
-            val syncKey = com.example.data.CampfireMemory.key(hero)
-            val baselineSync = personal.state.value.syncs.getValue(syncKey)
-            val mongooseKey = vm.uiState.value.craftGoldOpportunities
-                .first { it.spec.finishedItemId == 13452 }
-                .comparisonKey(hero.faction)
-            assertTrue(
-                "Current verified Mongoose margin must be stored in sync baseline",
-                baselineSync.margins.containsKey(mongooseKey)
+            assertNull(
+                "Campfire must remain free of unsolicited BANK_INSIGHT craft verdicts",
+                personal.state.value.sketchbookMemories.firstOrNull { it.kind == SketchbookMemoryKind.BANK_INSIGHT }
             )
+            val updatedBankHash = personal.state.value.characterHearthBaselines[syncKey]?.lastBankImportHash
+            assertNotNull(updatedBankHash)
+            assertFalse("Changed reagent quantities should update the bank hash", firstBankHash == updatedBankHash)
 
+            val freshMongooseCraft = vm.uiState.value.craftGoldOpportunities
+                .first { it.spec.finishedItemId == 13452 }
+            assertFalse(freshMongooseCraft.usesCachedFallbackPrice)
+            assertTrue((freshMongooseCraft.markedGain ?: 0L) > 0L)
+
+            // Path 2 (syncAndCompare): neither cached nor fresh craft margin flips promote VIEW_CRAFT onto Campfire
             nowMs += threeDaysMs
-            // Finished price drops so margin flips negative, while Plaguebloom has no active listings
-            // and falls back to its 3-day-old cached quote -> must NOT trigger VIEW_CRAFT!
             marketItems = mapOf(
                 13452 to freshSnap(13452, "Elixir of the Mongoose", 20_000L, nowMs - 10_000L),
                 13465 to freshSnap(13465, "Mountain Silversage", 10_000L, nowMs - 10_000L),
@@ -512,7 +508,6 @@ class CraftFreshnessGatingTest {
                 syncWithCachedFlip.destinationKind == CampfireDestinationKind.VIEW_CRAFT
             )
 
-            // Now flip via CURRENT verified price (after restoring baseline with current positive sync)
             nowMs += 60_000L
             marketItems = mapOf(
                 13452 to freshSnap(13452, "Elixir of the Mongoose", 70_000L, nowMs - 10_000L),
@@ -532,8 +527,10 @@ class CraftFreshnessGatingTest {
             advanceUntilIdle()
 
             val syncWithFreshFlip = personal.state.value.syncs.getValue(syncKey)
-            assertEquals(CampfireDestinationKind.VIEW_CRAFT, syncWithFreshFlip.destinationKind)
-            assertEquals(13452, syncWithFreshFlip.destinationRecipeId)
+            assertFalse(
+                "Unprompted craft margin flips must NOT promote VIEW_CRAFT onto Campfire",
+                syncWithFreshFlip.destinationKind == CampfireDestinationKind.VIEW_CRAFT
+            )
 
             collector.cancel()
             store.clear()

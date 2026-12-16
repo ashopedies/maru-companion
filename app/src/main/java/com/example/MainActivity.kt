@@ -526,6 +526,7 @@ internal fun MaruCompanionShell(viewModel: MaruViewModel) {
                                                     viewModel.selectTab(MaruTab.MAKE_GOLD)
                                                 },
                                                 onOpenCraft = viewModel::openCraftFromCampfire,
+                                                onOpenWatchItem = viewModel::openWatchFromCampfire,
                                                 onPreviewFixInSim = { _, _ -> },
                                                 onInspectMarketItem = viewModel::inspectMarketItem,
                                                 onOpenQuickPriceCheck = { viewModel.openQuickPriceSheet(true) },
@@ -570,6 +571,7 @@ internal fun MaruCompanionShell(viewModel: MaruViewModel) {
                                             onSyncLinkedMaruBridgeNow = { viewModel.checkLinkedMaruBridgeAutoSync(force = true) },
                                             onSelectRadarSensitivity = viewModel::setMarketAlertSensitivity,
                                             onTogglePinRadarItem = viewModel::togglePinnedMarketAlertItem,
+                                            onToggleWatchItem = viewModel::toggleWatchItem,
                                             onSnoozeRadarItem = { viewModel.snoozeMarketAlertItem(it) },
                                             onClearRadarSnoozes = viewModel::clearMarketAlertSnoozes
                                         )
@@ -612,7 +614,12 @@ internal fun MaruCompanionShell(viewModel: MaruViewModel) {
                                             },
                                             onScanAhUpgrades = viewModel::scanAhUpgrades,
                                             onLoadItemPriceHistory = viewModel::loadItemPriceHistory,
-                                            onToggleWatchItem = viewModel::togglePinnedMarketAlertItem,
+                                            onToggleWatchItem = { itemId ->
+                                                viewModel.toggleWatchItem(
+                                                    itemId = itemId,
+                                                    sourceKind = com.example.domain.WatchSourceKind.GEAR
+                                                )
+                                            },
                                             listState = simListState
                                         )
 
@@ -670,12 +677,21 @@ internal fun MaruCompanionShell(viewModel: MaruViewModel) {
                 val sheetData = com.example.ui.components.buildUnifiedItemSheetData(
                     itemId = inspectedId,
                     uiState = uiState,
+                    onToggleWatch = { id, name, kind, note ->
+                        viewModel.toggleWatchItem(
+                            itemId = id,
+                            itemName = name,
+                            sourceKind = kind,
+                            sourceNote = note
+                        )
+                    },
                     onTogglePinCraft = { craftOpp ->
-                        val legacyId = "craft_${craftOpp.spec.finishedItemId}_${craftOpp.region.code}_${craftOpp.ruleset.apiName}"
-                        val existing = uiState.pinnedGoldPlans.firstOrNull {
-                            it.id == "${activeHeroId}_$legacyId" || it.id == legacyId
-                        }
-                        if (existing != null) viewModel.unpinGoldPlan(existing.id) else viewModel.pinCraftOpportunity(craftOpp)
+                        viewModel.toggleWatchItem(
+                            itemId = craftOpp.spec.finishedItemId,
+                            itemName = craftOpp.spec.name,
+                            sourceKind = com.example.domain.WatchSourceKind.CRAFT,
+                            sourceNote = craftOpp.spec.profession
+                        )
                     },
                     onOpenCraft = { craftOpp ->
                         viewModel.openCraftFromCampfire(
@@ -686,7 +702,11 @@ internal fun MaruCompanionShell(viewModel: MaruViewModel) {
                     },
                     onFindFarm = { itemName ->
                         viewModel.updateMakeGoldFilter {
-                            it.copy(segment = com.example.domain.MakeGoldSegment.FARM, searchQuery = itemName)
+                            it.copy(
+                                segment = com.example.domain.MakeGoldSegment.MARKET,
+                                marketCategory = "Farmable",
+                                searchQuery = itemName
+                            )
                         }
                         viewModel.selectTab(MaruTab.MAKE_GOLD)
                     },
@@ -695,11 +715,12 @@ internal fun MaruCompanionShell(viewModel: MaruViewModel) {
                         com.example.ui.screens.openDropTableInBrowser(context, farmOpp.dropObservation.sourceReferenceUrl)
                     },
                     onTogglePinFarm = { farmOpp ->
-                        val legacyId = "farm_${farmOpp.spec.farmId}_${farmOpp.region.code}_${farmOpp.ruleset.apiName}"
-                        val existing = uiState.pinnedGoldPlans.firstOrNull {
-                            it.id == "${activeHeroId}_$legacyId" || it.id == legacyId
-                        }
-                        if (existing != null) viewModel.unpinGoldPlan(existing.id) else viewModel.pinFarmOpportunity(farmOpp)
+                        viewModel.toggleWatchItem(
+                            itemId = farmOpp.spec.primaryItemId,
+                            itemName = farmOpp.spec.primaryItemName,
+                            sourceKind = com.example.domain.WatchSourceKind.FARM,
+                            sourceNote = "${farmOpp.dropObservation.sourceName} · ${farmOpp.dropObservation.zone}"
+                        )
                     },
                     onToggleKnownRecipe = activeHeroId.takeIf { it.isNotBlank() }?.let { charId ->
                         { recipeId, known -> viewModel.setRecipeKnown(charId, recipeId, known) }

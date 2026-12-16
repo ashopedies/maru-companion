@@ -38,6 +38,8 @@ import com.example.domain.PriceMeasure
 import com.example.domain.QuoteProvenance
 import com.example.domain.SimProfileDoc
 import com.example.domain.UserPreferences
+import com.example.domain.WatchSourceKind
+import com.example.domain.WatchedItemRecord
 import com.example.domain.WowClass
 import com.example.domain.WowFaction
 import com.example.domain.WowRegion
@@ -185,7 +187,7 @@ class MarketAlertRadarTest {
         assertEquals(1, summary.snipeCount)
         assertEquals(1, summary.spikeCount)
         assertEquals("1 snipe · 1 spike", summary.compactCountLabel())
-        assertEquals("Radar: 1 snipe · 1 spike", MarketAlertEngine.formatSyncAlertSummary(summary))
+        assertEquals("Watch: 1 snipe · 1 spike", MarketAlertEngine.formatSyncAlertSummary(summary))
 
         val spike = summary.alerts.first { it.itemId == 12811 }
         assertEquals(MarketAlertKind.SPIKE, spike.kind)
@@ -505,24 +507,36 @@ class MarketAlertRadarTest {
         }
 
         awaitCondition { vm.uiState.value.activeCharacter != null }
+        // Unwatched items do NOT trigger alerts on market refresh
         vm.refreshMarketAndNews(WowRegion.EU, WowRuleset.Normal, WowFaction.HORDE)
+        awaitCondition { vm.uiState.value.marketItems.containsKey(13468) }
+        assertTrue(vm.uiState.value.marketRadarSummary.isEmpty)
+
+        // Watching Black Lotus (with 100g baseline) surfaces the 65g drop as a Watch snipe alert
+        personalStore.saveWatchedItem(
+            WatchedItemRecord(
+                itemId = 13468,
+                itemName = "Black Lotus",
+                baselineBuyoutCopper = 1_000_000L,
+                watchedAtEpochMs = baseNowMs - 86_400_000L,
+                sourceKind = WatchSourceKind.MARKET
+            )
+        )
         awaitCondition { vm.uiState.value.marketRadarSummary.totalCount > 0 }
 
         val initialRadar = vm.uiState.value.marketRadarSummary
         assertEquals(1, initialRadar.snipeCount)
         assertEquals(13468, initialRadar.alerts.first().itemId)
 
-        // Link & import MaruBridge.lua and verify radar summary is surfaced
+        // Link & import MaruBridge.lua and verify Watch summary is surfaced
         val syncResult = vm.linkAndImportMaruBridgeUriSuspend("content://drive/marubridge")
         Shadows.shadowOf(Looper.getMainLooper()).idle()
         assertTrue(syncResult.isSuccess)
-        assertTrue(syncResult.getOrThrow().contains("Radar: 1 snipe"))
+        assertTrue(syncResult.getOrThrow().contains("Watch: 1 snipe"))
         assertEquals(1, personalStore.state.value.maruBridgeLink?.lastRadarAlertCount)
-        assertEquals("Radar: 1 snipe", personalStore.state.value.maruBridgeLink?.lastRadarSummary)
+        assertEquals("Watch: 1 snipe", personalStore.state.value.maruBridgeLink?.lastRadarSummary)
 
-        // Pin, snooze, then restore via ViewModel actions
-        vm.togglePinnedMarketAlertItem(13468)
-        awaitCondition { vm.uiState.value.marketRadarSummary.pinnedCount == 1 }
+        // Snooze, then restore via ViewModel actions
         assertTrue(vm.uiState.value.marketRadarPrefs.isPinned(13468))
 
         vm.snoozeMarketAlertItem(13468)

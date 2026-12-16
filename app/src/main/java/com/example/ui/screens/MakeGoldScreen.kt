@@ -45,24 +45,21 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.automirrored.rounded.TrendingDown
+import androidx.compose.material.icons.automirrored.rounded.TrendingUp
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkBorder
-import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
-import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.rounded.NotificationsOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -86,39 +83,34 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.clipRect
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.domain.CharacterProfessionEntry
 import com.example.domain.CharacterProfessionProfile
 import com.example.domain.CraftGoldOpportunity
 import com.example.domain.DemandStatus
-import com.example.domain.DropRateBasis
-import com.example.domain.FarmDropObservation
 import com.example.domain.FarmGoldOpportunity
 import com.example.domain.ForeverCatalog
 import com.example.domain.MakeGoldEngine
 import com.example.domain.MakeGoldFilterState
 import com.example.domain.MakeGoldSegment
-import com.example.domain.professionKey
-import com.example.domain.MakeGoldSort
+import com.example.domain.MarketAlert
+import com.example.domain.MarketAlertKind
 import com.example.domain.MarketAlertSensitivity
 import com.example.domain.OpportunityReadiness
-import com.example.domain.PinnedGoldPlan
+import com.example.domain.WatchBaselineSource
+import com.example.domain.WatchSourceKind
+import com.example.domain.WatchedItemStatus
 import com.example.domain.formatGoldCompact
 import com.example.domain.isAllowedDropReferenceUrl
+import com.example.domain.professionKey
 import com.example.ui.MaruUiState
 import com.example.ui.components.MarketRadarStrip
-import com.example.ui.components.WarmHearthAmber
 import com.example.ui.components.isCraftRecipeMaterialsReady
 import com.example.ui.components.rememberReducedMotion
 import com.example.ui.theme.maruColors
@@ -173,6 +165,9 @@ fun MakeGoldScreen(
     onSyncLinkedMaruBridgeNow: (() -> Unit)? = null,
     onSelectRadarSensitivity: (MarketAlertSensitivity) -> Unit = {},
     onTogglePinRadarItem: (Int) -> Unit = {},
+    onToggleWatchItem: (Int, String?, WatchSourceKind, String?) -> Unit = { id, _, _, _ ->
+        onTogglePinRadarItem(id)
+    },
     onSnoozeRadarItem: (Int) -> Unit = {},
     onClearRadarSnoozes: () -> Unit = {},
     onSaveMaterialPresence: ((String, Map<Int, Int>, Set<Int>) -> Unit)? = null
@@ -198,7 +193,9 @@ fun MakeGoldScreen(
     val activeChar = uiState.activeCharacter
     val activeProfile = uiState.activeProfessionProfile
     var showProfessionEditor by remember(activeChar?.id) { mutableStateOf(false) }
-    val pins = uiState.pinnedGoldPlans
+    val watchedIds = remember(uiState.watchedItemIds, uiState.marketRadarPrefs.pinnedItemIds) {
+        uiState.watchedItemIds + uiState.marketRadarPrefs.pinnedItemIds
+    }
     val nowMs = remember(uiState.marketLastSyncedMs) { System.currentTimeMillis() }
     var bankLastImportedMs by remember(activeChar?.id) {
         mutableLongStateOf(
@@ -208,18 +205,6 @@ fun MakeGoldScreen(
         )
     }
     val hasSavedBankSnapshot = bankLastImportedMs > 0L
-
-    val filteredFarms = remember(uiState.farmGoldOpportunities, filter) {
-        val matching = uiState.farmGoldOpportunities.filter { opp ->
-            (!filter.readyOnly || opp.readiness == OpportunityReadiness.READY_NOW) &&
-                (filter.searchQuery.isBlank() ||
-                    opp.spec.title.contains(filter.searchQuery, ignoreCase = true) ||
-                    opp.spec.primaryItemName.contains(filter.searchQuery, ignoreCase = true) ||
-                    opp.dropObservation.sourceName.contains(filter.searchQuery, ignoreCase = true) ||
-                    opp.dropObservation.zone.contains(filter.searchQuery, ignoreCase = true))
-        }
-        MakeGoldEngine.sortFarmOpportunities(matching, filter.sort)
-    }
 
     var craftView by remember(activeChar?.id, activeProfile?.professions) { mutableStateOf(CraftView.BUY) }
     var craftOrder by remember(activeChar?.id, craftView) { mutableStateOf(CraftOrder.GAIN) }
@@ -454,17 +439,26 @@ fun MakeGoldScreen(
             coverageLabel = resolvedCoverageLabel,
             recipes = ordered,
             unpricedRows = decision.unpriced,
-            pinnedRecipeIds = pins.map { it.targetItemId }.toSet(),
+            pinnedRecipeIds = watchedIds,
             onTogglePinCraft = { craftOpp ->
-                val legacyId = "craft_${craftOpp.spec.finishedItemId}_${craftOpp.region.code}_${craftOpp.ruleset.apiName}"
-                val existing = pins.firstOrNull { it.id == "${activeChar?.id.orEmpty()}_$legacyId" || it.id == legacyId }
-                if (existing != null) onUnpinPlan(existing.id) else onPinCraft(craftOpp)
+                onToggleWatchItem(
+                    craftOpp.spec.finishedItemId,
+                    craftOpp.spec.name,
+                    WatchSourceKind.CRAFT,
+                    craftOpp.spec.profession
+                )
             },
             onOpenCraft = { craftOpp ->
                 onUpdateFilter { it.copy(segment = MakeGoldSegment.CRAFT, searchQuery = craftOpp.spec.name) }
             },
             onFindFarm = { itemName ->
-                onUpdateFilter { it.copy(segment = MakeGoldSegment.FARM, searchQuery = itemName) }
+                onUpdateFilter {
+                    it.copy(
+                        segment = MakeGoldSegment.MARKET,
+                        marketCategory = "Farmable",
+                        searchQuery = itemName
+                    )
+                }
             },
             onInspectReagent = { reagentId ->
                 inspectedGoldSpec = null
@@ -479,7 +473,7 @@ fun MakeGoldScreen(
             { recipeId: Int, known: Boolean -> onToggleKnownRecipe(charId, recipeId, known) }
         }
         val resolvedRecipeOverride = spec.recipeOverride?.copy(
-            pinnedRecipeIds = pins.map { it.targetItemId }.toSet(),
+            pinnedRecipeIds = watchedIds,
             activeCharacterName = activeChar?.name,
             knownRecipeIds = activeProfile?.knownRecipeIds.orEmpty(),
             onToggleKnownRecipe = toggleKnownCallback
@@ -492,15 +486,24 @@ fun MakeGoldScreen(
             focusFarm = spec.focusFarm,
             recipeContextOverride = resolvedRecipeOverride,
             onTogglePinCraft = { craftOpp ->
-                val legacyId = "craft_${craftOpp.spec.finishedItemId}_${craftOpp.region.code}_${craftOpp.ruleset.apiName}"
-                val existing = pins.firstOrNull { it.id == "${activeChar?.id.orEmpty()}_$legacyId" || it.id == legacyId }
-                if (existing != null) onUnpinPlan(existing.id) else onPinCraft(craftOpp)
+                onToggleWatchItem(
+                    craftOpp.spec.finishedItemId,
+                    craftOpp.spec.name,
+                    WatchSourceKind.CRAFT,
+                    craftOpp.spec.profession
+                )
             },
             onOpenCraft = { craftOpp ->
                 onUpdateFilter { it.copy(segment = MakeGoldSegment.CRAFT, searchQuery = craftOpp.spec.name) }
             },
             onFindFarm = { itemName ->
-                onUpdateFilter { it.copy(segment = MakeGoldSegment.FARM, searchQuery = itemName) }
+                onUpdateFilter {
+                    it.copy(
+                        segment = MakeGoldSegment.MARKET,
+                        marketCategory = "Farmable",
+                        searchQuery = itemName
+                    )
+                }
             },
             onInspectReagent = { reagentId ->
                 inspectedGoldSpec = null
@@ -510,10 +513,14 @@ fun MakeGoldScreen(
                 openDropTableInBrowser(context, farmOpp.dropObservation.sourceReferenceUrl)
             },
             onTogglePinFarm = { farmOpp ->
-                val legacyId = "farm_${farmOpp.spec.farmId}_${farmOpp.region.code}_${farmOpp.ruleset.apiName}"
-                val existing = pins.firstOrNull { it.id == "${activeChar?.id.orEmpty()}_$legacyId" || it.id == legacyId }
-                if (existing != null) onUnpinPlan(existing.id) else onPinFarm(farmOpp)
+                onToggleWatchItem(
+                    farmOpp.spec.primaryItemId,
+                    farmOpp.spec.primaryItemName,
+                    WatchSourceKind.FARM,
+                    "${farmOpp.dropObservation.sourceName} · ${farmOpp.dropObservation.zone}"
+                )
             },
+            onToggleWatch = onToggleWatchItem,
             onToggleKnownRecipe = toggleKnownCallback,
             isOffline = !uiState.isLiveMarketApi && uiState.marketLastSyncedMs > 0L,
             priceHistory = inspectedGoldHistory?.takeIf { it.itemId == spec.itemId },
@@ -527,109 +534,37 @@ fun MakeGoldScreen(
     }
 
     Column(modifier.fillMaxSize()) {
-        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-            val fontScale = LocalDensity.current.fontScale
-            val useOverflowForSaved = maxWidth < 360.dp || fontScale > 1.2f
-            val savedCount = uiState.pinnedGoldPlans.size
-            val isSavedSelected = filter.segment == MakeGoldSegment.PINNED
-            var savedOverflowExpanded by remember { mutableStateOf(false) }
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 12.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                listOf(
-                    MakeGoldSegment.PROFESSIONS,
-                    MakeGoldSegment.FARM,
-                    MakeGoldSegment.CRAFT,
-                    MakeGoldSegment.MARKET
-                ).forEach { section ->
-                    FilterChip(
-                        selected = filter.segment == section,
-                        onClick = {
-                            onUpdateFilter {
-                                it.copy(segment = section, searchQuery = "", expandedOpportunityId = null)
-                            }
-                        },
-                        label = { Text(section.label) },
-                        modifier = Modifier.testTag("make_gold_segment_${section.name.lowercase()}")
-                    )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            val watchCount = uiState.watchedItems.size
+            MakeGoldSegment.entries.forEach { section ->
+                val isSelected = filter.segment == section
+                val labelText = if (section == MakeGoldSegment.WATCH && watchCount > 0) {
+                    "Watch ($watchCount)"
+                } else {
+                    section.label
                 }
-                if (useOverflowForSaved) {
-                    Box {
-                        FilterChip(
-                            selected = isSavedSelected,
-                            onClick = { savedOverflowExpanded = true },
-                            leadingIcon = {
-                                Icon(
-                                    imageVector = if (isSavedSelected) Icons.Filled.Bookmark else Icons.Filled.MoreVert,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                            },
-                            label = {
-                                Text(
-                                    text = if (isSavedSelected) "Saved" else "More",
-                                    fontWeight = if (isSavedSelected) FontWeight.Bold else FontWeight.Medium
-                                )
-                            },
-                            modifier = Modifier.testTag("make_gold_segment_overflow")
-                        )
-                        DropdownMenu(
-                            expanded = savedOverflowExpanded,
-                            onDismissRequest = { savedOverflowExpanded = false }
-                        ) {
-                            DropdownMenuItem(
-                                modifier = Modifier.testTag("make_gold_segment_pinned"),
-                                leadingIcon = {
-                                    Icon(
-                                        imageVector = if (isSavedSelected) Icons.Filled.Bookmark else Icons.Filled.BookmarkBorder,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                },
-                                text = {
-                                    Text(
-                                        text = if (savedCount > 0) "Saved snapshots ($savedCount)" else "Saved snapshots",
-                                        fontWeight = if (isSavedSelected) FontWeight.Bold else FontWeight.Normal
-                                    )
-                                },
-                                onClick = {
-                                    savedOverflowExpanded = false
-                                    onUpdateFilter { it.copy(segment = MakeGoldSegment.PINNED) }
-                                }
+                FilterChip(
+                    selected = isSelected,
+                    onClick = {
+                        onUpdateFilter {
+                            it.copy(
+                                segment = section,
+                                searchQuery = "",
+                                expandedOpportunityId = null,
+                                focusedWatchItemId = null
                             )
                         }
-                    }
-                } else {
-                    FilterChip(
-                        selected = isSavedSelected,
-                        onClick = { onUpdateFilter { it.copy(segment = MakeGoldSegment.PINNED) } },
-                        leadingIcon = {
-                            Icon(
-                                imageVector = if (isSavedSelected) Icons.Filled.Bookmark else Icons.Filled.BookmarkBorder,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        },
-                        label = {
-                            Text(
-                                text = if (savedCount > 0) "Saved ($savedCount)" else "Saved",
-                                fontWeight = if (isSavedSelected) FontWeight.Bold else FontWeight.Medium
-                            )
-                        },
-                        border = FilterChipDefaults.filterChipBorder(
-                            enabled = true,
-                            selected = isSavedSelected,
-                            selectedBorderWidth = 1.5.dp,
-                            selectedBorderColor = MaterialTheme.colorScheme.primary
-                        ),
-                        modifier = Modifier.testTag("make_gold_segment_pinned")
-                    )
-                }
+                    },
+                    label = { Text(labelText) },
+                    modifier = Modifier.testTag("make_gold_segment_${section.name.lowercase()}")
+                )
             }
         }
         if (filter.segment == MakeGoldSegment.MARKET) {
@@ -638,8 +573,11 @@ fun MakeGoldScreen(
                 onRefreshMarket = onRefreshMarket,
                 onInspectMarketItem = onInspectMarketItem,
                 listState = marketListState,
+                filter = filter,
+                onUpdateFilter = onUpdateFilter,
                 onSelectRadarSensitivity = onSelectRadarSensitivity,
                 onTogglePinRadarItem = onTogglePinRadarItem,
+                onToggleWatchItem = onToggleWatchItem,
                 onSnoozeRadarItem = onSnoozeRadarItem,
                 onClearRadarSnoozes = onClearRadarSnoozes
             )
@@ -653,16 +591,17 @@ fun MakeGoldScreen(
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            if (!uiState.marketRadarSummary.isEmpty) {
+            if (!uiState.marketRadarSummary.isEmpty && filter.segment != MakeGoldSegment.WATCH) {
                 item(key = "make_gold_radar_strip") {
                     MarketRadarStrip(
                         summary = uiState.marketRadarSummary,
                         onOpenMarketRadar = {
                             onUpdateFilter {
                                 it.copy(
-                                    segment = MakeGoldSegment.MARKET,
+                                    segment = MakeGoldSegment.WATCH,
                                     searchQuery = "",
-                                    expandedOpportunityId = null
+                                    expandedOpportunityId = null,
+                                    focusedWatchItemId = uiState.marketRadarSummary.alerts.firstOrNull()?.itemId
                                 )
                             }
                         }
@@ -768,7 +707,13 @@ fun MakeGoldScreen(
                     order = materialOrder,
                     onOrder = { materialOrder = it },
                     onFarm = { name ->
-                        onUpdateFilter { it.copy(segment = MakeGoldSegment.FARM, searchQuery = name) }
+                        onUpdateFilter {
+                            it.copy(
+                                segment = MakeGoldSegment.MARKET,
+                                marketCategory = "Farmable",
+                                searchQuery = name
+                            )
+                        }
                     },
                     onInspectMaterial = openMaterialSheet,
                     observation = materialObservation,
@@ -806,14 +751,14 @@ fun MakeGoldScreen(
                     }
                 }
             }
-            // 4. Filter, Search, and Sort Controls (Farm & Craft views)
-            if (!materialView && filter.segment != MakeGoldSegment.PINNED) {
+            // 4. Filter, Search, and Sort Controls (Craft view)
+            if (filter.segment == MakeGoldSegment.CRAFT) {
                 item(key = "make_gold_controls") {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedTextField(
                             value = filter.searchQuery,
                             onValueChange = { q -> onUpdateFilter { it.copy(searchQuery = q) } },
-                            placeholder = { Text(if (filter.segment == MakeGoldSegment.FARM) "Find a farm, item or zone" else "Find a recipe or ingredient") },
+                            placeholder = { Text("Find a recipe or ingredient") },
                             leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
                             trailingIcon = {
                                 if (filter.searchQuery.isNotEmpty()) {
@@ -828,17 +773,11 @@ fun MakeGoldScreen(
                                 .testTag("make_gold_search_input")
                         )
 
-                        if (filter.segment == MakeGoldSegment.FARM) {
-                            GoldMenu("Sort · ${filter.sort.label}", MakeGoldSort.entries.filter { it != MakeGoldSort.READINESS }, { it.label }) { mode ->
-                                onUpdateFilter { it.copy(sort = mode) }
-                            }
-                        } else {
-                            Row(Modifier.horizontalScroll(rememberScrollState())) {
-                                GoldMenu(craftView.label, CraftView.entries.filter { it != CraftView.TRANSMUTES || activeProfile?.hasProfession("Alchemy") == true }, { it.label }) { craftView = it }
-                                if (inBook && professions.isNotEmpty()) GoldMenu(bookProfession ?: "Profession", professions, { it }) { bookProfession = it }
-                                if (!inBook) GoldMenu("Sort · ${craftOrder.label}", CraftOrder.entries, { it.label }) { craftOrder = it }
-                                if (activeChar != null) TextButton({ showProfessionEditor = true }, modifier = Modifier.testTag("edit_professions_button")) { Text("Edit professions") }
-                            }
+                        Row(Modifier.horizontalScroll(rememberScrollState())) {
+                            GoldMenu(craftView.label, CraftView.entries.filter { it != CraftView.TRANSMUTES || activeProfile?.hasProfession("Alchemy") == true }, { it.label }) { craftView = it }
+                            if (inBook && professions.isNotEmpty()) GoldMenu(bookProfession ?: "Profession", professions, { it }) { bookProfession = it }
+                            if (!inBook) GoldMenu("Sort · ${craftOrder.label}", CraftOrder.entries, { it.label }) { craftOrder = it }
+                            if (activeChar != null) TextButton({ showProfessionEditor = true }, modifier = Modifier.testTag("edit_professions_button")) { Text("Edit professions") }
                         }
                     }
                 }
@@ -921,14 +860,13 @@ fun MakeGoldScreen(
                         }
                     ) { _, opp ->
                         val cardId = "craft_${opp.spec.finishedItemId}"
-                        val legacyId = "craft_${opp.spec.finishedItemId}_${opp.region.code}_${opp.ruleset.apiName}"
-                        val pin = pins.firstOrNull { it.id == "${activeChar?.id.orEmpty()}_$legacyId" || it.id == legacyId }
+                        val isWatched = opp.spec.finishedItemId in watchedIds
                         CraftOpportunityCard(
                             opp = opp,
                             nowMs = nowMs,
                             activeProfile = activeProfile,
                             isExpanded = filter.expandedOpportunityId == cardId,
-                            isPinned = pin != null,
+                            isWatched = isWatched,
                             onToggleExpand = {
                                 onUpdateFilter {
                                     it.copy(
@@ -936,8 +874,13 @@ fun MakeGoldScreen(
                                     )
                                 }
                             },
-                            onTogglePin = {
-                                if (pin != null) onUnpinPlan(pin.id) else onPinCraft(opp)
+                            onToggleWatch = {
+                                onToggleWatchItem(
+                                    opp.spec.finishedItemId,
+                                    opp.spec.name,
+                                    WatchSourceKind.CRAFT,
+                                    opp.spec.profession
+                                )
                             },
                             onInspectItem = {
                                 openUnifiedGoldSheet(opp.spec.finishedItemId, opp.spec.name, opp, null, null)
@@ -954,87 +897,125 @@ fun MakeGoldScreen(
                 }
             }
 
-            if (filter.segment == MakeGoldSegment.FARM) {
-                if (filteredFarms.isEmpty()) {
-                    item(key = "empty_farms") {
-                        EmptyGoldStateCard(
-                            title = "No matching farm spots",
-                            body = "Try a different item or edit gathering skills in Crafting for ${activeChar?.name ?: "your character"}."
-                        )
-                    }
-                } else {
-                    items(filteredFarms, key = { it.spec.farmId }) { opp ->
-                        val legacyId = "farm_${opp.spec.farmId}_${opp.region.code}_${opp.ruleset.apiName}"
-                        val pin = pins.firstOrNull { it.id == "${activeChar?.id.orEmpty()}_$legacyId" || it.id == legacyId }
-                        FarmOpportunityCard(
-                            opp = opp,
-                            nowMs = nowMs,
-                            activeProfile = activeProfile,
-                            isExpanded = filter.expandedOpportunityId == opp.spec.farmId,
-                            isPinned = pin != null,
-                            onToggleExpand = {
-                                onUpdateFilter {
-                                    it.copy(
-                                        expandedOpportunityId = if (it.expandedOpportunityId == opp.spec.farmId) null else opp.spec.farmId
-                                    )
-                                }
-                            },
-                            onOpenDropTable = {
-                                openDropTableInBrowser(context, opp.dropObservation.sourceReferenceUrl)
-                            },
-                            onTogglePin = {
-                                if (pin != null) onUnpinPlan(pin.id) else onPinFarm(opp)
-                            },
-                            onInspectItem = {
-                                openUnifiedGoldSheet(opp.spec.primaryItemId, opp.spec.primaryItemName, null, opp, null)
-                            }
-                        )
-                    }
-                    item(key = "farm_drop_data_attribution") {
-                        Text(
-                            text = MakeGoldEngine.DROP_DATA_ATTRIBUTION,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.maruColors.mutedText,
+            if (filter.segment == MakeGoldSegment.WATCH) {
+                item(key = "watch_tab_header") {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = "Watch",
+                                style = MaterialTheme.typography.titleLarge,
+                                color = MaterialTheme.colorScheme.onBackground,
+                                modifier = Modifier.testTag("watch_tab_heading")
+                            )
+                            Text(
+                                text = "Maru records today's price when you watch an item and alerts you on Campfire only when a meaningful swing happens.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(top = 4.dp, bottom = 8.dp)
-                                .testTag("farm_drop_data_attribution")
-                        )
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            MarketAlertSensitivity.entries.forEach { preset ->
+                                FilterChip(
+                                    selected = uiState.marketRadarPrefs.sensitivity == preset,
+                                    onClick = { onSelectRadarSensitivity(preset) },
+                                    label = { Text(preset.label) },
+                                    modifier = Modifier.testTag("radar_sensitivity_${preset.storageKey}")
+                                )
+                            }
+                        }
+                        if (uiState.marketRadarSummary.snoozedCount > 0) {
+                            TextButton(
+                                onClick = onClearRadarSnoozes,
+                                contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
+                                modifier = Modifier.testTag("radar_clear_snoozes_button")
+                            ) {
+                                Text(
+                                    text = "Restore snoozed alerts (${uiState.marketRadarSummary.snoozedCount})",
+                                    style = MaterialTheme.typography.labelMedium
+                                )
+                            }
+                        }
                     }
                 }
-            }
 
-            if (filter.segment == MakeGoldSegment.PINNED) {
-                item(key = "saved_snapshots_header") {
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                if (uiState.marketRadarSummary.alerts.isNotEmpty()) {
+                    item(key = "watch_active_swings_header") {
                         Text(
-                            text = "Saved price snapshots",
-                            style = MaterialTheme.typography.titleLarge,
-                            color = MaterialTheme.colorScheme.onBackground,
-                            modifier = Modifier.testTag("saved_snapshots_heading")
+                            text = "Active swings · ${uiState.marketRadarSummary.compactCountLabel()}",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.testTag("watch_active_swings_section")
                         )
-                        Text(
-                            text = "Dated craft and farm price records saved for offline reference.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                    }
+                    items(
+                        items = uiState.marketRadarSummary.alerts,
+                        key = { "watch_alert_${it.itemId}_${it.kind.name}" }
+                    ) { alert ->
+                        WatchSwingAlertCard(
+                            alert = alert,
+                            isFocused = filter.focusedWatchItemId == alert.itemId,
+                            onInspect = {
+                                openUnifiedGoldSheet(alert.itemId, alert.itemName, null, null, null)
+                            },
+                            onSnooze = { onSnoozeRadarItem(alert.itemId) }
                         )
                     }
                 }
-                if (uiState.pinnedGoldPlans.isEmpty()) {
-                    item(key = "empty_pinned") {
+
+                val orderedStatuses = uiState.watchStatuses.sortedWith(
+                    compareByDescending<WatchedItemStatus> { it.record.itemId == filter.focusedWatchItemId }
+                        .thenByDescending { it.activeAlert != null }
+                        .thenByDescending { it.record.watchedAtEpochMs }
+                )
+
+                if (orderedStatuses.isEmpty()) {
+                    item(key = "empty_watch") {
                         EmptyGoldStateCard(
-                            title = "No saved price snapshots yet",
-                            body = "Save any Farm or Craft card to keep its dated prices, source, and breakdown offline."
+                            title = "Nothing watched yet",
+                            body = "Tap Watch on any Market item, Crafting recipe, Gear upgrade, or Item sheet. Maru records today's price as your baseline and alerts you only on meaningful price swings."
                         )
                     }
                 } else {
-                    items(uiState.pinnedGoldPlans, key = { it.id }) { plan ->
-                        PinnedPlanCard(
-                            plan = plan,
+                    item(key = "watched_items_header") {
+                        Text(
+                            text = "Watched items (${orderedStatuses.size})",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.testTag("watch_items_heading")
+                        )
+                    }
+                    items(
+                        items = orderedStatuses,
+                        key = { "watched_item_${it.record.itemId}" }
+                    ) { status ->
+                        WatchItemCard(
+                            status = status,
                             nowMs = nowMs,
-                            onUnpin = { onUnpinPlan(plan.id) },
-                            onInspectItem = {
-                                openUnifiedGoldSheet(plan.targetItemId, plan.title, null, null, null)
+                            isFocused = filter.focusedWatchItemId == status.record.itemId,
+                            onInspect = {
+                                openUnifiedGoldSheet(
+                                    status.record.itemId,
+                                    status.record.itemName,
+                                    null,
+                                    null,
+                                    null
+                                )
+                            },
+                            onUnwatch = {
+                                onToggleWatchItem(
+                                    status.record.itemId,
+                                    status.record.itemName,
+                                    status.record.sourceKind,
+                                    status.record.sourceNote
+                                )
                             }
                         )
                     }
@@ -1058,301 +1039,263 @@ fun MakeGoldScreen(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun FarmOpportunityCard(
-    opp: FarmGoldOpportunity,
-    nowMs: Long,
-    activeProfile: CharacterProfessionProfile?,
-    isExpanded: Boolean,
-    isPinned: Boolean,
-    onToggleExpand: () -> Unit,
-    onOpenDropTable: () -> Unit,
-    onTogglePin: () -> Unit,
-    onInspectItem: () -> Unit = {}
+private fun WatchSwingAlertCard(
+    alert: MarketAlert,
+    isFocused: Boolean,
+    onInspect: () -> Unit,
+    onSnooze: () -> Unit
 ) {
-    val obs = opp.dropObservation
-    val dropSummary = MakeGoldEngine.formatDropChanceSummary(obs)
-    val quoteAgeLabel = if (opp.observedAtEpochMs != null) {
-        MakeGoldEngine.formatObservationAge(opp.observedAtEpochMs, nowMs, opp.isStale)
-    } else null
-    val baseItem = com.example.ui.components.HearthItemCatalogIndex.resolveBaseItemFacts(
-        itemId = opp.spec.primaryItemId,
-        fallbackName = opp.spec.primaryItemName
-    )
+    val isSnipe = alert.kind == MarketAlertKind.SNIPE
+    val accentColor = if (isSnipe) MaterialTheme.maruColors.dealGreen else MaterialTheme.maruColors.volatilityAmber
+    val containerColor = if (isSnipe) {
+        MaterialTheme.maruColors.dealGreenContainer.copy(alpha = 0.55f)
+    } else {
+        MaterialTheme.maruColors.volatilityAmberContainer.copy(alpha = 0.55f)
+    }
+    val pctRounded = abs(alert.pctVsBaseline).roundToInt()
+    val pctLabel = if (isSnipe) "-$pctRounded%" else "+$pctRounded%"
+    val deltaSign = if (alert.deltaCopper >= 0L) "+" else "-"
+    val deltaLabel = "$deltaSign${formatGoldCompact(abs(alert.deltaCopper))}"
 
     Surface(
         shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surface,
+        color = containerColor,
         border = BorderStroke(
-            width = if (isExpanded) 1.5.dp else 1.dp,
-            color = if (isExpanded) MaterialTheme.colorScheme.primary else MaterialTheme.maruColors.cardBorder
+            width = if (isFocused) 2.dp else 1.dp,
+            color = if (isFocused) MaterialTheme.colorScheme.primary else accentColor.copy(alpha = 0.6f)
         ),
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onToggleExpand)
-            .testTag("farm_card_${opp.spec.farmId}")
+            .clickable(onClick = onInspect)
+            .testTag("radar_alert_row_${alert.itemId}")
     ) {
-        Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            // Header: Unified Item Icon + Target Item + Creature/Gathering Source + Zone
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalAlignment = Alignment.Top
+            Icon(
+                imageVector = if (isSnipe) Icons.AutoMirrored.Rounded.TrendingDown else Icons.AutoMirrored.Rounded.TrendingUp,
+                contentDescription = alert.kind.label,
+                tint = accentColor,
+                modifier = Modifier.size(22.dp)
+            )
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
-                com.example.ui.components.HearthItemIcon(
-                    slot = baseItem.slot,
-                    rarity = baseItem.rarity,
-                    itemName = baseItem.name,
-                    category = baseItem.categoryLabel,
-                    size = 38.dp,
-                    modifier = Modifier
-                        .clickable(onClickLabel = "Inspect ${baseItem.name}", onClick = onInspectItem)
-                        .testTag("farm_item_sheet_${opp.spec.farmId}")
+                Text(
+                    text = alert.itemName,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        text = baseItem.name,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = com.example.ui.components.itemRarityColor(baseItem.rarity),
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.clickable(onClick = onInspectItem)
-                    )
-                    Text(
-                        text = "${obs.sourceName} (${opp.spec.sourceKind.label})",
-                        style = MaterialTheme.typography.bodySmall,
-                        fontWeight = FontWeight.Medium,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Text(
-                        text = "Zone: ${obs.zone}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                TextButton(
-                    onClick = onInspectItem,
-                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
-                    modifier = Modifier.testTag("farm_item_sheet_btn_${opp.spec.farmId}")
-                ) {
-                    Text("Item", style = MaterialTheme.typography.labelMedium)
-                }
+                Text(
+                    text = "${formatGoldCompact(alert.currentBuyoutCopper)} · $pctLabel ($deltaLabel ${alert.baselineSource.shortLabel})",
+                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = maruTabularFontFamily()),
+                    fontWeight = FontWeight.SemiBold,
+                    color = accentColor,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = "${alert.kind.actionHint} · Baseline ${formatGoldCompact(alert.baselineCopper)}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            IconButton(
+                onClick = onSnooze,
+                modifier = Modifier.testTag("radar_snooze_${alert.itemId}")
+            ) {
                 Icon(
-                    imageVector = if (isExpanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
-                    contentDescription = if (isExpanded) "Collapse details" else "Expand details",
+                    imageVector = Icons.Rounded.NotificationsOff,
+                    contentDescription = "Snooze alert for 24 hours",
                     tint = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-            }
-
-            // Status Badges: Compact Recipe/Skill Status Icon + Drop Rate + Demand
-            FlowRow(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                com.example.ui.components.RecipeStatusIcon(
-                    status = com.example.domain.deriveFarmRecipeStatus(opp, activeProfile),
-                    modifier = Modifier.testTag("farm_recipe_status_${opp.spec.farmId}")
-                )
-                DropBasisBadge(obs)
-                DemandBadge(opp.demand)
-            }
-
-            // Strictly Separated Metrics: (1) Drop Chance, (2) Auction Price, (3) Sales Demand
-            Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                border = BorderStroke(0.75.dp, MaterialTheme.maruColors.cardBorder),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(
-                    modifier = Modifier.padding(10.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    // 1. Drop Chance (independent of auction price)
-                    Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                        Text(
-                            text = "Drop chance",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.maruColors.mutedText
-                        )
-                        Text(
-                            text = dropSummary,
-                            style = MaterialTheme.typography.bodySmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = when (obs.basis) {
-                                DropRateBasis.FOREVER_OBSERVED -> MaterialTheme.maruColors.dealGreen
-                                DropRateBasis.CLASSIC_ERA_FALLBACK -> MaterialTheme.maruColors.volatilityAmber
-                                DropRateBasis.FOREVER_UNKNOWN -> MaterialTheme.colorScheme.onSurface
-                            },
-                            modifier = Modifier.testTag("farm_drop_rate_${opp.spec.farmId}")
-                        )
-                        if (obs.basis == DropRateBasis.CLASSIC_ERA_FALLBACK) {
-                            Text(
-                                text = "Classic baseline estimate — not yet verified by Forever kill logs.",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.maruColors.volatilityAmber
-                            )
-                        }
-                    }
-
-                    HorizontalDivider(color = MaterialTheme.maruColors.cardBorder.copy(alpha = 0.6f))
-
-                    // 2. Auction Price (verified active-pool unit buyout ONLY; never gold/hour)
-                    Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                        Text(
-                            text = "Auction price (${opp.region.code} ${opp.ruleset.apiName})",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.maruColors.mutedText
-                        )
-                        Text(
-                            text = if (quoteAgeLabel != null) {
-                                "${opp.priceStatusLabel} · $quoteAgeLabel"
-                            } else {
-                                opp.priceStatusLabel
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = if (opp.verifiedUnitBuyoutCopper != null) {
-                                MaterialTheme.maruColors.coinGold
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            },
-                            modifier = Modifier.testTag("farm_price_${opp.spec.farmId}")
-                        )
-                        GoldTrendStrip(
-                            marketAvg7dCopper = opp.marketAvg7dCopper,
-                            pctVsAvg = opp.pctVsAvg,
-                            priceHistoryCopper = opp.priceHistoryCopper,
-                            testTag = "farm_trend_${opp.spec.farmId}"
-                        )
-                    }
-
-                    HorizontalDivider(color = MaterialTheme.maruColors.cardBorder.copy(alpha = 0.6f))
-
-                    // 3. Sales Demand (kept separate from drop chance & asking price)
-                    Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
-                        Text(
-                            text = "Sales demand",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.maruColors.mutedText
-                        )
-                        Text(
-                            text = opp.demand.evidenceSummary,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.testTag("farm_demand_${opp.spec.farmId}")
-                        )
-                    }
-                }
-            }
-
-            // Primary Actions: Exact Source Link ("View drop table") + Offline Pin
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                OutlinedButton(
-                    onClick = onOpenDropTable,
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(48.dp)
-                        .testTag("view_drop_table_${opp.spec.farmId}")
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.OpenInNew,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = "View drop table",
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                Button(
-                    onClick = onTogglePin,
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(48.dp)
-                        .testTag("pin_farm_button_${opp.spec.farmId}")
-                ) {
-                    Icon(
-                        imageVector = if (isPinned) Icons.Filled.Bookmark else Icons.Filled.BookmarkBorder,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = if (isPinned) "Pinned" else "Save snapshot",
-                        maxLines = 1,
-                        softWrap = false,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-
-            AnimatedVisibility(visible = isExpanded) {
-                Column(
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                    modifier = Modifier.padding(top = 2.dp)
-                ) {
-                    HorizontalDivider(color = MaterialTheme.maruColors.cardBorder)
-                    Text(
-                        text = "Route: ${opp.spec.title}",
-                        style = MaterialTheme.typography.bodySmall,
-                        fontWeight = FontWeight.Medium,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Text(
-                        text = "Requirements: ${opp.readinessReason}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Text(
-                        text = opp.fitReason,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Text(
-                        text = "Reference: ${obs.sourceReferenceName} (${obs.gameVersionLabel})",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.maruColors.mutedText
-                    )
-                }
             }
         }
     }
 }
 
 @Composable
-private fun DropBasisBadge(obs: FarmDropObservation) {
-    val (bg, fg) = when (obs.basis) {
-        DropRateBasis.FOREVER_OBSERVED ->
-            MaterialTheme.maruColors.dealGreenContainer to MaterialTheme.maruColors.dealGreen
-        DropRateBasis.CLASSIC_ERA_FALLBACK ->
-            MaterialTheme.maruColors.volatilityAmberContainer to MaterialTheme.maruColors.volatilityAmber
-        DropRateBasis.FOREVER_UNKNOWN ->
-            MaterialTheme.colorScheme.surfaceVariant to MaterialTheme.colorScheme.onSurfaceVariant
+private fun WatchItemCard(
+    status: WatchedItemStatus,
+    nowMs: Long,
+    isFocused: Boolean,
+    onInspect: () -> Unit,
+    onUnwatch: () -> Unit
+) {
+    val record = status.record
+    val baseItem = com.example.ui.components.HearthItemCatalogIndex.resolveBaseItemFacts(
+        itemId = record.itemId,
+        fallbackName = record.itemName
+    )
+    val deltaCopper = status.deltaCopper
+    val pct = status.pctVsBaseline
+    val deltaColor = when {
+        status.activeAlert?.kind == MarketAlertKind.SNIPE -> MaterialTheme.maruColors.dealGreen
+        status.activeAlert?.kind == MarketAlertKind.SPIKE -> MaterialTheme.maruColors.volatilityAmber
+        pct != null && pct <= -5.0 -> MaterialTheme.maruColors.dealGreen
+        pct != null && pct >= 5.0 -> MaterialTheme.maruColors.volatilityAmber
+        else -> MaterialTheme.colorScheme.onSurfaceVariant
     }
-    Surface(shape = RoundedCornerShape(999.dp), color = bg) {
-        Text(
-            text = MakeGoldEngine.formatDropRateBadge(obs),
-            style = MaterialTheme.typography.labelSmall,
-            fontWeight = FontWeight.SemiBold,
-            color = fg,
-            modifier = Modifier
-                .padding(horizontal = 8.dp, vertical = 3.dp)
-                .testTag("farm_drop_badge_${obs.farmId}")
-        )
+
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(
+            width = if (isFocused) 2.dp else 1.dp,
+            color = if (isFocused) MaterialTheme.colorScheme.primary else MaterialTheme.maruColors.cardBorder
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onInspect)
+            .testTag("watch_item_card_${record.itemId}")
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                com.example.ui.components.HearthItemIcon(
+                    slot = baseItem.slot,
+                    rarity = baseItem.rarity,
+                    itemName = baseItem.name,
+                    category = baseItem.categoryLabel,
+                    size = 38.dp
+                )
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Text(
+                        text = baseItem.name,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = com.example.ui.components.itemRarityColor(baseItem.rarity),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    val subtitle = buildString {
+                        append(record.sourceKind.label)
+                        if (!record.sourceNote.isNullOrBlank()) {
+                            append(" · ")
+                            append(record.sourceNote)
+                        }
+                    }
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                IconButton(
+                    onClick = onUnwatch,
+                    modifier = Modifier.testTag("unwatch_item_button_${record.itemId}")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.DeleteOutline,
+                        contentDescription = "Remove from Watch",
+                        tint = MaterialTheme.maruColors.alertRed
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = status.currentBuyoutCopper?.let { formatGoldCompact(it) } ?: "No live quote yet",
+                        style = MaterialTheme.typography.bodyMedium.copy(fontFamily = maruTabularFontFamily()),
+                        fontWeight = FontWeight.Bold,
+                        color = if (status.currentBuyoutCopper != null) {
+                            MaterialTheme.maruColors.coinGold
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        }
+                    )
+                    val baselineText = if (status.baselineCopper != null) {
+                        val prefix = when (status.baselineSource) {
+                            WatchBaselineSource.CAPTURED -> "Baseline"
+                            WatchBaselineSource.SEVEN_DAY_MEDIAN -> "7d median"
+                            WatchBaselineSource.SEVEN_DAY_AVG -> "7d avg"
+                            WatchBaselineSource.NONE -> "Baseline"
+                        }
+                        "$prefix: ${formatGoldCompact(status.baselineCopper)}"
+                    } else {
+                        "Baseline will capture on next AH sync"
+                    }
+                    Text(
+                        text = baselineText,
+                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = maruTabularFontFamily()),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                if (deltaCopper != null && pct != null) {
+                    val sign = if (deltaCopper >= 0L) "+" else "-"
+                    val pctSign = if (pct >= 0.0) "+" else ""
+                    Text(
+                        text = "$pctSign${pct.roundToInt()}% ($sign${formatGoldCompact(abs(deltaCopper))})",
+                        style = MaterialTheme.typography.labelMedium.copy(fontFamily = maruTabularFontFamily()),
+                        fontWeight = FontWeight.Bold,
+                        color = deltaColor,
+                        modifier = Modifier.testTag("watch_item_delta_${record.itemId}")
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                val statusFooter = buildString {
+                    if (status.isSnoozed) {
+                        append("Alert snoozed")
+                    } else if (status.activeAlert != null) {
+                        append(status.activeAlert.kind.actionHint)
+                    } else {
+                        append("Quiet — inside normal range")
+                    }
+                    if (status.observedAtEpochMs != null) {
+                        append(" · ")
+                        append(MakeGoldEngine.formatObservationAge(status.observedAtEpochMs, nowMs, status.isStale))
+                    }
+                }
+                Text(
+                    text = statusFooter,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.maruColors.mutedText,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                TextButton(
+                    onClick = onInspect,
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                    modifier = Modifier.testTag("watch_inspect_button_${record.itemId}")
+                ) {
+                    Text("Inspect", style = MaterialTheme.typography.labelMedium)
+                }
+            }
+        }
     }
 }
 
@@ -1363,9 +1306,9 @@ private fun CraftOpportunityCard(
     nowMs: Long,
     activeProfile: CharacterProfessionProfile?,
     isExpanded: Boolean,
-    isPinned: Boolean,
+    isWatched: Boolean,
     onToggleExpand: () -> Unit,
-    onTogglePin: () -> Unit,
+    onToggleWatch: () -> Unit,
     onInspectItem: () -> Unit = {},
     onInspectReagent: (Int) -> Unit = {},
     activeCharacterName: String? = null,
@@ -1845,19 +1788,19 @@ private fun CraftOpportunityCard(
                             Text("Item sheet")
                         }
                         Button(
-                            onClick = onTogglePin,
+                            onClick = onToggleWatch,
                             modifier = Modifier
                                 .weight(1f)
                                 .testTag("pin_craft_button_${opp.spec.finishedItemId}")
                         ) {
                             Icon(
-                                imageVector = if (isPinned) Icons.Filled.Bookmark else Icons.Filled.BookmarkBorder,
+                                imageVector = if (isWatched) Icons.Filled.Bookmark else Icons.Filled.BookmarkBorder,
                                 contentDescription = null,
                                 modifier = Modifier.size(16.dp)
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
-                                text = if (isPinned) "Saved" else "Save snapshot",
+                                text = if (isWatched) "Watching" else "Watch",
                                 maxLines = 1,
                                 softWrap = false
                             )
@@ -1886,109 +1829,7 @@ internal fun craftDecisionVerdict(opp: CraftGoldOpportunity): String {
     }
 }
 
-@Composable
-private fun PinnedPlanCard(
-    plan: PinnedGoldPlan,
-    nowMs: Long,
-    onUnpin: () -> Unit,
-    onInspectItem: () -> Unit = {}
-) {
-    val baseItem = com.example.ui.components.HearthItemCatalogIndex.resolveBaseItemFacts(
-        itemId = plan.targetItemId,
-        fallbackName = plan.title
-    )
-    Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)),
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onInspectItem)
-            .testTag("pinned_plan_card_${plan.id}")
-    ) {
-        Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                com.example.ui.components.HearthItemIcon(
-                    slot = baseItem.slot,
-                    rarity = baseItem.rarity,
-                    itemName = baseItem.name,
-                    category = baseItem.categoryLabel,
-                    size = 36.dp
-                )
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "${plan.kind.label}: ${plan.title}",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = com.example.ui.components.itemRarityColor(baseItem.rarity)
-                    )
-                    Text(
-                        text = "${plan.characterName} · ${plan.region.code} ${plan.ruleset.apiName}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                }
-                IconButton(
-                    onClick = onUnpin,
-                    modifier = Modifier.testTag("unpin_plan_${plan.id}")
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.DeleteOutline,
-                        contentDescription = "Remove saved snapshot",
-                        tint = MaterialTheme.maruColors.alertRed
-                    )
-                }
-            }
-            Text(
-                text = plan.summaryLine,
-                style = MaterialTheme.typography.bodySmall.copy(fontFamily = maruTabularFontFamily()),
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-            Text(
-                text = plan.calculationBreakdown,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            val isPlanStale = (plan.observedAtEpochMs ?: 0L).let { it > 0L && (nowMs - it) > 24 * 60 * 60_000L }
-            Text(
-                text = "${plan.sourceLabel} · ${
-                    MakeGoldEngine.formatObservationAge(plan.observedAtEpochMs, nowMs, isStale = isPlanStale)
-                } · Available offline",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.maruColors.mutedText
-            )
-        }
-    }
-}
 
-@Composable
-private fun ReadinessBadge(readiness: OpportunityReadiness) {
-    val (bg, fg) = when (readiness) {
-        OpportunityReadiness.READY_NOW ->
-            MaterialTheme.maruColors.dealGreenContainer to MaterialTheme.maruColors.dealGreen
-        OpportunityReadiness.REQUIRES_RECIPE_OR_SKILL ->
-            MaterialTheme.maruColors.volatilityAmberContainer to MaterialTheme.maruColors.volatilityAmber
-        OpportunityReadiness.REQUIREMENTS_UNKNOWN ->
-            MaterialTheme.colorScheme.surfaceVariant to MaterialTheme.colorScheme.onSurfaceVariant
-    }
-    Surface(shape = RoundedCornerShape(999.dp), color = bg) {
-        Text(
-            text = readiness.label,
-            style = MaterialTheme.typography.labelSmall,
-            fontWeight = FontWeight.Bold,
-            color = fg,
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-        )
-    }
-}
 
 @Composable
 private fun DemandBadge(demand: com.example.domain.DemandAssessment) {

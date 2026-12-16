@@ -635,6 +635,10 @@ class GearTabOverhaulTest {
         ).assertIsDisplayed()
         composeRule.onNodeWithTag("gear_upgrade_card_1447", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNode(
+            hasAnyAncestor(hasTestTag("gear_item_level_1447")) and hasText("ilvl 56"),
+            useUnmergedTree = true
+        ).assertIsDisplayed()
+        composeRule.onNode(
             hasAnyAncestor(hasTestTag("gear_req_level_1447")) and hasText("Equip now"),
             useUnmergedTree = true
         ).assertIsDisplayed()
@@ -670,6 +674,10 @@ class GearTabOverhaulTest {
 
         composeRule.onNodeWithTag("sim_lazy_column").performScrollToNode(hasTestTag("gear_upgrade_card_13006"))
         composeRule.onNode(
+            hasAnyAncestor(hasTestTag("gear_item_level_13006")) and hasText("ilvl 57"),
+            useUnmergedTree = true
+        ).assertIsDisplayed()
+        composeRule.onNode(
             hasAnyAncestor(hasTestTag("gear_req_level_13006")) and hasText("Req Lv 57"),
             useUnmergedTree = true
         ).assertIsDisplayed()
@@ -689,11 +697,87 @@ class GearTabOverhaulTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("sim_lazy_column").performScrollToNode(hasTestTag("gear_upgrade_card_11815"))
         composeRule.onNode(
+            hasAnyAncestor(hasTestTag("gear_item_level_11815")) and hasText("ilvl 58"),
+            useUnmergedTree = true
+        ).assertIsDisplayed()
+        composeRule.onNode(
             hasTestTag("gear_drop_source_11815") and hasText("19.8% drop", substring = true),
             useUnmergedTree = true
         ).assertIsDisplayed()
         composeRule.onNodeWithTag("gear_upgrade_card_11815").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("compare_raw_stat_deltas", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun gearBrowserEntry_preservesAndFormatsItemLevel_withCatalogFallbackAndZeroGuard() {
+        val shaman = testCharacter(WowClass.SHAMAN, "Enhancement", 53)
+        val config = SimConfig(FightStyle.PATCHWERK, levelingMode = true, leveling = true, bossLevelDelta = 0)
+        val scorer = gearScoreFor(shaman, config, saved = null)
+
+        val explicitIlvlItem = CatalogItem(
+            itemId = 9882,
+            name = "Lunar Mantle",
+            slot = GearSlot.SHOULDERS,
+            itemLevel = 44,
+            requiredLevel = 39,
+            rarity = ItemRarity.UNCOMMON,
+            acquireType = ItemAcquireType.AH_BOE,
+            sourceLocation = "Auction House",
+            bossOrQuestName = "World Drop",
+            suitableClasses = setOf(WowClass.SHAMAN),
+            expectedOutscaleLevel = 49,
+            stats = CharacterStats(strength = 10.0, intellect = 10.0, armor = 43.0)
+        )
+        val explicitEntry = GearUpgradeBrowser.wrapAhOffer(
+            offer = UpgradeCandidateResult(explicitIlvlItem, "Old Shoulders", 12.0, 15.0, "pts", "", 4_500L, null),
+            scorer = scorer,
+            equippedBySlot = emptyMap(),
+            currentHit = null
+        )
+        assertEquals(44, explicitEntry.itemLevel)
+        assertEquals("ilvl 44", explicitEntry.itemLevelLabel())
+
+        // Known catalog item with missing (0) itemLevel falls back cleanly to ForeverCatalog itemLevel
+        val catalogFallbackItem = CatalogItem(
+            itemId = 11815,
+            name = "Hand of Justice",
+            slot = GearSlot.TRINKET1,
+            itemLevel = 0,
+            requiredLevel = 53,
+            rarity = ItemRarity.RARE,
+            acquireType = ItemAcquireType.AH_BOE,
+            sourceLocation = "Auction House",
+            bossOrQuestName = "Catalog fallback",
+            suitableClasses = setOf(WowClass.SHAMAN),
+            expectedOutscaleLevel = 64,
+            stats = CharacterStats(attackPower = 38.0, hastePct = 2.0)
+        )
+        val fallbackEntry = GearUpgradeBrowser.wrapAhOffer(
+            offer = UpgradeCandidateResult(catalogFallbackItem, "Empty slot", 20.0, 25.0, "pts", "", 100_000L, null),
+            scorer = scorer,
+            equippedBySlot = emptyMap(),
+            currentHit = null
+        )
+        assertEquals(58, fallbackEntry.itemLevel)
+        assertEquals("ilvl 58", fallbackEntry.itemLevelLabel())
+
+        // Unknown item with itemLevel == 0 omits ilvl pill instead of showing "ilvl 0"
+        val zeroIlvlItem = explicitIlvlItem.copy(itemId = 999_999, name = "Mystery Shoulders", itemLevel = 0)
+        val zeroEntry = GearUpgradeBrowser.wrapAhOffer(
+            offer = UpgradeCandidateResult(zeroIlvlItem, "Empty slot", 10.0, 10.0, "pts", "", 10_000L, null),
+            scorer = scorer,
+            equippedBySlot = emptyMap(),
+            currentHit = null
+        )
+        assertEquals(0, zeroEntry.itemLevel)
+        assertNull(zeroEntry.itemLevelLabel())
+
+        // Dungeon catalog entries also preserve itemLevel
+        val dungeonEntries = GearUpgradeBrowser.buildDungeonCatalogEntries(shaman, scorer, currentHit = null)
+        val hoj = dungeonEntries.firstOrNull { it.offer.item.itemId == 11815 }
+        assertNotNull(hoj)
+        assertEquals(58, hoj!!.itemLevel)
+        assertEquals("ilvl 58", hoj.itemLevelLabel())
     }
 }

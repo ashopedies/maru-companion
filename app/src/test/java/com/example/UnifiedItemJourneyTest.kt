@@ -256,7 +256,7 @@ class UnifiedItemJourneyTest {
             MaruTheme(darkTheme = true) {
                 MakeGoldScreen(
                     uiState = state,
-                    listState = farmListState,
+                    marketListState = farmListState,
                     onUpdateFilter = vm::updateMakeGoldFilter,
                     onRefreshMarket = {},
                     onSaveProfessions = { _, _, _, _ -> },
@@ -266,6 +266,16 @@ class UnifiedItemJourneyTest {
                     onOpenArmory = {},
                     onInspectMarketItem = vm::inspectMarketItem
                 )
+                state.inspectingMarketItemId?.let { id ->
+                    MaruItemDetailSheet(
+                        data = buildUnifiedItemSheetData(
+                            itemId = id,
+                            uiState = state,
+                            isOffline = true
+                        ),
+                        onDismiss = { vm.inspectMarketItem(null) }
+                    )
+                }
             }
         }
         composeRule.waitUntil(3_000L) {
@@ -283,15 +293,21 @@ class UnifiedItemJourneyTest {
         composeRule.waitUntil(3_000L) {
             vm.uiState.value.farmGoldOpportunities.any { it.spec.farmId == "farm_badlands_earth" }
         }
-        vm.updateMakeGoldFilter { it.copy(segment = MakeGoldSegment.FARM, searchQuery = "") }
+        vm.updateMakeGoldFilter {
+            it.copy(
+                segment = MakeGoldSegment.MARKET,
+                marketCategory = "Farmable",
+                searchQuery = ""
+            )
+        }
         composeRule.waitForIdle()
 
-        // Scroll down to a lower farm item, record scroll index, open unified item sheet, dismiss, verify position preserved
-        composeRule.onNodeWithTag("make_gold_list").performScrollToKey("farm_badlands_earth")
+        // Scroll to Elemental Earth in Market -> Farmable, open unified item sheet, dismiss, verify position preserved
+        composeRule.onNodeWithTag("market_lazy_column").performScrollToKey(7067)
         composeRule.waitForIdle()
         val scrollIndexBefore = farmListState.firstVisibleItemIndex
 
-        composeRule.onNodeWithTag("farm_item_sheet_farm_badlands_earth").performClick()
+        composeRule.onNodeWithTag("market_item_card_7067").performClick()
         composeRule.waitForIdle()
 
         composeRule.onNodeWithTag("item_sheet_base_facts").performScrollTo().assertIsDisplayed()

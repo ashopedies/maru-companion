@@ -29,6 +29,8 @@ import com.example.domain.ResetTimerInfo
 import com.example.domain.SimConfig
 import com.example.domain.SimProfileDoc
 import com.example.domain.SimResult
+import com.example.domain.WatchedItemRecord
+import com.example.domain.WatchedItemStatus
 import com.example.domain.WowFaction
 import com.example.domain.WowRegion
 import com.example.domain.WowRuleset
@@ -102,6 +104,8 @@ data class MaruUiState(
     val farmGoldOpportunities: List<FarmGoldOpportunity> = emptyList(),
     val craftGoldOpportunities: List<CraftGoldOpportunity> = emptyList(),
     val pinnedGoldPlans: List<PinnedGoldPlan> = emptyList(),
+    val watchedItems: List<WatchedItemRecord> = emptyList(),
+    val watchStatuses: List<WatchedItemStatus> = emptyList(),
     val signedInGoogleUid: String? = null,
     val cloudBackupMetadata: CloudBackupMetadata = CloudBackupMetadata(),
     val isCloudBackupBusy: Boolean = false,
@@ -158,7 +162,10 @@ data class MaruUiState(
     val pinnedCampfireGreeting: CampfirePinnedGreeting? = null,
     val statusMessage: String? = null,
     val errorBanner: String? = null
-)
+) {
+    val watchedItemIds: Set<Int>
+        get() = watchedItems.mapTo(mutableSetOf()) { it.itemId }
+}
 
 data class CampfirePinnedGreeting(
     val characterKey: String,

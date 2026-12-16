@@ -215,7 +215,9 @@ data class MaruItemSheetData(
     val priceHistory: ItemPriceHistoryRecord? = null,
     val referenceNowMs: Long = System.currentTimeMillis(),
     val showPriceHistory: Boolean = false,
-    val slotHistory: GearSlotHistorySectionData? = null
+    val slotHistory: GearSlotHistorySectionData? = null,
+    val isWatched: Boolean = false,
+    val onToggleWatch: (() -> Unit)? = null
 )
 
 /**
@@ -420,6 +422,8 @@ fun HearthItemSummaryRow(
     pointsDeltaLabel: String? = null,
     isVerifiedPositiveDelta: Boolean? = null,
     sourceLabel: String? = null,
+    itemLevelLabel: String? = null,
+    itemLevelTag: String? = null,
     inventoryLocation: ItemInventoryLocation? = null,
     iconSize: Dp = 44.dp
 ) {
@@ -478,6 +482,13 @@ fun HearthItemSummaryRow(
                             HearthMetaPill(
                                 text = kindPill,
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        if (!itemLevelLabel.isNullOrBlank()) {
+                            HearthMetaPill(
+                                text = itemLevelLabel,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = itemLevelTag?.let { Modifier.testTag(it) } ?: Modifier
                             )
                         }
                         if (!sourceLabel.isNullOrBlank()) {
@@ -715,6 +726,26 @@ fun MaruItemDetailSheetContent(
                         } else null,
                         iconSize = 48.dp
                     )
+                }
+                if (data.onToggleWatch != null && data.baseItem.itemId > 0) {
+                    IconButton(
+                        onClick = data.onToggleWatch,
+                        modifier = Modifier.testTag("item_sheet_watch_button")
+                    ) {
+                        Icon(
+                            imageVector = if (data.isWatched) Icons.Filled.Bookmark else Icons.Filled.BookmarkBorder,
+                            contentDescription = if (data.isWatched) {
+                                "Stop watching ${data.baseItem.name}"
+                            } else {
+                                "Watch ${data.baseItem.name}"
+                            },
+                            tint = if (data.isWatched) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            }
+                        )
+                    }
                 }
                 IconButton(
                     onClick = onClose,
@@ -1435,7 +1466,7 @@ private fun RecipeContextCard(
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
-                                text = if (isPinned) "Pinned" else "Save snapshot",
+                                text = if (isPinned) "Watching" else "Watch",
                                 maxLines = 1,
                                 softWrap = false
                             )
@@ -1529,6 +1560,14 @@ private fun FarmContextCard(context: ItemFarmContext) {
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
+        opp.crossProfessionNote?.takeIf { it.isNotBlank() }?.let { note ->
+            Text(
+                text = note,
+                style = MaterialTheme.typography.bodySmall,
+                fontWeight = FontWeight.Medium,
+                color = MaterialTheme.colorScheme.primary
+            )
+        }
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -1563,7 +1602,7 @@ private fun FarmContextCard(context: ItemFarmContext) {
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
-                        text = if (context.isPinned) "Pinned" else "Save snapshot",
+                        text = if (context.isPinned) "Watching" else "Watch",
                         maxLines = 1,
                         softWrap = false
                     )
@@ -2166,6 +2205,7 @@ fun buildUnifiedItemSheetData(
     focusCraft: CraftGoldOpportunity? = null,
     focusFarm: FarmGoldOpportunity? = null,
     recipeContextOverride: ItemRecipeContext? = null,
+    onToggleWatch: ((Int, String, com.example.domain.WatchSourceKind, String?) -> Unit)? = null,
     onTogglePinCraft: ((CraftGoldOpportunity) -> Unit)? = null,
     onOpenCraft: ((CraftGoldOpportunity) -> Unit)? = null,
     onFindFarm: ((String) -> Unit)? = null,
@@ -2245,14 +2285,14 @@ fun buildUnifiedItemSheetData(
         hasActiveDealOrSpike = hasActiveDealOrSpike(marketItem)
     )
 
-    val pinnedItemIds = uiState.pinnedGoldPlans.map { it.targetItemId }.toSet()
+    val watchedIds = uiState.watchedItemIds + uiState.marketRadarPrefs.pinnedItemIds
     val relatedRecipes = rememberOrComputeRelatedRecipes(itemId, focusCraft, uiState.craftGoldOpportunities)
     val recipeCtx = recipeContextOverride ?: if (relatedRecipes.isNotEmpty()) {
         val isCraftedOutput = relatedRecipes.any { it.spec.finishedItemId == itemId }
         ItemRecipeContext(
             heading = if (isCraftedOutput) "Crafting recipe" else "Used in crafting",
             recipes = relatedRecipes,
-            pinnedRecipeIds = pinnedItemIds,
+            pinnedRecipeIds = watchedIds,
             activeCharacterName = activeHero?.name,
             knownRecipeIds = uiState.activeProfessionProfile?.knownRecipeIds.orEmpty(),
             onToggleKnownRecipe = onToggleKnownRecipe,
@@ -2263,15 +2303,26 @@ fun buildUnifiedItemSheetData(
         )
     } else null
 
-    val resolvedFarm = focusFarm ?: uiState.farmGoldOpportunities.firstOrNull { it.spec.primaryItemId == itemId }
+    val resolvedFarm = focusFarm
+        ?: uiState.farmGoldOpportunities.firstOrNull { it.spec.primaryItemId == itemId }
+        ?: MakeGoldEngine.farmSpecs()
+            .filter { it.primaryItemId == itemId }
+            .takeIf { it.isNotEmpty() }
+            ?.let { matchingSpecs ->
+                MakeGoldEngine.evaluateFarms(
+                    character = activeHero,
+                    profile = uiState.activeProfessionProfile,
+                    marketMap = uiState.marketItems,
+                    region = uiState.region,
+                    ruleset = uiState.ruleset,
+                    specs = matchingSpecs
+                ).firstOrNull()
+            }
     val farmCtx = resolvedFarm?.let { farmOpp ->
-        val legacyId = "farm_${farmOpp.spec.farmId}_${farmOpp.region.code}_${farmOpp.ruleset.apiName}"
-        val isPinned = uiState.pinnedGoldPlans.any {
-            it.id == "${activeHero?.id.orEmpty()}_$legacyId" || it.id == legacyId
-        }
+        val isWatchedFarm = farmOpp.spec.primaryItemId in watchedIds
         ItemFarmContext(
             opportunity = farmOpp,
-            isPinned = isPinned,
+            isPinned = isWatchedFarm,
             onOpenDropTable = onOpenDropTable?.let { cb -> { cb(farmOpp) } },
             onTogglePinFarm = onTogglePinFarm?.let { cb -> { cb(farmOpp) } }
         )
@@ -2301,6 +2352,18 @@ fun buildUnifiedItemSheetData(
         )
     } else null
 
+    val watchSourceKind = when {
+        resolvedFarm != null -> com.example.domain.WatchSourceKind.FARM
+        focusCraft != null || relatedRecipes.any { it.spec.finishedItemId == itemId } -> com.example.domain.WatchSourceKind.CRAFT
+        matchingUpgrade != null || base.slot != null -> com.example.domain.WatchSourceKind.GEAR
+        else -> com.example.domain.WatchSourceKind.MARKET
+    }
+    val watchSourceNote = when {
+        resolvedFarm != null -> "${resolvedFarm.dropObservation.sourceName} · ${resolvedFarm.dropObservation.zone}"
+        focusCraft != null -> focusCraft.spec.profession
+        else -> null
+    }
+
     return MaruItemSheetData(
         baseItem = base,
         equippedInstance = equippedInstance,
@@ -2311,7 +2374,11 @@ fun buildUnifiedItemSheetData(
         priceHistory = priceHistory,
         referenceNowMs = nowMs,
         showPriceHistory = showPriceHistory,
-        slotHistory = slotHistory
+        slotHistory = slotHistory,
+        isWatched = itemId in watchedIds,
+        onToggleWatch = onToggleWatch?.let { cb ->
+            { cb(itemId, base.name, watchSourceKind, watchSourceNote) }
+        }
     )
 }
 

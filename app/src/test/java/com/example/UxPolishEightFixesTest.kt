@@ -287,27 +287,28 @@ class UxPolishEightFixesTest {
             }
         }
 
-        composeRule.onNodeWithTag("make_gold_segment_pinned")
-            .assertIsDisplayed()
-            .assertTextContains("Saved")
+        // Consolidated 4-tab bar: My materials, Crafting, Market, Watch (no Farm/Saved/More overflow)
+        composeRule.onNodeWithTag("make_gold_segment_professions").assertExists()
+        composeRule.onNodeWithTag("make_gold_segment_craft").assertExists()
+        composeRule.onNodeWithTag("make_gold_segment_market").assertExists()
+        composeRule.onNodeWithTag("make_gold_segment_watch")
+            .assertExists()
+            .assertTextContains("Watch")
             .performClick()
         composeRule.waitForIdle()
-        assertEquals(MakeGoldSegment.PINNED, filterState.segment)
-        composeRule.onNodeWithTag("saved_snapshots_heading")
+        assertEquals(MakeGoldSegment.WATCH, filterState.segment)
+        composeRule.onNodeWithTag("watch_tab_heading")
             .assertIsDisplayed()
-            .assertTextEquals("Saved price snapshots")
+            .assertTextEquals("Watch")
+        composeRule.onNodeWithTag("make_gold_segment_farm").assertDoesNotExist()
+        composeRule.onNodeWithTag("make_gold_segment_pinned").assertDoesNotExist()
+        composeRule.onNodeWithTag("make_gold_segment_overflow").assertDoesNotExist()
 
         filterState = MakeGoldFilterState(segment = MakeGoldSegment.CRAFT)
         narrow = true
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("make_gold_segment_overflow")
-            .assertIsDisplayed()
-            .assertTextContains("More")
-            .performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("make_gold_segment_pinned")
-            .assertIsDisplayed()
-            .assertTextContains("Saved snapshots")
+        composeRule.onNodeWithTag("make_gold_segment_watch").assertExists()
+        composeRule.onNodeWithTag("make_gold_segment_overflow").assertDoesNotExist()
     }
 
     @Test

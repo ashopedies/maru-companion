@@ -24,6 +24,8 @@ import com.example.domain.PinnedGoldPlan
 import com.example.domain.ScannedProfessionRecipes
 import com.example.domain.ScannedRecipeReagent
 import com.example.domain.ScannedTradeSkillRecipe
+import com.example.domain.WatchSourceKind
+import com.example.domain.WatchedItemRecord
 import com.example.domain.WowClass
 import com.example.domain.WowFaction
 import com.example.domain.WowRegion
@@ -111,7 +113,8 @@ data class PersonalLocalState(
     val maruGreetingHistory: MaruGreetingMemory = MaruGreetingMemory(),
     val cloudBackup: CloudBackupMetadata = CloudBackupMetadata(),
     val maruBridgeLink: MaruBridgeLinkMetadata? = null,
-    val marketRadar: MarketRadarPreferences = MarketRadarPreferences()
+    val marketRadar: MarketRadarPreferences = MarketRadarPreferences(),
+    val watchedItems: List<WatchedItemRecord> = emptyList()
 ) {
     /**
      * Resolves the Armory profile belonging specifically to [character], never returning
@@ -230,13 +233,79 @@ interface PersonalStore {
     fun updateCloudBackupMetadata(transform: (CloudBackupMetadata) -> CloudBackupMetadata)
     fun saveMaruBridgeLink(metadata: MaruBridgeLinkMetadata?) {}
     fun updateMarketRadar(transform: (MarketRadarPreferences) -> MarketRadarPreferences) {}
+    fun saveWatchedItem(record: WatchedItemRecord) {}
+    fun removeWatchedItem(itemId: Int) {}
+    fun updateWatchedItems(transform: (List<WatchedItemRecord>) -> List<WatchedItemRecord>) {}
+}
+
+internal fun migrateLegacyPinsToWatchedItems(
+    existingWatched: List<WatchedItemRecord>,
+    legacyPinnedPlans: List<PinnedGoldPlan>,
+    legacyRadarPinnedIds: Set<Int>,
+    fallbackEpochMs: Long = 0L
+): List<WatchedItemRecord> {
+    val byId = LinkedHashMap<Int, WatchedItemRecord>()
+    existingWatched.forEach { record ->
+        if (record.itemId > 0 && record.itemId !in byId) {
+            byId[record.itemId] = record
+        }
+    }
+    legacyPinnedPlans.forEach { plan ->
+        val id = plan.targetItemId
+        if (id > 0 && id !in byId) {
+            val sourceKind = when (plan.kind) {
+                GoldPlanKind.CRAFT -> WatchSourceKind.CRAFT
+                GoldPlanKind.FARM -> WatchSourceKind.FARM
+                else -> WatchSourceKind.MIGRATED
+            }
+            val resolvedName = plan.title.trim().takeIf { it.isNotBlank() }
+                ?: ItemDisplayResolver.verifiedEnglishBaseName(id)
+                ?: "Item #$id"
+            byId[id] = WatchedItemRecord(
+                itemId = id,
+                itemName = resolvedName,
+                baselineBuyoutCopper = null,
+                watchedAtEpochMs = plan.pinnedAtEpochMs.takeIf { it > 0L } ?: fallbackEpochMs,
+                sourceKind = sourceKind,
+                sourceNote = plan.subtitle.trim().takeIf { it.isNotBlank() }
+            )
+        }
+    }
+    legacyRadarPinnedIds.sorted().forEach { id ->
+        if (id > 0 && id !in byId) {
+            byId[id] = WatchedItemRecord(
+                itemId = id,
+                itemName = ItemDisplayResolver.verifiedEnglishBaseName(id) ?: "Item #$id",
+                baselineBuyoutCopper = null,
+                watchedAtEpochMs = fallbackEpochMs,
+                sourceKind = WatchSourceKind.MIGRATED
+            )
+        }
+    }
+    return byId.values
+        .sortedWith(compareByDescending<WatchedItemRecord> { it.watchedAtEpochMs }.thenBy { it.itemId })
+        .take(80)
 }
 
 private fun migrateInitialState(initial: PersonalLocalState): PersonalLocalState {
-    val legacy = initial.savedArmoryProfile ?: return initial
-    val key = legacy.profileStorageKey() ?: return initial
-    if (key in initial.savedArmoryProfiles) return initial
-    return initial.copy(savedArmoryProfiles = initial.savedArmoryProfiles + (key to legacy))
+    var state = initial
+    val legacy = state.savedArmoryProfile
+    val key = legacy?.profileStorageKey()
+    if (legacy != null && key != null && key !in state.savedArmoryProfiles) {
+        state = state.copy(savedArmoryProfiles = state.savedArmoryProfiles + (key to legacy))
+    }
+    if (state.watchedItems.isEmpty() && (state.pinnedPlans.isNotEmpty() || state.marketRadar.pinnedItemIds.isNotEmpty())) {
+        val migrated = migrateLegacyPinsToWatchedItems(
+            existingWatched = emptyList(),
+            legacyPinnedPlans = state.pinnedPlans,
+            legacyRadarPinnedIds = state.marketRadar.pinnedItemIds
+        )
+        state = state.copy(
+            watchedItems = migrated,
+            marketRadar = state.marketRadar.copy(pinnedItemIds = migrated.map { it.itemId }.toSet())
+        )
+    }
+    return state
 }
 
 class InMemoryPersonalStore(
@@ -545,6 +614,27 @@ class InMemoryPersonalStore(
 
     override fun updateMarketRadar(transform: (MarketRadarPreferences) -> MarketRadarPreferences) {
         _state.update { cur -> cur.copy(marketRadar = transform(cur.marketRadar)) }
+    }
+
+    override fun saveWatchedItem(record: WatchedItemRecord) {
+        if (record.itemId <= 0) return
+        updateWatchedItems { cur ->
+            (listOf(record) + cur.filterNot { it.itemId == record.itemId }).take(80)
+        }
+    }
+
+    override fun removeWatchedItem(itemId: Int) {
+        updateWatchedItems { cur -> cur.filterNot { it.itemId == itemId } }
+    }
+
+    override fun updateWatchedItems(transform: (List<WatchedItemRecord>) -> List<WatchedItemRecord>) {
+        _state.update { cur ->
+            val updated = transform(cur.watchedItems).distinctBy { it.itemId }.take(80)
+            cur.copy(
+                watchedItems = updated,
+                marketRadar = cur.marketRadar.copy(pinnedItemIds = updated.map { it.itemId }.toSet())
+            )
+        }
     }
 }
 
@@ -1026,6 +1116,8 @@ class SharedPreferencesPersonalStore(
         state.lastAppOpenEpochMs?.let { editor.putLong(KEY_LAST_APP_OPEN_MS, it) }
         editor.putString(KEY_MARU_GREETING_HISTORY, encodeMaruGreetingMemoryJson(state.maruGreetingHistory).toString())
         editor.putString(KEY_MARKET_RADAR_PREFS, encodeMarketRadarPreferences(state.marketRadar))
+        editor.putString(KEY_WATCHED_ITEMS, encodeWatchedItemsJson(state.watchedItems))
+        editor.putBoolean(KEY_WATCH_MIGRATION_DONE, true)
         editor.apply()
     }
 
@@ -1053,6 +1145,34 @@ class SharedPreferencesPersonalStore(
         _state.update { cur -> cur.copy(marketRadar = updated) }
         prefs.edit()
             .putString(KEY_MARKET_RADAR_PREFS, encodeMarketRadarPreferences(updated))
+            .apply()
+    }
+
+    override fun saveWatchedItem(record: WatchedItemRecord) {
+        if (record.itemId <= 0) return
+        updateWatchedItems { cur ->
+            (listOf(record) + cur.filterNot { it.itemId == record.itemId }).take(80)
+        }
+    }
+
+    override fun removeWatchedItem(itemId: Int) {
+        updateWatchedItems { cur -> cur.filterNot { it.itemId == itemId } }
+    }
+
+    override fun updateWatchedItems(transform: (List<WatchedItemRecord>) -> List<WatchedItemRecord>) {
+        val current = _state.value
+        val updated = transform(current.watchedItems).distinctBy { it.itemId }.take(80)
+        val syncedRadar = current.marketRadar.copy(pinnedItemIds = updated.map { it.itemId }.toSet())
+        _state.update { cur ->
+            cur.copy(
+                watchedItems = updated,
+                marketRadar = syncedRadar
+            )
+        }
+        prefs.edit()
+            .putString(KEY_WATCHED_ITEMS, encodeWatchedItemsJson(updated))
+            .putString(KEY_MARKET_RADAR_PREFS, encodeMarketRadarPreferences(syncedRadar))
+            .putBoolean(KEY_WATCH_MIGRATION_DONE, true)
             .apply()
     }
 
@@ -1261,6 +1381,26 @@ class SharedPreferencesPersonalStore(
             }
         }.getOrNull() ?: MaruGreetingMemory()
 
+        val decodedPinnedPlans = decodePinnedPlans(prefs.getString(KEY_PINNED_PLANS, null))
+        val decodedRadar = decodeMarketRadarPreferences(prefs.getString(KEY_MARKET_RADAR_PREFS, null))
+        val decodedWatched = decodeWatchedItemsJson(prefs.getString(KEY_WATCHED_ITEMS, null))
+        val watchMigrationDone = prefs.getBoolean(KEY_WATCH_MIGRATION_DONE, false)
+        val resolvedWatched = if (!watchMigrationDone) {
+            val migrated = migrateLegacyPinsToWatchedItems(
+                existingWatched = decodedWatched,
+                legacyPinnedPlans = decodedPinnedPlans,
+                legacyRadarPinnedIds = decodedRadar.pinnedItemIds
+            )
+            prefs.edit()
+                .putString(KEY_WATCHED_ITEMS, encodeWatchedItemsJson(migrated))
+                .putBoolean(KEY_WATCH_MIGRATION_DONE, true)
+                .apply()
+            migrated
+        } else {
+            decodedWatched
+        }
+        val resolvedRadar = decodedRadar.copy(pinnedItemIds = resolvedWatched.map { it.itemId }.toSet())
+
         return PersonalLocalState(
             enchantReminders = prefs.getBoolean("reminders.enchants", true),
             levelingSelections = prefs.all.keys.filter { it.startsWith("leveling.selection.") }.associate {
@@ -1288,14 +1428,15 @@ class SharedPreferencesPersonalStore(
             professionProfiles = decodeProfessionProfiles(prefs.getString(KEY_PROFESSION_PROFILES, null)),
             farmRunLogs = decodeFarmRunLogs(prefs.getString(KEY_FARM_RUN_LOGS, null)),
             cachedFarmDrops = decodeFarmDropObservations(prefs.getString(KEY_CACHED_FARM_DROPS, null)),
-            pinnedPlans = decodePinnedPlans(prefs.getString(KEY_PINNED_PLANS, null)),
+            pinnedPlans = decodedPinnedPlans,
             savedArmoryProfile = legacyProfile,
             savedArmoryProfiles = v2Profiles,
             mainCharacterId = savedMainId,
             characterOrder = savedOrder,
             cloudBackup = decodeCloudBackupMetadata(prefs.getString(KEY_CLOUD_BACKUP_META, null)),
             maruBridgeLink = decodeMaruBridgeLinkMetadata(prefs.getString(KEY_MARUBRIDGE_LINK_META, null)),
-            marketRadar = decodeMarketRadarPreferences(prefs.getString(KEY_MARKET_RADAR_PREFS, null))
+            marketRadar = resolvedRadar,
+            watchedItems = resolvedWatched
         )
     }
 
@@ -1967,6 +2108,8 @@ class SharedPreferencesPersonalStore(
         private const val KEY_FARM_RUN_LOGS = "farm_run_logs_json"
         private const val KEY_CACHED_FARM_DROPS = "cached_farm_drop_observations_json"
         private const val KEY_PINNED_PLANS = "pinned_gold_plans_json"
+        private const val KEY_WATCHED_ITEMS = "watched_items_json"
+        private const val KEY_WATCH_MIGRATION_DONE = "watched_items_migrated_v1"
         private const val KEY_SAVED_ARMORY_PROFILE = "saved_armory_profile_json"
         private const val KEY_CLOUD_BACKUP_META = "cloud_backup_metadata_json"
         private const val KEY_MARUBRIDGE_LINK_META = "marubridge_link_metadata_json"
@@ -2175,6 +2318,61 @@ internal fun mergePersonalStateIdempotent(
         .sortedByDescending { it.pinnedAtEpochMs }
         .take(40)
 
+    // Unified Watch items: merge incoming + current by itemId, migrating legacy incoming pins if needed
+    val normalizedIncomingWatched = if (incoming.watchedItems.isNotEmpty()) {
+        incoming.watchedItems
+    } else if (incoming.pinnedPlans.isNotEmpty() || incoming.marketRadar.pinnedItemIds.isNotEmpty()) {
+        migrateLegacyPinsToWatchedItems(
+            existingWatched = emptyList(),
+            legacyPinnedPlans = incoming.pinnedPlans,
+            legacyRadarPinnedIds = incoming.marketRadar.pinnedItemIds
+        )
+    } else {
+        emptyList()
+    }
+    val mergedWatchedMap = LinkedHashMap<Int, WatchedItemRecord>()
+    current.watchedItems.forEach { rec ->
+        if (rec.itemId > 0) mergedWatchedMap[rec.itemId] = rec
+    }
+    normalizedIncomingWatched.forEach { inc ->
+        if (inc.itemId <= 0) return@forEach
+        val cur = mergedWatchedMap[inc.itemId]
+        if (cur == null) {
+            mergedWatchedMap[inc.itemId] = inc
+        } else {
+            val useIncoming = inc.watchedAtEpochMs > cur.watchedAtEpochMs
+            mergedWatchedMap[inc.itemId] = WatchedItemRecord(
+                itemId = inc.itemId,
+                itemName = (if (useIncoming) inc.itemName else cur.itemName).ifBlank { cur.itemName.ifBlank { inc.itemName } },
+                baselineBuyoutCopper = if (useIncoming) {
+                    inc.baselineBuyoutCopper ?: cur.baselineBuyoutCopper
+                } else {
+                    cur.baselineBuyoutCopper ?: inc.baselineBuyoutCopper
+                },
+                watchedAtEpochMs = maxOf(cur.watchedAtEpochMs, inc.watchedAtEpochMs),
+                sourceKind = if (useIncoming) inc.sourceKind else cur.sourceKind,
+                sourceNote = (if (useIncoming) inc.sourceNote else cur.sourceNote) ?: cur.sourceNote ?: inc.sourceNote
+            )
+        }
+    }
+    val mergedWatched = mergedWatchedMap.values
+        .sortedWith(compareByDescending<WatchedItemRecord> { it.watchedAtEpochMs }.thenBy { it.itemId })
+        .take(80)
+
+    val mergedSnoozes = (current.marketRadar.snoozedUntilByItemId.keys + incoming.marketRadar.snoozedUntilByItemId.keys)
+        .associateWith { id ->
+            maxOf(
+                current.marketRadar.snoozedUntilByItemId[id] ?: 0L,
+                incoming.marketRadar.snoozedUntilByItemId[id] ?: 0L
+            )
+        }
+        .filterValues { it > 0L }
+    val mergedRadar = MarketRadarPreferences(
+        sensitivity = incoming.marketRadar.sensitivity,
+        pinnedItemIds = mergedWatched.map { it.itemId }.toSet(),
+        snoozedUntilByItemId = mergedSnoozes
+    )
+
     // Farm run logs: deduplicate by id, newest first
     val mergedLogs = (incoming.farmRunLogs + current.farmRunLogs)
         .distinctBy { it.id }
@@ -2273,8 +2471,67 @@ internal fun mergePersonalStateIdempotent(
         professionProfiles = mergedProfs,
         pinnedPlans = mergedPins,
         farmRunLogs = mergedLogs,
-        levelingSelections = mergedLeveling
+        levelingSelections = mergedLeveling,
+        marketRadar = mergedRadar,
+        watchedItems = mergedWatched
     )
+}
+
+internal fun encodeWatchedItemJson(record: WatchedItemRecord): JSONObject = JSONObject()
+    .put("itemId", record.itemId)
+    .put("itemName", record.itemName)
+    .put("baselineBuyoutCopper", record.baselineBuyoutCopper ?: JSONObject.NULL)
+    .put("watchedAtEpochMs", record.watchedAtEpochMs)
+    .put("sourceKind", record.sourceKind.name)
+    .put("sourceNote", record.sourceNote ?: JSONObject.NULL)
+
+internal fun decodeWatchedItemJson(obj: JSONObject): WatchedItemRecord? {
+    val itemId = obj.optInt("itemId", 0)
+    if (itemId <= 0) return null
+    val rawName = obj.optString("itemName").trim()
+    val resolvedName = rawName.ifBlank {
+        ItemDisplayResolver.verifiedEnglishBaseName(itemId) ?: "Item #$itemId"
+    }
+    val baseline = if (!obj.has("baselineBuyoutCopper") || obj.isNull("baselineBuyoutCopper")) {
+        null
+    } else {
+        obj.optLong("baselineBuyoutCopper", 0L).takeIf { it > 0L }
+    }
+    val sourceKind = runCatching {
+        WatchSourceKind.valueOf(obj.optString("sourceKind", WatchSourceKind.MARKET.name))
+    }.getOrDefault(WatchSourceKind.MARKET)
+    val sourceNote = if (!obj.has("sourceNote") || obj.isNull("sourceNote")) {
+        null
+    } else {
+        obj.optString("sourceNote").trim().takeIf { it.isNotBlank() }
+    }
+    return WatchedItemRecord(
+        itemId = itemId,
+        itemName = resolvedName,
+        baselineBuyoutCopper = baseline,
+        watchedAtEpochMs = obj.optLong("watchedAtEpochMs", 0L).coerceAtLeast(0L),
+        sourceKind = sourceKind,
+        sourceNote = sourceNote
+    )
+}
+
+internal fun encodeWatchedItemsJson(items: List<WatchedItemRecord>): String {
+    val arr = JSONArray()
+    items.distinctBy { it.itemId }.take(80).forEach { arr.put(encodeWatchedItemJson(it)) }
+    return arr.toString()
+}
+
+internal fun decodeWatchedItemsJson(raw: String?): List<WatchedItemRecord> {
+    if (raw.isNullOrBlank()) return emptyList()
+    return runCatching {
+        val arr = JSONArray(raw)
+        buildList {
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                decodeWatchedItemJson(obj)?.let(::add)
+            }
+        }.distinctBy { it.itemId }.take(80)
+    }.getOrDefault(emptyList())
 }
 
 internal fun mergeScannedRecipes(

@@ -20,20 +20,16 @@ import com.example.data.talentFingerprintOf
 import com.example.data.SketchbookMemoryKind
 import com.example.data.SketchbookMemoryRecord
 import com.example.data.SyncSourceOutcome
-import com.example.data.comparisonKey
-import com.example.data.formatCraftVerdictComparison
 import com.example.data.isPartialEquipmentSnapshot
 import com.example.data.marketPoolKey
 import com.example.domain.CharacterPlayIntent
 import com.example.domain.CharacterProfessionEntry
 import com.example.domain.CharacterProfessionProfile
-import com.example.domain.CraftGoldOpportunity
 import com.example.domain.EquippedSlotItem
 import com.example.domain.ForeverCharacter
 import com.example.domain.GearScore
 import com.example.domain.GearSlot
 import com.example.domain.ItemDisplayResolver
-import com.example.domain.MakeGoldEngine
 import com.example.domain.MarketItemSnapshot
 import com.example.domain.SimConfig
 import com.example.domain.WowFaction
@@ -50,7 +46,6 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlin.math.abs
 
 internal class CampfireController(
     private val scope: CoroutineScope,
@@ -157,61 +152,6 @@ internal class CampfireController(
             ownedMaterials.filterValues { it > 0 }.keys
         val bankHash = HearthCompanion.computeBankInventoryHash(ownedMaterials, existingPresent)
         if (bankHash != null && bankHash != nextBaseline.lastBankImportHash) {
-            val totalCount = ownedMaterials.entries.filter { it.key > 0 && it.value > 0 }.sumOf { it.value }
-            val distinctCount = (ownedMaterials.filterValues { it > 0 }.keys + existingPresent).count { it > 0 }
-            val existingKnown = existingProfile?.knownRecipeIds.orEmpty()
-            val profProfile = CharacterProfessionProfile(
-                hero.id,
-                entries,
-                existingKnown,
-                ownedMaterials,
-                existingProfile?.scannedRecipes.orEmpty(),
-                existingPresent
-            )
-            val currentMarketItems = goldController.marketAndNews.value.items
-            val bestCraft = if (currentMarketItems.isNotEmpty() && (existingKnown.isNotEmpty() || profProfile.scannedRecipes.isNotEmpty())) {
-                MakeGoldEngine.evaluateCrafts(
-                    hero,
-                    profProfile,
-                    currentMarketItems,
-                    hero.region,
-                    hero.ruleset,
-                    nowMs = clockMillis()
-                ).filter {
-                    !it.isStale &&
-                        !it.usesCachedFallbackPrice &&
-                        it.cachedFallbackAgeLabel == null &&
-                        it.isRecipeConfirmedKnown &&
-                        it.markedGain != null &&
-                        it.reagents.any { r -> r.ownedQty > 0 && !MakeGoldEngine.isVendorSourcedItem(r.itemId) } &&
-                        profProfile.hasProfession(it.spec.profession)
-                }.maxByOrNull { abs(it.markedGain ?: 0L) }
-            } else null
-            val gainVal = bestCraft?.markedGain
-            val caption = buildString {
-                if (totalCount > 0) {
-                    append("$distinctCount reagent types ($totalCount items) scanned")
-                } else {
-                    append("$distinctCount reagent types marked present")
-                }
-                if (bestCraft != null && gainVal != null) {
-                    append(" · ${bestCraft.spec.name}: ${formatCraftVerdictComparison(gainVal)}")
-                }
-            }
-            allMemories += SketchbookMemoryRecord(
-                id = "sketch|bank|$charKey|$bankHash",
-                characterId = hero.id,
-                characterKey = charKey,
-                characterName = hero.name,
-                wowClass = hero.wowClass,
-                observedAtEpochMs = nowMs,
-                kind = SketchbookMemoryKind.BANK_INSIGHT,
-                headline = "${hero.name.substringBefore(' ')} updated personal vault reagents",
-                caption = caption,
-                recipeId = bestCraft?.spec?.finishedItemId,
-                recipeName = bestCraft?.spec?.name,
-                recipeGainCopper = gainVal
-            )
             nextBaseline = nextBaseline.copy(
                 lastBankImportHash = bankHash,
                 lastBankObservedEpochMs = nowMs
@@ -453,7 +393,6 @@ internal class CampfireController(
                 var marketChecked = false
                 var marketFailed = false
                 var marketBaselineSaved = false
-                var flipOpp: CraftGoldOpportunity? = null
 
                 if (marketLoader != null || ledger != null) {
                     localState.update { it.copy(syncStepByKey = it.syncStepByKey + (key to "Syncing AH…")) }
@@ -491,38 +430,11 @@ internal class CampfireController(
                         if (market == null || market.refreshFailed || !market.isLiveApi || market.lastSyncedEpochMs <= 0L) {
                             marketFailed = true
                         } else if (market.lastSyncedEpochMs >= previous.marketTime) {
-                            val profile = personalStore.state.value.professionProfiles[hero.id]
-                            val crafts = MakeGoldEngine.evaluateCrafts(
-                                nextGear ?: hero,
-                                profile,
-                                mergedMarketItems,
-                                hero.region,
-                                hero.ruleset,
-                                nowMs = clockMillis()
-                            ).filter {
-                                profile?.hasProfession(it.spec.profession) == true &&
-                                    it.isRecipeConfirmedKnown &&
-                                    !it.isStale &&
-                                    !it.usesCachedFallbackPrice &&
-                                    it.cachedFallbackAgeLabel == null &&
-                                    it.markedGain != null &&
-                                    it.reagents.any { r -> r.ownedQty > 0 && !MakeGoldEngine.isVendorSourcedItem(r.itemId) }
-                            }
-                            val margins = crafts.associate {
-                                it.comparisonKey(hero.faction) to requireNotNull(it.markedGain)
-                            }
                             if (previous.marketTime == 0L) {
                                 marketBaselineSaved = true
-                            } else if (market.lastSyncedEpochMs > previous.marketTime && previous.marketPool == poolStr) {
-                                flipOpp = crafts.filter { opp ->
-                                    val old = previous.margins[opp.comparisonKey(hero.faction)] ?: return@filter false
-                                    val now = requireNotNull(opp.markedGain)
-                                    (old < 0L && now > 0L) || (old > 0L && now < 0L)
-                                }.maxByOrNull { abs(requireNotNull(it.markedGain)) }
                             }
                             nextMarketTime = market.lastSyncedEpochMs
                             nextMarketPool = poolStr
-                            nextMargins = margins
                             gearSimController.recordPostSyncAhUpgradeOffers(
                                 syncHero = nextGear ?: hero,
                                 config = config,
@@ -595,38 +507,11 @@ internal class CampfireController(
 
                     levelGain != null -> {
                         lines += "Level ${levelGain.first} → ${levelGain.second}"
-                        if (flipOpp != null) {
-                            val gain = requireNotNull(flipOpp.markedGain)
-                            val verdict = formatCraftVerdictComparison(gain)
-                            lines += verdict
-                            destKind = CampfireDestinationKind.VIEW_CRAFT
-                            destRecipeId = flipOpp.spec.finishedItemId
-                            destRecipeName = flipOpp.spec.name
-                            destIsTransmute = flipOpp.spec.cooldownMinutes != null
-                            destRecipeGain = gain
-                        } else if (marketFailed) {
+                        if (marketFailed) {
                             lines += "AH failed · saved prices ${ageText(previous.marketTime)}"
                         }
                         reactionLine = "One level higher than last visit."
                         hasNewResult = true
-                    }
-
-                    flipOpp != null -> {
-                        val gain = requireNotNull(flipOpp.markedGain)
-                        val verdict = formatCraftVerdictComparison(gain)
-                        lines += verdict
-                        if (armoryFailed) {
-                            lines += "Armory failed · saved gear ${ageText(priorGearObserved)}"
-                        } else if (armoryIncomplete) {
-                            lines += "Incomplete Armory response · previous gear kept"
-                        }
-                        reactionLine = "Checked the numbers twice."
-                        hasNewResult = true
-                        destKind = CampfireDestinationKind.VIEW_CRAFT
-                        destRecipeId = flipOpp.spec.finishedItemId
-                        destRecipeName = flipOpp.spec.name
-                        destIsTransmute = flipOpp.spec.cooldownMinutes != null
-                        destRecipeGain = gain
                     }
 
                     armoryFailed || armoryIncomplete || marketFailed -> {
@@ -651,7 +536,7 @@ internal class CampfireController(
                                 }
                                 if (marketChecked) {
                                     lines += if (marketBaselineSaved) "AH checked · first price snapshot saved"
-                                    else "AH checked · no craft flips"
+                                    else "AH checked · prices updated"
                                 }
                             }
                             else -> {
@@ -717,7 +602,6 @@ internal class CampfireController(
                     !marketChecked -> SyncSourceOutcome.NOT_ATTEMPTED
                     marketFailed -> SyncSourceOutcome.FAILED
                     marketBaselineSaved -> SyncSourceOutcome.BASELINE_SAVED
-                    flipOpp != null -> SyncSourceOutcome.SUCCEEDED_CHANGED
                     else -> SyncSourceOutcome.SUCCEEDED_UNCHANGED
                 }
 

@@ -118,7 +118,7 @@ fun MarketRadarCard(
                         modifier = Modifier.size(16.dp)
                     )
                     Text(
-                        text = "Market Radar",
+                        text = "Watch alerts",
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onSurface
@@ -201,11 +201,11 @@ fun MarketRadarCard(
                         Text(
                             text = when {
                                 summary.snoozedCount > 0 ->
-                                    "All matching ${summary.sensitivity.label.lowercase()} alerts are snoozed."
+                                    "All matching ${summary.sensitivity.label.lowercase()} Watch alerts are snoozed."
                                 preferences.pinnedItemIds.isNotEmpty() ->
-                                    "Watching ${preferences.pinnedItemIds.size} pinned ${if (preferences.pinnedItemIds.size == 1) "item" else "items"} · no ${summary.sensitivity.label.lowercase()} triggers right now."
+                                    "Watching ${preferences.pinnedItemIds.size} ${if (preferences.pinnedItemIds.size == 1) "item" else "items"} · no ${summary.sensitivity.label.lowercase()} price swings right now."
                                 else ->
-                                    "No ${summary.sensitivity.label.lowercase()} snipe or spike alerts right now."
+                                    "No ${summary.sensitivity.label.lowercase()} Watch price swings right now."
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -303,7 +303,7 @@ private fun MarketRadarAlertRow(
                 }
             }
             Text(
-                text = "${alert.kind.label} · ${formatGoldCompact(alert.currentBuyoutCopper)} ($signedPct vs 7d · $signedDelta · ${alert.sampleCount} pts)",
+                text = "${alert.kind.label} · ${formatGoldCompact(alert.currentBuyoutCopper)} ($signedPct ${alert.baselineSource.shortLabel} · $signedDelta)",
                 style = MaterialTheme.typography.labelSmall,
                 color = accent,
                 maxLines = 1,
@@ -401,7 +401,7 @@ fun MarketRadarStrip(
                 modifier = Modifier.size(16.dp)
             )
             Text(
-                text = "Radar · ${summary.compactCountLabel()}",
+                text = "Watch · ${summary.compactCountLabel()}",
                 style = MaterialTheme.typography.labelMedium,
                 fontWeight = FontWeight.SemiBold,
                 color = accent,

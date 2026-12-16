@@ -13,8 +13,11 @@ import com.example.domain.ForeverCharacter
 import com.example.domain.GearSlot
 import com.example.domain.GoldPlanKind
 import com.example.domain.ItemRarity
+import com.example.domain.MarketAlertSensitivity
+import com.example.domain.MarketRadarPreferences
 import com.example.domain.PinnedGoldPlan
 import com.example.domain.SimProfileDoc
+import com.example.domain.WatchedItemRecord
 import com.example.domain.WowClass
 import com.example.domain.WowFaction
 import com.example.domain.WowRegion
@@ -334,6 +337,20 @@ object PhoneTransferCodec {
             keepsakesObj.put(key, encodeHearthKeepsakeJson(ks))
         }
 
+        val watchedArr = JSONArray()
+        state.watchedItems.forEach { record ->
+            watchedArr.put(encodeWatchedItemJson(record))
+        }
+
+        val snoozesObj = JSONObject()
+        state.marketRadar.snoozedUntilByItemId.forEach { (itemId, untilMs) ->
+            if (itemId > 0 && untilMs > 0L) snoozesObj.put(itemId.toString(), untilMs)
+        }
+        val marketRadarObj = JSONObject()
+            .put("sensitivity", state.marketRadar.sensitivity.storageKey)
+            .put("pinnedItemIds", JSONArray(state.marketRadar.pinnedItemIds.sorted()))
+            .put("snoozedUntilByItemId", snoozesObj)
+
         return JSONObject()
             .put("enchantReminders", state.enchantReminders)
             .put("appearance", appearanceObj)
@@ -351,6 +368,8 @@ object PhoneTransferCodec {
             .put("savedArmoryProfiles", armoryProfilesObj)
             .put("professionProfiles", profsArr)
             .put("pinnedPlans", pinsArr)
+            .put("watchedItems", watchedArr)
+            .put("marketRadar", marketRadarObj)
             .put("farmRunLogs", logsArr)
             .put("characterHearthBaselines", baselinesObj)
             .put("sketchbookMemories", sketchbookArr)
@@ -606,6 +625,46 @@ object PhoneTransferCodec {
         val lastOpen = if (obj.isNull("lastAppOpenEpochMs")) null else obj.optLong("lastAppOpenEpochMs", 0L).takeIf { it > 0L }
         val greetingHistory = decodeMaruGreetingMemoryJson(obj.optJSONObject("maruGreetingHistory"))
 
+        val decodedRadar = obj.optJSONObject("marketRadar")?.let { rObj ->
+            val radarPins = mutableSetOf<Int>()
+            rObj.optJSONArray("pinnedItemIds")?.let { arr ->
+                for (i in 0 until arr.length()) {
+                    arr.optInt(i, 0).takeIf { it > 0 }?.let { radarPins += it }
+                }
+            }
+            val snoozes = mutableMapOf<Int, Long>()
+            rObj.optJSONObject("snoozedUntilByItemId")?.let { sObj ->
+                sObj.keys().forEach { key ->
+                    val id = key.toIntOrNull()?.takeIf { it > 0 } ?: return@forEach
+                    val until = sObj.optLong(key, 0L)
+                    if (until > 0L) snoozes[id] = until
+                }
+            }
+            MarketRadarPreferences(
+                sensitivity = MarketAlertSensitivity.fromStorageKey(optNullableString(rObj, "sensitivity")),
+                pinnedItemIds = radarPins,
+                snoozedUntilByItemId = snoozes
+            )
+        } ?: MarketRadarPreferences()
+
+        val decodedWatched = mutableListOf<WatchedItemRecord>()
+        obj.optJSONArray("watchedItems")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                val wObj = arr.optJSONObject(i) ?: continue
+                decodeWatchedItemJson(wObj)?.let { decodedWatched += it }
+            }
+        }
+        val resolvedWatched = if (decodedWatched.isNotEmpty() || obj.has("watchedItems")) {
+            decodedWatched.distinctBy { it.itemId }
+        } else {
+            migrateLegacyPinsToWatchedItems(
+                existingWatched = emptyList(),
+                legacyPinnedPlans = pins,
+                legacyRadarPinnedIds = decodedRadar.pinnedItemIds
+            )
+        }
+        val resolvedRadar = decodedRadar.copy(pinnedItemIds = resolvedWatched.map { it.itemId }.toSet())
+
         return PersonalLocalState(
             enchantReminders = obj.optBoolean("enchantReminders", true),
             appearance = appearance,
@@ -631,7 +690,9 @@ object PhoneTransferCodec {
             savedArmoryProfile = armoryProfiles.values.maxByOrNull { it.lastSuccessfulImportMs ?: 0L },
             professionProfiles = profs,
             pinnedPlans = pins,
-            farmRunLogs = logs
+            farmRunLogs = logs,
+            marketRadar = resolvedRadar,
+            watchedItems = resolvedWatched
         )
     }
 

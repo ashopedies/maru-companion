@@ -263,6 +263,7 @@ fun CampfireScreen(
     modifier: Modifier = Modifier,
     onSync: () -> Unit = {},
     onOpenCraft: (Int, String, Boolean) -> Unit = { _, _, _ -> },
+    onOpenWatchItem: (Int?) -> Unit = { onOpenGold(MakeGoldSegment.WATCH) },
     onScanAhUpgrades: (Boolean) -> Unit = {},
     onAdvanceFind: () -> Unit = {},
     onIgnoreFind: (Int) -> Unit = {},
@@ -384,6 +385,7 @@ fun CampfireScreen(
         uiState.previousSessionOpenEpochMs,
         uiState.lastAppOpenEpochMs,
         uiState.latestNewAhUpgradeMs,
+        uiState.marketRadarSummary,
         currentNowMs
     ) {
         HearthCompanion.evaluateArrival(
@@ -399,7 +401,8 @@ fun CampfireScreen(
             marketItems = uiState.marketItems,
             lastAppOpenEpochMs = uiState.previousSessionOpenEpochMs ?: uiState.lastAppOpenEpochMs,
             nowMs = currentNowMs,
-            latestNewAhUpgradeMs = uiState.latestNewAhUpgradeMs
+            latestNewAhUpgradeMs = uiState.latestNewAhUpgradeMs,
+            watchAlertSummary = uiState.marketRadarSummary
         )
     }
     // Guild moment: a confirmed guildmate level-up still pending acknowledgement (independent of the
@@ -745,14 +748,16 @@ fun CampfireScreen(
             val mascot = LocalMaruMascot.current
             val hasActiveArrivalHighlight = arrivalVerdict.kind != HearthArrivalKind.FIRST_MEETING &&
                 !arrivalVerdict.isQuietCaptionFree
+            val hasNonCraftSyncResult = summary?.hasNewResult == true &&
+                summary.destinationKind != CampfireDestinationKind.VIEW_CRAFT
             val isDarkSurface = MaterialTheme.colorScheme.surface.luminance() <= 0.5f
             val heroClassBorderAccent = activeHero?.wowClass?.let { wowClassBorderAccent(it, isDarkSurface) }
             val heroCardBorderColor = when {
-                heroClassBorderAccent != null && (hasActiveArrivalHighlight || summary?.hasNewResult == true) ->
+                heroClassBorderAccent != null && (hasActiveArrivalHighlight || hasNonCraftSyncResult) ->
                     heroClassBorderAccent.copy(alpha = 0.82f)
                 heroClassBorderAccent != null ->
                     heroClassBorderAccent.copy(alpha = 0.50f)
-                hasActiveArrivalHighlight || summary?.hasNewResult == true ->
+                hasActiveArrivalHighlight || hasNonCraftSyncResult ->
                     MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)
                 else -> MaterialTheme.maruColors.cardBorder
             }
@@ -761,7 +766,7 @@ fun CampfireScreen(
                 shape = RoundedCornerShape(20.dp),
                 color = MaterialTheme.colorScheme.surface,
                 border = BorderStroke(
-                    width = if (hasActiveArrivalHighlight || summary?.hasNewResult == true) 1.5.dp else 1.25.dp,
+                    width = if (hasActiveArrivalHighlight || hasNonCraftSyncResult) 1.5.dp else 1.25.dp,
                     color = heroCardBorderColor
                 ),
                 modifier = Modifier
@@ -864,21 +869,6 @@ fun CampfireScreen(
                         }
                     }
 
-                    val isCraftFlipVerdict = summary?.hasNewResult == true &&
-                        summary.destinationKind == CampfireDestinationKind.VIEW_CRAFT &&
-                        arrivalVerdict.kind == HearthArrivalKind.BANK_INSIGHT &&
-                        arrivalVerdict.memoryLinked == null
-                    val craftSourceAgeLabel = resolveCraftEstimateSourceAgeLabel(
-                        marketTimeMs = summary?.marketTime,
-                        fallbackSyncedMs = uiState.marketLastSyncedMs.takeIf { it > 0L } ?: summary?.checked,
-                        isOffline = isOffline,
-                        isCachedOrStale = isMarketCachedOrStale,
-                        nowMs = currentNowMs
-                    )
-                    // Give fresh guildmate progress visual priority over a cached craft estimate.
-                    val deferCraftBelowGuildMoment = isCraftFlipVerdict && summary != null &&
-                        guildMoment != null && activeHero != null
-
                     when {
                         arrivalVerdict.isQuietCaptionFree -> {
                             if (quietGreetingText != null) {
@@ -932,39 +922,6 @@ fun CampfireScreen(
                             }
                         }
 
-                        deferCraftBelowGuildMoment -> {
-                            // Fresh guildmate progress renders immediately below the hero artwork;
-                            // the cached craft estimate follows underneath as secondary context.
-                        }
-
-                        isCraftFlipVerdict && summary != null -> {
-                            Column(
-                                modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 14.dp)
-                            ) {
-                                val craftRecipeName = summary.destinationRecipeName
-                                    ?: arrivalVerdict.headline
-                                    ?: "Craft recipe"
-                                val craftVerdict = resolveCraftVerdict(summary)
-                                    ?: arrivalVerdict.detail
-                                    ?: "Confirmed market shift."
-                                CampfireCraftObservationRow(
-                                    recipeName = craftRecipeName,
-                                    verdict = craftVerdict,
-                                    sourceAgeLabel = craftSourceAgeLabel,
-                                    onClick = {
-                                        arrivalVerdict.arrivalKey?.let(onAcknowledgeArrival)
-                                        val id = summary.destinationRecipeId
-                                        if (id != null) {
-                                            onOpenCraft(id, summary.destinationRecipeName.orEmpty(), summary.destinationIsTransmute)
-                                        } else {
-                                            onOpenGold(MakeGoldSegment.CRAFT)
-                                        }
-                                    },
-                                    modifier = Modifier.testTag("campfire_craft_observation_row")
-                                )
-                            }
-                        }
-
                         arrivalVerdict.kind != HearthArrivalKind.FIRST_MEETING -> {
                             // One winning dry, affectionate greeting moment
                             Column(
@@ -983,6 +940,15 @@ fun CampfireScreen(
                                         modifier = Modifier.padding(12.dp),
                                         verticalArrangement = Arrangement.spacedBy(4.dp)
                                     ) {
+                                        if (arrivalVerdict.kind == HearthArrivalKind.WATCH_PRICE_SWING) {
+                                            Text(
+                                                text = "Watched market move",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.testTag("campfire_watch_swing_badge")
+                                            )
+                                        }
                                         Text(
                                             text = arrivalVerdict.headline.orEmpty(),
                                             style = MaterialTheme.typography.titleSmall,
@@ -1068,14 +1034,12 @@ fun CampfireScreen(
 
                                                     HearthArrivalKind.PROFESSION_MILESTONE -> onOpenGold(MakeGoldSegment.CRAFT)
 
+                                                    HearthArrivalKind.WATCH_PRICE_SWING -> {
+                                                        onOpenWatchItem(arrivalVerdict.watchAlert?.itemId)
+                                                    }
+
                                                     HearthArrivalKind.BANK_INSIGHT -> {
-                                                        val rid = arrivalVerdict.memoryLinked?.recipeId
-                                                        val rName = arrivalVerdict.memoryLinked?.recipeName
-                                                        if (rid != null && !rName.isNullOrBlank()) {
-                                                            onOpenCraft(rid, rName, false)
-                                                        } else {
-                                                            onOpenGold(MakeGoldSegment.PROFESSIONS)
-                                                        }
+                                                        onOpenGold(MakeGoldSegment.PROFESSIONS)
                                                     }
 
                                                     HearthArrivalKind.FIRST_PAIRING -> onOpenGuild()
@@ -1113,7 +1077,7 @@ fun CampfireScreen(
                         }
 
                         else -> {
-                            // First meeting (no baseline yet): preserve initial onboarding/sync prompt & craft summary compatibility
+                            // First meeting (no baseline yet): preserve initial onboarding/sync prompt
                             Column(
                                 modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 14.dp),
                                 verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -1135,94 +1099,73 @@ fun CampfireScreen(
                                     ahSupersededAfterSyncFailure = connectivityStatus.ahSupersededAfterSyncFailure
                                 )
 
-                                if (observation.actionKind == ObservationActionKind.OPEN_CRAFT) {
-                                    val craftRecipeName = summary?.destinationRecipeName ?: observation.headline
-                                    val craftVerdict = resolveCraftVerdict(summary) ?: observation.detail
-                                    CampfireCraftObservationRow(
-                                        recipeName = craftRecipeName,
-                                        verdict = craftVerdict,
-                                        sourceAgeLabel = craftSourceAgeLabel,
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.48f),
+                                    border = BorderStroke(1.dp, MaterialTheme.maruColors.cardBorder),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("campfire_primary_observation")
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(12.dp),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Text(
+                                            text = observation.headline,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                        Text(
+                                            text = observation.detail,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+
+                                if (observation.actionKind != ObservationActionKind.SYNC_COMPARE || activeHero == null) {
+                                    Button(
                                         onClick = {
-                                            val id = summary?.destinationRecipeId
-                                            if (id != null) {
-                                                onOpenCraft(id, summary.destinationRecipeName.orEmpty(), summary.destinationIsTransmute)
-                                            } else {
-                                                onOpenGold(MakeGoldSegment.CRAFT)
+                                            when (observation.actionKind) {
+                                                ObservationActionKind.ADD_HERO -> onNavigateTab(MaruTab.ARMORY)
+                                                ObservationActionKind.SYNC_COMPARE -> {
+                                                    hearthReaction.onSyncRequested(isQuietSleepMode, reducedMotion)
+                                                    onSync()
+                                                }
+                                                ObservationActionKind.OPEN_FIND -> {
+                                                    activePrompt = CampfirePromptMode.FIND_SOMETHING
+                                                }
+                                                ObservationActionKind.OPEN_ACCOMPLISHMENTS -> {
+                                                    activePrompt = CampfirePromptMode.ACCOMPLISHMENTS
+                                                }
                                             }
                                         },
-                                        modifier = Modifier.testTag("campfire_craft_observation_row")
-                                    )
-                                } else {
-                                    Surface(
-                                        shape = RoundedCornerShape(14.dp),
-                                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.48f),
-                                        border = BorderStroke(1.dp, MaterialTheme.maruColors.cardBorder),
+                                        enabled = !(observation.actionKind == ObservationActionKind.SYNC_COMPARE && busySyncing),
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = MaterialTheme.colorScheme.primary,
+                                            contentColor = MaterialTheme.colorScheme.onPrimary
+                                        ),
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .testTag("campfire_primary_observation")
+                                            .heightIn(min = 48.dp)
+                                            .testTag(
+                                                if (observation.actionKind == ObservationActionKind.SYNC_COMPARE) "campfire_sync_compare"
+                                                else "campfire_primary_cta"
+                                            )
                                     ) {
-                                        Column(
-                                            modifier = Modifier.padding(12.dp),
-                                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                                        ) {
-                                            Text(
-                                                text = observation.headline,
-                                                style = MaterialTheme.typography.titleSmall,
-                                                color = MaterialTheme.colorScheme.onSurface
-                                            )
-                                            Text(
-                                                text = observation.detail,
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                        }
-                                    }
-
-                                    if (observation.actionKind != ObservationActionKind.SYNC_COMPARE || activeHero == null) {
-                                        Button(
-                                            onClick = {
-                                                when (observation.actionKind) {
-                                                    ObservationActionKind.ADD_HERO -> onNavigateTab(MaruTab.ARMORY)
-                                                    ObservationActionKind.SYNC_COMPARE -> {
-                                                        hearthReaction.onSyncRequested(isQuietSleepMode, reducedMotion)
-                                                        onSync()
-                                                    }
-                                                    ObservationActionKind.OPEN_FIND -> {
-                                                        activePrompt = CampfirePromptMode.FIND_SOMETHING
-                                                    }
-                                                    ObservationActionKind.OPEN_ACCOMPLISHMENTS -> {
-                                                        activePrompt = CampfirePromptMode.ACCOMPLISHMENTS
-                                                    }
-                                                    ObservationActionKind.OPEN_CRAFT -> Unit
-                                                }
+                                        Icon(
+                                            imageVector = when (observation.actionKind) {
+                                                ObservationActionKind.ADD_HERO -> Icons.Filled.PersonAdd
+                                                ObservationActionKind.SYNC_COMPARE -> Icons.Filled.Refresh
+                                                ObservationActionKind.OPEN_FIND -> Icons.Filled.Explore
+                                                ObservationActionKind.OPEN_ACCOMPLISHMENTS -> Icons.Filled.History
                                             },
-                                            enabled = !(observation.actionKind == ObservationActionKind.SYNC_COMPARE && busySyncing),
-                                            colors = ButtonDefaults.buttonColors(
-                                                containerColor = MaterialTheme.colorScheme.primary,
-                                                contentColor = MaterialTheme.colorScheme.onPrimary
-                                            ),
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .heightIn(min = 48.dp)
-                                                .testTag(
-                                                    if (observation.actionKind == ObservationActionKind.SYNC_COMPARE) "campfire_sync_compare"
-                                                    else "campfire_primary_cta"
-                                                )
-                                        ) {
-                                            Icon(
-                                                imageVector = when (observation.actionKind) {
-                                                    ObservationActionKind.ADD_HERO -> Icons.Filled.PersonAdd
-                                                    ObservationActionKind.SYNC_COMPARE -> Icons.Filled.Refresh
-                                                    ObservationActionKind.OPEN_FIND -> Icons.Filled.Explore
-                                                    ObservationActionKind.OPEN_ACCOMPLISHMENTS,
-                                                    ObservationActionKind.OPEN_CRAFT -> Icons.Filled.History
-                                                },
-                                                contentDescription = null,
-                                                modifier = Modifier.size(18.dp)
-                                            )
-                                            Spacer(modifier = Modifier.width(8.dp))
-                                            Text(observation.actionLabel)
-                                        }
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text(observation.actionLabel)
                                     }
                                 }
                             }
@@ -1268,46 +1211,6 @@ fun CampfireScreen(
                         )
                     }
                 }
-            }
-        }
-
-        // 1c. Secondary cached craft estimate when a fresh guildmate level-up took priority above
-        val showSecondaryCraftAfterGuildMoment = summary?.hasNewResult == true &&
-            summary.destinationKind == CampfireDestinationKind.VIEW_CRAFT &&
-            arrivalVerdict.kind == HearthArrivalKind.BANK_INSIGHT &&
-            arrivalVerdict.memoryLinked == null &&
-            guildMoment != null &&
-            activeHero != null
-        if (showSecondaryCraftAfterGuildMoment && summary != null) {
-            item(key = "campfire_secondary_craft_observation") {
-                val craftRecipeName = summary.destinationRecipeName
-                    ?: arrivalVerdict.headline
-                    ?: "Craft recipe"
-                val craftVerdict = resolveCraftVerdict(summary)
-                    ?: arrivalVerdict.detail
-                    ?: "Confirmed market shift."
-                val secondaryCraftSourceAge = resolveCraftEstimateSourceAgeLabel(
-                    marketTimeMs = summary.marketTime,
-                    fallbackSyncedMs = uiState.marketLastSyncedMs.takeIf { it > 0L } ?: summary.checked,
-                    isOffline = isOffline,
-                    isCachedOrStale = isMarketCachedOrStale,
-                    nowMs = currentNowMs
-                )
-                CampfireCraftObservationRow(
-                    recipeName = craftRecipeName,
-                    verdict = craftVerdict,
-                    sourceAgeLabel = secondaryCraftSourceAge,
-                    onClick = {
-                        arrivalVerdict.arrivalKey?.let(onAcknowledgeArrival)
-                        val id = summary.destinationRecipeId
-                        if (id != null) {
-                            onOpenCraft(id, summary.destinationRecipeName.orEmpty(), summary.destinationIsTransmute)
-                        } else {
-                            onOpenGold(MakeGoldSegment.CRAFT)
-                        }
-                    },
-                    modifier = Modifier.testTag("campfire_craft_observation_row")
-                )
             }
         }
 
@@ -1740,8 +1643,7 @@ private enum class ObservationActionKind {
     ADD_HERO,
     SYNC_COMPARE,
     OPEN_FIND,
-    OPEN_ACCOMPLISHMENTS,
-    OPEN_CRAFT
+    OPEN_ACCOMPLISHMENTS
 }
 
 private data class PrimaryObservation(
@@ -1826,21 +1728,6 @@ private fun resolvePrimaryObservation(
             detail = "Confirmed progress for ${activeHero.name} since your previous saved snapshot.",
             actionLabel = "See what changed",
             actionKind = ObservationActionKind.OPEN_ACCOMPLISHMENTS
-        )
-    }
-
-    if (summary?.hasNewResult == true && summary.destinationKind == CampfireDestinationKind.VIEW_CRAFT) {
-        val recipeName = summary.destinationRecipeName
-            ?: summary.lines.firstOrNull()?.substringBefore(" ·")?.trim()
-            ?: "Craft recipe"
-        val verdict = resolveCraftVerdict(summary)
-            ?: summary.lines.firstOrNull()
-            ?: "Confirmed market shift on $marketShortLabel."
-        return PrimaryObservation(
-            headline = recipeName,
-            detail = verdict,
-            actionLabel = "View craft",
-            actionKind = ObservationActionKind.OPEN_CRAFT
         )
     }
 

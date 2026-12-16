@@ -29,8 +29,11 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.automirrored.rounded.TrendingDown
 import androidx.compose.material.icons.automirrored.rounded.TrendingUp
+import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.CircularProgressIndicator
@@ -44,6 +47,7 @@ import androidx.compose.material3.RangeSlider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -51,16 +55,26 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.domain.DropRateBasis
+import com.example.domain.FarmGoldOpportunity
 import com.example.domain.ForeverCatalog
+import com.example.domain.ItemRarity
+import com.example.domain.MakeGoldEngine
+import com.example.domain.MakeGoldFilterState
+import com.example.domain.MakeGoldSegment
 import com.example.domain.MarketAlertSensitivity
 import com.example.domain.MarketItemSnapshot
 import com.example.domain.MarketMover
 import com.example.domain.MarketMoversSummary
+import com.example.domain.MarketSortOrder
+import com.example.domain.ProactiveSynthesizer
+import com.example.domain.WatchSourceKind
 import com.example.domain.computeMarketMovers
 import com.example.domain.deriveCraftRecipeStatus
 import com.example.domain.formatCompactAge
@@ -98,29 +112,146 @@ fun AuctionsScreen(
     onInspectMarketItem: (Int) -> Unit,
     modifier: Modifier = Modifier,
     listState: LazyListState = rememberLazyListState(),
+    filter: MakeGoldFilterState = uiState.makeGoldFilter,
+    onUpdateFilter: ((MakeGoldFilterState) -> MakeGoldFilterState) -> Unit = {},
     onSelectRadarSensitivity: (MarketAlertSensitivity) -> Unit = {},
     onTogglePinRadarItem: (Int) -> Unit = {},
+    onToggleWatchItem: (Int, String?, WatchSourceKind, String?) -> Unit = { id, _, _, _ ->
+        onTogglePinRadarItem(id)
+    },
     onSnoozeRadarItem: (Int) -> Unit = {},
     onClearRadarSnoozes: () -> Unit = {}
 ) {
+    val context = LocalContext.current
     val reducedMotion = rememberReducedMotion()
-    var searchQuery by remember { mutableStateOf("") }
-    var selectedCategory by remember { mutableStateOf("All") }
+    var searchQuery by remember { mutableStateOf(filter.searchQuery) }
+    var selectedCategory by remember { mutableStateOf(filter.marketCategory.ifBlank { "All" }) }
+    var selectedSort by remember { mutableStateOf(filter.marketSort) }
     var showDiagnosticsDetails by remember { mutableStateOf(false) }
 
-    val categories = listOf("All", "Consumables", "Trade Goods", "Enchants", "BoE Gear")
+    LaunchedEffect(filter.searchQuery, filter.marketCategory, filter.marketSort) {
+        if (filter.searchQuery != searchQuery) searchQuery = filter.searchQuery
+        val normalizedCat = filter.marketCategory.ifBlank { "All" }
+        if (normalizedCat != selectedCategory) selectedCategory = normalizedCat
+        if (filter.marketSort != selectedSort) selectedSort = filter.marketSort
+    }
 
-    val filteredMarket = remember(uiState.marketItems, searchQuery, selectedCategory) {
-        uiState.marketItems.values
+    val categories = listOf("All", "Farmable", "Consumables", "Trade Goods", "Enchants", "BoE Gear")
+
+    val allFarmOpportunities = remember(
+        uiState.farmGoldOpportunities,
+        uiState.activeCharacter,
+        uiState.activeProfessionProfile,
+        uiState.marketItems,
+        uiState.region,
+        uiState.ruleset
+    ) {
+        uiState.farmGoldOpportunities.ifEmpty {
+            MakeGoldEngine.evaluateFarms(
+                character = uiState.activeCharacter,
+                profile = uiState.activeProfessionProfile,
+                marketMap = uiState.marketItems,
+                region = uiState.region,
+                ruleset = uiState.ruleset
+            )
+        }
+    }
+
+    val farmByItemId = remember(allFarmOpportunities) {
+        allFarmOpportunities
+            .groupBy { it.spec.primaryItemId }
+            .mapValues { (_, opps) ->
+                opps.sortedWith(
+                    compareByDescending<FarmGoldOpportunity> { it.readiness == com.example.domain.OpportunityReadiness.READY_NOW }
+                        .thenByDescending { it.dropObservation.basis == DropRateBasis.FOREVER_OBSERVED }
+                        .thenByDescending { it.dropChancePct ?: -1.0 }
+                        .thenBy { it.spec.farmId }
+                ).first()
+            }
+    }
+
+    val combinedMarketItems = remember(
+        uiState.marketItems,
+        farmByItemId,
+        uiState.region,
+        uiState.ruleset
+    ) {
+        val merged = LinkedHashMap<Int, MarketItemSnapshot>(uiState.marketItems.size + farmByItemId.size)
+        merged.putAll(uiState.marketItems)
+        farmByItemId.forEach { (itemId, farmOpp) ->
+            if (itemId !in merged) {
+                merged[itemId] = ProactiveSynthesizer.unobservedMarketItem(
+                    itemId = itemId,
+                    name = farmOpp.spec.primaryItemName,
+                    category = "Trade Goods",
+                    rarity = ItemRarity.COMMON,
+                    region = uiState.region,
+                    ruleset = uiState.ruleset
+                ).copy(isStale = farmOpp.isStale)
+            }
+        }
+        merged.values.toList()
+    }
+
+    val watchedIds = remember(uiState.watchedItems, uiState.marketRadarPrefs.pinnedItemIds) {
+        uiState.watchedItemIds + uiState.marketRadarPrefs.pinnedItemIds
+    }
+
+    val filteredMarket = remember(combinedMarketItems, farmByItemId, searchQuery, selectedCategory, selectedSort) {
+        val query = searchQuery.trim()
+        combinedMarketItems
             .filter { item ->
-                (selectedCategory == "All" || item.category.equals(selectedCategory, ignoreCase = true)) &&
-                    (searchQuery.isBlank() || item.name.contains(searchQuery, ignoreCase = true))
+                val farmOpp = farmByItemId[item.itemId]
+                val matchesCategory = when {
+                    selectedCategory.equals("All", ignoreCase = true) ->
+                        item.itemId in uiState.marketItems || farmOpp != null
+                    selectedCategory.equals("Farmable", ignoreCase = true) ->
+                        farmOpp != null
+                    else -> item.category.equals(selectedCategory, ignoreCase = true)
+                }
+                val matchesQuery = query.isBlank() ||
+                    item.name.contains(query, ignoreCase = true) ||
+                    (farmOpp != null && (
+                        farmOpp.dropObservation.sourceName.contains(query, ignoreCase = true) ||
+                            farmOpp.dropObservation.zone.contains(query, ignoreCase = true) ||
+                            farmOpp.spec.requiredProfession?.contains(query, ignoreCase = true) == true
+                        ))
+                matchesCategory && matchesQuery
             }
             .sortedWith(
-                compareByDescending<MarketItemSnapshot> { it.hasObservedQuote && !it.isStale }
-                    .thenByDescending { it.isBidOnlyListing && !it.isStale }
-                    .thenBy { it.pctVsAvg ?: Double.MAX_VALUE }
-                    .thenBy { it.name }
+                when (selectedSort) {
+                    MarketSortOrder.PCT_VS_AVG ->
+                        compareByDescending<MarketItemSnapshot> { it.hasObservedQuote && !it.isStale }
+                            .thenByDescending { it.isBidOnlyListing && !it.isStale }
+                            .thenBy { it.pctVsAvg ?: Double.MAX_VALUE }
+                            .thenBy { it.name.lowercase() }
+
+                    MarketSortOrder.ASKING_PRICE ->
+                        compareByDescending<MarketItemSnapshot> { it.hasObservedQuote && it.minBuyoutCopper != null }
+                            .thenByDescending { it.minBuyoutCopper ?: Long.MIN_VALUE }
+                            .thenBy { it.name.lowercase() }
+
+                    MarketSortOrder.LISTINGS ->
+                        compareByDescending<MarketItemSnapshot> { it.quantity ?: -1 }
+                            .thenByDescending { it.minBuyoutCopper ?: Long.MIN_VALUE }
+                            .thenBy { it.name.lowercase() }
+
+                    MarketSortOrder.FOREVER_DROP_RATE ->
+                        compareBy<MarketItemSnapshot> { item ->
+                            when (farmByItemId[item.itemId]?.dropObservation?.basis) {
+                                DropRateBasis.FOREVER_OBSERVED -> 0
+                                DropRateBasis.CLASSIC_ERA_FALLBACK -> 1
+                                DropRateBasis.FOREVER_UNKNOWN -> 2
+                                null -> 3
+                            }
+                        }
+                            .thenByDescending { farmByItemId[it.itemId]?.dropChancePct ?: -1.0 }
+                            .thenByDescending { it.minBuyoutCopper ?: Long.MIN_VALUE }
+                            .thenBy { it.name.lowercase() }
+
+                    MarketSortOrder.NAME ->
+                        compareBy<MarketItemSnapshot> { it.name.lowercase() }
+                }
             )
     }
 
@@ -286,18 +417,22 @@ fun AuctionsScreen(
                     onSelectMover = { mover ->
                         searchQuery = mover.name
                         selectedCategory = "All"
+                        onUpdateFilter { it.copy(searchQuery = mover.name, marketCategory = "All") }
                     }
                 )
             }
         }
 
-        // Market Search & Category Filter
+        // Market Search, Farmable Quick Filter, Category & Sort
         item(key = "market_filters") {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(
                     value = searchQuery,
-                    onValueChange = { searchQuery = it },
-                    placeholder = { Text("Search catalog items (Black Lotus, Flask, Devilsaur…)") },
+                    onValueChange = { next ->
+                        searchQuery = next
+                        onUpdateFilter { it.copy(searchQuery = next) }
+                    },
+                    placeholder = { Text("Search items, zones, or farm sources…") },
                     leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
                     singleLine = true,
                     shape = RoundedCornerShape(14.dp),
@@ -305,13 +440,63 @@ fun AuctionsScreen(
                         .fillMaxWidth()
                         .testTag("market_search_input")
                 )
-                GoldMenu("Category · $selectedCategory", categories, { it }) { selectedCategory = it }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    val farmableSelected = selectedCategory.equals("Farmable", ignoreCase = true)
+                    FilterChip(
+                        selected = farmableSelected,
+                        onClick = {
+                            val nextCategory = if (farmableSelected) "All" else "Farmable"
+                            val nextSort = if (nextCategory == "Farmable" && selectedSort == MarketSortOrder.PCT_VS_AVG) {
+                                MarketSortOrder.FOREVER_DROP_RATE
+                            } else {
+                                selectedSort
+                            }
+                            selectedCategory = nextCategory
+                            selectedSort = nextSort
+                            onUpdateFilter {
+                                it.copy(marketCategory = nextCategory, marketSort = nextSort)
+                            }
+                        },
+                        label = {
+                            Text(
+                                text = "Farmable (${farmByItemId.size})",
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        },
+                        modifier = Modifier.testTag("market_filter_farmable")
+                    )
+                    GoldMenu(
+                        label = if (farmableSelected) "Category · Farmable" else "Category · $selectedCategory",
+                        options = categories,
+                        name = { it },
+                        choose = { next ->
+                            selectedCategory = next
+                            onUpdateFilter { it.copy(marketCategory = next) }
+                        }
+                    )
+                    GoldMenu(
+                        label = "Sort · ${selectedSort.label}",
+                        options = MarketSortOrder.entries,
+                        name = { it.label },
+                        choose = { next ->
+                            selectedSort = next
+                            onUpdateFilter { it.copy(marketSort = next) }
+                        }
+                    )
+                }
             }
         }
 
-        // Market Explorer List
+        // Market Explorer List (with curated Farm & Forever drop-rate metadata joined on matching items)
         items(filteredMarket, key = { it.itemId }) { item ->
             val buyout = item.minBuyoutCopper
+            val farmOpp = farmByItemId[item.itemId]
+            val isWatched = item.itemId in watchedIds
             val baseMarket = com.example.ui.components.HearthItemCatalogIndex.resolveBaseItemFacts(
                 itemId = item.itemId,
                 fallbackName = item.name,
@@ -488,50 +673,190 @@ fun AuctionsScreen(
                                 Spacer(modifier = Modifier.width(1.dp))
                             }
                         }
-                        val isDealOrSpike = hasActiveDealOrSpike(item)
-                        if (isDealOrSpike) {
-                            val pulseAlpha = if (reducedMotion) {
-                                0.65f
-                            } else {
-                                val pulseTransition = rememberInfiniteTransition(label = "market_spark_pulse_${item.itemId}")
-                                val a by pulseTransition.animateFloat(
-                                    initialValue = 0.35f,
-                                    targetValue = 0.85f,
-                                    animationSpec = infiniteRepeatable(
-                                        animation = tween(durationMillis = 1500, easing = FastOutSlowInEasing),
-                                        repeatMode = RepeatMode.Reverse
-                                    ),
-                                    label = "market_spark_alpha_${item.itemId}"
-                                )
-                                a
-                            }
-                            val pulseTint = if (item.dealScore == com.example.domain.DealScore.OVERPRICED || (item.pctVsAvg ?: 0.0) >= 6.0) {
-                                WarmHearthAmber
-                            } else {
-                                MaterialTheme.maruColors.dealGreen
-                            }
-                            Box(
-                                contentAlignment = Alignment.Center,
-                                modifier = Modifier
-                                    .border(
-                                        width = 1.dp,
-                                        color = pulseTint.copy(alpha = pulseAlpha),
-                                        shape = RoundedCornerShape(8.dp)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            val isDealOrSpike = hasActiveDealOrSpike(item)
+                            if (isDealOrSpike) {
+                                val pulseAlpha = if (reducedMotion) {
+                                    0.65f
+                                } else {
+                                    val pulseTransition = rememberInfiniteTransition(label = "market_spark_pulse_${item.itemId}")
+                                    val a by pulseTransition.animateFloat(
+                                        initialValue = 0.35f,
+                                        targetValue = 0.85f,
+                                        animationSpec = infiniteRepeatable(
+                                            animation = tween(durationMillis = 1500, easing = FastOutSlowInEasing),
+                                            repeatMode = RepeatMode.Reverse
+                                        ),
+                                        label = "market_spark_alpha_${item.itemId}"
                                     )
-                                    .padding(2.dp)
-                                    .testTag("market_deal_pulse_${item.itemId}")
-                            ) {
+                                    a
+                                }
+                                val pulseTint = if (item.dealScore == com.example.domain.DealScore.OVERPRICED || (item.pctVsAvg ?: 0.0) >= 6.0) {
+                                    WarmHearthAmber
+                                } else {
+                                    MaterialTheme.maruColors.dealGreen
+                                }
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .border(
+                                            width = 1.dp,
+                                            color = pulseTint.copy(alpha = pulseAlpha),
+                                            shape = RoundedCornerShape(8.dp)
+                                        )
+                                        .padding(2.dp)
+                                        .testTag("market_deal_pulse_${item.itemId}")
+                                ) {
+                                    PriceHistoryMicroIcon(
+                                        modifier = Modifier.testTag("market_price_history_icon_${item.itemId}")
+                                    )
+                                }
+                            } else {
                                 PriceHistoryMicroIcon(
                                     modifier = Modifier.testTag("market_price_history_icon_${item.itemId}")
                                 )
                             }
-                        } else {
-                            PriceHistoryMicroIcon(
-                                modifier = Modifier.testTag("market_price_history_icon_${item.itemId}")
-                            )
+                            IconButton(
+                                onClick = {
+                                    onToggleWatchItem(
+                                        item.itemId,
+                                        baseMarket.name,
+                                        if (farmOpp != null) WatchSourceKind.FARM else WatchSourceKind.MARKET,
+                                        farmOpp?.let { "${it.dropObservation.sourceName} · ${it.dropObservation.zone}" }
+                                    )
+                                },
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .testTag("market_watch_button_${item.itemId}")
+                            ) {
+                                Icon(
+                                    imageVector = if (isWatched) Icons.Filled.Bookmark else Icons.Filled.BookmarkBorder,
+                                    contentDescription = if (isWatched) {
+                                        "Watching ${baseMarket.name}"
+                                    } else {
+                                        "Watch ${baseMarket.name}"
+                                    },
+                                    tint = if (isWatched) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    // Joined Farm & Forever Drop-Rate metadata when this market item is farmable
+                    if (farmOpp != null) {
+                        val obs = farmOpp.dropObservation
+                        val dropTint = when (obs.basis) {
+                            DropRateBasis.FOREVER_OBSERVED -> MaterialTheme.maruColors.dealGreen
+                            DropRateBasis.CLASSIC_ERA_FALLBACK -> MaterialTheme.maruColors.volatilityAmber
+                            DropRateBasis.FOREVER_UNKNOWN -> MaterialTheme.colorScheme.onSurfaceVariant
+                        }
+                        HorizontalDivider(color = MaterialTheme.maruColors.cardBorder.copy(alpha = 0.55f))
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(3.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("market_farm_meta_${item.itemId}")
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "${obs.sourceName} (${farmOpp.spec.sourceKind.label}) · ${obs.zone}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = FontWeight.Medium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Text(
+                                    text = MakeGoldEngine.formatDropChanceSummary(obs),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = dropTint,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    modifier = Modifier
+                                        .padding(start = 8.dp)
+                                        .testTag("farm_drop_badge_${farmOpp.spec.farmId}")
+                                )
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(1.dp)
+                                ) {
+                                    Text(
+                                        text = farmOpp.readinessReason,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (farmOpp.readiness == com.example.domain.OpportunityReadiness.READY_NOW) {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        } else {
+                                            MaterialTheme.maruColors.volatilityAmber
+                                        },
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    farmOpp.crossProfessionNote?.takeIf { it.isNotBlank() }?.let { note ->
+                                        Text(
+                                            text = note,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Medium,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                                TextButton(
+                                    onClick = { openDropTableInBrowser(context, obs.sourceReferenceUrl) },
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                    modifier = Modifier.testTag("view_drop_table_${farmOpp.spec.farmId}")
+                                ) {
+                                    Text(
+                                        text = "Drop table",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        maxLines = 1
+                                    )
+                                    Spacer(modifier = Modifier.width(3.dp))
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(12.dp)
+                                    )
+                                }
+                            }
                         }
                     }
                 }
+            }
+        }
+
+        if (selectedCategory.equals("Farmable", ignoreCase = true) || filteredMarket.any { it.itemId in farmByItemId }) {
+            item(key = "farm_drop_attribution") {
+                Text(
+                    text = "Drop rates prefer verified WoW: Forever observations; Classic Era fallback or unverified notes are labeled clearly.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.maruColors.mutedText,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 4.dp, vertical = 4.dp)
+                        .testTag("farm_drop_data_attribution")
+                )
             }
         }
     }

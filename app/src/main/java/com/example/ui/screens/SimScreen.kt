@@ -791,7 +791,8 @@ fun SimScreen(
                 scan = scan,
                 isLiveMarketApi = uiState.isLiveMarketApi,
                 currentHitPct = currentHitPct,
-                isWatched = entry.offer.item.itemId in uiState.marketRadarPrefs.pinnedItemIds,
+                isWatched = entry.offer.item.itemId in uiState.watchedItemIds ||
+                    entry.offer.item.itemId in uiState.marketRadarPrefs.pinnedItemIds,
                 reducedMotion = reducedMotion,
                 onInspect = { inspectedOffer = entry.offer },
                 onToggleWatchItem = onToggleWatchItem,
@@ -826,7 +827,8 @@ fun SimScreen(
                 scan = scan,
                 isLiveMarketApi = uiState.isLiveMarketApi,
                 currentHitPct = currentHitPct,
-                isWatched = entry.offer.item.itemId in uiState.marketRadarPrefs.pinnedItemIds,
+                isWatched = entry.offer.item.itemId in uiState.watchedItemIds ||
+                    entry.offer.item.itemId in uiState.marketRadarPrefs.pinnedItemIds,
                 reducedMotion = reducedMotion,
                 onInspect = { inspectedOffer = entry.offer },
                 onToggleWatchItem = onToggleWatchItem,
@@ -892,7 +894,12 @@ fun SimScreen(
                             quoteAgeLabel = rowFreshnessCue,
                             pointsDeltaLabel = signedScoreLabel,
                             isVerifiedPositiveDelta = false,
-                            sourceLabel = candidate.item.sourceLocation.ifBlank { "Auction House" }
+                            sourceLabel = candidate.item.sourceLocation.ifBlank { "Auction House" },
+                            itemLevelLabel = GearUpgradeBrowser.formatItemLevelLabel(
+                                itemId = candidate.item.itemId,
+                                fallbackItemLevel = candidate.item.itemLevel
+                            ),
+                            itemLevelTag = "gear_item_level_${candidate.item.itemId}"
                         )
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -985,8 +992,16 @@ fun SimScreen(
                                 )
                             }
                         }
+                        val unverifiedIlvl = GearUpgradeBrowser.formatItemLevelLabel(
+                            itemId = upgrade.item.itemId,
+                            fallbackItemLevel = upgrade.item.itemLevel
+                        )
                         Text(
-                            text = "${upgrade.item.slot.label} · Replaces $resolvedReplacedName",
+                            text = listOfNotNull(
+                                upgrade.item.slot.label,
+                                unverifiedIlvl,
+                                "Replaces $resolvedReplacedName"
+                            ).joinToString(" · "),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurface
                         )
@@ -1385,6 +1400,8 @@ private fun GearUpgradeEntryCard(
                 pointsDeltaLabel = GearScore.formatGainPercentBadge(animatedGainPercent.toDouble()),
                 isVerifiedPositiveDelta = !isRandomEstimate && displayedDelta >= 0.05,
                 sourceLabel = upgrade.item.sourceLocation.ifBlank { if (entry.isAhOffer) "Auction House" else upgrade.item.acquireType.label },
+                itemLevelLabel = entry.itemLevelLabel(),
+                itemLevelTag = "gear_item_level_${upgrade.item.itemId}",
                 iconSize = 38.dp
             )
 

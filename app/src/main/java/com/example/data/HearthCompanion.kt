@@ -7,9 +7,13 @@ import com.example.domain.ForeverCharacter
 import com.example.domain.GearSlot
 import com.example.domain.ItemDisplayResolver
 import com.example.domain.ItemRarity
+import com.example.domain.MarketAlert
+import com.example.domain.MarketAlertKind
+import com.example.domain.MarketAlertSummary
 import com.example.domain.MarketItemSnapshot
 import com.example.domain.SimConfig
 import com.example.domain.WowClass
+import com.example.domain.formatGoldCompact
 import org.json.JSONArray
 import org.json.JSONObject
 import java.security.MessageDigest
@@ -17,6 +21,8 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
 /**
  * First-seen and latest observed baseline per character so Maru accurately distinguishes
@@ -398,6 +404,7 @@ enum class HearthArrivalKind {
     CONFIRMED_GEAR,
     STANDARD_LEVEL,
     PROFESSION_MILESTONE,
+    WATCH_PRICE_SWING,
     BANK_INSIGHT,
     FIRST_PAIRING,
     WELCOME_BACK,
@@ -419,7 +426,8 @@ data class HearthArrivalVerdict(
     val gearChange: ResolvedGearChange? = null,
     val gearEvaluation: GearChangeEvaluation? = null,
     val keepsakeEarned: HearthKeepsakeRecord? = null,
-    val memoryLinked: SketchbookMemoryRecord? = null
+    val memoryLinked: SketchbookMemoryRecord? = null,
+    val watchAlert: MarketAlert? = null
 ) {
     val isQuietCaptionFree: Boolean
         get() = kind == HearthArrivalKind.QUIET_SLEEP
@@ -894,7 +902,8 @@ object HearthCompanion {
         lastAppOpenEpochMs: Long?,
         nowMs: Long,
         lastSyncObservedMs: Long? = null,
-        latestNewAhUpgradeMs: Long? = null
+        latestNewAhUpgradeMs: Long? = null,
+        watchAlertSummary: MarketAlertSummary = MarketAlertSummary()
     ): HearthArrivalVerdict {
         if (activeHero == null) {
             return HearthArrivalVerdict(
@@ -1020,43 +1029,29 @@ object HearthCompanion {
             }
         }
 
-        // 5. Genuinely New Bank Scan Insight
-        val latestBankMemory = recentMemories.firstOrNull {
-            it.characterKey == charKey && it.kind == SketchbookMemoryKind.BANK_INSIGHT
-        }
-        if (latestBankMemory != null) {
-            val arrivalKey = "bank|${latestBankMemory.id}"
+        // 5. Watched Item Meaningful Price Swing (exclusively for user-watched items)
+        val topWatchAlert = watchAlertSummary.alerts.firstOrNull()
+        if (topWatchAlert != null) {
+            val arrivalKey = "watch_swing|$charKey|${topWatchAlert.itemId}|${topWatchAlert.kind.name}|${topWatchAlert.currentBuyoutCopper}|${topWatchAlert.baselineCopper}"
             if (arrivalKey !in acknowledgedArrivalKeys) {
+                val pctRounded = abs(topWatchAlert.pctVsBaseline).roundToInt()
+                val verb = if (topWatchAlert.kind == MarketAlertKind.SNIPE) "dropped" else "jumped"
+                val deltaSign = if (topWatchAlert.deltaCopper >= 0L) "+" else "-"
+                val deltaFormatted = "$deltaSign${formatGoldCompact(abs(topWatchAlert.deltaCopper))}"
+                val detail = "${formatGoldCompact(topWatchAlert.currentBuyoutCopper)} ($deltaFormatted ${topWatchAlert.baselineSource.shortLabel}) · ${topWatchAlert.kind.actionHint}."
                 return HearthArrivalVerdict(
-                    kind = HearthArrivalKind.BANK_INSIGHT,
+                    kind = HearthArrivalKind.WATCH_PRICE_SWING,
                     dogPose = HearthDogPose.ATTENTIVE_CLASS,
                     arrivalKey = arrivalKey,
-                    headline = "Fresh supplies from the vault.",
-                    detail = latestBankMemory.caption,
-                    actionLabel = if (latestBankMemory.recipeId != null) "Inspect craft" else "Open Gold",
-                    memoryLinked = latestBankMemory
+                    headline = "${topWatchAlert.itemName} $verb $pctRounded%",
+                    detail = detail,
+                    actionLabel = "Open Watch",
+                    watchAlert = topWatchAlert
                 )
             }
         }
 
-        // 6. Craft Flip (existing summary craft insight)
-        if (summary?.hasNewResult == true && summary.destinationKind == CampfireDestinationKind.VIEW_CRAFT) {
-            val craftVerdict = resolveCraftVerdict(summary) ?: "Market prices shifted since last check."
-            val craftName = summary.destinationRecipeName ?: "Craft recipe"
-            val arrivalKey = "craft|$charKey|${summary.checked}|${summary.destinationRecipeId ?: 0}"
-            if (arrivalKey !in acknowledgedArrivalKeys) {
-                return HearthArrivalVerdict(
-                    kind = HearthArrivalKind.BANK_INSIGHT,
-                    dogPose = HearthDogPose.ATTENTIVE_CLASS,
-                    arrivalKey = arrivalKey,
-                    headline = craftName,
-                    detail = craftVerdict,
-                    actionLabel = "View craft"
-                )
-            }
-        }
-
-        // 7. Welcome back after > 7 days away
+        // 6. Welcome back after > 7 days away
         if (lastAppOpenEpochMs != null && lastAppOpenEpochMs > 0L && nowMs - lastAppOpenEpochMs > WELCOME_BACK_GAP_MS) {
             val dayBucket = nowMs / (24L * 60L * 60L * 1000L)
             val arrivalKey = "welcome_back|$charKey|$dayBucket"
@@ -1072,9 +1067,9 @@ object HearthCompanion {
             }
         }
 
-        // 8. Quiet Visit -> keep Maru awake in his active class scene for ACTIVE_EVENT_AWAKE_WINDOW_MS (60m)
+        // 7. Quiet Visit -> keep Maru awake in his active class scene for ACTIVE_EVENT_AWAKE_WINDOW_MS (60m)
         //    ONLY when actual new progress was observed (new gear equipped, level gained, new
-        //    milestone/keepsake unlocked, confirmed new sync result, or newly found AH upgrade).
+        //    milestone/keepsake unlocked, confirmed non-craft sync result, or newly found AH upgrade).
         //    A no-change Sync All never starts or extends this 60-minute awake window.
         @Suppress("UNUSED_VARIABLE")
         val ignoredRoutineSyncMs = lastSyncObservedMs
@@ -1088,7 +1083,6 @@ object HearthCompanion {
                     SketchbookMemoryKind.GEAR_CHANGE,
                     SketchbookMemoryKind.LEVEL_UP,
                     SketchbookMemoryKind.PROFESSION_MILESTONE,
-                    SketchbookMemoryKind.BANK_INSIGHT,
                     SketchbookMemoryKind.FRIEND_PAIRED
                 )
             }
@@ -1097,7 +1091,11 @@ object HearthCompanion {
             .asSequence()
             .filter { it.characterId == activeHero.id && !it.isBaselineSighting }
             .maxOfOrNull { it.earnedAtEpochMs }
-        val latestConfirmedSyncResultMs = summary?.takeIf { it.hasNewResult && it.checked > 0L }?.checked
+        val latestConfirmedSyncResultMs = summary?.takeIf {
+            it.hasNewResult &&
+                it.destinationKind != CampfireDestinationKind.VIEW_CRAFT &&
+                it.checked > 0L
+        }?.checked
         val latestNewUpgradeMs = latestNewAhUpgradeMs?.takeIf { it > 0L }
         val latestProgressEventMs = listOfNotNull(
             latestRecentGearOrLevelMs,

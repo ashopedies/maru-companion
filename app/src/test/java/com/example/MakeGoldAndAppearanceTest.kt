@@ -678,7 +678,10 @@ class MakeGoldAndAppearanceTest {
             region = WowRegion.EU,
             ruleset = WowRuleset.Normal,
             activeCharacter = warriorHero(),
-            makeGoldFilter = MakeGoldFilterState(segment = MakeGoldSegment.FARM),
+            makeGoldFilter = MakeGoldFilterState(
+                segment = MakeGoldSegment.MARKET,
+                marketCategory = "Farmable"
+            ),
             farmGoldOpportunities = farms
         )
 
@@ -702,16 +705,14 @@ class MakeGoldAndAppearanceTest {
         assertTrue(composeRule.onAllNodesWithText("Log run", ignoreCase = true).fetchSemanticsNodes().isEmpty())
         assertTrue(composeRule.onAllNodesWithTag("session_chip_30").fetchSemanticsNodes().isEmpty())
 
-        // Sourced Elemental Earth card is immediately usable even when AH provider is down
-        composeRule.onNodeWithTag("make_gold_list").performScrollToKey("farm_badlands_earth")
+        // Sourced Elemental Earth card is immediately usable inside Market -> Farmable even when AH provider is down
+        composeRule.onNodeWithTag("market_lazy_column").performScrollToKey(7067)
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("farm_card_farm_badlands_earth").assertIsDisplayed()
+        composeRule.onNodeWithTag("market_item_card_7067").assertIsDisplayed()
         composeRule.onNodeWithText("Elemental Earth", useUnmergedTree = true).assertExists()
-        composeRule.onNodeWithText("Zone: Badlands / Arathi Highlands", useUnmergedTree = true).assertExists()
-        composeRule.onNodeWithTag("farm_drop_rate_farm_badlands_earth", useUnmergedTree = true).assertExists()
-        composeRule.onNodeWithTag("farm_price_farm_badlands_earth", useUnmergedTree = true).assertExists()
-        composeRule.onNodeWithTag("farm_demand_farm_badlands_earth", useUnmergedTree = true).assertExists()
-        composeRule.onNodeWithTag("view_drop_table_farm_badlands_earth").assertExists()
+        composeRule.onNodeWithTag("market_farm_meta_7067", useUnmergedTree = true).assertExists()
+        composeRule.onNodeWithTag("farm_drop_badge_farm_badlands_earth", useUnmergedTree = true).assertExists()
+        composeRule.onNodeWithTag("view_drop_table_farm_badlands_earth", useUnmergedTree = true).assertExists()
     }
 
     // Acceptance 5: Upgrading from a version with legacy Discord SharedPreferences keys preserves
@@ -1010,12 +1011,15 @@ class MakeGoldAndAppearanceTest {
         assertEquals("Drop rate unrecorded", MakeGoldEngine.formatDropChanceSummary(unknownSample))
         assertEquals("Drop rate unrecorded", MakeGoldEngine.formatDropRateBadge(unknownSample))
 
-        // Render Farm tab UI and verify badge + attribution footer
+        // Render Market -> Farmable UI and verify Forever drop badge + attribution footer
         val state = MaruUiState(
             region = WowRegion.EU,
             ruleset = WowRuleset.Normal,
             activeCharacter = warriorHero(),
-            makeGoldFilter = MakeGoldFilterState(segment = MakeGoldSegment.FARM),
+            makeGoldFilter = MakeGoldFilterState(
+                segment = MakeGoldSegment.MARKET,
+                marketCategory = "Farmable"
+            ),
             farmGoldOpportunities = listOf(orb, arcaneCrystal)
         )
         composeRule.setContent {
@@ -1033,10 +1037,10 @@ class MakeGoldAndAppearanceTest {
             }
         }
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("make_gold_list").performScrollToKey("farm_strat_orbs")
+        composeRule.onNodeWithTag("market_lazy_column").performScrollToKey(12811)
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("farm_drop_badge_farm_strat_orbs", useUnmergedTree = true).assertExists()
-        composeRule.onNodeWithTag("make_gold_list").performScrollToKey("farm_drop_data_attribution")
+        composeRule.onNodeWithTag("market_lazy_column").performScrollToKey("farm_drop_attribution")
         composeRule.waitForIdle()
         composeRule.onNodeWithText(MakeGoldEngine.DROP_DATA_ATTRIBUTION, useUnmergedTree = true).assertIsDisplayed()
     }

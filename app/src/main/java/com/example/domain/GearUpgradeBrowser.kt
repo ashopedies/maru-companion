@@ -50,8 +50,11 @@ data class GearBrowserEntry(
         slot = offer.item.slot,
         isTwoHanded = offer.item.isTwoHanded || offer.item.weaponType?.isTwoHanded == true
     ),
-    val weaponSubtype: GearEquipmentSubtype? = ClassEquipmentRules.resolveWeaponSubtype(offer.item)
+    val weaponSubtype: GearEquipmentSubtype? = ClassEquipmentRules.resolveWeaponSubtype(offer.item),
+    val itemLevel: Int = GearUpgradeBrowser.resolveItemLevel(offer.item.itemId, offer.item.itemLevel)
 ) {
+    fun itemLevelLabel(): String? = GearUpgradeBrowser.formatItemLevelLabel(itemLevel)
+
     fun canEquipNow(characterLevel: Int): Boolean =
         offer.item.requiredLevel <= 0 || offer.item.requiredLevel <= characterLevel
 
@@ -74,6 +77,17 @@ data class GearBrowserEntry(
 }
 
 object GearUpgradeBrowser {
+
+    fun resolveItemLevel(itemId: Int, fallbackItemLevel: Int): Int =
+        fallbackItemLevel.takeIf { it > 0 }
+            ?: ForeverCatalog.gearCatalog.firstOrNull { it.itemId == itemId }?.itemLevel?.takeIf { it > 0 }
+            ?: 0
+
+    fun formatItemLevelLabel(itemLevel: Int): String? =
+        itemLevel.takeIf { it > 0 }?.let { "ilvl $it" }
+
+    fun formatItemLevelLabel(itemId: Int, fallbackItemLevel: Int): String? =
+        formatItemLevelLabel(resolveItemLevel(itemId, fallbackItemLevel))
 
     fun simCapSummaryTitle(statCaps: List<StatCapStatus>): String {
         if (statCaps.isEmpty()) return "Combat stat caps"

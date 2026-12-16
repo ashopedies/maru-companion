@@ -41,6 +41,8 @@ import com.example.domain.PriceMeasure
 import com.example.domain.ProactiveSynthesizer
 import com.example.domain.QuoteProvenance
 import com.example.domain.UserPreferences
+import com.example.domain.WatchSourceKind
+import com.example.domain.WatchedItemRecord
 import com.example.domain.WowFaction
 import com.example.domain.WowRegion
 import com.example.domain.WowRuleset
@@ -265,16 +267,99 @@ internal class GoldController(
         }
     }
 
-    fun togglePinnedMarketAlertItem(itemId: Int) {
+    fun toggleWatchItem(
+        itemId: Int,
+        itemName: String? = null,
+        sourceKind: WatchSourceKind = WatchSourceKind.MARKET,
+        sourceNote: String? = null
+    ) {
         if (itemId <= 0) return
-        personalStore.updateMarketRadar { current ->
-            val nextPinned = if (itemId in current.pinnedItemIds) {
-                current.pinnedItemIds - itemId
-            } else {
-                current.pinnedItemIds + itemId
-            }
-            current.copy(pinnedItemIds = nextPinned)
+        val existing = personalStore.state.value.watchedItems.firstOrNull { it.itemId == itemId }
+        if (existing != null) {
+            personalStore.removeWatchedItem(itemId)
+            localState.update { it.copy(statusMessage = "Stopped watching ${existing.itemName}.") }
+            return
         }
+        val state = uiStateProvider()
+        val marketItem = state.marketItems[itemId] ?: marketAndNews.value.items[itemId]
+        val resolvedName = itemName?.trim()?.takeIf { it.isNotBlank() }
+            ?: marketItem?.name?.takeIf { it.isNotBlank() }
+            ?: ItemDisplayResolver.verifiedEnglishBaseName(itemId)
+            ?: "Item #$itemId"
+        val baselineCopper = resolveWatchBaselineCopper(itemId, marketItem)
+        val record = WatchedItemRecord(
+            itemId = itemId,
+            itemName = resolvedName,
+            baselineBuyoutCopper = baselineCopper,
+            watchedAtEpochMs = clockMillis(),
+            sourceKind = sourceKind,
+            sourceNote = sourceNote?.trim()?.takeIf { it.isNotBlank() }
+        )
+        personalStore.saveWatchedItem(record)
+        val baselineMsg = baselineCopper?.let { " (baseline ${formatGoldCompact(it)})" }.orEmpty()
+        localState.update { it.copy(statusMessage = "Watching $resolvedName$baselineMsg.") }
+    }
+
+    private fun resolveWatchBaselineCopper(
+        itemId: Int,
+        marketItem: MarketItemSnapshot?
+    ): Long? {
+        // 1. Live or observed unit buyout at the moment of watching
+        marketItem?.takeIf { it.hasObservedQuote && !it.isBidOnlyListing }
+            ?.minBuyoutCopper
+            ?.takeIf { it > 0L }
+            ?.let { return it }
+        // 2. 7-day rolling median from local history store if loaded
+        val state = uiStateProvider()
+        val key = marketHistoryKey(state.region, state.ruleset, state.faction)
+        val (loadedKey, loadedHistory) = marketHistoryWindowFlow.value
+        if (loadedKey == key) {
+            val nowMs = clockMillis()
+            val minMs = (nowMs - PriceHistoryPeriod.ONE_WEEK.windowMs).coerceAtLeast(0L)
+            val samples = loadedHistory[itemId]?.observations
+                ?.asSequence()
+                ?.filter { it.observedAtEpochMs in minMs..nowMs && it.unitPriceCopper > 0L }
+                ?.map { it.unitPriceCopper }
+                ?.sorted()
+                ?.toList()
+                .orEmpty()
+            if (samples.isNotEmpty()) {
+                return MarketAlertEngine.medianCopper(samples).takeIf { it > 0L }
+            }
+        }
+        // 3. 7-day market average fallback if present on snapshot
+        return marketItem?.marketAvg7dCopper?.takeIf { it > 0L }
+    }
+
+    fun backfillMissingWatchBaselines(marketItems: Map<Int, MarketItemSnapshot>) {
+        if (marketItems.isEmpty()) return
+        val watched = personalStore.state.value.watchedItems
+        if (watched.none { it.baselineBuyoutCopper == null || it.baselineBuyoutCopper <= 0L }) return
+        var anyUpdated = false
+        val updated = watched.map { rec ->
+            if (rec.baselineBuyoutCopper != null && rec.baselineBuyoutCopper > 0L) {
+                rec
+            } else {
+                val snap = marketItems[rec.itemId]
+                val resolved = snap?.takeIf { it.hasObservedQuote && !it.isBidOnlyListing }
+                    ?.minBuyoutCopper
+                    ?.takeIf { it > 0L }
+                    ?: snap?.marketAvg7dCopper?.takeIf { it > 0L }
+                if (resolved != null) {
+                    anyUpdated = true
+                    rec.copy(baselineBuyoutCopper = resolved)
+                } else {
+                    rec
+                }
+            }
+        }
+        if (anyUpdated) {
+            personalStore.updateWatchedItems { updated }
+        }
+    }
+
+    fun togglePinnedMarketAlertItem(itemId: Int) {
+        toggleWatchItem(itemId = itemId, sourceKind = WatchSourceKind.MARKET)
     }
 
     fun snoozeMarketAlertItem(
@@ -307,14 +392,15 @@ internal class GoldController(
                 it.pool == Triple(state.region, state.ruleset, state.faction)
             }?.items.orEmpty()
         }
-        return MarketAlertEngine.evaluate(
+        return MarketAlertEngine.evaluateWatched(
+            watchedItems = personalStore.state.value.watchedItems,
             marketItems = items,
             historyByItemId = historyByItem,
             craftOpportunities = state.craftGoldOpportunities,
             craftMargins = state.craftVsBuyMargins,
             preferences = personalStore.state.value.marketRadar,
             nowMs = clockMillis()
-        )
+        ).first
     }
 
     suspend fun recordMarketHistory(
@@ -810,63 +896,41 @@ internal class GoldController(
     }
 
     fun pinFarmOpportunity(opp: FarmGoldOpportunity) {
-        val char = uiStateProvider().activeCharacter
-        val planId = "${char?.id.orEmpty()}_farm_${opp.spec.farmId}_${opp.region.code}_${opp.ruleset.apiName}"
-        val dropText = MakeGoldEngine.formatDropChanceSummary(opp.dropObservation)
-        val summary = "${opp.dropObservation.sourceName} · $dropText · ${opp.priceStatusLabel}"
-        personalStore.pinGoldPlan(
-            PinnedGoldPlan(
-                id = planId,
-                characterId = char?.id,
-                characterName = char?.name ?: "Any Hero",
-                kind = GoldPlanKind.FARM,
-                title = opp.spec.primaryItemName,
-                subtitle = "${opp.dropObservation.sourceName} · ${opp.dropObservation.zone}",
-                targetItemId = opp.spec.primaryItemId,
-                region = opp.region,
-                ruleset = opp.ruleset,
-                summaryLine = summary,
-                calculationBreakdown = opp.calculationSummary,
-                sourceLabel = "${opp.dropObservation.sourceReferenceName} · ${opp.sourceLabel}",
-                observedAtEpochMs = opp.observedAtEpochMs,
-                pinnedAtEpochMs = clockMillis()
-            )
+        toggleWatchItem(
+            itemId = opp.spec.primaryItemId,
+            itemName = opp.spec.primaryItemName,
+            sourceKind = WatchSourceKind.FARM,
+            sourceNote = "${opp.dropObservation.sourceName} · ${opp.dropObservation.zone}"
         )
-        localState.update { it.copy(statusMessage = "Pinned ${opp.spec.primaryItemName} for offline use.") }
     }
 
     fun pinCraftOpportunity(opp: CraftGoldOpportunity) {
-        val char = uiStateProvider().activeCharacter
-        val planId = "${char?.id.orEmpty()}_craft_${opp.spec.finishedItemId}_${opp.region.code}_${opp.ruleset.apiName}"
-        val summary = if (opp.estimatedEconomicMarginCopper != null && opp.cashOutlayNowCopper != null) {
-            "Margin ${if (opp.estimatedEconomicMarginCopper >= 0) "+" else ""}${formatGoldCompact(opp.estimatedEconomicMarginCopper)} · Cash ${formatGoldCompact(opp.cashOutlayNowCopper)}"
-        } else {
-            opp.pricingStatusNote ?: opp.readinessReason
-        }
-        personalStore.pinGoldPlan(
-            PinnedGoldPlan(
-                id = planId,
-                characterId = char?.id,
-                characterName = char?.name ?: "Any Hero",
-                kind = GoldPlanKind.CRAFT,
-                title = opp.spec.name,
-                subtitle = opp.spec.profession,
-                targetItemId = opp.spec.finishedItemId,
-                region = opp.region,
-                ruleset = opp.ruleset,
-                summaryLine = summary,
-                calculationBreakdown = opp.calculationSummary,
-                sourceLabel = opp.sourceLabel,
-                observedAtEpochMs = opp.observedAtEpochMs,
-                pinnedAtEpochMs = clockMillis()
-            )
+        toggleWatchItem(
+            itemId = opp.spec.finishedItemId,
+            itemName = opp.spec.name,
+            sourceKind = WatchSourceKind.CRAFT,
+            sourceNote = opp.spec.profession
         )
-        localState.update { it.copy(statusMessage = "Pinned ${opp.spec.name} for offline use.") }
     }
 
     fun unpinGoldPlan(planId: String) {
+        val matchingPlan = personalStore.state.value.pinnedPlans.firstOrNull { it.id == planId }
+        if (matchingPlan != null && matchingPlan.targetItemId > 0) {
+            personalStore.removeWatchedItem(matchingPlan.targetItemId)
+        }
         personalStore.unpinGoldPlan(planId)
-        localState.update { it.copy(statusMessage = "Removed pinned plan.") }
+        localState.update { it.copy(statusMessage = "Removed from Watch.") }
+    }
+
+    fun openWatchFromCampfire(itemId: Int? = null) {
+        updateMakeGoldFilter {
+            it.copy(
+                segment = MakeGoldSegment.WATCH,
+                searchQuery = "",
+                focusedWatchItemId = itemId
+            )
+        }
+        localState.update { it.copy(selectedTab = MaruTab.MAKE_GOLD) }
     }
 
     fun openCraftFromCampfire(recipeId: Int, recipeName: String, isTransmute: Boolean) {
@@ -957,6 +1021,7 @@ internal class GoldController(
                     diagnostics = market.diagnostics
                 )
             }
+            backfillMissingWatchBaselines(mergedMarketItems)
             val targetKey = marketHistoryKey(pool.first, pool.second, pool.third)
             val currentExpectedKey = activeMarketHistoryWindowKey
                 ?: uiStateProvider().let { marketHistoryKey(it.region, it.ruleset, it.faction) }
@@ -1216,6 +1281,7 @@ internal class GoldController(
                     diagnostics = bundle.diagnostics
                 )
             }
+            backfillMissingWatchBaselines(itemsOverride)
         }
         scope.launch {
             marketAndNews.update { old ->

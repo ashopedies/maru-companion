@@ -395,8 +395,12 @@ class RandomSuffixAndGearFilterTest {
         assertTrue(composeRule.onAllNodes(hasTestTag("ah_upgrade_slot_filters"), useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
         assertTrue(composeRule.onAllNodes(hasTestTag("gear_filters_sheet_button"), useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
 
-        // Nightshade Boots surfaces with Check AH roll pill, highlighted #1 Best roll, and compact Also good line (max 2 runners-up)
+        // Nightshade Boots surfaces with Check AH roll pill, ilvl 59, highlighted #1 Best roll, and compact Also good line (max 2 runners-up)
         composeRule.onNodeWithTag("sim_lazy_column").performScrollToNode(hasTestTag("gear_upgrade_card_10222"))
+        composeRule.onNode(
+            hasAnyAncestor(hasTestTag("gear_item_level_10222")) and hasText("ilvl 59"),
+            useUnmergedTree = true
+        ).assertIsDisplayed()
         composeRule.onNode(
             hasAnyAncestor(hasTestTag("gear_offer_verdict_10222")) and hasText("Check AH roll"),
             useUnmergedTree = true

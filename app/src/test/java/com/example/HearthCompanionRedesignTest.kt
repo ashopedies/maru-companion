@@ -589,7 +589,9 @@ class HearthCompanionRedesignTest {
         val job1 = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm1.uiState.collect {} }
         advanceUntilIdle()
 
-        // Bank import #1 (3x Black Lotus)
+        val drugKey = CampfireMemory.key(drug)
+
+        // Bank import #1 (3x Black Lotus) — records hash baseline without emitting unsolicited BANK_INSIGHT
         vm1.saveCharacterProfessions(
             characterId = drug.id,
             professions = listOf(CharacterProfessionEntry("Alchemy", 224)),
@@ -597,10 +599,11 @@ class HearthCompanionRedesignTest {
             ownedMaterials = mapOf(13468 to 3, 13467 to 10)
         )
         advanceUntilIdle()
-        val firstBankMemories = vm1.uiState.value.sketchbookMemories.count { it.kind == SketchbookMemoryKind.BANK_INSIGHT }
-        assertEquals(1, firstBankMemories)
+        val firstBankHash = vm1.uiState.value.characterHearthBaselines[drugKey]?.lastBankImportHash
+        assertNotNull(firstBankHash)
+        assertEquals(0, vm1.uiState.value.sketchbookMemories.count { it.kind == SketchbookMemoryKind.BANK_INSIGHT })
 
-        // Bank import #2 with IDENTICAL material map (must NOT duplicate!)
+        // Bank import #2 with IDENTICAL material map keeps the exact same hash
         vm1.saveCharacterProfessions(
             characterId = drug.id,
             professions = listOf(CharacterProfessionEntry("Alchemy", 224)),
@@ -608,9 +611,10 @@ class HearthCompanionRedesignTest {
             ownedMaterials = mapOf(13467 to 10, 13468 to 3)
         )
         advanceUntilIdle()
-        assertEquals(1, vm1.uiState.value.sketchbookMemories.count { it.kind == SketchbookMemoryKind.BANK_INSIGHT })
+        assertEquals(firstBankHash, vm1.uiState.value.characterHearthBaselines[drugKey]?.lastBankImportHash)
+        assertEquals(0, vm1.uiState.value.sketchbookMemories.count { it.kind == SketchbookMemoryKind.BANK_INSIGHT })
 
-        // Bank import #3 with NEW quantities -> emits new bank observation
+        // Bank import #3 with NEW quantities updates the bank hash while keeping Campfire quiet
         vm1.saveCharacterProfessions(
             characterId = drug.id,
             professions = listOf(CharacterProfessionEntry("Alchemy", 224)),
@@ -618,14 +622,16 @@ class HearthCompanionRedesignTest {
             ownedMaterials = mapOf(13467 to 12, 13468 to 4)
         )
         advanceUntilIdle()
-        assertEquals(2, vm1.uiState.value.sketchbookMemories.count { it.kind == SketchbookMemoryKind.BANK_INSIGHT })
+        val secondBankHash = vm1.uiState.value.characterHearthBaselines[drugKey]?.lastBankImportHash
+        assertNotNull(secondBankHash)
+        assertFalse(firstBankHash == secondBankHash)
+        assertEquals(0, vm1.uiState.value.sketchbookMemories.count { it.kind == SketchbookMemoryKind.BANK_INSIGHT })
 
-        // Acknowledge arrival -> repeat evaluateArrival returns quiet sleep
-        val verdict = HearthCompanion.evaluateArrival(
+        val quietAfterBank = HearthCompanion.evaluateArrival(
             activeHero = drug,
             gearMemory = null,
             summary = null,
-            baseline = vm1.uiState.value.characterHearthBaselines[CampfireMemory.key(drug)],
+            baseline = vm1.uiState.value.characterHearthBaselines[drugKey],
             perItemEvaluations = emptyList(),
             levelGain = null,
             recentMemories = vm1.uiState.value.sketchbookMemories,
@@ -635,6 +641,43 @@ class HearthCompanionRedesignTest {
             lastAppOpenEpochMs = sampleNowMs,
             nowMs = sampleNowMs
         )
+        assertEquals(HearthArrivalKind.QUIET_SLEEP, quietAfterBank.kind)
+
+        // Watched item price swing triggers WATCH_PRICE_SWING arrival; acknowledging returns to QUIET_SLEEP
+        val watchSummary = com.example.domain.MarketAlertSummary(
+            alerts = listOf(
+                com.example.domain.MarketAlert(
+                    itemId = 13468,
+                    itemName = "Black Lotus",
+                    kind = com.example.domain.MarketAlertKind.SNIPE,
+                    currentBuyoutCopper = 700_000L,
+                    baselineCopper = 1_000_000L,
+                    ratioVsBaseline = 0.70,
+                    deltaCopper = -300_000L,
+                    sampleCount = 1,
+                    isPinned = true,
+                    baselineSource = com.example.domain.WatchBaselineSource.CAPTURED
+                )
+            ),
+            snipeCount = 1,
+            pinnedCount = 1
+        )
+        val verdict = HearthCompanion.evaluateArrival(
+            activeHero = drug,
+            gearMemory = null,
+            summary = null,
+            baseline = vm1.uiState.value.characterHearthBaselines[drugKey],
+            perItemEvaluations = emptyList(),
+            levelGain = null,
+            recentMemories = vm1.uiState.value.sketchbookMemories,
+            keepsakes = vm1.uiState.value.hearthKeepsakes.values.toList(),
+            acknowledgedArrivalKeys = vm1.uiState.value.acknowledgedArrivalKeys,
+            marketItems = emptyMap(),
+            lastAppOpenEpochMs = sampleNowMs,
+            nowMs = sampleNowMs,
+            watchAlertSummary = watchSummary
+        )
+        assertEquals(HearthArrivalKind.WATCH_PRICE_SWING, verdict.kind)
         assertNotNull(verdict.arrivalKey)
         vm1.acknowledgeHearthArrival(verdict.arrivalKey!!)
         advanceUntilIdle()
@@ -643,7 +686,7 @@ class HearthCompanionRedesignTest {
             activeHero = drug,
             gearMemory = null,
             summary = null,
-            baseline = vm1.uiState.value.characterHearthBaselines[CampfireMemory.key(drug)],
+            baseline = vm1.uiState.value.characterHearthBaselines[drugKey],
             perItemEvaluations = emptyList(),
             levelGain = null,
             recentMemories = vm1.uiState.value.sketchbookMemories,
@@ -651,7 +694,8 @@ class HearthCompanionRedesignTest {
             acknowledgedArrivalKeys = vm1.uiState.value.acknowledgedArrivalKeys,
             marketItems = emptyMap(),
             lastAppOpenEpochMs = sampleNowMs,
-            nowMs = sampleNowMs
+            nowMs = sampleNowMs,
+            watchAlertSummary = watchSummary
         )
         assertEquals(HearthArrivalKind.QUIET_SLEEP, afterAck.kind)
 

@@ -65,6 +65,7 @@ import com.example.domain.SimProfileDoc
 import com.example.domain.SimResult
 import com.example.domain.UpgradeActivity
 import com.example.domain.UserPreferences
+import com.example.domain.WatchSourceKind
 import com.example.domain.WowClass
 import com.example.domain.WowFaction
 import com.example.domain.WowRegion
@@ -474,11 +475,7 @@ class MaruViewModel(
             region = workspace.region,
             ruleset = workspace.ruleset,
             cachedDropObservations = inputs.cachedFarmDrops
-        ).filter { opportunity ->
-            val required = opportunity.spec.requiredProfession
-            if (required == null) opportunity.crossProfessionNote != null
-            else activeProfile?.hasProfession(required) == true
-        }
+        )
         val craftOpps = MakeGoldEngine.evaluateCrafts(
             character = activeChar,
             profile = activeProfile,
@@ -653,7 +650,8 @@ class MaruViewModel(
             phoneTransferStatus = backupUi.transferStatus,
             phoneTransferError = backupUi.transferError,
             maruBridgeLink = personal.maruBridgeLink,
-            marketRadarPrefs = personal.marketRadar
+            marketRadarPrefs = personal.marketRadar,
+            watchedItems = personal.watchedItems
         )
     }
 
@@ -686,7 +684,8 @@ class MaruViewModel(
         } else {
             emptyMap()
         }
-        val radarSummary = MarketAlertEngine.evaluate(
+        val (radarSummary, watchStatuses) = MarketAlertEngine.evaluateWatched(
+            watchedItems = state.watchedItems,
             marketItems = state.marketItems,
             historyByItemId = historyByItem,
             craftOpportunities = state.craftGoldOpportunities,
@@ -761,6 +760,7 @@ class MaruViewModel(
             },
             marketHistoryRevision = histRevision,
             marketRadarSummary = radarSummary,
+            watchStatuses = watchStatuses,
             deliberateQuietSyncToken = activeChar?.let { greetingSession.deliberateQuietSyncTokenByKey[CampfireMemory.key(it)] },
             pinnedCampfireGreeting = activeChar?.let { greetingSession.pinnedByKey[CampfireMemory.key(it)] }
         )
@@ -791,7 +791,8 @@ class MaruViewModel(
                 signedInGoogleUid = initialSignedInUid?.takeIf { it.isNotBlank() },
                 cloudBackupMetadata = personalStore.state.value.cloudBackup,
                 maruBridgeLink = personalStore.state.value.maruBridgeLink,
-                marketRadarPrefs = personalStore.state.value.marketRadar
+                marketRadarPrefs = personalStore.state.value.marketRadar,
+                watchedItems = personalStore.state.value.watchedItems
             )
         )
 
@@ -872,6 +873,13 @@ class MaruViewModel(
     fun setMarketAlertSensitivity(sensitivity: MarketAlertSensitivity) =
         goldController.setMarketAlertSensitivity(sensitivity)
 
+    fun toggleWatchItem(
+        itemId: Int,
+        itemName: String? = null,
+        sourceKind: WatchSourceKind = WatchSourceKind.MARKET,
+        sourceNote: String? = null
+    ) = goldController.toggleWatchItem(itemId, itemName, sourceKind, sourceNote)
+
     fun togglePinnedMarketAlertItem(itemId: Int) =
         goldController.togglePinnedMarketAlertItem(itemId)
 
@@ -937,6 +945,9 @@ class MaruViewModel(
     fun pinCraftOpportunity(opp: CraftGoldOpportunity) = goldController.pinCraftOpportunity(opp)
 
     fun unpinGoldPlan(planId: String) = goldController.unpinGoldPlan(planId)
+
+    fun openWatchFromCampfire(itemId: Int? = null) =
+        goldController.openWatchFromCampfire(itemId)
 
     fun openCraftFromCampfire(recipeId: Int, recipeName: String, isTransmute: Boolean) =
         goldController.openCraftFromCampfire(recipeId, recipeName, isTransmute)

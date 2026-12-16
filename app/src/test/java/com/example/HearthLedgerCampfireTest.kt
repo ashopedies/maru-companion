@@ -667,10 +667,8 @@ class HearthLedgerCampfireTest {
     @Test
     fun campfire_craft_finding_renders_compact_observation_row_for_distilled_firewater() {
         val hero = CampfirePreviewSamples.sampleShaman
-        var openedRecipeId: Int? = null
-        var openedRecipeName: String? = null
-        var openedIsTransmute: Boolean? = null
 
+        // Legacy VIEW_CRAFT sync records must NOT surface unsolicited craft callouts on Campfire
         val syncState = CampfirePreviewSamples.quietShamanState().copy(
             activeCharacter = hero,
             sessionSummary = CampfireSync(
@@ -694,11 +692,7 @@ class HearthLedgerCampfireTest {
                     uiState = syncState,
                     onNavigateTab = {},
                     onOpenGold = {},
-                    onOpenCraft = { id, name, isTransmute ->
-                        openedRecipeId = id
-                        openedRecipeName = name
-                        openedIsTransmute = isTransmute
-                    },
+                    onOpenCraft = { _, _, _ -> },
                     onPreviewFixInSim = { _, _ -> },
                     onInspectMarketItem = {},
                     onOpenQuickPriceCheck = {},
@@ -708,54 +702,38 @@ class HearthLedgerCampfireTest {
             }
         }
 
-        // 1. Verify compact observation row is displayed
-        composeRule.onNodeWithTag("campfire_craft_observation_row").assertIsDisplayed()
-
-        // 2. Verify recipe name and actual verdict
-        composeRule.onNodeWithTag("campfire_craft_recipe_name", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNodeWithText("Distilled Firewater").assertIsDisplayed()
-
-        composeRule.onNodeWithTag("campfire_craft_verdict", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNodeWithText("Selling the materials earns 1g 1s more per batch.").assertIsDisplayed()
-
-        // 3. Verify trailing chevron
-        composeRule.onNodeWithTag("campfire_craft_chevron", useUnmergedTree = true).assertIsDisplayed()
-
-        // 4. Verify separate full-width "View craft" button does NOT exist
+        composeRule.onNodeWithTag("campfire_craft_observation_row").assertDoesNotExist()
+        composeRule.onNodeWithText("Distilled Firewater").assertDoesNotExist()
         composeRule.onNodeWithText("View craft").assertDoesNotExist()
-
-        // 5. Verify the entire row is accessible as one button and tapping it triggers onOpenCraft
-        composeRule.onNodeWithTag("campfire_craft_observation_row").assert(
-            SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button)
-        ).performClick()
-
-        assertEquals(246948, openedRecipeId)
-        assertEquals("Distilled Firewater", openedRecipeName)
-        assertEquals(false, openedIsTransmute)
     }
 
     @Test
     fun campfire_craft_finding_renders_compact_observation_row_when_crafting_earns_more() {
         val hero = CampfirePreviewSamples.sampleShaman
-        var openedRecipeId: Int? = null
-        var openedRecipeName: String? = null
-        var openedIsTransmute: Boolean? = null
+        var openedWatchItemId: Int? = null
+
+        val watchSummary = com.example.domain.MarketAlertSummary(
+            alerts = listOf(
+                com.example.domain.MarketAlert(
+                    itemId = 13454,
+                    itemName = "Greater Arcane Elixir",
+                    kind = com.example.domain.MarketAlertKind.SPIKE,
+                    currentBuyoutCopper = 65_000L,
+                    baselineCopper = 40_000L,
+                    ratioVsBaseline = 1.625,
+                    deltaCopper = 25_000L,
+                    sampleCount = 1,
+                    isPinned = true,
+                    baselineSource = com.example.domain.WatchBaselineSource.CAPTURED
+                )
+            ),
+            spikeCount = 1,
+            pinnedCount = 1
+        )
 
         val syncState = CampfirePreviewSamples.quietShamanState().copy(
             activeCharacter = hero,
-            sessionSummary = CampfireSync(
-                gear = hero,
-                previousGear = hero,
-                checked = CampfirePreviewSamples.SAMPLE_NOW_MS,
-                gearObserved = CampfirePreviewSamples.SAMPLE_NOW_MS,
-                hasNewResult = true,
-                destinationKind = CampfireDestinationKind.VIEW_CRAFT,
-                destinationRecipeId = 13454,
-                destinationRecipeName = "Greater Arcane Elixir",
-                destinationRecipeGain = 61_300L,
-                destinationIsTransmute = false,
-                lines = listOf("Crafting earns 6g 13s more per batch.")
-            )
+            marketRadarSummary = watchSummary
         )
 
         composeRule.setContent {
@@ -764,11 +742,7 @@ class HearthLedgerCampfireTest {
                     uiState = syncState,
                     onNavigateTab = {},
                     onOpenGold = {},
-                    onOpenCraft = { id, name, isTransmute ->
-                        openedRecipeId = id
-                        openedRecipeName = name
-                        openedIsTransmute = isTransmute
-                    },
+                    onOpenWatchItem = { openedWatchItemId = it },
                     onPreviewFixInSim = { _, _ -> },
                     onInspectMarketItem = {},
                     onOpenQuickPriceCheck = {},
@@ -778,18 +752,11 @@ class HearthLedgerCampfireTest {
             }
         }
 
-        composeRule.onNodeWithTag("campfire_craft_observation_row").assertIsDisplayed()
-        composeRule.onNodeWithTag("campfire_craft_recipe_name", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNodeWithText("Greater Arcane Elixir").assertIsDisplayed()
-        composeRule.onNodeWithTag("campfire_craft_verdict", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNodeWithText("Crafting earns 6g 13s more per batch.").assertIsDisplayed()
-        composeRule.onNodeWithTag("campfire_craft_chevron", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNodeWithText("View craft").assertDoesNotExist()
-
-        composeRule.onNodeWithTag("campfire_craft_observation_row").performClick()
-        assertEquals(13454, openedRecipeId)
-        assertEquals("Greater Arcane Elixir", openedRecipeName)
-        assertEquals(false, openedIsTransmute)
+        composeRule.onNodeWithTag("campfire_arrival_greeting").assertIsDisplayed()
+        composeRule.onNodeWithTag("campfire_watch_swing_badge", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Greater Arcane Elixir jumped 63%", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("campfire_arrival_action").performClick()
+        assertEquals(13454, openedWatchItemId)
     }
 
     @Test
@@ -1182,6 +1149,7 @@ class HearthLedgerCampfireTest {
         val nowMs = CampfirePreviewSamples.SAMPLE_NOW_MS
         val fourHoursAgo = nowMs - 4L * 60L * 60L * 1000L
 
+        // Legacy VIEW_CRAFT snapshots stay off Campfire so only watched price swings appear
         val syncState = CampfirePreviewSamples.quietShamanState().copy(
             activeCharacter = hero,
             marketLastSyncedMs = fourHoursAgo,
@@ -1217,10 +1185,8 @@ class HearthLedgerCampfireTest {
             }
         }
 
-        composeRule.onNode(hasScrollAction()).performScrollToNode(hasTestTag("campfire_craft_observation_row"))
-        composeRule.onNodeWithTag("campfire_craft_source_age", useUnmergedTree = true)
-            .assertIsDisplayed()
-            .assertTextEquals("Cached AH snapshot · 4h ago")
+        composeRule.onNodeWithTag("campfire_craft_observation_row").assertDoesNotExist()
+        composeRule.onNodeWithTag("campfire_arrival_greeting").assertDoesNotExist()
     }
 
     @Test
@@ -1299,19 +1265,9 @@ class HearthLedgerCampfireTest {
             }
         }
 
-        // Fresh guildmate level-up appears visually above the secondary cached craft estimate
-        composeRule.onNode(hasScrollAction()).performScrollToNode(hasTestTag("campfire_craft_observation_row"))
+        // Fresh guildmate level-up displays cleanly without any unsolicited craft estimate below it
         composeRule.onNodeWithTag("campfire_guild_moment").assertIsDisplayed()
-        composeRule.onNodeWithTag("campfire_craft_observation_row").assertIsDisplayed()
-        composeRule.onNodeWithTag("campfire_craft_source_age", useUnmergedTree = true)
-            .assertIsDisplayed()
-            .assertTextEquals("Cached AH snapshot · 4h ago")
-        val guildBounds = composeRule.onNodeWithTag("campfire_guild_moment").getUnclippedBoundsInRoot()
-        val craftBounds = composeRule.onNodeWithTag("campfire_craft_observation_row").getUnclippedBoundsInRoot()
-        assertTrue(
-            "Fresh guild progress must appear above cached craft estimate (guildTop=${guildBounds.top}, craftTop=${craftBounds.top})",
-            guildBounds.top < craftBounds.top
-        )
+        composeRule.onNodeWithTag("campfire_craft_observation_row").assertDoesNotExist()
     }
 
     @Test

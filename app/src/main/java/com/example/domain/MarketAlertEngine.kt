@@ -44,7 +44,7 @@ enum class MarketAlertSensitivity(
     AGGRESSIVE(
         label = "Aggressive",
         storageKey = "aggressive",
-        snipeMaxRatio = 0.90,
+        snipeMaxRatio = 0.85,
         spikeMinRatio = 1.15,
         minSampleCount = 3,
         minGoldDeltaCopper = 5_000L // 50s
@@ -77,6 +77,13 @@ data class MarketAlertCraftContext(
     val isReagentForRecipe: Boolean = false
 )
 
+enum class WatchBaselineSource(val shortLabel: String) {
+    CAPTURED("vs baseline"),
+    SEVEN_DAY_MEDIAN("vs 7d"),
+    SEVEN_DAY_AVG("vs 7d avg"),
+    NONE("no baseline yet")
+}
+
 data class MarketAlert(
     val itemId: Int,
     val itemName: String,
@@ -89,7 +96,8 @@ data class MarketAlert(
     val listedQuantity: Int? = null,
     val isPinned: Boolean = false,
     val craftContext: MarketAlertCraftContext? = null,
-    val observedAtEpochMs: Long? = null
+    val observedAtEpochMs: Long? = null,
+    val baselineSource: WatchBaselineSource = WatchBaselineSource.SEVEN_DAY_MEDIAN
 ) {
     val pctVsBaseline: Double
         get() = (ratioVsBaseline - 1.0) * 100.0
@@ -97,6 +105,20 @@ data class MarketAlert(
     val absDeltaCopper: Long
         get() = abs(deltaCopper)
 }
+
+data class WatchedItemStatus(
+    val record: WatchedItemRecord,
+    val currentBuyoutCopper: Long?,
+    val listedQuantity: Int?,
+    val observedAtEpochMs: Long?,
+    val isStale: Boolean,
+    val baselineCopper: Long?,
+    val baselineSource: WatchBaselineSource,
+    val deltaCopper: Long?,
+    val pctVsBaseline: Double?,
+    val activeAlert: MarketAlert?,
+    val isSnoozed: Boolean
+)
 
 data class MarketAlertSummary(
     val alerts: List<MarketAlert> = emptyList(),
@@ -248,12 +270,166 @@ object MarketAlertEngine {
     }
 
     /**
+     * Evaluates ONLY explicitly watched items for meaningful price swings against each item's
+     * auto-captured Watch baseline (falling back to 7-day rolling median or 7-day average when
+     * no baseline buyout was available at the moment the item was watched).
+     *
+     * Requires BOTH a meaningful percentage swing (at least 15% on Aggressive, tighter on
+     * Balanced/Conservative) AND a minimum copper floor (50s / 2g / 5g) so minor copper noise
+     * never creates false alerts.
+     */
+    fun evaluateWatched(
+        watchedItems: List<WatchedItemRecord>,
+        marketItems: Map<Int, MarketItemSnapshot>,
+        historyByItemId: Map<Int, ItemPriceHistoryRecord> = emptyMap(),
+        craftOpportunities: List<CraftGoldOpportunity> = emptyList(),
+        craftMargins: List<CraftVsBuyMargin> = emptyList(),
+        preferences: MarketRadarPreferences = MarketRadarPreferences(),
+        config: MarketAlertConfig = MarketAlertConfig(sensitivity = preferences.sensitivity),
+        nowMs: Long = System.currentTimeMillis()
+    ): Pair<MarketAlertSummary, List<WatchedItemStatus>> {
+        if (watchedItems.isEmpty()) {
+            return MarketAlertSummary(sensitivity = config.sensitivity) to emptyList()
+        }
+
+        val windowEndMs = maxOf(nowMs, 0L)
+        val windowStartMs = (windowEndMs - config.historyWindowMs).coerceAtLeast(0L)
+        val craftIndex = buildCraftContextIndex(craftOpportunities, craftMargins)
+
+        var snoozedMatches = 0
+        val alerts = mutableListOf<MarketAlert>()
+        val statuses = mutableListOf<WatchedItemStatus>()
+
+        watchedItems.distinctBy { it.itemId }.forEach { record ->
+            val itemId = record.itemId
+            if (itemId <= 0) return@forEach
+            val item = marketItems[itemId]
+            val history = historyByItemId[itemId]
+            val sortedSamples = history?.observations
+                ?.asSequence()
+                ?.filter { it.observedAtEpochMs in windowStartMs..windowEndMs && it.unitPriceCopper > 0L }
+                ?.map { it.unitPriceCopper }
+                ?.sorted()
+                ?.toList()
+                .orEmpty()
+
+            val (baselineCopper, baselineSource, sampleCount) = when {
+                record.baselineBuyoutCopper != null && record.baselineBuyoutCopper > 0L ->
+                    Triple(record.baselineBuyoutCopper, WatchBaselineSource.CAPTURED, sortedSamples.size.coerceAtLeast(1))
+                sortedSamples.isNotEmpty() ->
+                    Triple(medianCopper(sortedSamples), WatchBaselineSource.SEVEN_DAY_MEDIAN, sortedSamples.size)
+                item?.marketAvg7dCopper != null && item.marketAvg7dCopper > 0L ->
+                    Triple(item.marketAvg7dCopper, WatchBaselineSource.SEVEN_DAY_AVG, 1)
+                else ->
+                    Triple(null, WatchBaselineSource.NONE, 0)
+            }
+
+            val currentBuyout = item?.minBuyoutCopper?.takeIf { it > 0L }
+            val hasFreshVerifiedQuote = item != null &&
+                item.hasObservedQuote &&
+                !item.isStale &&
+                !item.isCarriedForward &&
+                !item.isBidOnlyListing &&
+                currentBuyout != null
+
+            val deltaCopper = if (currentBuyout != null && baselineCopper != null && baselineCopper > 0L) {
+                currentBuyout - baselineCopper
+            } else {
+                null
+            }
+            val ratio = if (currentBuyout != null && baselineCopper != null && baselineCopper > 0L) {
+                currentBuyout.toDouble() / baselineCopper.toDouble()
+            } else {
+                null
+            }
+            val pctVsBaseline = ratio?.let { (it - 1.0) * 100.0 }
+            val isSnoozed = preferences.isSnoozed(itemId, nowMs)
+
+            var activeAlert: MarketAlert? = null
+            if (hasFreshVerifiedQuote && currentBuyout != null && baselineCopper != null && baselineCopper > 0L && deltaCopper != null && ratio != null) {
+                val meetsCopperFloor = abs(deltaCopper) >= config.minGoldDeltaCopper
+                val kind = when {
+                    !meetsCopperFloor -> null
+                    ratio <= config.snipeMaxRatio -> MarketAlertKind.SNIPE
+                    ratio >= config.spikeMinRatio -> MarketAlertKind.SPIKE
+                    else -> null
+                }
+                if (kind != null) {
+                    if (isSnoozed) {
+                        snoozedMatches += 1
+                    } else {
+                        val resolvedName = record.itemName.takeIf { it.isNotBlank() }
+                            ?: item?.name?.takeIf { it.isNotBlank() }
+                            ?: ItemDisplayResolver.verifiedEnglishBaseName(itemId)
+                            ?: "Item #$itemId"
+                        activeAlert = MarketAlert(
+                            itemId = itemId,
+                            itemName = resolvedName,
+                            kind = kind,
+                            currentBuyoutCopper = currentBuyout,
+                            baselineCopper = baselineCopper,
+                            ratioVsBaseline = ratio,
+                            deltaCopper = deltaCopper,
+                            sampleCount = sampleCount,
+                            listedQuantity = item?.quantity?.takeIf { it > 0 },
+                            isPinned = true,
+                            craftContext = craftIndex[itemId],
+                            observedAtEpochMs = item?.observedAtEpochMs,
+                            baselineSource = baselineSource
+                        )
+                        alerts += activeAlert
+                    }
+                }
+            }
+
+            statuses += WatchedItemStatus(
+                record = record,
+                currentBuyoutCopper = currentBuyout,
+                listedQuantity = item?.quantity?.takeIf { it > 0 },
+                observedAtEpochMs = item?.observedAtEpochMs,
+                isStale = item?.isStale == true || item?.isCarriedForward == true,
+                baselineCopper = baselineCopper,
+                baselineSource = baselineSource,
+                deltaCopper = deltaCopper,
+                pctVsBaseline = pctVsBaseline,
+                activeAlert = activeAlert,
+                isSnoozed = isSnoozed
+            )
+        }
+
+        val rankedAlerts = alerts
+            .sortedWith(
+                compareByDescending<MarketAlert> { abs(it.ratioVsBaseline - 1.0) }
+                    .thenByDescending { it.absDeltaCopper }
+                    .thenBy { it.itemId }
+            )
+            .take(config.maxAlerts.coerceAtLeast(1))
+
+        val rankedStatuses = statuses.sortedWith(
+            compareByDescending<WatchedItemStatus> { it.activeAlert != null }
+                .thenByDescending { it.activeAlert?.let { a -> abs(a.ratioVsBaseline - 1.0) } ?: -1.0 }
+                .thenByDescending { it.record.watchedAtEpochMs }
+                .thenBy { it.record.itemName.lowercase() }
+        )
+
+        val summary = MarketAlertSummary(
+            alerts = rankedAlerts,
+            snipeCount = rankedAlerts.count { it.kind == MarketAlertKind.SNIPE },
+            spikeCount = rankedAlerts.count { it.kind == MarketAlertKind.SPIKE },
+            pinnedCount = rankedAlerts.size,
+            snoozedCount = snoozedMatches,
+            sensitivity = config.sensitivity
+        )
+        return summary to rankedStatuses
+    }
+
+    /**
      * Lightweight summary phrase suitable for appending to MaruBridge sync messages
      * or rendering in compact headers. Returns null when no actionable alerts exist.
      */
     fun formatSyncAlertSummary(summary: MarketAlertSummary): String? {
         if (summary.isEmpty) return null
-        return "Radar: ${summary.compactCountLabel()}"
+        return "Watch: ${summary.compactCountLabel()}"
     }
 
     internal fun medianCopper(sortedAscending: List<Long>): Long {
