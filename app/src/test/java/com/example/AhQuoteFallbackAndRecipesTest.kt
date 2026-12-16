@@ -142,7 +142,8 @@ class AhQuoteFallbackAndRecipesTest {
     }
 
     @Test
-    fun ledgerTableAndAhLedgerMarket_acceptBidOnlyListingsAndAllEuNormalHordeItems() = runBlocking {
+    fun ledgerTableAndAhLedgerMarket_acceptBidOnlyListingsAndAllEuNormalHordeItems() = runTest {
+        val dispatcher = UnconfinedTestDispatcher(testScheduler)
         val context = ApplicationProvider.getApplicationContext<Context>()
         context.getSharedPreferences("ahledger_tables_v1", Context.MODE_PRIVATE).edit().clear().commit()
         java.io.File(context.filesDir, "auction-scans").deleteRecursively()
@@ -182,7 +183,7 @@ class AhQuoteFallbackAndRecipesTest {
                 .body(body.toResponseBody()).build()
         }.build()
 
-        val ledger = AhLedgerMarket(context, http) { nowMs }
+        val ledger = AhLedgerMarket(context, http, dispatcher) { nowMs }
         val bundle = ledger.load(WowRegion.EU, WowRuleset.Normal, WowFaction.HORDE, refresh = true)
 
         assertEquals(19_200L, bundle.items.getValue(13422).minBuyoutCopper)
@@ -321,7 +322,8 @@ class AhQuoteFallbackAndRecipesTest {
     }
 
     @Test
-    fun zeroSecretAhledgerRollingAverage_pricesZeroListingItemsWithoutPollutingHistory() = runBlocking {
+    fun zeroSecretAhledgerRollingAverage_pricesZeroListingItemsWithoutPollutingHistory() = runTest {
+        val dispatcher = UnconfinedTestDispatcher(testScheduler)
         val context = ApplicationProvider.getApplicationContext<Context>()
         context.getSharedPreferences("ahledger_tables_v1", Context.MODE_PRIVATE).edit().clear().commit()
         java.io.File(context.filesDir, "auction-scans").deleteRecursively()
@@ -355,7 +357,7 @@ class AhQuoteFallbackAndRecipesTest {
                 .body(body.toResponseBody()).build()
         }.build()
 
-        val ledger = AhLedgerMarket(context, http) { nowMs }
+        val ledger = AhLedgerMarket(context, http, dispatcher) { nowMs }
         val bundle = ledger.load(WowRegion.EU, WowRuleset.Normal, WowFaction.HORDE, refresh = true)
 
         val viridianQuote = bundle.items.getValue(249431)
