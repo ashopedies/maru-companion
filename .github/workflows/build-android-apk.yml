@@ -583,13 +583,22 @@ jobs:
           test -s "${APK_PATH}"
 
           SHORT_SHA="${GITHUB_SHA::7}"
-          RUN_ID_TAG="run${GITHUB_RUN_NUMBER}-a${GITHUB_RUN_ATTEMPT}"
+          BUILD_TIMESTAMP_HUMAN="$(date -u '+%Y-%m-%d %H:%M UTC')"
 
           if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
-            # Preserve existing tagged-release behavior unchanged.
+            # Keep standard semver tag naming (vX.Y.Z) with UTC build timestamp in title & notes.
             TAG="${GITHUB_REF_NAME}"
             ASSET_NAME="maru-${TAG}.apk"
-            TITLE="Maru ${TAG}"
+            TITLE="Maru ${TAG} (${BUILD_TIMESTAMP_HUMAN})"
+            NOTES_HEADER=$(cat <<EOF
+          - **Built (UTC):** \`${BUILD_TIMESTAMP_HUMAN}\`
+          - **Commit:** \`${SHORT_SHA}\` (\`${GITHUB_SHA}\`)
+          - **Workflow run:** #${GITHUB_RUN_NUMBER} (attempt ${GITHUB_RUN_ATTEMPT})
+          - **Direct APK:** \`${ASSET_NAME}\`
+          - **APK File SHA-256:** \`${APK_FILE_SHA256}\`
+          - **Signing Certificate SHA-256:** \`${SIGNING_CERT_SHA256}\`
+          EOF
+            )
             cp "${APK_PATH}" "${ASSET_NAME}"
 
             if gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
@@ -603,19 +612,22 @@ jobs:
                 --repo "${GITHUB_REPOSITORY}" \
                 --target "${GITHUB_SHA}" \
                 --title "${TITLE}" \
+                --notes "${NOTES_HEADER}" \
                 --generate-notes \
                 --latest
             fi
-          elif [ "${BUILD_VARIANT}" = "debug" ]; then
-            BUILD_TIMESTAMP_UTC="$(date -u +%Y%m%d-%H%M%SZ)"
-            TAG="build-debug-${SHORT_SHA}-${RUN_ID_TAG}"
-            ASSET_NAME="${BUILD_TIMESTAMP_UTC}-maru-debug-${SHORT_SHA}-${RUN_ID_TAG}.apk"
-            TITLE="${BUILD_TIMESTAMP_UTC} Maru Debug ${SHORT_SHA} (run #${GITHUB_RUN_NUMBER}.${GITHUB_RUN_ATTEMPT})"
+          else
+            # Rolling pre-release per manual variant (latest-debug / latest-release)
+            # so v* releases aren't buried under dozens of manual build releases.
+            TAG="latest-${BUILD_VARIANT}"
+            ASSET_NAME="maru-${BUILD_VARIANT}.apk"
+            TITLE="Maru ${BUILD_VARIANT^} — ${BUILD_TIMESTAMP_HUMAN} (${SHORT_SHA})"
             NOTES=$(cat <<EOF
-          Permanent debug APK built from commit \`${SHORT_SHA}\` (\`${GITHUB_SHA}\`) on \`${GITHUB_REF_NAME}\` (run #${GITHUB_RUN_NUMBER}, attempt ${GITHUB_RUN_ATTEMPT}).
+          Rolling manual \`${BUILD_VARIANT}\` APK built from commit \`${SHORT_SHA}\` (\`${GITHUB_SHA}\`) on \`${GITHUB_REF_NAME}\` (run #${GITHUB_RUN_NUMBER}, attempt ${GITHUB_RUN_ATTEMPT}).
 
+          - **Built (UTC):** \`${BUILD_TIMESTAMP_HUMAN}\`
           - **Direct APK:** \`${ASSET_NAME}\`
-          - **Variant:** \`debug\` (updates installed debug Maru in place)
+          - **Variant:** \`${BUILD_VARIANT}\`
           - **Package name:** \`com.aistudio.maruforever.kxrvqp\`
           - **APK File SHA-256:** \`${APK_FILE_SHA256}\`
           - **Signing Certificate SHA-256:** \`${SIGNING_CERT_SHA256}\`
@@ -623,34 +635,26 @@ jobs:
             )
             cp "${APK_PATH}" "${ASSET_NAME}"
 
-            gh release create "${TAG}" "${ASSET_NAME}" \
-              --repo "${GITHUB_REPOSITORY}" \
-              --target "${GITHUB_SHA}" \
-              --title "${TITLE}" \
-              --notes "${NOTES}" \
-              --prerelease \
-              --latest=false
-          else
-            TAG="latest-${BUILD_VARIANT}"
-            ASSET_NAME="maru-${BUILD_VARIANT}.apk"
-            TITLE="Maru Latest ${BUILD_VARIANT^} Build"
-            NOTES="Rolling manual ${BUILD_VARIANT} build from commit \`${SHORT_SHA}\` on \`${GITHUB_REF_NAME}\` (run #${GITHUB_RUN_NUMBER})."
-            cp "${APK_PATH}" "${ASSET_NAME}"
-
             if gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+              gh api -X PATCH "repos/${GITHUB_REPOSITORY}/git/refs/tags/${TAG}" \
+                -f sha="${GITHUB_SHA}" \
+                -F force=true >/dev/null 2>&1 || true
               gh release upload "${TAG}" "${ASSET_NAME}" --clobber --repo "${GITHUB_REPOSITORY}"
               gh release edit "${TAG}" \
                 --repo "${GITHUB_REPOSITORY}" \
+                --target "${GITHUB_SHA}" \
                 --title "${TITLE}" \
                 --notes "${NOTES}" \
-                --prerelease
+                --prerelease \
+                --latest=false
             else
               gh release create "${TAG}" "${ASSET_NAME}" \
                 --repo "${GITHUB_REPOSITORY}" \
                 --target "${GITHUB_SHA}" \
                 --title "${TITLE}" \
                 --notes "${NOTES}" \
-                --prerelease
+                --prerelease \
+                --latest=false
             fi
           fi
 
@@ -666,8 +670,9 @@ jobs:
                 echo ""
                 echo "| Field | Value |"
                 echo "| --- | --- |"
-                echo "| Direct permanent APK | [${ASSET_NAME}](${DOWNLOAD_URL}) |"
+                echo "| Direct APK | [${ASSET_NAME}](${DOWNLOAD_URL}) |"
                 echo "| Release page | [${TAG}](${RELEASE_URL}) |"
+                echo "| Built (UTC) | \`${BUILD_TIMESTAMP_HUMAN}\` |"
                 echo "| Package name | \`com.aistudio.maruforever.kxrvqp\` |"
                 echo "| Commit | \`${SHORT_SHA}\` (\`${GITHUB_SHA}\`) |"
                 echo "| Ref | \`${GITHUB_REF_NAME}\` |"
@@ -688,6 +693,7 @@ jobs:
                 echo ""
                 echo "- **Direct APK:** [${ASSET_NAME}](${DOWNLOAD_URL})"
                 echo "- **Release page:** [${TAG}](${RELEASE_URL})"
+                echo "- **Built (UTC):** \`${BUILD_TIMESTAMP_HUMAN}\`"
                 echo ""
               } >> "${GITHUB_STEP_SUMMARY}"
             fi
