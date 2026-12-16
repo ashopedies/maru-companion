@@ -87,8 +87,17 @@ internal class GearSimController(
     fun scanAhUpgrades(refresh: Boolean) {
         val state = uiStateProvider()
         val activeChar = state.activeCharacter ?: return
-        val runner = upgradeScanRunner ?: upgradeScanner?.let { scanner ->
-            val observedNames = buildList {
+        val runner: suspend (
+            ForeverCharacter,
+            SimConfig,
+            Boolean,
+            SavedArmoryProfileRecord?,
+            CharacterPlayIntent
+        ) -> UpgradeScanResult? = if (upgradeScanRunner != null) {
+            upgradeScanRunner
+        } else {
+            val scanner = upgradeScanner ?: return
+            val observedNames = buildList<String> {
                 state.marketItems.values.forEach { snap ->
                     if (snap.name.isNotBlank()) add(snap.name)
                 }
@@ -98,10 +107,17 @@ internal class GearSimController(
                     }
                 }
             }
-            { c: ForeverCharacter, cfg: SimConfig, ref: Boolean, saved: SavedArmoryProfileRecord?, intent: CharacterPlayIntent ->
+            val defaultRunner: suspend (
+                ForeverCharacter,
+                SimConfig,
+                Boolean,
+                SavedArmoryProfileRecord?,
+                CharacterPlayIntent
+            ) -> UpgradeScanResult? = { c, cfg, ref, saved, intent ->
                 scanner.run(c, cfg, ref, saved, intent, observedItemNames = observedNames)
             }
-        } ?: return
+            defaultRunner
+        }
 
         val key = upgradeScanKey(activeChar, state.simConfig, state.activePlayIntent, state.savedArmoryProfile)
         if (!refresh && ahUpgradeScanFlow.value.scansByKey.containsKey(key)) return
