@@ -2305,7 +2305,7 @@ fun buildUnifiedItemSheetData(
 
     val resolvedFarm = focusFarm
         ?: uiState.farmGoldOpportunities.firstOrNull { it.spec.primaryItemId == itemId }
-        ?: MakeGoldEngine.farmSpecs()
+        ?: MakeGoldEngine.defaultFarmSpecs
             .filter { it.primaryItemId == itemId }
             .takeIf { it.isNotEmpty() }
             ?.let { matchingSpecs ->

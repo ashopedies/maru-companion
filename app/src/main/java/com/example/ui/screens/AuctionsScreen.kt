@@ -848,15 +848,24 @@ fun AuctionsScreen(
 
         if (selectedCategory.equals("Farmable", ignoreCase = true) || filteredMarket.any { it.itemId in farmByItemId }) {
             item(key = "farm_drop_attribution") {
-                Text(
-                    text = "Drop rates prefer verified WoW: Forever observations; Classic Era fallback or unverified notes are labeled clearly.",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.maruColors.mutedText,
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 4.dp, vertical = 4.dp)
-                        .testTag("farm_drop_data_attribution")
-                )
+                        .padding(horizontal = 4.dp, vertical = 4.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Text(
+                        text = "Drop rates prefer verified WoW: Forever observations; Classic Era fallback or unverified notes are labeled clearly.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.maruColors.mutedText
+                    )
+                    Text(
+                        text = MakeGoldEngine.DROP_DATA_ATTRIBUTION,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.maruColors.mutedText,
+                        modifier = Modifier.testTag("farm_drop_data_attribution")
+                    )
+                }
             }
         }
     }

@@ -755,7 +755,7 @@ class HearthLedgerCampfireTest {
         composeRule.onNodeWithTag("campfire_arrival_greeting").assertIsDisplayed()
         composeRule.onNodeWithTag("campfire_watch_swing_badge", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithText("Greater Arcane Elixir jumped 63%", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNodeWithTag("campfire_arrival_action").performClick()
+        composeRule.onNodeWithTag("campfire_arrival_action").performScrollTo().performClick()
         assertEquals(13454, openedWatchItemId)
     }
 

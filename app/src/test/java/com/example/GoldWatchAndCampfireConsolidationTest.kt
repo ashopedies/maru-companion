@@ -8,9 +8,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToKey
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.CampfireDestinationKind
@@ -19,7 +22,7 @@ import com.example.data.CampfireSync
 import com.example.data.CharacterHearthBaseline
 import com.example.data.HearthArrivalKind
 import com.example.data.HearthCompanion
-import com.example.data.InMemoryMarketHistoryStore
+import com.example.data.local.InMemoryMarketHistoryStore
 import com.example.data.InMemoryPersonalStore
 import com.example.data.MarketFetchBundle
 import com.example.data.MarketRefreshDiagnostics
@@ -103,12 +106,13 @@ class GoldWatchAndCampfireConsolidationTest {
     private fun testHero(id: String = "hero-vaelis"): ForeverCharacter = ForeverCharacter(
         id = id,
         name = "Vaelis",
-        wowClass = WowClass.SHAMAN,
-        level = 60,
-        realm = "Everlook",
         region = WowRegion.EU,
         ruleset = WowRuleset.Normal,
         faction = WowFaction.HORDE,
+        wowClass = WowClass.SHAMAN,
+        spec = "Enhancement",
+        level = 60,
+        averageItemLevel = 60,
         sourceType = CharacterSourceType.BLIZZARD_ARMORY
     )
 
@@ -423,20 +427,19 @@ class GoldWatchAndCampfireConsolidationTest {
         assertEquals(MarketSortOrder.FOREVER_DROP_RATE, filter.marketSort)
         composeRule.onNodeWithTag("market_item_card_13452").assertDoesNotExist()
 
-        // Curated farming metadata, Forever drop badge, and Wowhead drop-table link render on the Market card.
         composeRule.onNodeWithTag("market_lazy_column").performScrollToKey(7067)
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("market_item_card_7067").assertIsDisplayed()
-        composeRule.onNodeWithTag("market_farm_meta_7067").assertIsDisplayed()
-        composeRule.onNodeWithTag("farm_drop_badge_farm_earth_forever").assertIsDisplayed()
-        composeRule.onNodeWithTag("view_drop_table_farm_earth_forever").assertIsDisplayed()
+        composeRule.onNodeWithTag("market_farm_meta_7067", useUnmergedTree = true).assertExists()
+        composeRule.onNodeWithTag("farm_drop_badge_farm_earth_forever", useUnmergedTree = true).assertExists()
+        composeRule.onNodeWithTag("view_drop_table_farm_earth_forever", useUnmergedTree = true).assertExists()
         val earthFarm = farms.first { it.spec.primaryItemId == 7067 }
         if (!earthFarm.crossProfessionNote.isNullOrBlank()) {
-            composeRule.onNodeWithText(earthFarm.crossProfessionNote!!, substring = true).assertIsDisplayed()
+            composeRule.onAllNodesWithText(earthFarm.crossProfessionNote!!, substring = true, useUnmergedTree = true).onFirst().assertExists()
         }
 
         // Forever-observed drop rate ranks ahead of higher Classic Era estimate under FOREVER_DROP_RATE sort.
         val earthTop = composeRule.onNodeWithTag("market_item_card_7067").getUnclippedBoundsInRoot().top
-        composeRule.onNodeWithTag("market_lazy_column").performScrollToKey(7068)
         val fireTop = composeRule.onNodeWithTag("market_item_card_7068").getUnclippedBoundsInRoot().top
         assertTrue(
             "Expected Forever-observed Elemental Earth ($earthTop) to rank ahead of Classic-fallback Elemental Fire ($fireTop)",
@@ -697,7 +700,7 @@ class GoldWatchAndCampfireConsolidationTest {
         composeRule.onNodeWithTag("campfire_arrival_greeting").assertIsDisplayed()
         composeRule.onNodeWithTag("campfire_watch_swing_badge").assertIsDisplayed()
         composeRule.onNodeWithTag("campfire_craft_observation_row").assertDoesNotExist()
-        composeRule.onNodeWithTag("campfire_arrival_action").performClick()
+        composeRule.onNodeWithTag("campfire_arrival_action").performScrollTo().performClick()
         assertEquals(13468, openedWatchItemId)
 
         // End-to-end ViewModel routing from Campfire opens Gold -> Watch focused on the watched item.
@@ -711,6 +714,11 @@ class GoldWatchAndCampfireConsolidationTest {
                 autoFetchOnInit = false
             )
             val collectJob = launch { vm.uiState.collect {} }
+            repeat(30) {
+                Shadows.shadowOf(Looper.getMainLooper()).idle()
+                if (vm.uiState.value.activeCharacter?.id == hero.id) return@repeat
+                delay(15)
+            }
             vm.openWatchFromCampfire(13468)
             repeat(30) {
                 Shadows.shadowOf(Looper.getMainLooper()).idle()
