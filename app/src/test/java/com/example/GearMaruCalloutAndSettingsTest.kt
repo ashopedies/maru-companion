@@ -94,14 +94,14 @@ class GearMaruCalloutAndSettingsTest {
     ): ForeverCharacter = ForeverCharacter(
         id = id,
         name = name,
-        realm = "Nordanaar",
         region = WowRegion.EU,
         ruleset = WowRuleset.Normal,
         faction = WowFaction.HORDE,
         wowClass = wowClass,
         spec = spec,
         level = level,
-        sourceType = CharacterSourceType.ARMORY_IMPORT,
+        averageItemLevel = level,
+        sourceType = CharacterSourceType.BLIZZARD_ARMORY,
         baseStats = CharacterStats(
             strength = 95.0,
             agility = 78.0,
