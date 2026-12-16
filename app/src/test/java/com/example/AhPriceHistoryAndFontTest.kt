@@ -154,8 +154,10 @@ class AhPriceHistoryAndFontTest {
         baseStats = CharacterStats(strength = 85.0, agility = 60.0)
     )
 
-    private fun openDiskDb(name: String): MaruLocalDatabase {
-        context.deleteDatabase(name)
+    private fun openDiskDb(name: String, deleteExisting: Boolean = true): MaruLocalDatabase {
+        if (deleteExisting) {
+            context.deleteDatabase(name)
+        }
         return Room.databaseBuilder(context, MaruLocalDatabase::class.java, name)
             .allowMainThreadQueries()
             .setQueryExecutor(Runnable::run)
@@ -337,7 +339,7 @@ class AhPriceHistoryAndFontTest {
         db1.close()
 
         // Simulate app restart by opening a fresh Room database handle
-        val db2 = openDiskDb(dbName)
+        val db2 = openDiskDb(dbName, deleteExisting = false)
         val store2 = RoomMarketHistoryStore(db2.maruLocalDao())
 
         val euHistory = store2.loadItemHistory(euHorde, 7067)
