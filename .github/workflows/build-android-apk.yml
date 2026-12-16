@@ -584,6 +584,8 @@ jobs:
 
           SHORT_SHA="${GITHUB_SHA::7}"
           BUILD_TIMESTAMP_HUMAN="$(date -u '+%Y-%m-%d %H:%M UTC')"
+          VERSION_NAME="$(sed -nE 's/^[[:space:]]*versionName[[:space:]]*=[[:space:]]*"([^"]+)".*/\1/p' app/build.gradle.kts | head -n1)"
+          VERSION_NAME="${VERSION_NAME:-1.0}"
 
           if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
             # Keep standard semver tag naming (vX.Y.Z) with UTC build timestamp in title & notes.
@@ -618,12 +620,12 @@ jobs:
             fi
           else
             # Rolling pre-release per manual variant (latest-debug / latest-release)
-            # so v* releases aren't buried under dozens of manual build releases.
+            # with clean version/build-number naming so v* releases stay uncluttered.
             TAG="latest-${BUILD_VARIANT}"
-            ASSET_NAME="maru-${BUILD_VARIANT}.apk"
-            TITLE="Maru ${BUILD_VARIANT^} — ${BUILD_TIMESTAMP_HUMAN} (${SHORT_SHA})"
+            ASSET_NAME="maru-${BUILD_VARIANT}-b${GITHUB_RUN_NUMBER}.apk"
+            TITLE="Maru ${BUILD_VARIANT^} v${VERSION_NAME} b${GITHUB_RUN_NUMBER} (${SHORT_SHA})"
             NOTES=$(cat <<EOF
-          Rolling manual \`${BUILD_VARIANT}\` APK built from commit \`${SHORT_SHA}\` (\`${GITHUB_SHA}\`) on \`${GITHUB_REF_NAME}\` (run #${GITHUB_RUN_NUMBER}, attempt ${GITHUB_RUN_ATTEMPT}).
+          Manual \`${BUILD_VARIANT}\` build \`v${VERSION_NAME} b${GITHUB_RUN_NUMBER}\` from commit \`${SHORT_SHA}\` (\`${GITHUB_SHA}\`) on \`${GITHUB_REF_NAME}\`.
 
           - **Built (UTC):** \`${BUILD_TIMESTAMP_HUMAN}\`
           - **Direct APK:** \`${ASSET_NAME}\`
@@ -639,6 +641,12 @@ jobs:
               gh api -X PATCH "repos/${GITHUB_REPOSITORY}/git/refs/tags/${TAG}" \
                 -f sha="${GITHUB_SHA}" \
                 -F force=true >/dev/null 2>&1 || true
+              while IFS= read -r existing_asset; do
+                [ -z "${existing_asset}" ] && continue
+                if [ "${existing_asset}" != "${ASSET_NAME}" ]; then
+                  gh release delete-asset "${TAG}" "${existing_asset}" --yes --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1 || true
+                fi
+              done < <(gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" --json assets --jq '.assets[].name' 2>/dev/null || true)
               gh release upload "${TAG}" "${ASSET_NAME}" --clobber --repo "${GITHUB_REPOSITORY}"
               gh release edit "${TAG}" \
                 --repo "${GITHUB_REPOSITORY}" \
