@@ -308,6 +308,29 @@ private fun migrateInitialState(initial: PersonalLocalState): PersonalLocalState
     return state
 }
 
+private fun syncWatchedItemsForRadarPins(
+    currentWatched: List<WatchedItemRecord>,
+    targetPinnedIds: Set<Int>
+): List<WatchedItemRecord> {
+    val existingById = currentWatched.associateBy { it.itemId }
+    val retained = currentWatched.filter { it.itemId in targetPinnedIds }
+    val added = targetPinnedIds
+        .asSequence()
+        .filter { it > 0 && it !in existingById }
+        .sorted()
+        .map { id ->
+            WatchedItemRecord(
+                itemId = id,
+                itemName = ItemDisplayResolver.verifiedEnglishBaseName(id) ?: "Item #$id",
+                baselineBuyoutCopper = null,
+                watchedAtEpochMs = 0L,
+                sourceKind = WatchSourceKind.MARKET
+            )
+        }
+        .toList()
+    return (retained + added).distinctBy { it.itemId }.take(80)
+}
+
 class InMemoryPersonalStore(
     initial: PersonalLocalState = PersonalLocalState()
 ) : PersonalStore {
@@ -613,7 +636,18 @@ class InMemoryPersonalStore(
     }
 
     override fun updateMarketRadar(transform: (MarketRadarPreferences) -> MarketRadarPreferences) {
-        _state.update { cur -> cur.copy(marketRadar = transform(cur.marketRadar)) }
+        _state.update { cur ->
+            val updated = transform(cur.marketRadar)
+            if (updated.pinnedItemIds != cur.marketRadar.pinnedItemIds) {
+                val syncedWatched = syncWatchedItemsForRadarPins(cur.watchedItems, updated.pinnedItemIds)
+                cur.copy(
+                    watchedItems = syncedWatched,
+                    marketRadar = updated.copy(pinnedItemIds = syncedWatched.map { it.itemId }.toSet())
+                )
+            } else {
+                cur.copy(marketRadar = updated)
+            }
+        }
     }
 
     override fun saveWatchedItem(record: WatchedItemRecord) {
@@ -1141,11 +1175,33 @@ class SharedPreferencesPersonalStore(
     }
 
     override fun updateMarketRadar(transform: (MarketRadarPreferences) -> MarketRadarPreferences) {
-        val updated = transform(_state.value.marketRadar)
-        _state.update { cur -> cur.copy(marketRadar = updated) }
-        prefs.edit()
-            .putString(KEY_MARKET_RADAR_PREFS, encodeMarketRadarPreferences(updated))
-            .apply()
+        val current = _state.value
+        val updated = transform(current.marketRadar)
+        val pinsChanged = updated.pinnedItemIds != current.marketRadar.pinnedItemIds
+        val syncedWatched = if (pinsChanged) {
+            syncWatchedItemsForRadarPins(current.watchedItems, updated.pinnedItemIds)
+        } else {
+            current.watchedItems
+        }
+        val finalRadar = if (pinsChanged) {
+            updated.copy(pinnedItemIds = syncedWatched.map { it.itemId }.toSet())
+        } else {
+            updated
+        }
+        _state.update { cur ->
+            cur.copy(
+                watchedItems = syncedWatched,
+                marketRadar = finalRadar
+            )
+        }
+        val editor = prefs.edit()
+            .putString(KEY_MARKET_RADAR_PREFS, encodeMarketRadarPreferences(finalRadar))
+        if (pinsChanged) {
+            editor
+                .putString(KEY_WATCHED_ITEMS, encodeWatchedItemsJson(syncedWatched))
+                .putBoolean(KEY_WATCH_MIGRATION_DONE, true)
+        }
+        editor.apply()
     }
 
     override fun saveWatchedItem(record: WatchedItemRecord) {

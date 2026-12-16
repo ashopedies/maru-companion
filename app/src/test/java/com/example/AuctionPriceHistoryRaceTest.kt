@@ -18,10 +18,13 @@ import com.example.data.local.MaruLocalDatabase
 import com.example.domain.ItemPriceHistoryRecord
 import com.example.domain.ItemRarity
 import com.example.domain.MarketAlertKind
+import com.example.domain.MarketAlertSensitivity
 import com.example.domain.MarketItemSnapshot
 import com.example.domain.PriceHistoryPeriod
 import com.example.domain.PriceMeasure
 import com.example.domain.QuoteProvenance
+import com.example.domain.WatchSourceKind
+import com.example.domain.WatchedItemRecord
 import com.example.domain.WowFaction
 import com.example.domain.WowRegion
 import com.example.domain.WowRuleset
@@ -186,6 +189,7 @@ class AuctionPriceHistoryRaceTest {
         val db: MaruLocalDatabase,
         val dbName: String,
         val prefsName: String,
+        val personalStore: SharedPreferencesPersonalStore,
         val store: GatedMarketHistoryStore,
         val vm: MaruViewModel,
         val bundles: ArrayDeque<MarketFetchBundle>
@@ -264,7 +268,7 @@ class AuctionPriceHistoryRaceTest {
             marketHistoryStore = historyStore
         )
 
-        return Harness(db, dbName, prefsName, historyStore, vm, bundles)
+        return Harness(db, dbName, prefsName, personalStore, historyStore, vm, bundles)
     }
 
     private suspend fun seedItemPrice(
@@ -649,6 +653,26 @@ class AuctionPriceHistoryRaceTest {
             val marketA = marketHistoryKey(WowRegion.EU, WowRuleset.Normal, WowFaction.HORDE)
             val marketB = marketHistoryKey(WowRegion.US, WowRuleset.PvP, WowFaction.ALLIANCE)
 
+            // Watch both items without a captured baseline so Watch radar evaluates against 1-week history
+            harness.personalStore.saveWatchedItem(
+                WatchedItemRecord(
+                    itemId = 7067,
+                    itemName = "Elemental Earth",
+                    baselineBuyoutCopper = null,
+                    watchedAtEpochMs = nowMs - 7 * 24 * hourMs,
+                    sourceKind = WatchSourceKind.MARKET
+                )
+            )
+            harness.personalStore.saveWatchedItem(
+                WatchedItemRecord(
+                    itemId = 12811,
+                    itemName = "Righteous Orb",
+                    baselineBuyoutCopper = null,
+                    watchedAtEpochMs = nowMs - 7 * 24 * hourMs,
+                    sourceKind = WatchSourceKind.MARKET
+                )
+            )
+
             // Seed 4 historical quotes within the default 1-week window for both Market A and Market B
             for (i in 1..4) {
                 seedItemPrice(
@@ -736,9 +760,16 @@ class AuctionPriceHistoryRaceTest {
             assertEquals(MarketAlertKind.SPIKE, afterRelease.alerts.first().kind)
 
             // Re-evaluating the radar via preference update still sees B's 1-week history
-            harness.vm.togglePinnedMarketAlertItem(12811)
-            awaitCondition { harness.vm.uiState.value.marketRadarSummary.pinnedCount == 1 }
-            assertTrue(harness.vm.uiState.value.marketRadarSummary.alerts.any { it.itemId == 12811 && it.isPinned })
+            harness.vm.setMarketAlertSensitivity(MarketAlertSensitivity.CONSERVATIVE)
+            awaitCondition {
+                harness.vm.uiState.value.marketRadarSummary.sensitivity == MarketAlertSensitivity.CONSERVATIVE
+            }
+            assertEquals(1, harness.vm.uiState.value.marketRadarSummary.pinnedCount)
+            assertTrue(
+                harness.vm.uiState.value.marketRadarSummary.alerts.any {
+                    it.itemId == 12811 && it.kind == MarketAlertKind.SPIKE && it.isPinned
+                }
+            )
         } finally {
             uiJob.cancel()
             harness.close(context)

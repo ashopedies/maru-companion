@@ -95,7 +95,7 @@ import org.robolectric.annotation.Config
 import java.util.concurrent.TimeUnit
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34])
+@Config(sdk = [34], qualifiers = "w360dp-h780dp-xhdpi")
 class GoldWatchAndCampfireConsolidationTest {
 
     @get:Rule
@@ -434,8 +434,8 @@ class GoldWatchAndCampfireConsolidationTest {
         composeRule.onNodeWithTag("farm_drop_badge_farm_earth_forever", useUnmergedTree = true).assertExists()
         composeRule.onNodeWithTag("view_drop_table_farm_earth_forever", useUnmergedTree = true).assertExists()
         val earthFarm = farms.first { it.spec.primaryItemId == 7067 }
-        if (!earthFarm.crossProfessionNote.isNullOrBlank()) {
-            composeRule.onAllNodesWithText(earthFarm.crossProfessionNote!!, substring = true, useUnmergedTree = true).onFirst().assertExists()
+        earthFarm.crossProfessionNote?.takeIf { it.isNotBlank() }?.let { note ->
+            composeRule.onAllNodesWithText(note, substring = true, useUnmergedTree = true).onFirst().assertExists()
         }
 
         // Forever-observed drop rate ranks ahead of higher Classic Era estimate under FOREVER_DROP_RATE sort.

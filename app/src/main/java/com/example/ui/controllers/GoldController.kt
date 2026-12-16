@@ -259,6 +259,13 @@ internal class GoldController(
             return
         }
         publishMarketHistoryWindowIfCurrent(ticket, key, loaded)
+        val pool = marketAndNews.value.pool
+        if (pool != null &&
+            ticket == marketHistoryWindowRequestId.get() &&
+            marketHistoryKey(pool.first, pool.second, pool.third) == key
+        ) {
+            backfillMissingWatchBaselines(marketAndNews.value.items, loaded)
+        }
     }
 
     fun setMarketAlertSensitivity(sensitivity: MarketAlertSensitivity) {
@@ -331,25 +338,36 @@ internal class GoldController(
         return marketItem?.marketAvg7dCopper?.takeIf { it > 0L }
     }
 
-    fun backfillMissingWatchBaselines(marketItems: Map<Int, MarketItemSnapshot>) {
+    fun backfillMissingWatchBaselines(
+        marketItems: Map<Int, MarketItemSnapshot>,
+        historyByItemId: Map<Int, ItemPriceHistoryRecord> = emptyMap()
+    ) {
         if (marketItems.isEmpty()) return
         val watched = personalStore.state.value.watchedItems
         if (watched.none { it.baselineBuyoutCopper == null || it.baselineBuyoutCopper <= 0L }) return
+        val nowMs = clockMillis()
         var anyUpdated = false
         val updated = watched.map { rec ->
             if (rec.baselineBuyoutCopper != null && rec.baselineBuyoutCopper > 0L) {
                 rec
             } else {
-                val snap = marketItems[rec.itemId]
-                val resolved = snap?.takeIf { it.hasObservedQuote && !it.isBidOnlyListing }
-                    ?.minBuyoutCopper
-                    ?.takeIf { it > 0L }
-                    ?: snap?.marketAvg7dCopper?.takeIf { it > 0L }
-                if (resolved != null) {
-                    anyUpdated = true
-                    rec.copy(baselineBuyoutCopper = resolved)
-                } else {
+                val hasPriorHistory = historyByItemId[rec.itemId]?.observations?.any {
+                    it.unitPriceCopper > 0L && it.observedAtEpochMs < nowMs
+                } == true
+                if (hasPriorHistory) {
                     rec
+                } else {
+                    val snap = marketItems[rec.itemId]
+                    val resolved = snap?.takeIf { it.hasObservedQuote && !it.isBidOnlyListing }
+                        ?.minBuyoutCopper
+                        ?.takeIf { it > 0L }
+                        ?: snap?.marketAvg7dCopper?.takeIf { it > 0L }
+                    if (resolved != null) {
+                        anyUpdated = true
+                        rec.copy(baselineBuyoutCopper = resolved)
+                    } else {
+                        rec
+                    }
                 }
             }
         }
@@ -1021,7 +1039,6 @@ internal class GoldController(
                     diagnostics = market.diagnostics
                 )
             }
-            backfillMissingWatchBaselines(mergedMarketItems)
             val targetKey = marketHistoryKey(pool.first, pool.second, pool.third)
             val currentExpectedKey = activeMarketHistoryWindowKey
                 ?: uiStateProvider().let { marketHistoryKey(it.region, it.ruleset, it.faction) }
@@ -1281,7 +1298,6 @@ internal class GoldController(
                     diagnostics = bundle.diagnostics
                 )
             }
-            backfillMissingWatchBaselines(itemsOverride)
         }
         scope.launch {
             marketAndNews.update { old ->

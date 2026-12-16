@@ -27,6 +27,7 @@ import com.example.domain.MakeGoldEngine
 import com.example.domain.MarketItemSnapshot
 import com.example.domain.SimProfileDoc
 import com.example.domain.UserPreferences
+import com.example.domain.WatchSourceKind
 import com.example.domain.WowClass
 import com.example.domain.WowFaction
 import com.example.domain.WowRegion
@@ -144,7 +145,7 @@ class LocalFirstAndMigrationTest {
 
         // Confirm written to Room & SharedPreferences before closing
         assertEquals(1, repo1.observeCharacters("local").first().size)
-        assertEquals(1, store1.state.value.pinnedPlans.size)
+        assertEquals(1, store1.state.value.watchedItems.size)
 
         // Close Room database to simulate full app close / process kill
         db1.close()
@@ -155,16 +156,17 @@ class LocalFirstAndMigrationTest {
         val store2 = SharedPreferencesPersonalStore(context, prefsName)
 
         val reopenedChars = repo2.observeCharacters("local").first()
-        val reopenedPinnedPlans = store2.state.value.pinnedPlans
+        val reopenedWatched = store2.state.value.watchedItems
 
         assertEquals(1, reopenedChars.size)
         assertEquals("Drug Freeyth", reopenedChars.first().name)
         assertEquals(WowClass.SHAMAN, reopenedChars.first().wowClass)
         assertEquals(51, reopenedChars.first().level)
 
-        assertEquals(1, reopenedPinnedPlans.size)
-        assertEquals("Elemental Earth", reopenedPinnedPlans.first().title)
-        assertEquals(7067, reopenedPinnedPlans.first().targetItemId)
+        assertEquals(1, reopenedWatched.size)
+        assertEquals("Elemental Earth", reopenedWatched.first().itemName)
+        assertEquals(7067, reopenedWatched.first().itemId)
+        assertEquals(WatchSourceKind.FARM, reopenedWatched.first().sourceKind)
 
         db2.close()
         context.deleteDatabase(dbName)

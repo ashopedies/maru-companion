@@ -12,6 +12,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToKey
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.AhLedgerMarket
 import com.example.data.AuctionUpgradeScan
@@ -897,8 +898,12 @@ class AhQuoteFallbackAndRecipesTest {
             }
         }
         composeRule.waitForIdle()
+        composeRule.onNodeWithTag("market_lazy_column").performScrollToKey(10286)
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("market_item_card_10286").assertTextContains("BID ONLY · NO BUYOUT", substring = true)
         composeRule.onNodeWithTag("market_item_card_10286").assertTextContains("Bid only · no buyout", substring = true)
+        composeRule.onNodeWithTag("market_lazy_column").performScrollToKey(13422)
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("market_item_card_13422").assertTextContains("Stonescale Eel", substring = true)
 
         showSheet = true
