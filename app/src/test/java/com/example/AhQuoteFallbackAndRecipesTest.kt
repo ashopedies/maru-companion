@@ -54,7 +54,8 @@ import com.example.ui.theme.MaruTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
@@ -71,11 +72,13 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 import java.io.File
 import java.util.concurrent.TimeUnit
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], qualifiers = "w360dp-h780dp-xhdpi")
 class AhQuoteFallbackAndRecipesTest {
 
     @get:Rule
@@ -592,10 +595,10 @@ class AhQuoteFallbackAndRecipesTest {
                     ownedMaterials = mapOf(10286 to 4, 13422 to 5)
                 )
             )
-            val ledger = AhLedgerMarket(context, http) { nowMs }
+            val ledger = AhLedgerMarket(context, http, ioDispatcher = dispatcher) { nowMs }
             val vm = MaruViewModel(
                 repository = repo,
-                marketClient = com.example.data.SaddlebagAndNewsClient(httpClient = http),
+                marketClient = com.example.data.SaddlebagAndNewsClient(httpClient = http, ioDispatcher = dispatcher),
                 personalStore = personal,
                 blizzardApiClient = BlizzardApiClient(),
                 clockMillis = { nowMs },
@@ -611,12 +614,7 @@ class AhQuoteFallbackAndRecipesTest {
 
             val prevRev = vm.uiState.value.marketHistoryRevision
             vm.refreshMarketAndNews(WowRegion.EU, WowRuleset.Normal, WowFaction.HORDE)
-            var waited = 0
-            while (waited < 250 && (vm.uiState.value.marketHistoryRevision == prevRev || vm.uiState.value.isRefreshingMarket)) {
-                kotlinx.coroutines.withContext(Dispatchers.Default) { Thread.sleep(20) }
-                testScheduler.runCurrent()
-                waited++
-            }
+            advanceUntilIdle()
             assertTrue(vm.uiState.value.marketHistoryRevision > prevRev)
 
             // 1. Heart of the Wild (10286) & bid-only Devilsaur Leggings (15062) record ZERO buyout chart points
@@ -754,10 +752,10 @@ class AhQuoteFallbackAndRecipesTest {
             val hero = testCharacter()
             val repo = AhTestRepo(listOf(hero), hero.id)
             val personal = InMemoryPersonalStore()
-            val ledger = AhLedgerMarket(context, http) { nowMs }
+            val ledger = AhLedgerMarket(context, http, ioDispatcher = dispatcher) { nowMs }
             val vm = MaruViewModel(
                 repository = repo,
-                marketClient = com.example.data.SaddlebagAndNewsClient(httpClient = http),
+                marketClient = com.example.data.SaddlebagAndNewsClient(httpClient = http, ioDispatcher = dispatcher),
                 personalStore = personal,
                 blizzardApiClient = BlizzardApiClient(),
                 clockMillis = { nowMs },
@@ -771,15 +769,10 @@ class AhQuoteFallbackAndRecipesTest {
             testScheduler.runCurrent()
             assertNotNull(vm.uiState.value.activeCharacter)
 
-            suspend fun runSync() {
+            fun runSync() {
                 val prevRev = vm.uiState.value.marketHistoryRevision
                 vm.refreshMarketAndNews(WowRegion.EU, WowRuleset.Normal, WowFaction.HORDE)
-                var waited = 0
-                while (waited < 250 && (vm.uiState.value.marketHistoryRevision == prevRev || vm.uiState.value.isRefreshingMarket)) {
-                    kotlinx.coroutines.withContext(Dispatchers.Default) { Thread.sleep(20) }
-                    testScheduler.runCurrent()
-                    waited++
-                }
+                advanceUntilIdle()
                 assertTrue(vm.uiState.value.marketHistoryRevision > prevRev)
             }
 

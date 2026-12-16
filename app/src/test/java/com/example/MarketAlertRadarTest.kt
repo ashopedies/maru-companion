@@ -49,12 +49,17 @@ import com.example.ui.MaruViewModel
 import com.example.ui.components.MarketRadarCard
 import com.example.ui.components.MaruBridgeSyncStatusCard
 import com.example.ui.theme.MaruTheme
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -68,8 +73,9 @@ import org.robolectric.Shadows
 import org.robolectric.annotation.Config
 import java.util.concurrent.TimeUnit
 
+@OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34])
+@Config(sdk = [34], qualifiers = "w360dp-h780dp-xhdpi")
 class MarketAlertRadarTest {
 
     @get:Rule
@@ -349,7 +355,10 @@ class MarketAlertRadarTest {
     }
 
     @Test
-    fun viewModelComputesRadarFromHistoryAndSurfacesInMaruBridgeSync() = runBlocking {
+    fun viewModelComputesRadarFromHistoryAndSurfacesInMaruBridgeSync() = runTest {
+        val dispatcher = UnconfinedTestDispatcher(testScheduler)
+        Dispatchers.setMain(dispatcher)
+        try {
         val hero = ForeverCharacter(
             id = "char_radar",
             name = "Vaelis",
@@ -496,59 +505,66 @@ class MarketAlertRadarTest {
             }
         )
 
-        val collectJob = launch { vm.uiState.collect {} }
-        suspend fun awaitCondition(predicate: () -> Boolean) {
-            repeat(60) {
+            val collectJob = backgroundScope.launch(dispatcher) { vm.uiState.collect {} }
+            fun awaitCondition(predicate: () -> Boolean) {
+                repeat(60) {
+                    advanceUntilIdle()
+                    Shadows.shadowOf(Looper.getMainLooper()).idle()
+                    if (predicate()) return
+                    testScheduler.advanceTimeBy(15)
+                }
+                advanceUntilIdle()
                 Shadows.shadowOf(Looper.getMainLooper()).idle()
-                if (predicate()) return
-                delay(15)
+                assertTrue("Condition was not satisfied within test scheduler steps", predicate())
             }
-            Shadows.shadowOf(Looper.getMainLooper()).idle()
-        }
 
-        awaitCondition { vm.uiState.value.activeCharacter != null }
-        // Unwatched items do NOT trigger alerts on market refresh
-        vm.refreshMarketAndNews(WowRegion.EU, WowRuleset.Normal, WowFaction.HORDE)
-        awaitCondition { vm.uiState.value.marketItems.containsKey(13468) }
-        assertTrue(vm.uiState.value.marketRadarSummary.isEmpty)
+            awaitCondition { vm.uiState.value.activeCharacter != null }
+            // Unwatched items do NOT trigger alerts on market refresh
+            vm.refreshMarketAndNews(WowRegion.EU, WowRuleset.Normal, WowFaction.HORDE)
+            awaitCondition { vm.uiState.value.marketItems.containsKey(13468) }
+            assertTrue(vm.uiState.value.marketRadarSummary.isEmpty)
 
-        // Watching Black Lotus (with 100g baseline) surfaces the 65g drop as a Watch snipe alert
-        personalStore.saveWatchedItem(
-            WatchedItemRecord(
-                itemId = 13468,
-                itemName = "Black Lotus",
-                baselineBuyoutCopper = 1_000_000L,
-                watchedAtEpochMs = baseNowMs - 86_400_000L,
-                sourceKind = WatchSourceKind.MARKET
+            // Watching Black Lotus (with 100g baseline) surfaces the 65g drop as a Watch snipe alert
+            personalStore.saveWatchedItem(
+                WatchedItemRecord(
+                    itemId = 13468,
+                    itemName = "Black Lotus",
+                    baselineBuyoutCopper = 1_000_000L,
+                    watchedAtEpochMs = baseNowMs - 86_400_000L,
+                    sourceKind = WatchSourceKind.MARKET
+                )
             )
-        )
-        awaitCondition { vm.uiState.value.marketRadarSummary.totalCount > 0 }
+            awaitCondition { vm.uiState.value.marketRadarSummary.totalCount > 0 }
 
-        val initialRadar = vm.uiState.value.marketRadarSummary
-        assertEquals(1, initialRadar.snipeCount)
-        assertEquals(13468, initialRadar.alerts.first().itemId)
+            val initialRadar = vm.uiState.value.marketRadarSummary
+            assertEquals(1, initialRadar.snipeCount)
+            assertEquals(13468, initialRadar.alerts.first().itemId)
 
-        // Link & import MaruBridge.lua and verify Watch summary is surfaced
-        val syncResult = vm.linkAndImportMaruBridgeUriSuspend("content://drive/marubridge")
-        Shadows.shadowOf(Looper.getMainLooper()).idle()
-        assertTrue(syncResult.isSuccess)
-        assertTrue(syncResult.getOrThrow().contains("Watch: 1 snipe"))
-        assertEquals(1, personalStore.state.value.maruBridgeLink?.lastRadarAlertCount)
-        assertEquals("Watch: 1 snipe", personalStore.state.value.maruBridgeLink?.lastRadarSummary)
+            // Link & import MaruBridge.lua and verify Watch summary is surfaced
+            val syncResult = vm.linkAndImportMaruBridgeUriSuspend("content://drive/marubridge")
+            advanceUntilIdle()
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+            assertTrue(syncResult.isSuccess)
+            assertTrue(syncResult.getOrThrow().contains("Watch: 1 snipe"))
+            assertEquals(1, personalStore.state.value.maruBridgeLink?.lastRadarAlertCount)
+            assertEquals("Watch: 1 snipe", personalStore.state.value.maruBridgeLink?.lastRadarSummary)
 
-        // Snooze, then restore via ViewModel actions
-        assertTrue(vm.uiState.value.marketRadarPrefs.isPinned(13468))
+            // Snooze, then restore via ViewModel actions
+            assertTrue(vm.uiState.value.marketRadarPrefs.isPinned(13468))
 
-        vm.snoozeMarketAlertItem(13468)
-        awaitCondition { vm.uiState.value.marketRadarSummary.snoozedCount == 1 }
-        assertTrue(vm.uiState.value.marketRadarSummary.isEmpty)
-        assertEquals(1, vm.uiState.value.marketRadarSummary.snoozedCount)
+            vm.snoozeMarketAlertItem(13468)
+            awaitCondition { vm.uiState.value.marketRadarSummary.snoozedCount == 1 }
+            assertTrue(vm.uiState.value.marketRadarSummary.isEmpty)
+            assertEquals(1, vm.uiState.value.marketRadarSummary.snoozedCount)
 
-        vm.clearMarketAlertSnoozes()
-        awaitCondition { vm.uiState.value.marketRadarSummary.totalCount == 1 }
-        assertEquals(1, vm.uiState.value.marketRadarSummary.totalCount)
+            vm.clearMarketAlertSnoozes()
+            awaitCondition { vm.uiState.value.marketRadarSummary.totalCount == 1 }
+            assertEquals(1, vm.uiState.value.marketRadarSummary.totalCount)
 
-        collectJob.cancel()
+            collectJob.cancel()
+        } finally {
+            Dispatchers.resetMain()
+        }
     }
 
     @Test

@@ -7,6 +7,7 @@ import com.example.domain.QuoteProvenance
 import com.example.domain.WowFaction
 import com.example.domain.WowRegion
 import com.example.domain.WowRuleset
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -23,6 +24,7 @@ import java.util.concurrent.TimeUnit
 class AhLedgerMarket(
     context: Context,
     private val client: OkHttpClient = OkHttpClient.Builder().callTimeout(20, TimeUnit.SECONDS).build(),
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val clockMillis: () -> Long = System::currentTimeMillis
 ) {
     private val scans = LedgerScanStore(context.filesDir)
@@ -82,7 +84,7 @@ class AhLedgerMarket(
     }
 
     suspend fun load(region: WowRegion, ruleset: WowRuleset, faction: WowFaction, refresh: Boolean): MarketFetchBundle =
-        withContext(Dispatchers.IO) {
+        withContext(ioDispatcher) {
             val market = key(region, ruleset, faction)
             locks.getOrPut(market) { Mutex() }.withLock {
                 val now = clockMillis()

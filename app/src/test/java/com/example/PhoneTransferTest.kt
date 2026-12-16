@@ -49,9 +49,9 @@ import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
-import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.Assert.assertEquals
@@ -74,6 +74,8 @@ class PhoneTransferTest {
     private fun openFileDb(name: String): MaruLocalDatabase =
         Room.databaseBuilder(context, MaruLocalDatabase::class.java, name)
             .allowMainThreadQueries()
+            .setQueryExecutor(Runnable::run)
+            .setTransactionExecutor(Runnable::run)
             .build()
 
     @Test
@@ -336,8 +338,8 @@ class PhoneTransferTest {
     }
 
     @Test
-    fun witaWandUpgrade_phoneTransferRoundTrip_doesNotReplayMilestone_andDetectsNextWand() = runBlocking {
-        val mainDispatcher = Dispatchers.Default
+    fun witaWandUpgrade_phoneTransferRoundTrip_doesNotReplayMilestone_andDetectsNextWand() = runTest {
+        val mainDispatcher = UnconfinedTestDispatcher(testScheduler)
         Dispatchers.setMain(mainDispatcher)
         val sourceDb = openFileDb("wita_src_${System.nanoTime()}.db")
         val targetDb = openFileDb("wita_dst_${System.nanoTime()}.db")
@@ -420,14 +422,12 @@ class PhoneTransferTest {
                 """.trimIndent()
             }
 
-            suspend fun syncAndAwait(vm: MaruViewModel, expectedCheckedMs: Long) {
+            fun syncAndAwait(vm: MaruViewModel, expectedCheckedMs: Long) {
                 vm.syncAndCompare()
-                kotlinx.coroutines.withTimeout(15_000L) {
-                    vm.uiState.first { state ->
-                        (state.sessionSummary?.checked ?: 0L) >= expectedCheckedMs &&
-                            state.syncingKeys.isEmpty()
-                    }
-                }
+                advanceUntilIdle()
+                val state = vm.uiState.value
+                assertTrue((state.sessionSummary?.checked ?: 0L) >= expectedCheckedMs)
+                assertTrue(state.syncingKeys.isEmpty())
             }
 
             // 1. Establish Wita's original wand as her baseline on Phone A
@@ -456,10 +456,9 @@ class PhoneTransferTest {
                 clockMillis = { nowMs },
                 autoFetchOnInit = false
             )
-            val sourceCollectJob = launch { sourceVm.uiState.collect() }
-            kotlinx.coroutines.withTimeout(15_000L) {
-                sourceVm.uiState.first { it.activeCharacter?.id == witaBaseline.id }
-            }
+            val sourceCollectJob = backgroundScope.launch(mainDispatcher) { sourceVm.uiState.collect() }
+            advanceUntilIdle()
+            assertEquals(witaBaseline.id, sourceVm.uiState.value.activeCharacter?.id)
 
             syncAndAwait(sourceVm, nowMs)
 
@@ -500,12 +499,11 @@ class PhoneTransferTest {
                 clockMillis = { nowMs },
                 autoFetchOnInit = false
             )
-            val targetCollectJob = launch { targetVm.uiState.collect() }
+            val targetCollectJob = backgroundScope.launch(mainDispatcher) { targetVm.uiState.collect() }
 
             targetVm.importPhoneTransferBundleJsonSuspend(exportedJson).getOrThrow()
-            kotlinx.coroutines.withTimeout(15_000L) {
-                targetVm.uiState.first { it.activeCharacter?.id == witaBaseline.id }
-            }
+            advanceUntilIdle()
+            assertEquals(witaBaseline.id, targetVm.uiState.value.activeCharacter?.id)
 
             nowMs += 60_000L
             targetArmoryHtml = witaArmoryHtml(midWand, nowMs)

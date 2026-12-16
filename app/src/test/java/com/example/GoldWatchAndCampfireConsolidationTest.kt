@@ -75,11 +75,16 @@ import com.example.ui.MaruViewModel
 import com.example.ui.screens.CampfireScreen
 import com.example.ui.screens.MakeGoldScreen
 import com.example.ui.theme.MaruTheme
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -94,6 +99,7 @@ import org.robolectric.Shadows
 import org.robolectric.annotation.Config
 import java.util.concurrent.TimeUnit
 
+@OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], qualifiers = "w360dp-h780dp-xhdpi")
 class GoldWatchAndCampfireConsolidationTest {
@@ -448,7 +454,10 @@ class GoldWatchAndCampfireConsolidationTest {
     }
 
     @Test
-    fun watchBaselineCapture_andSwingThresholds_filterSmallCopperNoiseAndSmallPctMoves() = runBlocking {
+    fun watchBaselineCapture_andSwingThresholds_filterSmallCopperNoiseAndSmallPctMoves() = runTest {
+        val dispatcher = UnconfinedTestDispatcher(testScheduler)
+        Dispatchers.setMain(dispatcher)
+        try {
         val hero = testHero()
         val personalStore = InMemoryPersonalStore()
         val historyStore = InMemoryMarketHistoryStore()
@@ -498,14 +507,17 @@ class GoldWatchAndCampfireConsolidationTest {
             }
         )
 
-        val collectJob = launch { vm.uiState.collect {} }
-        suspend fun awaitCondition(predicate: () -> Boolean) {
+        val collectJob = backgroundScope.launch(dispatcher) { vm.uiState.collect {} }
+        fun awaitCondition(predicate: () -> Boolean) {
             repeat(60) {
+                advanceUntilIdle()
                 Shadows.shadowOf(Looper.getMainLooper()).idle()
                 if (predicate()) return
-                delay(15)
+                testScheduler.advanceTimeBy(15)
             }
+            advanceUntilIdle()
             Shadows.shadowOf(Looper.getMainLooper()).idle()
+            assertTrue("Condition was not satisfied within test scheduler steps", predicate())
         }
 
         vm.refreshMarketAndNews(WowRegion.EU, WowRuleset.Normal, WowFaction.HORDE)
@@ -527,6 +539,9 @@ class GoldWatchAndCampfireConsolidationTest {
         vm.toggleWatchItem(itemId = 7067)
         assertNull(personalStore.state.value.watchedItems.firstOrNull { it.itemId == 7067 })
         collectJob.cancel()
+        } finally {
+            Dispatchers.resetMain()
+        }
 
         // Pure MarketAlertEngine.evaluateWatched noise filtering vs meaningful swings:
         val watched = listOf(
@@ -704,36 +719,31 @@ class GoldWatchAndCampfireConsolidationTest {
         assertEquals(13468, openedWatchItemId)
 
         // End-to-end ViewModel routing from Campfire opens Gold -> Watch focused on the watched item.
-        runBlocking {
-            val vm = MaruViewModel(
-                repository = fakeRepo(hero),
-                marketClient = SaddlebagAndNewsClient(),
-                personalStore = InMemoryPersonalStore(),
-                clockMillis = { baseNowMs },
-                tickIntervalMs = 0L,
-                autoFetchOnInit = false
-            )
-            val collectJob = launch { vm.uiState.collect {} }
-            repeat(30) {
+        runTest {
+            val dispatcher = UnconfinedTestDispatcher(testScheduler)
+            Dispatchers.setMain(dispatcher)
+            try {
+                val vm = MaruViewModel(
+                    repository = fakeRepo(hero),
+                    marketClient = SaddlebagAndNewsClient(),
+                    personalStore = InMemoryPersonalStore(),
+                    clockMillis = { baseNowMs },
+                    tickIntervalMs = 0L,
+                    autoFetchOnInit = false
+                )
+                val collectJob = backgroundScope.launch(dispatcher) { vm.uiState.collect {} }
+                advanceUntilIdle()
                 Shadows.shadowOf(Looper.getMainLooper()).idle()
-                if (vm.uiState.value.activeCharacter?.id == hero.id) return@repeat
-                delay(15)
-            }
-            vm.openWatchFromCampfire(13468)
-            repeat(30) {
+                vm.openWatchFromCampfire(13468)
+                advanceUntilIdle()
                 Shadows.shadowOf(Looper.getMainLooper()).idle()
-                if (vm.uiState.value.selectedTab == MaruTab.MAKE_GOLD &&
-                    vm.uiState.value.makeGoldFilter.segment == MakeGoldSegment.WATCH &&
-                    vm.uiState.value.makeGoldFilter.focusedWatchItemId == 13468
-                ) {
-                    return@repeat
-                }
-                delay(15)
+                assertEquals(MaruTab.MAKE_GOLD, vm.uiState.value.selectedTab)
+                assertEquals(MakeGoldSegment.WATCH, vm.uiState.value.makeGoldFilter.segment)
+                assertEquals(13468, vm.uiState.value.makeGoldFilter.focusedWatchItemId)
+                collectJob.cancel()
+            } finally {
+                Dispatchers.resetMain()
             }
-            assertEquals(MaruTab.MAKE_GOLD, vm.uiState.value.selectedTab)
-            assertEquals(MakeGoldSegment.WATCH, vm.uiState.value.makeGoldFilter.segment)
-            assertEquals(13468, vm.uiState.value.makeGoldFilter.focusedWatchItemId)
-            collectJob.cancel()
         }
     }
 }

@@ -32,13 +32,20 @@ import com.example.domain.marketHistoryKey
 import com.example.domain.marketHistoryLabel
 import com.example.ui.MaruViewModel
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.TestCoroutineScheduler
+import kotlinx.coroutines.test.TestDispatcher
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeout
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
@@ -53,6 +60,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.util.concurrent.CopyOnWriteArrayList
 
+@OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class AuctionPriceHistoryRaceTest {
@@ -134,54 +142,68 @@ class AuctionPriceHistoryRaceTest {
             }
         }
 
-        suspend fun awaitPendingLoad(marketKey: String, itemId: Int, occurrence: Int = 1): PendingLoad {
-            return withTimeout(10_000L) {
-                var found: PendingLoad? = null
-                while (found == null) {
-                    Shadows.shadowOf(Looper.getMainLooper()).idle()
-                    val matches = pendingLoads.filter { it.marketKey == marketKey && it.itemId == itemId }
-                    if (matches.size >= occurrence) {
-                        found = matches[occurrence - 1]
-                    } else {
-                        delay(10)
-                    }
-                }
-                found
-            }
-        }
-
-        suspend fun awaitPendingWindowLoad(marketKey: String, occurrence: Int = 1): PendingMarketWindowLoad {
-            return withTimeout(10_000L) {
-                var found: PendingMarketWindowLoad? = null
-                while (found == null) {
-                    Shadows.shadowOf(Looper.getMainLooper()).idle()
-                    val matches = pendingWindowLoads.filter { it.marketKey == marketKey }
-                    if (matches.size >= occurrence) {
-                        found = matches[occurrence - 1]
-                    } else {
-                        delay(10)
-                    }
-                }
-                found
-            }
-        }
-    }
-
-    private suspend fun awaitCondition(timeoutMs: Long = 10_000L, predicate: () -> Boolean) {
-        withTimeout(timeoutMs) {
-            while (!predicate()) {
+        fun awaitPendingLoad(
+            scheduler: TestCoroutineScheduler,
+            marketKey: String,
+            itemId: Int,
+            occurrence: Int = 1
+        ): PendingLoad {
+            repeat(50) {
+                scheduler.runCurrent()
                 Shadows.shadowOf(Looper.getMainLooper()).idle()
-                delay(10)
+                val matches = pendingLoads.filter { it.marketKey == marketKey && it.itemId == itemId }
+                if (matches.size >= occurrence) {
+                    return matches[occurrence - 1]
+                }
+                scheduler.advanceTimeBy(10)
             }
-            Shadows.shadowOf(Looper.getMainLooper()).idle()
+            error("Expected pending load for $marketKey item=$itemId occurrence=$occurrence")
+        }
+
+        fun awaitPendingWindowLoad(
+            scheduler: TestCoroutineScheduler,
+            marketKey: String,
+            occurrence: Int = 1
+        ): PendingMarketWindowLoad {
+            repeat(50) {
+                scheduler.runCurrent()
+                Shadows.shadowOf(Looper.getMainLooper()).idle()
+                val matches = pendingWindowLoads.filter { it.marketKey == marketKey }
+                if (matches.size >= occurrence) {
+                    return matches[occurrence - 1]
+                }
+                scheduler.advanceTimeBy(10)
+            }
+            error("Expected pending window load for $marketKey occurrence=$occurrence")
         }
     }
 
-    private suspend fun settleMainLooper() {
-        repeat(5) {
-            Shadows.shadowOf(Looper.getMainLooper()).idle()
-            delay(15)
+    private fun runRaceTest(block: suspend TestScope.(TestDispatcher) -> Unit) = runTest {
+        val dispatcher = UnconfinedTestDispatcher(testScheduler)
+        Dispatchers.setMain(dispatcher)
+        try {
+            block(dispatcher)
+        } finally {
+            Dispatchers.resetMain()
         }
+    }
+
+    private fun TestScope.awaitCondition(predicate: () -> Boolean) {
+        repeat(100) {
+            testScheduler.runCurrent()
+            Shadows.shadowOf(Looper.getMainLooper()).idle()
+            if (predicate()) return
+            testScheduler.advanceTimeBy(10)
+        }
+        testScheduler.runCurrent()
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        assertTrue("Condition was not satisfied within test scheduler steps", predicate())
+    }
+
+    private fun TestScope.settleMainLooper() {
+        advanceUntilIdle()
+        Shadows.shadowOf(Looper.getMainLooper()).idle()
+        testScheduler.runCurrent()
         Shadows.shadowOf(Looper.getMainLooper()).idle()
     }
 
@@ -298,10 +320,10 @@ class AuctionPriceHistoryRaceTest {
     }
 
     @Test
-    fun switchingItemsRapidly_slowFirstItemCompletingAfterSecond_keepsSecondItemHistory(): Unit = runBlocking {
+    fun switchingItemsRapidly_slowFirstItemCompletingAfterSecond_keepsSecondItemHistory() = runRaceTest { dispatcher ->
         val nowMs = 1_750_000_000_000L
         val harness = createHarness("item_switch", nowMs)
-        val uiJob = launch { harness.vm.uiState.collect() }
+        val uiJob = backgroundScope.launch(dispatcher) { harness.vm.uiState.collect() }
         try {
             val euNormalHorde = marketHistoryKey(WowRegion.EU, WowRuleset.Normal, WowFaction.HORDE)
             seedItemPrice(harness.store, WowRegion.EU, WowRuleset.Normal, WowFaction.HORDE, 7067, 20_000L, nowMs - 60_000L, "s1")
@@ -309,11 +331,11 @@ class AuctionPriceHistoryRaceTest {
 
             // Open Item A (7067), hold its load open
             harness.vm.inspectMarketItem(7067)
-            val loadA = harness.store.awaitPendingLoad(euNormalHorde, 7067)
+            val loadA = harness.store.awaitPendingLoad(testScheduler, euNormalHorde, 7067)
 
             // Quickly switch to Item B (13468) before Item A completes
             harness.vm.inspectMarketItem(13468)
-            val loadB = harness.store.awaitPendingLoad(euNormalHorde, 13468)
+            val loadB = harness.store.awaitPendingLoad(testScheduler, euNormalHorde, 13468)
 
             // Finish Item B FIRST
             loadB.gate.complete(Unit)
@@ -339,10 +361,10 @@ class AuctionPriceHistoryRaceTest {
     }
 
     @Test
-    fun switchingMarketsRapidlyForSameItem_slowFirstMarketCompletingAfterSecond_keepsSecondMarketHistory(): Unit = runBlocking {
+    fun switchingMarketsRapidlyForSameItem_slowFirstMarketCompletingAfterSecond_keepsSecondMarketHistory() = runRaceTest { dispatcher ->
         val nowMs = 1_750_000_000_000L
         val harness = createHarness("market_switch", nowMs)
-        val uiJob = launch { harness.vm.uiState.collect() }
+        val uiJob = backgroundScope.launch(dispatcher) { harness.vm.uiState.collect() }
         try {
             val market1 = marketHistoryKey(WowRegion.EU, WowRuleset.Normal, WowFaction.HORDE)
             val market2 = marketHistoryKey(WowRegion.US, WowRuleset.PvP, WowFaction.ALLIANCE)
@@ -351,11 +373,11 @@ class AuctionPriceHistoryRaceTest {
 
             // Open Item 7067 in Market 1, hold Market 1 load pending
             harness.vm.inspectMarketItem(7067)
-            val loadMarket1 = harness.store.awaitPendingLoad(market1, 7067)
+            val loadMarket1 = harness.store.awaitPendingLoad(testScheduler, market1, 7067)
 
             // Switch to Market 2 while the same item sheet stays open
             harness.vm.updateRegionRulesetFaction(WowRegion.US, WowRuleset.PvP, WowFaction.ALLIANCE)
-            val loadMarket2 = harness.store.awaitPendingLoad(market2, 7067)
+            val loadMarket2 = harness.store.awaitPendingLoad(testScheduler, market2, 7067)
 
             // Complete Market 2 FIRST
             loadMarket2.gate.complete(Unit)
@@ -381,17 +403,17 @@ class AuctionPriceHistoryRaceTest {
     }
 
     @Test
-    fun closingSheetWhileHistoryLoadPending_loadCompletingAfterDismiss_keepsSheetDismissedAndHistoryNull(): Unit = runBlocking {
+    fun closingSheetWhileHistoryLoadPending_loadCompletingAfterDismiss_keepsSheetDismissedAndHistoryNull() = runRaceTest { dispatcher ->
         val nowMs = 1_750_000_000_000L
         val harness = createHarness("dismiss_race", nowMs)
-        val uiJob = launch { harness.vm.uiState.collect() }
+        val uiJob = backgroundScope.launch(dispatcher) { harness.vm.uiState.collect() }
         try {
             val euNormalHorde = marketHistoryKey(WowRegion.EU, WowRuleset.Normal, WowFaction.HORDE)
             seedItemPrice(harness.store, WowRegion.EU, WowRuleset.Normal, WowFaction.HORDE, 7067, 20_000L, nowMs - 60_000L, "d1")
 
             // Open Item 7067 and hold load pending
             harness.vm.inspectMarketItem(7067)
-            val pending = harness.store.awaitPendingLoad(euNormalHorde, 7067)
+            val pending = harness.store.awaitPendingLoad(testScheduler, euNormalHorde, 7067)
 
             // Dismiss the sheet while load is still in flight
             harness.vm.inspectMarketItem(null)
@@ -413,10 +435,10 @@ class AuctionPriceHistoryRaceTest {
     }
 
     @Test
-    fun marketRefreshReloadCompletingAfterItemSwitch_neverOverwritesNewerItemHistory(): Unit = runBlocking {
+    fun marketRefreshReloadCompletingAfterItemSwitch_neverOverwritesNewerItemHistory() = runRaceTest { dispatcher ->
         val nowMs = 1_750_000_000_000L
         val harness = createHarness("refresh_reload_race", nowMs)
-        val uiJob = launch { harness.vm.uiState.collect() }
+        val uiJob = backgroundScope.launch(dispatcher) { harness.vm.uiState.collect() }
         try {
             val euNormalHorde = marketHistoryKey(WowRegion.EU, WowRuleset.Normal, WowFaction.HORDE)
             seedItemPrice(harness.store, WowRegion.EU, WowRuleset.Normal, WowFaction.HORDE, 7067, 20_000L, nowMs - 120_000L, "r0")
@@ -424,7 +446,7 @@ class AuctionPriceHistoryRaceTest {
 
             // Inspect 7067 and let initial load finish
             harness.vm.inspectMarketItem(7067)
-            val initial7067 = harness.store.awaitPendingLoad(euNormalHorde, 7067, occurrence = 1)
+            val initial7067 = harness.store.awaitPendingLoad(testScheduler, euNormalHorde, 7067, occurrence = 1)
             initial7067.gate.complete(Unit)
             initial7067.returned.await()
             awaitCondition { harness.vm.uiState.value.inspectedItemHistory?.itemId == 7067 }
@@ -476,11 +498,11 @@ class AuctionPriceHistoryRaceTest {
                 )
             )
             harness.vm.refreshMarketAndNews(WowRegion.EU, WowRuleset.Normal, WowFaction.HORDE)
-            val refreshReload7067 = harness.store.awaitPendingLoad(euNormalHorde, 7067, occurrence = 2)
+            val refreshReload7067 = harness.store.awaitPendingLoad(testScheduler, euNormalHorde, 7067, occurrence = 2)
 
             // Switch to item 13468 while the background sync reload for 7067 is still pending
             harness.vm.inspectMarketItem(13468)
-            val load13468 = harness.store.awaitPendingLoad(euNormalHorde, 13468)
+            val load13468 = harness.store.awaitPendingLoad(testScheduler, euNormalHorde, 13468)
             load13468.gate.complete(Unit)
             load13468.returned.await()
             awaitCondition { harness.vm.uiState.value.inspectedItemHistory?.itemId == 13468 }
@@ -500,10 +522,10 @@ class AuctionPriceHistoryRaceTest {
     }
 
     @Test
-    fun syncReloadWhileSameItemOpen_slowInitialReadDeliveredAfterSync_keepsNewestPriceHistory(): Unit = runBlocking {
+    fun syncReloadWhileSameItemOpen_slowInitialReadDeliveredAfterSync_keepsNewestPriceHistory() = runRaceTest { dispatcher ->
         val nowMs = 1_750_000_000_000L
         val harness = createHarness("sync_reload_same_item", nowMs)
-        val uiJob = launch { harness.vm.uiState.collect() }
+        val uiJob = backgroundScope.launch(dispatcher) { harness.vm.uiState.collect() }
         try {
             val euNormalHorde = marketHistoryKey(WowRegion.EU, WowRuleset.Normal, WowFaction.HORDE)
             // 1. Seed initial observation (20,000c)
@@ -511,7 +533,7 @@ class AuctionPriceHistoryRaceTest {
 
             // 2. Open item 7067; its initial read captures the old 20,000c data before the sync
             harness.vm.inspectMarketItem(7067)
-            val initialLoad = harness.store.awaitPendingLoad(euNormalHorde, 7067, occurrence = 1)
+            val initialLoad = harness.store.awaitPendingLoad(testScheduler, euNormalHorde, 7067, occurrence = 1)
             val oldCaptured = initialLoad.capturedResult.await()
             assertEquals("Initial load must capture old price before the sync", 20_000L, oldCaptured?.latestQuote?.unitPriceCopper)
 
@@ -562,7 +584,7 @@ class AuctionPriceHistoryRaceTest {
                 )
             )
             harness.vm.refreshMarketAndNews(WowRegion.EU, WowRuleset.Normal, WowFaction.HORDE)
-            val syncReload = harness.store.awaitPendingLoad(euNormalHorde, 7067, occurrence = 2)
+            val syncReload = harness.store.awaitPendingLoad(testScheduler, euNormalHorde, 7067, occurrence = 2)
 
             // 4. Let the fresh sync reload finish and display first
             syncReload.gate.complete(Unit)
@@ -641,14 +663,15 @@ class AuctionPriceHistoryRaceTest {
         snapshotKey = snapshotKey
     )
 
-    private suspend fun kotlinx.coroutines.CoroutineScope.runSlowMarketAReleaseRace(
+    private suspend fun TestScope.runSlowMarketAReleaseRace(
+        dispatcher: TestDispatcher,
         tag: String,
         lateFailure: Throwable?
     ) {
         val nowMs = 1_750_000_000_000L
         val hourMs = 60L * 60_000L
         val harness = createHarness(tag, nowMs)
-        val uiJob = launch { harness.vm.uiState.collect() }
+        val uiJob = backgroundScope.launch(dispatcher) { harness.vm.uiState.collect() }
         try {
             val marketA = marketHistoryKey(WowRegion.EU, WowRuleset.Normal, WowFaction.HORDE)
             val marketB = marketHistoryKey(WowRegion.US, WowRuleset.PvP, WowFaction.ALLIANCE)
@@ -713,7 +736,7 @@ class AuctionPriceHistoryRaceTest {
                 )
             )
             harness.vm.refreshMarketAndNews(WowRegion.EU, WowRuleset.Normal, WowFaction.HORDE)
-            val loadA = harness.store.awaitPendingWindowLoad(marketA)
+            val loadA = harness.store.awaitPendingWindowLoad(testScheduler, marketA)
             assertEquals(nowMs - PriceHistoryPeriod.ONE_WEEK.windowMs, loadA.minObservedAtEpochMs)
 
             // 2. Switch to Market B while A's history request is still pending
@@ -730,7 +753,7 @@ class AuctionPriceHistoryRaceTest {
                 )
             )
             harness.vm.updateRegionRulesetFaction(WowRegion.US, WowRuleset.PvP, WowFaction.ALLIANCE)
-            val loadB = harness.store.awaitPendingWindowLoad(marketB)
+            val loadB = harness.store.awaitPendingWindowLoad(testScheduler, marketB)
             assertEquals(nowMs - PriceHistoryPeriod.ONE_WEEK.windowMs, loadB.minObservedAtEpochMs)
 
             // 3. Complete Market B first and verify B's weekly radar alert appears
@@ -777,16 +800,18 @@ class AuctionPriceHistoryRaceTest {
     }
 
     @Test
-    fun switchingMarketsWhileWeeklyRadarHistoryPending_slowFirstMarketSucceedingLate_keepsSecondMarketHistoryForRadar(): Unit = runBlocking {
+    fun switchingMarketsWhileWeeklyRadarHistoryPending_slowFirstMarketSucceedingLate_keepsSecondMarketHistoryForRadar() = runRaceTest { dispatcher ->
         runSlowMarketAReleaseRace(
+            dispatcher = dispatcher,
             tag = "radar_window_late_success",
             lateFailure = null
         )
     }
 
     @Test
-    fun switchingMarketsWhileWeeklyRadarHistoryPending_slowFirstMarketFailingLate_keepsSecondMarketHistoryForRadar(): Unit = runBlocking {
+    fun switchingMarketsWhileWeeklyRadarHistoryPending_slowFirstMarketFailingLate_keepsSecondMarketHistoryForRadar() = runRaceTest { dispatcher ->
         runSlowMarketAReleaseRace(
+            dispatcher = dispatcher,
             tag = "radar_window_late_failure",
             lateFailure = IllegalStateException("Simulated slow history failure for Market A")
         )

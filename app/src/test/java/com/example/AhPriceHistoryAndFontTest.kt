@@ -92,7 +92,9 @@ import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -156,6 +158,8 @@ class AhPriceHistoryAndFontTest {
         context.deleteDatabase(name)
         return Room.databaseBuilder(context, MaruLocalDatabase::class.java, name)
             .allowMainThreadQueries()
+            .setQueryExecutor(Runnable::run)
+            .setTransactionExecutor(Runnable::run)
             .build()
     }
 
@@ -333,9 +337,7 @@ class AhPriceHistoryAndFontTest {
         db1.close()
 
         // Simulate app restart by opening a fresh Room database handle
-        val db2 = Room.databaseBuilder(context, MaruLocalDatabase::class.java, dbName)
-            .allowMainThreadQueries()
-            .build()
+        val db2 = openDiskDb(dbName)
         val store2 = RoomMarketHistoryStore(db2.maruLocalDao())
 
         val euHistory = store2.loadItemHistory(euHorde, 7067)
@@ -361,7 +363,7 @@ class AhPriceHistoryAndFontTest {
     }
 
     @Test
-    fun syncPipeline_ignores304AndErrors_prunes35d_keepsPinned(): Unit = runBlocking {
+    fun syncPipeline_ignores304AndErrors_prunes35d_keepsPinned() = runTest(testDispatcher) {
         val dbName = "m_vm_sync.db"
         val db = openDiskDb(dbName)
         val dao = db.maruLocalDao()
@@ -369,7 +371,7 @@ class AhPriceHistoryAndFontTest {
         val prefsName = "ah_history_vm_prefs"
         context.deleteSharedPreferences(prefsName)
         val personalStore = SharedPreferencesPersonalStore(context, prefsName)
-        val historyStore = RoomMarketHistoryStore(dao)
+        val historyStore = RoomMarketHistoryStore(dao, ioDispatcher = testDispatcher)
         val hero = testShaman()
         repo.saveCharacter(hero)
         repo.ensureOrUpdatePreferences(WowRegion.EU, WowRuleset.Normal, WowFaction.HORDE, hero.id)
@@ -459,21 +461,16 @@ class AhPriceHistoryAndFontTest {
             },
             marketHistoryStore = historyStore
         )
-        val uiJob = launch {
+        val uiJob = backgroundScope.launch(testDispatcher) {
             vm.uiState.collect()
         }
 
-        suspend fun refreshAndAwait(bundle: MarketFetchBundle) {
+        fun refreshAndAwait(bundle: MarketFetchBundle) {
             bundles.addLast(bundle)
             vm.refreshMarketAndNews(WowRegion.EU, WowRuleset.Normal, WowFaction.HORDE)
-            kotlinx.coroutines.withTimeout(10_000L) {
-                while (
-                    vm.uiState.value.marketDiagnostics?.attemptedAtEpochMs != bundle.diagnostics.attemptedAtEpochMs ||
-                    vm.uiState.value.isRefreshingMarket
-                ) {
-                    kotlinx.coroutines.delay(15)
-                }
-            }
+            advanceUntilIdle()
+            assertEquals(bundle.diagnostics.attemptedAtEpochMs, vm.uiState.value.marketDiagnostics?.attemptedAtEpochMs)
+            assertEquals(false, vm.uiState.value.isRefreshingMarket)
         }
 
         // 1. Fresh observation on day 0 for both item 7067 (Elemental Earth) and item 13468 (Black Lotus)
@@ -611,11 +608,7 @@ class AhPriceHistoryAndFontTest {
         // 4. Offline inspection works across Market item detail without making any network requests
         val callsBeforeOfflineInspect = requestCounter.get()
         vm.inspectMarketItem(7067)
-        kotlinx.coroutines.withTimeout(10_000L) {
-            while (vm.uiState.value.inspectedItemHistory?.itemId != 7067) {
-                kotlinx.coroutines.delay(15)
-            }
-        }
+        advanceUntilIdle()
         assertEquals(7067, vm.uiState.value.inspectingMarketItemId)
         assertEquals(25_000L, vm.uiState.value.inspectedItemHistory?.latestQuote?.unitPriceCopper)
         assertEquals(callsBeforeOfflineInspect, requestCounter.get())
@@ -1009,19 +1002,19 @@ class AhPriceHistoryAndFontTest {
     }
 
     @Test
-    fun ahLedgerHistory_omittedItemInScanB_doesNotDuplicateCarriedForwardQuote(): Unit = runBlocking {
+    fun ahLedgerHistory_omittedItemInScanB_doesNotDuplicateCarriedForwardQuote() = runTest(testDispatcher) {
         exerciseAhLedgerMissingBuyoutSequence(omitInScanB = true, dbSuffix = "omitted")
     }
 
     @Test
-    fun ahLedgerHistory_noUsableBuyoutInScanB_doesNotDuplicateCarriedForwardQuote(): Unit = runBlocking {
+    fun ahLedgerHistory_noUsableBuyoutInScanB_doesNotDuplicateCarriedForwardQuote() = runTest(testDispatcher) {
         exerciseAhLedgerMissingBuyoutSequence(omitInScanB = false, dbSuffix = "empty_buyout")
     }
 
-    private suspend fun exerciseAhLedgerMissingBuyoutSequence(
+    private suspend fun kotlinx.coroutines.test.TestScope.exerciseAhLedgerMissingBuyoutSequence(
         omitInScanB: Boolean,
         dbSuffix: String
-    ) = kotlinx.coroutines.coroutineScope {
+    ) {
         val dreamfoilId = 13463
         val lotusId = 13468
         val dreamfoilBuyoutCopper = 20_000L // 2g
@@ -1050,7 +1043,7 @@ class AhPriceHistoryAndFontTest {
         val hero = testShaman()
         repo.saveCharacter(hero)
         repo.ensureOrUpdatePreferences(WowRegion.EU, WowRuleset.Normal, WowFaction.HORDE, hero.id)
-        val historyStore = RoomMarketHistoryStore(dao)
+        val historyStore = RoomMarketHistoryStore(dao, ioDispatcher = testDispatcher)
         val personalStore = SharedPreferencesPersonalStore(context, prefsName)
 
         val directoryJson =
@@ -1070,10 +1063,10 @@ class AhPriceHistoryAndFontTest {
             }
             .build()
 
-        val ledger = AhLedgerMarket(context, http) { nowClockMs }
+        val ledger = AhLedgerMarket(context, http, ioDispatcher = testDispatcher) { nowClockMs }
         val vm = MaruViewModel(
             repository = repo,
-            marketClient = SaddlebagAndNewsClient(httpClient = http),
+            marketClient = SaddlebagAndNewsClient(httpClient = http, ioDispatcher = testDispatcher),
             currentUserId = "local",
             personalStore = personalStore,
             clockMillis = { nowClockMs },
@@ -1082,37 +1075,21 @@ class AhPriceHistoryAndFontTest {
             ledger = ledger,
             marketHistoryStore = historyStore
         )
-        val uiJob = launch { vm.uiState.collect() }
-        var prefWait = 0
-        while (vm.uiState.value.activeCharacter == null && prefWait < 100) {
-            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
-            kotlinx.coroutines.delay(25)
-            prefWait++
-        }
-        assertNotNull("Expected active character from Room preferences", vm.uiState.value.activeCharacter)
-        // Ensure MaruViewModel.preferencesFlow has also received the Room emission
+        val uiJob = backgroundScope.launch(testDispatcher) { vm.uiState.collect() }
+        advanceUntilIdle()
         org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
-        kotlinx.coroutines.delay(100)
+        assertNotNull("Expected active character from Room preferences", vm.uiState.value.activeCharacter)
 
-        suspend fun runScan(payload: String, atMs: Long) {
+        fun runScan(payload: String, atMs: Long) {
             val prevRev = vm.uiState.value.marketHistoryRevision
             currentPayload = payload
             nowClockMs = atMs
             vm.refreshMarketAndNews(WowRegion.EU, WowRuleset.Normal, WowFaction.HORDE)
-            var waited = 0
-            while (waited < 200) {
-                org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
-                if (vm.uiState.value.marketHistoryRevision > prevRev &&
-                    !vm.uiState.value.isRefreshingMarket
-                ) {
-                    break
-                }
-                kotlinx.coroutines.delay(25)
-                waited++
-            }
+            advanceUntilIdle()
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
             assertTrue(
-                "Timed out waiting for scan to record history (rev=${vm.uiState.value.marketHistoryRevision}, prev=$prevRev, summary=${vm.uiState.value.marketSourceSummary})",
-                vm.uiState.value.marketHistoryRevision > prevRev
+                "Expected scan to record history (rev=${vm.uiState.value.marketHistoryRevision}, prev=$prevRev, summary=${vm.uiState.value.marketSourceSummary})",
+                vm.uiState.value.marketHistoryRevision > prevRev && !vm.uiState.value.isRefreshingMarket
             )
         }
 

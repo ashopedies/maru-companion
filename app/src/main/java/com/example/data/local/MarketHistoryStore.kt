@@ -4,6 +4,7 @@ import com.example.domain.ItemPriceHistoryRecord
 import com.example.domain.MarketLatestQuoteRecord
 import com.example.domain.HistoricalPricePoint
 import com.example.domain.PriceMeasure
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.util.concurrent.ConcurrentHashMap
@@ -50,7 +51,8 @@ interface MarketHistoryStore {
 }
 
 class RoomMarketHistoryStore(
-    private val dao: MaruLocalDao
+    private val dao: MaruLocalDao,
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO
 ) : MarketHistoryStore {
 
     override suspend fun recordSnapshotAndPrune(
@@ -61,7 +63,7 @@ class RoomMarketHistoryStore(
         retentionNowMs: Long,
         priceMeasure: PriceMeasure
     ) {
-        withContext(Dispatchers.IO) {
+        withContext(ioDispatcher) {
             val valid = observations.filter {
                 it.itemId > 0 && it.observedAtEpochMs > 0L && it.unitPriceCopper > 0L
             }
@@ -101,7 +103,7 @@ class RoomMarketHistoryStore(
         marketKey: String,
         itemId: Int,
         priceMeasure: PriceMeasure
-    ): ItemPriceHistoryRecord? = withContext(Dispatchers.IO) {
+    ): ItemPriceHistoryRecord? = withContext(ioDispatcher) {
         val latest = dao.getLatestMarketQuote(marketKey, itemId, priceMeasure.id)
         val rows = dao.getMarketObservationsForItem(marketKey, itemId, priceMeasure.id)
         if (latest == null && rows.isEmpty()) return@withContext null
@@ -126,7 +128,7 @@ class RoomMarketHistoryStore(
         marketKey: String,
         minObservedAtEpochMs: Long,
         priceMeasure: PriceMeasure
-    ): Map<Int, MarketLatestQuoteRecord> = withContext(Dispatchers.IO) {
+    ): Map<Int, MarketLatestQuoteRecord> = withContext(ioDispatcher) {
         dao.getRecentLatestMarketQuotes(marketKey, priceMeasure.id, minObservedAtEpochMs)
             .associate { it.itemId to it.toDomain() }
     }
@@ -135,7 +137,7 @@ class RoomMarketHistoryStore(
         marketKey: String,
         minObservedAtEpochMs: Long,
         priceMeasure: PriceMeasure
-    ): Map<Int, ItemPriceHistoryRecord> = withContext(Dispatchers.IO) {
+    ): Map<Int, ItemPriceHistoryRecord> = withContext(ioDispatcher) {
         val rows = dao.getRecentMarketObservations(marketKey, priceMeasure.id, minObservedAtEpochMs)
         if (rows.isEmpty()) return@withContext emptyMap()
         val latestByItem = dao.getRecentLatestMarketQuotes(marketKey, priceMeasure.id, minObservedAtEpochMs)

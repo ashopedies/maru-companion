@@ -881,12 +881,13 @@ class ItemLocalizationGuildAndPairedSlotTest {
 
             val gate = CompletableDeferred<Result<ArmoryHttpResponse>>()
             val fakeArmory = ForeverArmoryLinkClient(
+                ioDispatcher = dispatcher,
                 htmlFetcher = { _ -> gate.await() }
             )
 
             val vm = MaruViewModel(
                 repository = repo,
-                marketClient = SaddlebagAndNewsClient(),
+                marketClient = SaddlebagAndNewsClient(ioDispatcher = dispatcher),
                 ledger = null,
                 currentUserId = "local",
                 personalStore = store,
@@ -917,12 +918,7 @@ class ItemLocalizationGuildAndPairedSlotTest {
                     )
                 )
             )
-            // fetchCharacterPreview runs on Dispatchers.IO; poll boundedly until completion
-            val deadline = System.currentTimeMillis() + 3_000L
-            while (vm.uiState.value.isRefreshingSavedArmory && System.currentTimeMillis() < deadline) {
-                Thread.sleep(15)
-                runCurrent()
-            }
+            advanceUntilIdle()
             runCurrent()
 
             // Priest MUST remain active with Priest's Healing role, while Shaman updated quietly in background

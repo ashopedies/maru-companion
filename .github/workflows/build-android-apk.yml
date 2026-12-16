@@ -4,10 +4,16 @@ run-name: ${{ github.event.head_commit.message || github.ref_name }}
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
     tags:
       - 'v*'
   pull_request:
     branches: [main]
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
   workflow_dispatch:
     inputs:
       build_type:
@@ -256,7 +262,7 @@ jobs:
     name: Unit Tests
     needs: [check-push-tests]
     if: >-
-      always() && !cancelled() && (
+      !cancelled() && !failure() && (
         needs.check-push-tests.result == 'skipped' ||
         (needs.check-push-tests.result == 'success' && needs.check-push-tests.outputs.run_unit_tests == 'true')
       )
@@ -281,7 +287,7 @@ jobs:
       - name: Run unit tests
         run: |
           chmod +x ./gradlew
-          ./gradlew :app:testDebugUnitTest --no-daemon --stacktrace
+          ./gradlew :app:testDebugUnitTest --parallel --no-daemon --stacktrace
 
   debug-apk-check:
     name: Debug APK Check
@@ -330,7 +336,7 @@ jobs:
         run: |
           set -euo pipefail
           chmod +x ./gradlew
-          ./gradlew :app:assembleDebug --no-daemon --stacktrace
+          ./gradlew :app:assembleDebug --parallel --no-daemon --stacktrace
 
       - name: Verify debug APK signature (never publishes)
         run: |
@@ -347,7 +353,7 @@ jobs:
     name: Build APK
     needs: [check-push-tests, unit-tests]
     if: >-
-      always() && !cancelled() &&
+      !cancelled() && !failure() &&
       (startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch') &&
       (needs.check-push-tests.result == 'skipped' || needs.check-push-tests.result == 'success') &&
       (
@@ -534,10 +540,10 @@ jobs:
           set -euo pipefail
           chmod +x ./gradlew
           if [ "${BUILD_VARIANT}" = "release" ]; then
-            ./gradlew :app:assembleRelease --no-daemon --stacktrace
+            ./gradlew :app:assembleRelease --parallel --no-daemon --stacktrace
             echo "APK_PATH=app/build/outputs/apk/release/app-release.apk" >> "$GITHUB_ENV"
           else
-            ./gradlew :app:assembleDebug --no-daemon --stacktrace
+            ./gradlew :app:assembleDebug --parallel --no-daemon --stacktrace
             echo "APK_PATH=app/build/outputs/apk/debug/app-debug.apk" >> "$GITHUB_ENV"
           fi
 
