@@ -453,6 +453,15 @@ data class StatWeightEntry(
     val normalizedEp: Double
 )
 
+enum class RandomSuffixRollConfidence {
+    /** Fixed-stat item or listing with an explicit confirmed suffix. */
+    CONFIRMED_FIXED_OR_EXPLICIT,
+    /** Base random-enchant item scored strictly against suffixes observed in WoW: Forever AH or catalog data. */
+    OBSERVED_FOREVER_POOL,
+    /** Base random-enchant item with no observed WoW: Forever suffix listings or catalog suffix pool yet. */
+    UNVERIFIED_THEORETICAL
+}
+
 data class UpgradeCandidateResult(
     val item: CatalogItem,
     val currentItemName: String,
@@ -464,9 +473,20 @@ data class UpgradeCandidateResult(
     val copperPerDps: Long?,
     val equippedScore: Double = 0.0,
     val candidateScore: Double = metricDelta,
-    val isRandomSuffixRollEstimate: Boolean = false
+    val isRandomSuffixRollEstimate: Boolean = false,
+    val randomSuffixConfidence: RandomSuffixRollConfidence = if (isRandomSuffixRollEstimate) {
+        RandomSuffixRollConfidence.UNVERIFIED_THEORETICAL
+    } else {
+        RandomSuffixRollConfidence.CONFIRMED_FIXED_OR_EXPLICIT
+    }
 ) {
     val gainPercent: Double get() = pctGain
+    val isUnverifiedRandomSuffixGuess: Boolean
+        get() = isRandomSuffixRollEstimate &&
+            randomSuffixConfidence == RandomSuffixRollConfidence.UNVERIFIED_THEORETICAL
+    val hasObservedForeverSuffixPool: Boolean
+        get() = isRandomSuffixRollEstimate &&
+            randomSuffixConfidence == RandomSuffixRollConfidence.OBSERVED_FOREVER_POOL
 }
 
 data class SimResult(

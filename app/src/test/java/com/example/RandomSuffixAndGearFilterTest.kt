@@ -39,8 +39,11 @@ import com.example.domain.GearSlot
 import com.example.domain.ItemAcquireType
 import com.example.domain.ItemRarity
 import com.example.domain.MarketItemSnapshot
+import com.example.domain.GearMaruCallout
+import com.example.domain.GearMaruVoice
 import com.example.domain.QuoteProvenance
 import com.example.domain.RandomSuffixResolver
+import com.example.domain.RandomSuffixRollConfidence
 import com.example.domain.SimConfig
 import com.example.domain.SimEngine
 import com.example.domain.UpgradeCandidateResult
@@ -218,14 +221,20 @@ class RandomSuffixAndGearFilterTest {
         val baseNightshade = scanLv54.unverifiedOffers.firstOrNull { it.item.itemId == 10222 }
         assertNotNull("Base Nightshade Boots (10222) at 1g 65s must be evaluated via RandomSuffixResolver", baseNightshade)
         assertTrue(baseNightshade!!.isRandomSuffixRollEstimate)
+        assertEquals(RandomSuffixRollConfidence.OBSERVED_FOREVER_POOL, baseNightshade.randomSuffixConfidence)
+        assertTrue(baseNightshade.hasObservedForeverSuffixPool)
+        assertFalse(baseNightshade.isUnverifiedRandomSuffixGuess)
         assertEquals(16_500L, baseNightshade.ahPriceCopper)
         assertEquals(ArmorType.LEATHER, baseNightshade.item.armorType)
-        assertTrue(baseNightshade.metricDelta > 10.0)
+        assertTrue(baseNightshade.metricDelta > 5.0)
+        assertTrue(baseNightshade.longevityLabel.contains("Observed on Forever AH"))
         assertTrue(baseNightshade.longevityLabel.contains("Best roll:"))
-        assertTrue(baseNightshade.longevityLabel.contains("of the Tiger"))
+        // Strictly grounded to the Forever AH observed suffix (1022201 of the Gorilla) instead of fabricating unobserved rolls
+        assertTrue(baseNightshade.longevityLabel.contains("of the Gorilla"))
+        assertFalse(baseNightshade.longevityLabel.contains("of the Tiger"))
         val parsedLive = RandomSuffixResolver.parseTopRollsBreakdown(baseNightshade.longevityLabel)
         assertNotNull(parsedLive)
-        assertTrue(parsedLive!!.bestRollLabel.contains("+13 Str, +13 Agi"))
+        assertTrue(parsedLive!!.bestRollLabel.contains("+13 Str, +13 Int"))
         assertEquals(1, scanLv54.skipReasons["Random suffix / unfixed stats"])
         assertTrue(ClassEquipmentRules.canEquipArmor(WowClass.SHAMAN, 54, ArmorType.LEATHER))
         assertTrue(ClassEquipmentRules.canEquipArmor(WowClass.SHAMAN, 54, ArmorType.MAIL))
@@ -280,7 +289,8 @@ class RandomSuffixAndGearFilterTest {
             copperPerDps = null,
             equippedScore = 4.0,
             candidateScore = 21.4,
-            isRandomSuffixRollEstimate = true
+            isRandomSuffixRollEstimate = true,
+            randomSuffixConfidence = RandomSuffixRollConfidence.OBSERVED_FOREVER_POOL
         )
         val mailChest = UpgradeCandidateResult(
             item = CatalogItem(
@@ -1065,6 +1075,335 @@ class RandomSuffixAndGearFilterTest {
         )
         composeRule.onNodeWithTag("sim_lazy_column").performScrollToNode(hasTestTag("gear_upgrade_card_10328"))
         composeRule.onNodeWithTag("gear_upgrade_card_10328", useUnmergedTree = true).assertIsDisplayed()
+    }
+
+    @Test
+    fun foreverObservedSuffixes_strictlyGroundedAndAllowsCustomForeverDropsWithoutClassicArmorBans(): Unit = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val dbFile = File(context.filesDir, "forever-upgrade-items.db")
+        dbFile.delete()
+        SQLiteDatabase.openOrCreateDatabase(dbFile, null).use { db ->
+            db.execSQL("CREATE TABLE proficiency (class TEXT, subclass TEXT)")
+            db.execSQL("CREATE TABLE armor_proficiency (class TEXT, armor TEXT, from_level INTEGER)")
+            db.execSQL(
+                """
+                CREATE TABLE items (
+                    id INTEGER PRIMARY KEY, name TEXT, quality INTEGER, quality_name TEXT DEFAULT 'Uncommon',
+                    item_level INTEGER, required_level INTEGER,
+                    item_class TEXT, subclass TEXT, inventory_type INTEGER, class_mask INTEGER,
+                    slot TEXT DEFAULT '', is_unique INTEGER DEFAULT 0, required_reputation TEXT DEFAULT '',
+                    suffix_pool TEXT DEFAULT '',
+                    strength REAL DEFAULT 0, agility REAL DEFAULT 0, stamina REAL DEFAULT 0,
+                    intellect REAL DEFAULT 0, spirit REAL DEFAULT 0, attack_power REAL DEFAULT 0,
+                    ranged_attack_power REAL DEFAULT 0, spell_damage REAL DEFAULT 0, spell_power REAL DEFAULT 0,
+                    healing REAL DEFAULT 0, mp5 REAL DEFAULT 0, armor REAL DEFAULT 0, bonus_armor REAL DEFAULT 0,
+                    hit REAL DEFAULT 0, crit REAL DEFAULT 0, haste REAL DEFAULT 0, dps REAL DEFAULT 0,
+                    dps_approx REAL DEFAULT 0, speed REAL DEFAULT 0, estimated REAL DEFAULT 0,
+                    hidden REAL DEFAULT 0, junk REAL DEFAULT 0, effects TEXT DEFAULT '',
+                    other_stats TEXT DEFAULT '', item_set TEXT DEFAULT '',
+                    defense REAL DEFAULT 0, dodge REAL DEFAULT 0, parry REAL DEFAULT 0,
+                    block REAL DEFAULT 0, block_value REAL DEFAULT 0, expertise REAL DEFAULT 0,
+                    fire_res REAL DEFAULT 0, frost_res REAL DEFAULT 0, nature_res REAL DEFAULT 0,
+                    shadow_res REAL DEFAULT 0, arcane_res REAL DEFAULT 0
+                )
+                """.trimIndent()
+            )
+            db.execSQL("INSERT INTO armor_proficiency VALUES ('Shaman', 'Cloth', 1)")
+            db.execSQL("INSERT INTO armor_proficiency VALUES ('Shaman', 'Leather', 1)")
+            db.execSQL("INSERT INTO armor_proficiency VALUES ('Shaman', 'Mail', 40)")
+
+            // Equipped starter boots (low stats so both caster and hybrid suffixes are positive upgrades)
+            db.execSQL("INSERT INTO items (id, name, quality, quality_name, item_level, required_level, item_class, subclass, inventory_type, slot, stamina, armor) VALUES (61921, 'Worn Leather Boots', 2, 'Uncommon', 28, 23, 'Armor', 'Leather', 8, 'Feet', 2, 40)")
+            // Base Royal Boots (Cloth) with observed Forever AH suffix rows: of the Owl & of the Eagle (NO Gorilla)
+            db.execSQL("INSERT INTO items (id, name, quality, quality_name, item_level, required_level, item_class, subclass, inventory_type, slot, armor, estimated) VALUES (9912, 'Royal Boots', 2, 'Uncommon', 55, 50, 'Armor', 'Cloth', 8, 'Feet', 58, 1)")
+            db.execSQL("INSERT INTO items (id, name, quality, quality_name, item_level, required_level, item_class, subclass, inventory_type, slot, armor, estimated) VALUES (991201, 'Royal Boots of the Owl', 2, 'Uncommon', 55, 50, 'Armor', 'Cloth', 8, 'Feet', 58, 1)")
+            db.execSQL("INSERT INTO items (id, name, quality, quality_name, item_level, required_level, item_class, subclass, inventory_type, slot, armor, estimated) VALUES (991202, 'Royal Boots of the Eagle', 2, 'Uncommon', 55, 50, 'Armor', 'Cloth', 8, 'Feet', 58, 1)")
+            // Base Sorcerer Slippers (Cloth) with an explicit custom WoW: Forever suffix_pool including "of the Gorilla"
+            db.execSQL("INSERT INTO items (id, name, quality, quality_name, item_level, required_level, item_class, subclass, inventory_type, slot, suffix_pool, armor, estimated) VALUES (10044, 'Sorcerer Slippers', 2, 'Uncommon', 57, 52, 'Armor', 'Cloth', 8, 'Feet', 'of the Gorilla, of the Owl', 60, 1)")
+        }
+
+        val pool = "forever.normal.horde.eu"
+        val nowMs = System.currentTimeMillis()
+        val observedSec = (nowMs - 300_000L) / 1000L
+        LedgerScanStore(context.filesDir).save(
+            pool,
+            buildString {
+                appendLine("AHL1|forever/normal/horde/eu|$observedSec|4")
+                appendLine("9912:9000:9000:5:::::")
+                appendLine("991201:12000:12000:2:::::")
+                appendLine("991202:11000:11000:2:::::")
+                appendLine("10044:9500:9500:3:::::")
+            },
+            nowMs
+        )
+
+        val hero = enhancementShaman(level = 54).copy(
+            equippedItems = listOf(
+                EquippedSlotItem(
+                    slot = GearSlot.FEET,
+                    itemId = 61921,
+                    name = "Worn Leather Boots",
+                    itemLevel = 28,
+                    rarity = ItemRarity.UNCOMMON,
+                    stats = CharacterStats(armor = 40.0, stamina = 2.0)
+                )
+            )
+        )
+        val scan = AuctionUpgradeScan(context).run(
+            character = hero,
+            config = SimConfig(leveling = true, bossLevelDelta = 0),
+            refresh = false,
+            intent = CharacterPlayIntent.AUTO
+        )!!
+
+        // 1. Royal Boots only evaluates observed Forever AH suffixes (Eagle / Owl) — NEVER fabricates of the Gorilla or Tiger
+        val royalBoots = scan.unverifiedOffers.firstOrNull { it.item.itemId == 9912 }
+        assertNotNull("Expected base Royal Boots grounded to observed Forever AH suffixes", royalBoots)
+        assertEquals(RandomSuffixRollConfidence.OBSERVED_FOREVER_POOL, royalBoots!!.randomSuffixConfidence)
+        assertTrue(royalBoots.hasObservedForeverSuffixPool)
+        assertFalse(royalBoots.isUnverifiedRandomSuffixGuess)
+        assertTrue(royalBoots.longevityLabel.contains("Observed on Forever AH"))
+        assertTrue(royalBoots.longevityLabel.contains("Best roll:"))
+        assertTrue(
+            "Royal Boots must score from observed Eagle/Owl suffixes, was: ${royalBoots.longevityLabel}",
+            royalBoots.longevityLabel.contains("of the Eagle") || royalBoots.longevityLabel.contains("of the Owl")
+        )
+        assertFalse("Must not fabricate unobserved of the Gorilla on Royal Boots", royalBoots.longevityLabel.contains("of the Gorilla"))
+        assertFalse("Must not fabricate unobserved of the Tiger on Royal Boots", royalBoots.longevityLabel.contains("of the Tiger"))
+
+        // 2. Sorcerer Slippers with explicit custom Forever suffix_pool allows of the Gorilla on Cloth without Classic armor bans
+        val sorcererSlippers = scan.unverifiedOffers.firstOrNull { it.item.itemId == 10044 }
+        assertNotNull("Expected Sorcerer Slippers grounded to explicit Forever suffix_pool", sorcererSlippers)
+        assertEquals(RandomSuffixRollConfidence.OBSERVED_FOREVER_POOL, sorcererSlippers!!.randomSuffixConfidence)
+        assertTrue(sorcererSlippers.longevityLabel.contains("Forever catalog suffix pool"))
+        assertTrue(sorcererSlippers.longevityLabel.contains("Best roll: of the Gorilla"))
+        assertFalse("Must not fabricate suffixes outside Sorcerer Slippers pool", sorcererSlippers.longevityLabel.contains("of the Tiger"))
+    }
+
+    @Test
+    fun unverifiedBaseRandomSuffix_royalBootsAndSorcererSlippers_neverOutrankConfirmedItemsAndMarkedUnverified(): Unit = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val dbFile = File(context.filesDir, "forever-upgrade-items.db")
+        dbFile.delete()
+        SQLiteDatabase.openOrCreateDatabase(dbFile, null).use { db ->
+            db.execSQL("CREATE TABLE proficiency (class TEXT, subclass TEXT)")
+            db.execSQL("CREATE TABLE armor_proficiency (class TEXT, armor TEXT, from_level INTEGER)")
+            db.execSQL(
+                """
+                CREATE TABLE items (
+                    id INTEGER PRIMARY KEY, name TEXT, quality INTEGER, quality_name TEXT DEFAULT 'Uncommon',
+                    item_level INTEGER, required_level INTEGER,
+                    item_class TEXT, subclass TEXT, inventory_type INTEGER, class_mask INTEGER,
+                    slot TEXT DEFAULT '', is_unique INTEGER DEFAULT 0, required_reputation TEXT DEFAULT '',
+                    strength REAL DEFAULT 0, agility REAL DEFAULT 0, stamina REAL DEFAULT 0,
+                    intellect REAL DEFAULT 0, spirit REAL DEFAULT 0, attack_power REAL DEFAULT 0,
+                    ranged_attack_power REAL DEFAULT 0, spell_damage REAL DEFAULT 0, spell_power REAL DEFAULT 0,
+                    healing REAL DEFAULT 0, mp5 REAL DEFAULT 0, armor REAL DEFAULT 0, bonus_armor REAL DEFAULT 0,
+                    hit REAL DEFAULT 0, crit REAL DEFAULT 0, haste REAL DEFAULT 0, dps REAL DEFAULT 0,
+                    dps_approx REAL DEFAULT 0, speed REAL DEFAULT 0, estimated REAL DEFAULT 0,
+                    hidden REAL DEFAULT 0, junk REAL DEFAULT 0, effects TEXT DEFAULT '',
+                    other_stats TEXT DEFAULT '', item_set TEXT DEFAULT '',
+                    defense REAL DEFAULT 0, dodge REAL DEFAULT 0, parry REAL DEFAULT 0,
+                    block REAL DEFAULT 0, block_value REAL DEFAULT 0, expertise REAL DEFAULT 0,
+                    fire_res REAL DEFAULT 0, frost_res REAL DEFAULT 0, nature_res REAL DEFAULT 0,
+                    shadow_res REAL DEFAULT 0, arcane_res REAL DEFAULT 0
+                )
+                """.trimIndent()
+            )
+            db.execSQL("INSERT INTO armor_proficiency VALUES ('Shaman', 'Cloth', 1)")
+            db.execSQL("INSERT INTO armor_proficiency VALUES ('Shaman', 'Leather', 1)")
+            db.execSQL("INSERT INTO armor_proficiency VALUES ('Shaman', 'Mail', 40)")
+
+            db.execSQL("INSERT INTO items (id, name, quality, quality_name, item_level, required_level, item_class, subclass, inventory_type, slot, stamina, armor) VALUES (61921, 'Worn Leather Boots', 2, 'Uncommon', 28, 23, 'Armor', 'Leather', 8, 'Feet', 2, 40)")
+            // Bare Royal Boots & Sorcerer Slippers with NO observed Forever suffixes and NO suffix_pool
+            db.execSQL("INSERT INTO items (id, name, quality, quality_name, item_level, required_level, item_class, subclass, inventory_type, slot, armor, estimated) VALUES (9912, 'Royal Boots', 2, 'Uncommon', 58, 53, 'Armor', 'Cloth', 8, 'Feet', 60, 1)")
+            db.execSQL("INSERT INTO items (id, name, quality, quality_name, item_level, required_level, item_class, subclass, inventory_type, slot, armor, estimated) VALUES (10044, 'Sorcerer Slippers', 2, 'Uncommon', 59, 54, 'Armor', 'Cloth', 8, 'Feet', 62, 1)")
+            // Confirmed fixed-stat AH item at higher gold cost (lower raw pts/gold than cheap bare boots)
+            db.execSQL("INSERT INTO items (id, name, quality, quality_name, item_level, required_level, item_class, subclass, inventory_type, slot, strength, stamina, intellect, armor) VALUES (10328, 'Lordly Armguards', 3, 'Rare', 54, 49, 'Armor', 'Mail', 9, 'Wrist', 10, 6, 4, 155)")
+        }
+
+        val pool = "forever.normal.horde.eu"
+        val nowMs = System.currentTimeMillis()
+        val observedSec = (nowMs - 300_000L) / 1000L
+        LedgerScanStore(context.filesDir).save(
+            pool,
+            buildString {
+                appendLine("AHL1|forever/normal/horde/eu|$observedSec|3")
+                appendLine("9912:5000:5000:4:::::")
+                appendLine("10044:6000:6000:3:::::")
+                appendLine("10328:40000:40000:2:::::")
+            },
+            nowMs
+        )
+
+        val hero = enhancementShaman(level = 54).copy(
+            equippedItems = listOf(
+                EquippedSlotItem(
+                    slot = GearSlot.FEET,
+                    itemId = 61921,
+                    name = "Worn Leather Boots",
+                    itemLevel = 28,
+                    rarity = ItemRarity.UNCOMMON,
+                    stats = CharacterStats(armor = 40.0, stamina = 2.0)
+                )
+            )
+        )
+        val config = SimConfig(FightStyle.PATCHWERK, levelingMode = true, leveling = true, bossLevelDelta = 0)
+        val scan = AuctionUpgradeScan(context).run(
+            character = hero,
+            config = config,
+            refresh = false,
+            intent = CharacterPlayIntent.AUTO
+        )!!
+
+        val confirmedWrist = scan.allRankedOffers.firstOrNull { it.item.itemId == 10328 }
+        val unverifiedRoyal = scan.unverifiedOffers.firstOrNull { it.item.itemId == 9912 }
+        val unverifiedSorcerer = scan.unverifiedOffers.firstOrNull { it.item.itemId == 10044 }
+        assertNotNull(confirmedWrist)
+        assertNotNull(unverifiedRoyal)
+        assertNotNull(unverifiedSorcerer)
+
+        assertTrue(unverifiedRoyal!!.isUnverifiedRandomSuffixGuess)
+        assertEquals(RandomSuffixRollConfidence.UNVERIFIED_THEORETICAL, unverifiedRoyal.randomSuffixConfidence)
+        assertTrue(unverifiedRoyal.longevityLabel.contains("Unverified roll"))
+        assertTrue(unverifiedRoyal.longevityLabel.contains("Possible roll:"))
+        assertFalse(unverifiedRoyal.longevityLabel.contains("Best roll:"))
+
+        val scorer = GearScore.forCharacter(hero, config, ranks = emptyMap())
+        val equippedBySlot = hero.equippedItems.associateBy { it.slot }
+        val entries = listOf(unverifiedRoyal, unverifiedSorcerer!!, confirmedWrist!!).map { offer ->
+            GearUpgradeBrowser.wrapAhOffer(offer, scorer, equippedBySlot, currentHit = null)
+        }
+
+        // Unverified theoretical rolls must NEVER outrank confirmed items in BEST_VALUE (pts / gold), LARGEST_GAIN, or LOWEST_GOLD
+        for (sortOrder in listOf(
+            GearUpgradeSortOrder.BEST_VALUE,
+            GearUpgradeSortOrder.LARGEST_GAIN,
+            GearUpgradeSortOrder.LOWEST_GOLD
+        )) {
+            val ranked = GearUpgradeBrowser.filterAndSortEntries(
+                entries = entries,
+                sourceFilter = GearUpgradeSourceFilter.AH,
+                categoryFilter = GearCategoryFilter.ALL,
+                sortOrder = sortOrder
+            )
+            assertEquals(
+                "Confirmed Lordly Armguards must stay #1 under $sortOrder ahead of unverified Royal Boots",
+                10328,
+                ranked.first().offer.item.itemId
+            )
+        }
+
+        // GearMaruVoice must NOT emit a PowerJump callout pointing at an unverified theoretical roll
+        val hugeUnverified = GearBrowserEntry(
+            offer = unverifiedRoyal.copy(metricDelta = 45.0, pctGain = 90.0),
+            displayedDelta = 45.0,
+            gainPercent = 90.0,
+            isAhOffer = true,
+            ptsPerGold = 90.0
+        )
+        val modestConfirmed = GearBrowserEntry(
+            offer = confirmedWrist.copy(metricDelta = 10.0, pctGain = 20.0),
+            displayedDelta = 10.0,
+            gainPercent = 20.0,
+            isAhOffer = true,
+            ptsPerGold = 2.5
+        )
+        val callout = GearMaruVoice.resolveTopCallout(
+            character = hero,
+            displayedEntries = listOf(modestConfirmed, hugeUnverified),
+            categoryFilter = GearCategoryFilter.ALL,
+            epochDay = 20_500L
+        )
+        assertFalse(
+            "Maru must not pitch an unverified theoretical suffix roll as a PowerJump",
+            callout is GearMaruCallout.PowerJump && callout.targetItemId == 9912
+        )
+
+        // SimScreen renders "Unverified roll" badge and "Possible roll:" hint for bare Royal Boots
+        val market = mapOf(
+            10328 to MarketItemSnapshot(
+                itemId = 10328, name = "Lordly Armguards", category = "Armor", rarity = ItemRarity.RARE,
+                minBuyoutCopper = 40_000L, marketAvg7dCopper = 40_000L, quantity = 2,
+                volatilityPct = 5.0, pctVsAvg = 0.0, dealScore = null,
+                provenance = QuoteProvenance.VERIFIED_UNIT_BUYOUT,
+                observedRegion = WowRegion.EU, observedRuleset = WowRuleset.Normal,
+                observedAtEpochMs = nowMs, sourceLabel = "AHledger"
+            )
+        )
+        val simResult = SimEngine.simulate(hero, config, market)
+        composeRule.setContent {
+            MaruTheme(darkTheme = true, activeClass = WowClass.SHAMAN, useClassColor = false) {
+                CompositionLocalProvider(LocalMaruMascot provides MaruMascotContext(WowClass.SHAMAN, true)) {
+                    Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+                        SimScreen(
+                            uiState = MaruUiState(
+                                activeCharacter = hero,
+                                characters = listOf(hero),
+                                simConfig = config,
+                                simResult = simResult,
+                                ahUpgradeScan = scan,
+                                marketItems = market
+                            ),
+                            listState = LazyListState(),
+                            onOpenArmory = {},
+                            onScanAhUpgrades = {}
+                        )
+                    }
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("sim_lazy_column").performScrollToNode(hasTestTag("gear_upgrade_card_9912"))
+        composeRule.onNode(
+            hasAnyAncestor(hasTestTag("gear_offer_verdict_9912")) and hasText("Unverified roll"),
+            useUnmergedTree = true
+        ).assertIsDisplayed()
+        composeRule.onNode(
+            hasTestTag("gear_random_suffix_best_roll_9912") and hasText("Possible roll:", substring = true),
+            useUnmergedTree = true
+        ).assertIsDisplayed()
+    }
+
+    @Test
+    fun unverifiedFallback_narrowsByForeverBaseStats_andParsesObservedNamesAndPools() {
+        assertEquals("Royal Boots" to "of the Owl", RandomSuffixResolver.splitBaseNameAndSuffix("Royal Boots of the Owl"))
+        assertNull(RandomSuffixResolver.splitBaseNameAndSuffix("Ring of Saviors"))
+        assertNull(RandomSuffixResolver.splitBaseNameAndSuffix("Royal Boots"))
+
+        val grouped = RandomSuffixResolver.collectObservedSuffixesByBaseName(
+            listOf("Royal Boots of the Owl", "Royal Boots of the Eagle", "Ring of Saviors")
+        )
+        assertEquals(setOf("of the Owl", "of the Eagle"), grouped["royal boots"])
+
+        assertEquals(
+            setOf("of the Owl", "of the Eagle", "of Healing"),
+            RandomSuffixResolver.parseExplicitSuffixPool("[Owl, of the Eagle, Healing]")
+        )
+
+        // When a base item carries caster Forever base stats (+Int/+SP) and has no observed suffix pool yet,
+        // speculative fallback narrows to caster/survivability suffixes rather than physical Gorilla/Tiger rolls.
+        val hero = enhancementShaman(level = 54)
+        val config = SimConfig(FightStyle.PATCHWERK, leveling = true, bossLevelDelta = 0)
+        val scorer = GearScore.forCharacter(hero, config, ranks = emptyMap())
+        val eval = RandomSuffixResolver.evaluateBestSpecRolls(
+            itemLevel = 55,
+            inventoryType = 8,
+            rarity = ItemRarity.UNCOMMON,
+            baseStats = CharacterStats(armor = 58.0, intellect = 6.0, spellPower = 8.0),
+            usableSlots = listOf(GearSlot.FEET),
+            equippedBefore = mapOf(GearSlot.FEET to (CharacterStats() to 0.0)),
+            scorer = scorer,
+            currentHit = null,
+            observedForeverSuffixes = emptySet()
+        )
+        assertNotNull(eval)
+        assertEquals(RandomSuffixRollConfidence.UNVERIFIED_THEORETICAL, eval!!.confidence)
+        assertTrue(
+            "Expected caster-consistent fallback suffix, got ${eval.topRolls.map { it.canonicalLabel }}",
+            eval.topRolls.none { it.canonicalLabel in setOf("of the Gorilla", "of the Tiger", "of the Bear", "of Strength") }
+        )
     }
 }
 

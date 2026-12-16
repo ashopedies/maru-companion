@@ -221,12 +221,23 @@ fun SimScreen(
             localLoading = true
             localError = null
             try {
+                val observedNames = buildList {
+                    uiState.marketItems.values.forEach { snap ->
+                        if (snap.name.isNotBlank()) add(snap.name)
+                    }
+                    uiState.characters.forEach { hero ->
+                        hero.equippedItems.forEach { equipped ->
+                            if (equipped.name.isNotBlank()) add(equipped.name)
+                        }
+                    }
+                }
                 localScan = scanner.run(
                     activeChar,
                     effectiveConfig,
                     request > 0,
                     uiState.savedArmoryProfile,
-                    uiState.activePlayIntent
+                    uiState.activePlayIntent,
+                    observedItemNames = observedNames
                 )
             } catch (e: CancellationException) {
                 throw e
@@ -1436,7 +1447,9 @@ private fun GearUpgradeEntryCard(
             } else null
             val missingHitCue = currentHitPct == null && upgrade.item.stats.hitPct > 0
             val isRandomEstimate = upgrade.isRandomSuffixRollEstimate
+            val isUnverifiedRoll = upgrade.isUnverifiedRandomSuffixGuess
             val verdictLabel = when {
+                isUnverifiedRoll -> "Unverified roll"
                 isRandomEstimate -> "Check AH roll"
                 else -> gearOfferVerdictLabel(
                     isVerified = true,
@@ -1469,6 +1482,11 @@ private fun GearUpgradeEntryCard(
             )
 
             rollBreakdown?.let { rolls ->
+                val rollAccent = if (isUnverifiedRoll) {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                } else {
+                    MaterialTheme.maruColors.volatilityAmber
+                }
                 Column(
                     verticalArrangement = Arrangement.spacedBy(3.dp),
                     modifier = Modifier
@@ -1478,17 +1496,25 @@ private fun GearUpgradeEntryCard(
                 ) {
                     Surface(
                         shape = RoundedCornerShape(8.dp),
-                        color = MaterialTheme.maruColors.volatilityAmber.copy(alpha = 0.14f),
+                        color = if (isUnverifiedRoll) {
+                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+                        } else {
+                            MaterialTheme.maruColors.volatilityAmber.copy(alpha = 0.14f)
+                        },
                         border = BorderStroke(
                             0.75.dp,
-                            MaterialTheme.maruColors.volatilityAmber.copy(alpha = 0.45f)
+                            rollAccent.copy(alpha = if (isUnverifiedRoll) 0.35f else 0.45f)
                         )
                     ) {
                         Text(
-                            text = "Best roll: ${rolls.bestRollLabel}",
+                            text = if (isUnverifiedRoll) {
+                                "Possible roll: ${rolls.bestRollLabel}"
+                            } else {
+                                "Best roll: ${rolls.bestRollLabel}"
+                            },
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.maruColors.volatilityAmber,
+                            color = rollAccent,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier
@@ -1527,6 +1553,7 @@ private fun GearUpgradeEntryCard(
                         color = when (verdictLabel) {
                             "Upgrade" -> MaterialTheme.maruColors.dealGreenContainer
                             "Check AH roll" -> MaterialTheme.maruColors.volatilityAmber.copy(alpha = 0.16f)
+                            "Unverified roll" -> MaterialTheme.colorScheme.surfaceVariant
                             else -> MaterialTheme.colorScheme.surfaceVariant
                         },
                         modifier = Modifier.testTag("gear_offer_verdict_${upgrade.item.itemId}")
@@ -1538,6 +1565,7 @@ private fun GearUpgradeEntryCard(
                             color = when (verdictLabel) {
                                 "Upgrade" -> MaterialTheme.maruColors.dealGreen
                                 "Check AH roll" -> MaterialTheme.maruColors.volatilityAmber
+                                "Unverified roll" -> MaterialTheme.colorScheme.onSurfaceVariant
                                 else -> MaterialTheme.colorScheme.onSurfaceVariant
                             },
                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)

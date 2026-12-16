@@ -12,6 +12,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
 import java.io.IOException
+import java.util.Locale
 import java.util.concurrent.TimeUnit
 
 data class UpgradeScanResult(
@@ -120,7 +121,8 @@ fun isVerifiedAhGearOffer(
 }
 
 private val auctionOfferComparator: Comparator<UpgradeCandidateResult> =
-    compareByDescending<UpgradeCandidateResult> { it.gainPerGold }
+    compareByDescending<UpgradeCandidateResult> { !it.isUnverifiedRandomSuffixGuess }
+        .thenByDescending { it.gainPerGold }
         .thenByDescending { it.metricDelta }
         .thenBy { it.item.itemId }
 
@@ -573,7 +575,8 @@ class AuctionUpgradeScan(
         config: SimConfig,
         refresh: Boolean,
         profile: SavedArmoryProfileRecord? = null,
-        intent: CharacterPlayIntent = CharacterPlayIntent.AUTO
+        intent: CharacterPlayIntent = CharacterPlayIntent.AUTO,
+        observedItemNames: Collection<String> = emptyList()
     ): UpgradeScanResult? =
         withContext(Dispatchers.IO) {
             val pool = listOf(
@@ -607,7 +610,77 @@ class AuctionUpgradeScan(
             val skipped = linkedMapOf<String, Int>()
             fun skip(reason: String) { skipped[reason] = (skipped[reason] ?: 0) + 1 }
             val allowDefensiveStats = scorer.role == GearScoreRole.TANK
+            val externalObservedByBase = RandomSuffixResolver.collectObservedSuffixesByBaseName(
+                buildList {
+                    addAll(observedItemNames)
+                    character.equippedItems.forEach { if (it.name.isNotBlank()) add(it.name) }
+                    ForeverCatalog.gearCatalog.forEach { if (it.name.isNotBlank()) add(it.name) }
+                }
+            )
             SQLiteDatabase.openDatabase(file.path, null, SQLiteDatabase.OPEN_READONLY).use { db ->
+                val observedAhSuffixesByBase = linkedMapOf<String, LinkedHashSet<String>>()
+                val catalogSuffixesByBase = linkedMapOf<String, LinkedHashSet<String>>()
+                val catalogSuffixPoolById = linkedMapOf<Int, LinkedHashSet<String>>()
+                runCatching {
+                    val itemColumns = linkedSetOf<String>()
+                    db.rawQuery("PRAGMA table_info(items)", null).use { pragma ->
+                        val colNameIdx = pragma.getColumnIndex("name")
+                        while (pragma.moveToNext()) {
+                            if (colNameIdx >= 0 && !pragma.isNull(colNameIdx)) {
+                                itemColumns += pragma.getString(colNameIdx).lowercase(Locale.ROOT)
+                            }
+                        }
+                    }
+                    val suffixCol = listOf("suffix", "random_suffix").firstOrNull { it in itemColumns }
+                    val poolCols = listOf(
+                        "random_suffixes",
+                        "allowed_suffixes",
+                        "suffix_pool",
+                        "random_enchants",
+                        "possible_suffixes"
+                    ).filter { it in itemColumns }
+                    val selectCols = buildList {
+                        add("id")
+                        add("name")
+                        if (suffixCol != null) add(suffixCol)
+                        addAll(poolCols)
+                    }
+                    db.rawQuery("SELECT ${selectCols.joinToString(", ")} FROM items WHERE quality >= 2", null).use { sc ->
+                        val idIdx = sc.getColumnIndex("id")
+                        val nameIdx = sc.getColumnIndex("name")
+                        val suffixIdx = suffixCol?.let { sc.getColumnIndex(it) } ?: -1
+                        val poolIdxs = poolCols.map { sc.getColumnIndex(it) }.filter { it >= 0 }
+                        while (sc.moveToNext()) {
+                            val rowId = if (idIdx >= 0 && !sc.isNull(idIdx)) sc.getInt(idIdx) else continue
+                            val rowName = if (nameIdx >= 0 && !sc.isNull(nameIdx)) sc.getString(nameIdx).orEmpty().trim() else ""
+                            val inLiveAh = table.rows.containsKey(rowId)
+                            for (pIdx in poolIdxs) {
+                                if (!sc.isNull(pIdx)) {
+                                    val parsedPool = RandomSuffixResolver.parseExplicitSuffixPool(sc.getString(pIdx))
+                                    if (parsedPool.isNotEmpty()) {
+                                        catalogSuffixPoolById.getOrPut(rowId) { linkedSetOf() }.addAll(parsedPool)
+                                    }
+                                }
+                            }
+                            val explicitRowSuffix = if (suffixIdx >= 0 && !sc.isNull(suffixIdx)) {
+                                RandomSuffixResolver.matchSuffixLabel(sc.getString(suffixIdx))
+                            } else null
+                            val split = RandomSuffixResolver.splitBaseNameAndSuffix(rowName)
+                            val baseKey = when {
+                                split != null -> split.first.lowercase(Locale.ROOT)
+                                explicitRowSuffix != null && rowName.isNotBlank() -> rowName.lowercase(Locale.ROOT)
+                                else -> null
+                            }
+                            val resolvedSuffixLabel = split?.second ?: explicitRowSuffix
+                            if (baseKey != null && resolvedSuffixLabel != null) {
+                                catalogSuffixesByBase.getOrPut(baseKey) { linkedSetOf() }.add(resolvedSuffixLabel)
+                                if (inLiveAh) {
+                                    observedAhSuffixesByBase.getOrPut(baseKey) { linkedSetOf() }.add(resolvedSuffixLabel)
+                                }
+                            }
+                        }
+                    }
+                }
                 val worn = equipment.mapValues { (slot, equipped) ->
                     val dbGear = db.rawQuery("SELECT * FROM items WHERE id=?", arrayOf(equipped.itemId.toString())).use {
                         if (it.moveToFirst()) it.fixedGear(character.wowClass, allowDefensiveStats) else null
@@ -722,6 +795,14 @@ class AuctionUpgradeScan(
                                     ((previous?.stats ?: CharacterStats()) + weightedOffStats) to (previous?.speed ?: 0.0)
                                 }
                                 val itemRarity = ItemRarity.fromRaw(str("quality_name"))
+                                val baseKey = resolvedName.trim().lowercase(Locale.ROOT)
+                                val observedAhForBase = observedAhSuffixesByBase[baseKey].orEmpty()
+                                val observedPool = linkedSetOf<String>().apply {
+                                    catalogSuffixPoolById[id]?.let { addAll(it) }
+                                    addAll(observedAhForBase)
+                                    catalogSuffixesByBase[baseKey]?.let { addAll(it) }
+                                    externalObservedByBase[baseKey]?.let { addAll(it) }
+                                }
                                 val eval = RandomSuffixResolver.evaluateBestSpecRolls(
                                     itemLevel = number("item_level").toInt(),
                                     inventoryType = inv,
@@ -731,7 +812,8 @@ class AuctionUpgradeScan(
                                     equippedBefore = equippedBefore,
                                     scorer = scorer,
                                     currentHit = saved?.reportedStats?.hitPct,
-                                    newSpeed = candidate.speed
+                                    newSpeed = candidate.speed,
+                                    observedForeverSuffixes = observedPool
                                 )
                                 if (eval != null) {
                                     val slot = eval.bestSlot
@@ -750,6 +832,7 @@ class AuctionUpgradeScan(
                                     val gainPercent = swap?.gainPercent
                                         ?: GearScore.computeGainPercent(equippedScore, candidateScore)
                                     if (GearUpgradeBrowser.isPositiveUpgrade(resolvedGain, gainPercent)) {
+                                        val isObservedPool = eval.confidence == RandomSuffixRollConfidence.OBSERVED_FOREVER_POOL
                                         val baseNotes = buildUpgradeScoreNotes(
                                             character = character,
                                             config = config,
@@ -765,8 +848,18 @@ class AuctionUpgradeScan(
                                             newSpeed = candidate.speed
                                         )
                                         val extraNotes = buildList {
-                                            add("Random enchant on AH · verify suffix before buying")
-                                            eval.bestRollLine()?.let { add("Best roll: $it") }
+                                            if (isObservedPool) {
+                                                val sourceLead = if (observedAhForBase.isNotEmpty()) {
+                                                    "Observed on Forever AH"
+                                                } else {
+                                                    "Forever catalog suffix pool"
+                                                }
+                                                add("$sourceLead · verify suffix before buying")
+                                                eval.bestRollLine()?.let { add("Best roll: $it") }
+                                            } else {
+                                                add("Unverified roll · suffix not yet observed on Forever AH")
+                                                eval.bestRollLine()?.let { add("Possible roll: $it") }
+                                            }
                                             eval.runnerUpRollsLine()?.let { add("Also good: $it") }
                                             if (row.quantity in 1..2) add("Thin AH supply (${row.quantity} listed)")
                                         }
@@ -779,7 +872,11 @@ class AuctionUpgradeScan(
                                             rarity = itemRarity,
                                             acquireType = ItemAcquireType.AH_BOE,
                                             sourceLocation = "Auction House",
-                                            bossOrQuestName = "Random suffix roll · check AH",
+                                            bossOrQuestName = if (isObservedPool) {
+                                                "Random suffix roll · check AH"
+                                            } else {
+                                                "Unverified roll · suffix not confirmed on Forever AH"
+                                            },
                                             suitableClasses = setOf(character.wowClass),
                                             expectedOutscaleLevel = character.level,
                                             stats = eval.bestStats,
@@ -799,7 +896,8 @@ class AuctionUpgradeScan(
                                             copperPerDps = null,
                                             equippedScore = equippedScore,
                                             candidateScore = candidateScore,
-                                            isRandomSuffixRollEstimate = true
+                                            isRandomSuffixRollEstimate = true,
+                                            randomSuffixConfidence = eval.confidence
                                         )
                                     }
                                 }

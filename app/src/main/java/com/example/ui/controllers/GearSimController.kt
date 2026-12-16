@@ -88,8 +88,18 @@ internal class GearSimController(
         val state = uiStateProvider()
         val activeChar = state.activeCharacter ?: return
         val runner = upgradeScanRunner ?: upgradeScanner?.let { scanner ->
+            val observedNames = buildList {
+                state.marketItems.values.forEach { snap ->
+                    if (snap.name.isNotBlank()) add(snap.name)
+                }
+                state.characters.forEach { hero ->
+                    hero.equippedItems.forEach { equipped ->
+                        if (equipped.name.isNotBlank()) add(equipped.name)
+                    }
+                }
+            }
             { c: ForeverCharacter, cfg: SimConfig, ref: Boolean, saved: SavedArmoryProfileRecord?, intent: CharacterPlayIntent ->
-                scanner.run(c, cfg, ref, saved, intent)
+                scanner.run(c, cfg, ref, saved, intent, observedItemNames = observedNames)
             }
         } ?: return
 

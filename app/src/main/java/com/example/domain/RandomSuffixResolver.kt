@@ -30,7 +30,9 @@ object RandomSuffixResolver {
         val bestStats: CharacterStats,
         val bestBeforeStats: CharacterStats,
         val bestBreakdown: List<Pair<String, Double>>,
-        val bestGain: Double
+        val bestGain: Double,
+        val confidence: RandomSuffixRollConfidence = RandomSuffixRollConfidence.UNVERIFIED_THEORETICAL,
+        val observedSuffixCount: Int = 0
     ) {
         val summaryLine: String
             get() = topRolls.joinToString(", ") { "${it.canonicalLabel} (${formatCompactStats(it.stats)})" }
@@ -169,6 +171,66 @@ object RandomSuffixResolver {
         return matched.canonicalLabel
     }
 
+    /**
+     * Splits an explicit suffixed item name (e.g. `"Royal Boots of the Owl"`) into its base item name
+     * (`"Royal Boots"`) and canonical suffix label (`"of the Owl"`). Returns `null` for bare base
+     * items or unique titles (`"Ring of Saviors"`).
+     */
+    fun splitBaseNameAndSuffix(name: String?): Pair<String, String>? {
+        val trimmed = name?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        val lower = trimmed.lowercase(Locale.ROOT)
+        for (spec in KNOWN_SUFFIXES) {
+            for (alias in spec.aliases) {
+                val needle = " $alias"
+                if (lower.endsWith(needle) && trimmed.length > needle.length) {
+                    val base = trimmed.substring(0, trimmed.length - needle.length).trim()
+                    if (base.isNotEmpty()) {
+                        return base to spec.canonicalLabel
+                    }
+                }
+            }
+        }
+        return null
+    }
+
+    /**
+     * Indexes observed WoW: Forever suffixes by lowercase base item name from any collection of
+     * suffixed item names (AH listings, KB rows, equipped items, or MaruBridge data).
+     */
+    fun collectObservedSuffixesByBaseName(names: Iterable<String>): Map<String, Set<String>> {
+        val grouped = linkedMapOf<String, LinkedHashSet<String>>()
+        for (raw in names) {
+            val (baseName, suffixLabel) = splitBaseNameAndSuffix(raw) ?: continue
+            grouped.getOrPut(baseName.lowercase(Locale.ROOT)) { linkedSetOf() }.add(suffixLabel)
+        }
+        return grouped
+    }
+
+    /**
+     * Parses an explicit Forever catalog suffix pool column (delimited by `,`, `;`, `|`, or JSON array)
+     * into canonical suffix labels. Accepts either `"of the Owl"` or bare `"Owl"` / `"Healing"` tokens
+     * inside an explicit suffix-pool field.
+     */
+    fun parseExplicitSuffixPool(rawPool: String?): Set<String> {
+        val clean = rawPool?.trim()?.takeIf { it.isNotEmpty() } ?: return emptySet()
+        val tokens = clean
+            .removePrefix("[")
+            .removeSuffix("]")
+            .split(',', ';', '|', '\n')
+            .map { it.trim().trim('"', '\'') }
+            .filter { it.isNotEmpty() }
+        val resolved = linkedSetOf<String>()
+        for (token in tokens) {
+            val matched = matchSuffixLabel(token)
+                ?: matchSuffixLabel("of the $token")
+                ?: matchSuffixLabel("of $token")
+            if (matched != null) {
+                resolved.add(matched)
+            }
+        }
+        return resolved
+    }
+
     private fun findSuffixSpec(lowerText: String): SuffixSpec? {
         // Prefer matching at end of item name ("Nightshade Boots of the Gorilla") or exact suffix text.
         return KNOWN_SUFFIXES.firstOrNull { spec ->
@@ -235,8 +297,48 @@ object RandomSuffixResolver {
     }
 
     /**
-     * Evaluates realistic Classic random-enchant suffixes for a base green AH item that has no suffix
-     * attached in the AH feed (e.g., `10222 Nightshade Boots`), scored strictly with Maru's [scorer].
+     * Narrows speculative fallback suffixes ONLY when the base item itself already carries explicit
+     * WoW: Forever secondary stats (e.g. a caster base item with +Int/+SP or a physical base item with
+     * +Str/+Agi). Never applies hardcoded generic Classic 1.12 armor-class bans.
+     */
+    private fun filterFallbackSpecsByBaseStats(
+        specs: List<SuffixSpec>,
+        baseStats: CharacterStats
+    ): List<SuffixSpec> {
+        val hasPhysical = baseStats.strength > 0.0 || baseStats.agility > 0.0 || baseStats.attackPower > 0.0
+        val hasCaster = baseStats.intellect > 0.0 || baseStats.spirit > 0.0 ||
+            baseStats.spellPower > 0.0 || baseStats.healingPower > 0.0 || baseStats.mp5 > 0.0
+        val hasTank = baseStats.defense > 0.0 || baseStats.dodgePct > 0.0 ||
+            baseStats.parryPct > 0.0 || baseStats.blockPct > 0.0 || baseStats.blockValue > 0.0
+        val familyCount = listOf(hasPhysical, hasCaster, hasTank).count { it }
+        if (familyCount != 1) return specs
+
+        val allowedKinds: Set<StatKind> = when {
+            hasCaster -> setOf(
+                StatKind.INT, StatKind.SPI, StatKind.SP, StatKind.HEAL, StatKind.MP5, StatKind.STA
+            )
+            hasPhysical -> setOf(
+                StatKind.STR, StatKind.AGI, StatKind.AP, StatKind.STA, StatKind.SPI
+            )
+            else -> setOf(
+                StatKind.DEF, StatKind.DODGE, StatKind.BLOCK, StatKind.STA, StatKind.STR, StatKind.AGI
+            )
+        }
+        val narrowed = specs.filter { spec ->
+            spec.distribution.keys.all { it in allowedKinds }
+        }
+        return if (narrowed.isNotEmpty()) narrowed else specs
+    }
+
+    /**
+     * Evaluates random-enchant suffixes for a base AH item that has no suffix attached in the AH feed.
+     *
+     * - When [observedForeverSuffixes] is non-empty (suffixes actually seen in WoW: Forever AH scans,
+     *   Forever KB/catalog entries, or character/MaruBridge data), evaluates **strictly** those
+     *   confirmed suffixes and marks the evaluation [RandomSuffixRollConfidence.OBSERVED_FOREVER_POOL].
+     * - When [observedForeverSuffixes] is empty, evaluates speculative fallback rolls (narrowed only
+     *   by the item's own Forever [baseStats] profile when present — never by hardcoded Classic 1.12
+     *   armor-class bans) and marks the evaluation [RandomSuffixRollConfidence.UNVERIFIED_THEORETICAL].
      */
     internal fun evaluateBestSpecRolls(
         itemLevel: Int,
@@ -247,15 +349,28 @@ object RandomSuffixResolver {
         equippedBefore: Map<GearSlot, Pair<CharacterStats, Double>>,
         scorer: GearScore,
         currentHit: Double?,
-        newSpeed: Double = 0.0
+        newSpeed: Double = 0.0,
+        observedForeverSuffixes: Set<String> = emptySet()
     ): SpecRollEvaluation? {
         if (usableSlots.isEmpty()) return null
         val effectiveIlvl = itemLevel.takeIf { it > 0 } ?: 10
         val allowDefense = scorer.role == GearScoreRole.TANK
-        val candidateSpecs = KNOWN_SUFFIXES.filter { spec ->
-            (!spec.isDefensive || allowDefense) &&
-                (spec.canonicalLabel in CANDIDATE_ORDER_LABELS || (allowDefense && spec.isDefensive))
+        val normalizedObserved = observedForeverSuffixes
+            .mapNotNull { matchSuffixLabel(it) }
+            .toSet()
+        val hasObservedPool = normalizedObserved.isNotEmpty()
+        val candidateSpecs = if (hasObservedPool) {
+            KNOWN_SUFFIXES.filter { spec ->
+                spec.canonicalLabel in normalizedObserved && (!spec.isDefensive || allowDefense)
+            }
+        } else {
+            val baseCandidates = KNOWN_SUFFIXES.filter { spec ->
+                (!spec.isDefensive || allowDefense) &&
+                    (spec.canonicalLabel in CANDIDATE_ORDER_LABELS || (allowDefense && spec.isDefensive))
+            }
+            filterFallbackSpecsByBaseStats(baseCandidates, baseStats)
         }
+        if (candidateSpecs.isEmpty()) return null
         var bestSlot = usableSlots.first()
         var bestRoll: ResolvedSuffix? = null
         var bestCombinedStats = baseStats
@@ -311,7 +426,13 @@ object RandomSuffixResolver {
             bestStats = bestCombinedStats,
             bestBeforeStats = bestBeforeStats,
             bestBreakdown = bestBreakdown,
-            bestGain = bestGain
+            bestGain = bestGain,
+            confidence = if (hasObservedPool) {
+                RandomSuffixRollConfidence.OBSERVED_FOREVER_POOL
+            } else {
+                RandomSuffixRollConfidence.UNVERIFIED_THEORETICAL
+            },
+            observedSuffixCount = normalizedObserved.size
         )
     }
 
@@ -324,10 +445,13 @@ object RandomSuffixResolver {
         maxRunnersUp: Int = 2
     ): FormattedRollBreakdown? {
         val lines = longevityLabel.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.toList()
-        val explicitBest = lines.firstOrNull { it.startsWith("Best roll:") }
-            ?.removePrefix("Best roll:")
-            ?.trim()
-            ?.takeIf { it.isNotEmpty() }
+        val explicitBest = lines.firstNotNullOfOrNull { line ->
+            when {
+                line.startsWith("Best roll:") -> line.removePrefix("Best roll:").trim()
+                line.startsWith("Possible roll:") -> line.removePrefix("Possible roll:").trim()
+                else -> null
+            }?.takeIf { it.isNotEmpty() }
+        }
         if (explicitBest != null) {
             val explicitRunners = lines.firstOrNull { it.startsWith("Also good:") }
                 ?.removePrefix("Also good:")

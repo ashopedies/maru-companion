@@ -160,7 +160,9 @@ object GearMaruVoice {
         if (displayedEntries.size < 2) return null
         val cardOne = displayedEntries.first()
         val pricedAhEntries = displayedEntries.filter { entry ->
-            entry.isAhOffer && (entry.offer.ahPriceCopper ?: 0L) > 0L
+            entry.isAhOffer &&
+                (entry.offer.ahPriceCopper ?: 0L) > 0L &&
+                !entry.offer.isUnverifiedRandomSuffixGuess
         }
         if (pricedAhEntries.isEmpty()) return null
 
