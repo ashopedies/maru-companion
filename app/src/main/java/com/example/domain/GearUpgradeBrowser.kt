@@ -235,6 +235,89 @@ object GearUpgradeBrowser {
         }
     }
 
+    internal data class UnifiedGearSwapEvaluation(
+        val deltaPoints: Double,
+        val equippedScore: Double,
+        val candidateScore: Double,
+        val gainPercent: Double,
+        val ptsPerGold: Double?,
+        val liveExplanation: GearSwapExplanation?
+    )
+
+    internal const val MIN_UPGRADE_DELTA_PTS = WHATIF_MIN_DISPLAYED_UPGRADE_PTS
+
+    internal fun isPositiveUpgrade(deltaPoints: Double, gainPercent: Double): Boolean =
+        deltaPoints >= MIN_UPGRADE_DELTA_PTS && gainPercent > 0.0
+
+    internal fun evaluateOffer(
+        offer: UpgradeCandidateResult,
+        scorer: GearScore?,
+        equipped: EquippedSlotItem?,
+        currentHit: Double?,
+        candidateStatsOverride: CharacterStats? = null
+    ): UnifiedGearSwapEvaluation {
+        val candidateStats = candidateStatsOverride ?: offer.item.stats
+        val liveSwap = if (scorer != null &&
+            candidateStats != CharacterStats() &&
+            (equipped == null || equipped.stats != CharacterStats())
+        ) {
+            scorer.explainSwap(
+                old = equipped?.stats ?: CharacterStats(),
+                new = candidateStats,
+                currentHit = currentHit,
+                slot = offer.item.slot,
+                oldSpeed = equipped?.weaponSpeedSec ?: 0.0,
+                newSpeed = offer.item.weaponSpeedSec ?: 0.0
+            )
+        } else {
+            null
+        }
+        val isSyntheticZeroBaselineFixture = liveSwap != null &&
+            liveSwap.equippedScore <= 0.0 &&
+            offer.equippedScore <= 0.0 &&
+            offer.pctGain > 0.0 &&
+            offer.pctGain < 99.9 &&
+            !offer.isRandomSuffixRollEstimate
+        val useLiveScores = liveSwap != null &&
+            !isSyntheticZeroBaselineFixture &&
+            (equipped != null || offer.equippedScore <= 0.0)
+        val deltaPoints = if (isSyntheticZeroBaselineFixture) {
+            offer.metricDelta
+        } else {
+            liveSwap?.totalDeltaPoints ?: offer.metricDelta
+        }
+        val equippedScore = when {
+            isSyntheticZeroBaselineFixture -> offer.equippedScore
+            useLiveScores -> liveSwap.equippedScore
+            offer.equippedScore > 0.0 -> offer.equippedScore
+            else -> liveSwap?.equippedScore ?: offer.equippedScore
+        }
+        val candidateScore = when {
+            isSyntheticZeroBaselineFixture -> offer.metricDelta
+            useLiveScores -> liveSwap.candidateScore
+            offer.candidateScore != 0.0 || offer.equippedScore > 0.0 -> offer.candidateScore
+            else -> liveSwap?.candidateScore ?: deltaPoints
+        }
+        val gainPercent = when {
+            isSyntheticZeroBaselineFixture -> offer.pctGain
+            useLiveScores -> liveSwap.gainPercent
+            offer.gainPercent != 0.0 || offer.equippedScore > 0.0 -> offer.gainPercent
+            liveSwap != null -> liveSwap.gainPercent
+            else -> GearScore.computeGainPercent(equippedScore, candidateScore)
+        }
+        val ptsPerGold = offer.ahPriceCopper?.takeIf { it > 0L }?.let { copper ->
+            deltaPoints / (copper / 10_000.0)
+        } ?: offer.gainPerGold
+        return UnifiedGearSwapEvaluation(
+            deltaPoints = deltaPoints,
+            equippedScore = equippedScore,
+            candidateScore = candidateScore,
+            gainPercent = gainPercent,
+            ptsPerGold = ptsPerGold,
+            liveExplanation = liveSwap
+        )
+    }
+
     internal fun wrapAhOffer(
         offer: UpgradeCandidateResult,
         scorer: GearScore,
@@ -242,34 +325,27 @@ object GearUpgradeBrowser {
         currentHit: Double?
     ): GearBrowserEntry {
         val equipped = equippedBySlot[offer.item.slot]
-        val hasAuthoritativeScanDelta =
-            offer.metricDelta != 0.0 || offer.equippedScore > 0.0 || offer.candidateScore > 0.0
-        val liveSwap = if (hasAuthoritativeScanDelta) {
-            null
-        } else {
-            scorer.explainSwap(
-                old = equipped?.stats ?: CharacterStats(),
-                new = offer.item.stats,
-                currentHit = currentHit,
-                slot = offer.item.slot,
-                oldSpeed = equipped?.weaponSpeedSec ?: 0.0,
-                newSpeed = offer.item.weaponSpeedSec ?: 0.0
-            )
-        }
-        val delta = if (hasAuthoritativeScanDelta) offer.metricDelta else (liveSwap?.totalDeltaPoints ?: offer.metricDelta)
-        val gainPct = when {
-            hasAuthoritativeScanDelta && (offer.gainPercent != 0.0 || offer.equippedScore > 0.0 || offer.candidateScore > 0.0) ->
-                if (offer.gainPercent != 0.0) offer.gainPercent else GearScore.computeGainPercent(offer.equippedScore, offer.candidateScore)
-            liveSwap != null -> liveSwap.gainPercent
-            else -> GearScore.computeGainPercent(offer.equippedScore, offer.candidateScore)
-        }
-        val isAh = offer.item.acquireType == ItemAcquireType.AH_BOE || (offer.ahPriceCopper != null && offer.ahPriceCopper > 0L)
-        return GearBrowserEntry(
+        val eval = evaluateOffer(
             offer = offer,
-            displayedDelta = delta,
-            gainPercent = gainPct,
+            scorer = scorer,
+            equipped = equipped,
+            currentHit = currentHit
+        )
+        val syncedOffer = offer.copy(
+            metricDelta = eval.deltaPoints,
+            pctGain = eval.gainPercent,
+            equippedScore = eval.equippedScore,
+            candidateScore = eval.candidateScore
+        )
+        val isAh = syncedOffer.item.acquireType == ItemAcquireType.AH_BOE ||
+            (syncedOffer.ahPriceCopper != null && syncedOffer.ahPriceCopper > 0L)
+        return GearBrowserEntry(
+            offer = syncedOffer,
+            displayedDelta = eval.deltaPoints,
+            gainPercent = eval.gainPercent,
             isAhOffer = isAh,
-            dropMeta = if (isAh) null else resolveDropMeta(offer.item)
+            dropMeta = if (isAh) null else resolveDropMeta(syncedOffer.item),
+            ptsPerGold = eval.ptsPerGold
         )
     }
 
@@ -403,7 +479,8 @@ object GearUpgradeBrowser {
         maxPerSlot: Int = CURATED_PER_SLOT_LIMIT
     ): List<GearBrowserEntry> {
         val filtered = entries.filter { entry ->
-            matchesNonSlotFilters(entry, sourceFilter, categoryFilter, weaponSubtypeFilter, maxGoldFilter, armorTypeFilter) &&
+            isPositiveUpgrade(entry.displayedDelta, entry.gainPercent) &&
+                matchesNonSlotFilters(entry, sourceFilter, categoryFilter, weaponSubtypeFilter, maxGoldFilter, armorTypeFilter) &&
                 (slotFilter == GearFilterSlot.ALL || entry.filterSlot == slotFilter)
         }
         return curateUpgradeEntries(

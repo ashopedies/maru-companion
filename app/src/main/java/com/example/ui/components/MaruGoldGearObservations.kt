@@ -221,17 +221,17 @@ internal fun resolveAhUpgradeTradeoffObservation(
     )
     val evaluated = offers.mapNotNull { offer ->
         val price = offer.ahPriceCopper?.takeIf { it > 0L } ?: return@mapNotNull null
-        val oldStats = equippedBySlot[offer.item.slot]?.stats ?: CharacterStats()
-        val live = scorer.explainSwap(
-            old = oldStats,
-            new = offer.item.stats,
-            currentHit = currentHit,
-            slot = offer.item.slot
+        val eval = com.example.domain.GearUpgradeBrowser.evaluateOffer(
+            offer = offer,
+            scorer = scorer,
+            equipped = equippedBySlot[offer.item.slot],
+            currentHit = currentHit
         )
-        val delta = live?.totalDeltaPoints ?: offer.metricDelta
-        if (delta < 0.05) return@mapNotNull null
-        val ppg = delta / (price / 10_000.0)
-        EvaluatedOffer(offer, delta, price, ppg)
+        if (!com.example.domain.GearUpgradeBrowser.isPositiveUpgrade(eval.deltaPoints, eval.gainPercent)) {
+            return@mapNotNull null
+        }
+        val ppg = eval.ptsPerGold ?: (eval.deltaPoints / (price / 10_000.0))
+        EvaluatedOffer(offer, eval.deltaPoints, price, ppg)
     }
     if (evaluated.size < 2) return null
 

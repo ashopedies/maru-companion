@@ -256,55 +256,76 @@ fun SimScreen(
         }
         (explicit + leftover).distinctBy { it.item.itemId }
     }
-    val randomSuffixRollOffers = remember(allUnverifiedOffers) {
-        allUnverifiedOffers.filter { it.isRandomSuffixRollEstimate && it.metricDelta >= 0.05 }
-    }
-    val unverifiedOffers = remember(allUnverifiedOffers, includeRandomSuffixBoes) {
-        if (includeRandomSuffixBoes) {
-            allUnverifiedOffers.filterNot { it.isRandomSuffixRollEstimate && it.metricDelta >= 0.05 }
-        } else {
-            allUnverifiedOffers
-        }
-    }
-    var showUnverifiedListings by remember(scan) { mutableStateOf(false) }
-
     val equippedBySlot = remember(activeChar.equippedItems) {
         activeChar.equippedItems.associateBy { it.slot }
     }
     val currentHitPct = activeSaved?.reportedStats?.hitPct
+
+    val evaluatedRandomSuffixOffers = remember(allUnverifiedOffers, activeScorer, equippedBySlot, currentHitPct) {
+        allUnverifiedOffers
+            .filter { it.isRandomSuffixRollEstimate }
+            .map { offer ->
+                val eval = GearUpgradeBrowser.evaluateOffer(
+                    offer = offer,
+                    scorer = activeScorer,
+                    equipped = equippedBySlot[offer.item.slot],
+                    currentHit = currentHitPct
+                )
+                val synced = offer.copy(
+                    metricDelta = eval.deltaPoints,
+                    pctGain = eval.gainPercent,
+                    equippedScore = eval.equippedScore,
+                    candidateScore = eval.candidateScore
+                )
+                synced to eval
+            }
+    }
+    val randomSuffixRollOffers = remember(evaluatedRandomSuffixOffers) {
+        evaluatedRandomSuffixOffers
+            .filter { (_, eval) -> GearUpgradeBrowser.isPositiveUpgrade(eval.deltaPoints, eval.gainPercent) }
+            .map { (synced, _) -> synced }
+    }
+    val unverifiedOffers = remember(allUnverifiedOffers, randomSuffixRollOffers, includeRandomSuffixBoes) {
+        if (includeRandomSuffixBoes) {
+            allUnverifiedOffers.filterNot { it.isRandomSuffixRollEstimate }
+        } else {
+            val positiveRandomIds = randomSuffixRollOffers.mapTo(mutableSetOf()) { it.item.itemId }
+            allUnverifiedOffers.filter { !it.isRandomSuffixRollEstimate || it.item.itemId in positiveRandomIds }
+        }
+    }
+    var showUnverifiedListings by remember(scan) { mutableStateOf(false) }
+
     val scoredVerifiedOffers = remember(verifiedOffers, activeScorer, equippedBySlot, currentHitPct) {
         verifiedOffers.map { offer ->
-            val hasAuthoritativeScanDelta =
-                offer.metricDelta != 0.0 || offer.equippedScore > 0.0 || offer.candidateScore > 0.0
-            val delta = if (hasAuthoritativeScanDelta) {
-                offer.metricDelta
-            } else {
-                val oldStats = equippedBySlot[offer.item.slot]?.stats ?: CharacterStats()
-                activeScorer.explainSwap(
-                    old = oldStats,
-                    new = offer.item.stats,
-                    currentHit = currentHitPct,
-                    slot = offer.item.slot
-                )?.totalDeltaPoints ?: offer.metricDelta
-            }
-            offer to delta
+            val eval = GearUpgradeBrowser.evaluateOffer(
+                offer = offer,
+                scorer = activeScorer,
+                equipped = equippedBySlot[offer.item.slot],
+                currentHit = currentHitPct
+            )
+            val synced = offer.copy(
+                metricDelta = eval.deltaPoints,
+                pctGain = eval.gainPercent,
+                equippedScore = eval.equippedScore,
+                candidateScore = eval.candidateScore
+            )
+            synced to eval
         }
     }
     val rankedVerifiedOffers = remember(scoredVerifiedOffers) {
         scoredVerifiedOffers
-            .filter { (_, delta) -> delta >= 0.05 }
+            .filter { (_, eval) -> GearUpgradeBrowser.isPositiveUpgrade(eval.deltaPoints, eval.gainPercent) }
             .sortedWith(
-                compareByDescending<Pair<UpgradeCandidateResult, Double>> { (offer, delta) ->
-                    val copper = offer.ahPriceCopper?.takeIf { it > 0L }
-                    if (copper != null) delta / (copper / 10_000.0) else (offer.gainPerGold ?: 0.0)
-                }.thenByDescending { (_, delta) -> delta }
+                compareByDescending<Pair<UpgradeCandidateResult, GearUpgradeBrowser.UnifiedGearSwapEvaluation>> { (_, eval) ->
+                    eval.ptsPerGold ?: 0.0
+                }.thenByDescending { (_, eval) -> eval.deltaPoints }
             )
             .map { (offer, _) -> offer }
     }
     val nonUpgradeVerifiedOffers = remember(scoredVerifiedOffers) {
         scoredVerifiedOffers
-            .filter { (_, delta) -> delta < 0.05 }
-            .sortedByDescending { (_, delta) -> delta }
+            .filterNot { (_, eval) -> GearUpgradeBrowser.isPositiveUpgrade(eval.deltaPoints, eval.gainPercent) }
+            .sortedByDescending { (_, eval) -> eval.deltaPoints }
             .map { (offer, _) -> offer }
     }
     var showNonUpgradeOptions by remember(scan) { mutableStateOf(false) }
@@ -375,12 +396,12 @@ fun SimScreen(
         )
     }
     val marketPoolLabel = "${activeChar.region.code} ${activeChar.ruleset.apiName} · ${activeChar.faction.label}"
-    val ahTradeoffObservation = remember(offers, activeScorer, equippedBySlot, currentHitPct, sourceFilter) {
+    val ahTradeoffObservation = remember(offers, activeScorer, equippedBySlot, currentHitPct, sourceFilter, categoryFilter) {
         if (sourceFilter == GearUpgradeSourceFilter.DUNGEONS) {
             null
         } else {
             resolveAhUpgradeTradeoffObservation(
-                offers = offers,
+                offers = offers.filter { ClassEquipmentRules.matchesCategory(it.item, categoryFilter) },
                 scorer = activeScorer,
                 equippedBySlot = equippedBySlot,
                 currentHit = currentHitPct

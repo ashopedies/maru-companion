@@ -19,8 +19,11 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performScrollToNode
 import androidx.test.core.app.ApplicationProvider
+import com.example.data.ArmoryTalent
+import com.example.data.ArmoryTalentTree
 import com.example.data.AuctionUpgradeScan
 import com.example.data.LedgerScanStore
+import com.example.data.SavedArmoryProfileRecord
 import com.example.data.UpgradeScanResult
 import com.example.domain.ArmorType
 import com.example.domain.CatalogItem
@@ -62,6 +65,8 @@ import com.example.domain.GearScoreRole
 import com.example.domain.GearUpgradeBrowser
 import com.example.domain.GearUpgradeSortOrder
 import com.example.domain.GearUpgradeSourceFilter
+import com.example.ui.components.buildUpgradeOfferSheetData
+import com.example.ui.components.resolveAhUpgradeTradeoffObservation
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -597,6 +602,465 @@ class RandomSuffixAndGearFilterTest {
         // Defensive piece wins for Tank role; offensive piece wins for Cat DPS role
         assertTrue("Defensive piece should score higher for Tank: $tankDefScore vs $tankOffScore", tankDefScore > tankOffScore)
         assertTrue("Offensive piece should score higher for DPS: $dpsOffScore vs $dpsDefScore", dpsOffScore > dpsDefScore)
+    }
+
+    @Test
+    fun unifiedScoring_randomEnchantFeedBannerAndSwapComparison_matchExactly(): Unit = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val dbFile = File(context.filesDir, "forever-upgrade-items.db")
+        dbFile.delete()
+        SQLiteDatabase.openOrCreateDatabase(dbFile, null).use { db ->
+            db.execSQL("CREATE TABLE proficiency (class TEXT, subclass TEXT)")
+            db.execSQL("CREATE TABLE armor_proficiency (class TEXT, armor TEXT, from_level INTEGER)")
+            db.execSQL(
+                """
+                CREATE TABLE items (
+                    id INTEGER PRIMARY KEY, name TEXT, quality INTEGER, quality_name TEXT DEFAULT 'Uncommon',
+                    item_level INTEGER, required_level INTEGER,
+                    item_class TEXT, subclass TEXT, inventory_type INTEGER, class_mask INTEGER,
+                    slot TEXT DEFAULT '', is_unique INTEGER DEFAULT 0, required_reputation TEXT DEFAULT '',
+                    strength REAL DEFAULT 0, agility REAL DEFAULT 0, stamina REAL DEFAULT 0,
+                    intellect REAL DEFAULT 0, spirit REAL DEFAULT 0, attack_power REAL DEFAULT 0,
+                    ranged_attack_power REAL DEFAULT 0, spell_damage REAL DEFAULT 0, spell_power REAL DEFAULT 0,
+                    healing REAL DEFAULT 0, mp5 REAL DEFAULT 0, armor REAL DEFAULT 0, bonus_armor REAL DEFAULT 0,
+                    hit REAL DEFAULT 0, crit REAL DEFAULT 0, haste REAL DEFAULT 0, dps REAL DEFAULT 0,
+                    dps_approx REAL DEFAULT 0, speed REAL DEFAULT 0, estimated REAL DEFAULT 0,
+                    hidden REAL DEFAULT 0, junk REAL DEFAULT 0, effects TEXT DEFAULT '',
+                    other_stats TEXT DEFAULT '', item_set TEXT DEFAULT '',
+                    defense REAL DEFAULT 0, dodge REAL DEFAULT 0, parry REAL DEFAULT 0,
+                    block REAL DEFAULT 0, block_value REAL DEFAULT 0, expertise REAL DEFAULT 0,
+                    fire_res REAL DEFAULT 0, frost_res REAL DEFAULT 0, nature_res REAL DEFAULT 0,
+                    shadow_res REAL DEFAULT 0, arcane_res REAL DEFAULT 0
+                )
+                """.trimIndent()
+            )
+            db.execSQL("INSERT INTO armor_proficiency VALUES ('Shaman', 'Cloth', 1)")
+            db.execSQL("INSERT INTO armor_proficiency VALUES ('Shaman', 'Leather', 1)")
+            db.execSQL("INSERT INTO armor_proficiency VALUES ('Shaman', 'Mail', 40)")
+
+            db.execSQL("INSERT INTO items (id, name, quality, quality_name, item_level, required_level, item_class, subclass, inventory_type, slot, stamina, spirit, armor) VALUES (61920, 'Southsea Mojo Boots', 2, 'Uncommon', 47, 42, 'Armor', 'Leather', 8, 'Feet', 5, 10, 85)")
+            db.execSQL("INSERT INTO items (id, name, quality, quality_name, item_level, required_level, item_class, subclass, inventory_type, slot, strength, stamina, armor) VALUES (4045, 'Heraldic Pauldrons', 2, 'Uncommon', 40, 35, 'Armor', 'Mail', 3, 'Shoulder', 4, 4, 90)")
+            db.execSQL("INSERT INTO items (id, name, quality, quality_name, item_level, required_level, item_class, subclass, inventory_type, slot, armor, estimated) VALUES (10222, 'Nightshade Boots', 2, 'Uncommon', 59, 54, 'Armor', 'Leather', 8, 'Feet', 105, 1)")
+            db.execSQL("INSERT INTO items (id, name, quality, quality_name, item_level, required_level, item_class, subclass, inventory_type, slot, armor, estimated) VALUES (9882, 'Lunar Mantle', 2, 'Uncommon', 44, 39, 'Armor', 'Cloth', 3, 'Shoulder', 43, 1)")
+        }
+
+        val pool = "forever.normal.horde.eu"
+        val nowMs = System.currentTimeMillis()
+        val observedSec = (nowMs - 300_000L) / 1000L
+        LedgerScanStore(context.filesDir).save(
+            pool,
+            buildString {
+                appendLine("AHL1|forever/normal/horde/eu|$observedSec|2")
+                appendLine("10222:16500:16500:35:30988:31982:15000:46540:208")
+                appendLine("9882:4473:4473:10:::::")
+            },
+            nowMs
+        )
+
+        val hero = ForeverCharacter(
+            id = "drug_freeyth_lv56_upgrade_parity",
+            name = "Drug Freeyth",
+            region = WowRegion.EU,
+            ruleset = WowRuleset.Normal,
+            faction = WowFaction.HORDE,
+            wowClass = WowClass.SHAMAN,
+            spec = "Enhancement",
+            level = 56,
+            averageItemLevel = 52,
+            sourceType = CharacterSourceType.BLIZZARD_ARMORY,
+            equippedItems = listOf(
+                EquippedSlotItem(
+                    slot = GearSlot.FEET,
+                    itemId = 61920,
+                    name = "Southsea Mojo Boots",
+                    itemLevel = 47,
+                    rarity = ItemRarity.UNCOMMON,
+                    stats = CharacterStats(armor = 85.0, stamina = 5.0, spirit = 10.0)
+                ),
+                EquippedSlotItem(
+                    slot = GearSlot.SHOULDERS,
+                    itemId = 4045,
+                    name = "Heraldic Pauldrons",
+                    itemLevel = 40,
+                    rarity = ItemRarity.UNCOMMON,
+                    stats = CharacterStats(armor = 90.0, strength = 4.0, stamina = 4.0)
+                )
+            )
+        )
+        val config = SimConfig(FightStyle.PATCHWERK, leveling = true, bossLevelDelta = 0)
+        val shamanTalents = mapOf("Mental Dexterity" to 3, "Mental Quickness" to 2, "Maelstrom Weapon" to 1)
+        val scorer = GearScore.forCharacter(
+            hero = hero,
+            config = config,
+            ranks = emptyMap(),
+            intent = CharacterPlayIntent.AUTO,
+            talentsAvailable = true,
+            talentNames = shamanTalents
+        )
+        val equippedBySlot = hero.equippedItems.associateBy { it.slot }
+
+        val scan = AuctionUpgradeScan(context).run(
+            character = hero,
+            config = config,
+            refresh = false,
+            intent = CharacterPlayIntent.AUTO
+        )!!
+
+        val tigerOffer = scan.unverifiedOffers.firstOrNull { it.item.itemId == 10222 }
+        val gorillaOffer = scan.unverifiedOffers.firstOrNull { it.item.itemId == 9882 }
+        assertNotNull("Expected Nightshade Boots (of the Tiger) estimate", tigerOffer)
+        assertNotNull("Expected Lunar Mantle (of the Gorilla) estimate", gorillaOffer)
+
+        listOf(tigerOffer!!, gorillaOffer!!).forEach { scanOffer ->
+            // Simulate a stale cached offer score to confirm wrapAhOffer & Swap comparison share one live source of truth
+            val staleOffer = scanOffer.copy(
+                metricDelta = scanOffer.metricDelta + 42.0,
+                pctGain = 999.0,
+                equippedScore = 1.0,
+                candidateScore = 99.0
+            )
+            val feedEntry = GearUpgradeBrowser.wrapAhOffer(
+                offer = staleOffer,
+                scorer = scorer,
+                equippedBySlot = equippedBySlot,
+                currentHit = null
+            )
+            val sheet = buildUpgradeOfferSheetData(
+                offer = staleOffer,
+                character = hero,
+                marketPoolLabel = "EU Normal · Horde",
+                observedAtEpochMs = nowMs,
+                profileLabel = scorer.profile.displayName,
+                scorer = scorer,
+                currentHit = null,
+                nowMs = nowMs
+            )
+            val swap = sheet.swapComparison!!
+
+            assertEquals(swap.deltaPoints!!, feedEntry.displayedDelta, 0.0001)
+            assertEquals(swap.deltaPoints, feedEntry.offer.metricDelta, 0.0001)
+            assertEquals(swap.gainPercent!!, feedEntry.gainPercent, 0.0001)
+            assertEquals(swap.gainPercent, feedEntry.offer.pctGain, 0.0001)
+            assertEquals(swap.equippedScore!!, feedEntry.offer.equippedScore, 0.0001)
+            assertEquals(swap.candidateScore!!, feedEntry.offer.candidateScore, 0.0001)
+            assertEquals(swap.gainPerGold!!, feedEntry.ptsPerGold!!, 0.0001)
+        }
+    }
+
+    @Test
+    fun downgradeRandomEnchant_lunarMantleVsRockshardPauldrons_excludedFromFeedScanAndBanner(): Unit = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val dbFile = File(context.filesDir, "forever-upgrade-items.db")
+        dbFile.delete()
+        SQLiteDatabase.openOrCreateDatabase(dbFile, null).use { db ->
+            db.execSQL("CREATE TABLE proficiency (class TEXT, subclass TEXT)")
+            db.execSQL("CREATE TABLE armor_proficiency (class TEXT, armor TEXT, from_level INTEGER)")
+            db.execSQL(
+                """
+                CREATE TABLE items (
+                    id INTEGER PRIMARY KEY, name TEXT, quality INTEGER, quality_name TEXT DEFAULT 'Uncommon',
+                    item_level INTEGER, required_level INTEGER,
+                    item_class TEXT, subclass TEXT, inventory_type INTEGER, class_mask INTEGER,
+                    slot TEXT DEFAULT '', is_unique INTEGER DEFAULT 0, required_reputation TEXT DEFAULT '',
+                    strength REAL DEFAULT 0, agility REAL DEFAULT 0, stamina REAL DEFAULT 0,
+                    intellect REAL DEFAULT 0, spirit REAL DEFAULT 0, attack_power REAL DEFAULT 0,
+                    ranged_attack_power REAL DEFAULT 0, spell_damage REAL DEFAULT 0, spell_power REAL DEFAULT 0,
+                    healing REAL DEFAULT 0, mp5 REAL DEFAULT 0, armor REAL DEFAULT 0, bonus_armor REAL DEFAULT 0,
+                    hit REAL DEFAULT 0, crit REAL DEFAULT 0, haste REAL DEFAULT 0, dps REAL DEFAULT 0,
+                    dps_approx REAL DEFAULT 0, speed REAL DEFAULT 0, estimated REAL DEFAULT 0,
+                    hidden REAL DEFAULT 0, junk REAL DEFAULT 0, effects TEXT DEFAULT '',
+                    other_stats TEXT DEFAULT '', item_set TEXT DEFAULT '',
+                    defense REAL DEFAULT 0, dodge REAL DEFAULT 0, parry REAL DEFAULT 0,
+                    block REAL DEFAULT 0, block_value REAL DEFAULT 0, expertise REAL DEFAULT 0,
+                    fire_res REAL DEFAULT 0, frost_res REAL DEFAULT 0, nature_res REAL DEFAULT 0,
+                    shadow_res REAL DEFAULT 0, arcane_res REAL DEFAULT 0
+                )
+                """.trimIndent()
+            )
+            db.execSQL("INSERT INTO armor_proficiency VALUES ('Shaman', 'Cloth', 1)")
+            db.execSQL("INSERT INTO armor_proficiency VALUES ('Shaman', 'Leather', 1)")
+            db.execSQL("INSERT INTO armor_proficiency VALUES ('Shaman', 'Mail', 40)")
+
+            // Deliberately store incomplete SQLite stats for Rockshard Pauldrons to verify Armory equipped stats win
+            db.execSQL("INSERT INTO items (id, name, quality, quality_name, item_level, required_level, item_class, subclass, inventory_type, slot, strength, armor) VALUES (17779, 'Rockshard Pauldrons', 3, 'Rare', 52, 47, 'Armor', 'Mail', 3, 'Shoulder', 3, 209)")
+            db.execSQL("INSERT INTO items (id, name, quality, quality_name, item_level, required_level, item_class, subclass, inventory_type, slot, armor, estimated) VALUES (9882, 'Lunar Mantle', 2, 'Uncommon', 44, 39, 'Armor', 'Cloth', 3, 'Shoulder', 43, 1)")
+            db.execSQL("INSERT INTO items (id, name, quality, quality_name, item_level, required_level, item_class, subclass, inventory_type, slot, strength, stamina, intellect, armor) VALUES (10328, 'Lordly Armguards', 3, 'Rare', 54, 49, 'Armor', 'Mail', 9, 'Wrist', 10, 6, 4, 155)")
+            db.execSQL("INSERT INTO items (id, name, quality, quality_name, item_level, required_level, item_class, subclass, inventory_type, slot, stamina, attack_power, hit, crit, armor) VALUES (15074, 'Black Dragonscale Helm', 3, 'Rare', 60, 55, 'Armor', 'Mail', 1, 'Head', 18, 40, 1, 1, 290)")
+        }
+
+        val pool = "forever.normal.horde.eu"
+        val nowMs = System.currentTimeMillis()
+        val observedSec = (nowMs - 300_000L) / 1000L
+        LedgerScanStore(context.filesDir).save(
+            pool,
+            buildString {
+                appendLine("AHL1|forever/normal/horde/eu|$observedSec|3")
+                appendLine("9882:4473:4473:10:::::")
+                appendLine("10328:20000:20000:3:::::")
+                appendLine("15074:994400:994400:2:::::")
+            },
+            nowMs
+        )
+
+        val rockshard = EquippedSlotItem(
+            slot = GearSlot.SHOULDERS,
+            itemId = 17779,
+            name = "Rockshard Pauldrons",
+            itemLevel = 52,
+            rarity = ItemRarity.RARE,
+            stats = CharacterStats(
+                strength = 3.0,
+                intellect = 13.0,
+                spirit = 6.0,
+                spellPower = 12.0,
+                armor = 209.0
+            )
+        )
+        val hero = ForeverCharacter(
+            id = "drug_freeyth_lv56_downgrade",
+            name = "Drug Freeyth",
+            region = WowRegion.EU,
+            ruleset = WowRuleset.Normal,
+            faction = WowFaction.HORDE,
+            wowClass = WowClass.SHAMAN,
+            spec = "Enhancement",
+            level = 56,
+            averageItemLevel = 54,
+            sourceType = CharacterSourceType.BLIZZARD_ARMORY,
+            equippedItems = listOf(rockshard)
+        )
+        val config = SimConfig(FightStyle.PATCHWERK, leveling = true, bossLevelDelta = 0)
+        val shamanTalents = mapOf("Mental Dexterity" to 3, "Mental Quickness" to 2, "Maelstrom Weapon" to 1)
+        val scorer = GearScore.forCharacter(
+            hero = hero,
+            config = config,
+            ranks = emptyMap(),
+            intent = CharacterPlayIntent.AUTO,
+            talentsAvailable = true,
+            talentNames = shamanTalents
+        )
+        val equippedBySlot = hero.equippedItems.associateBy { it.slot }
+
+        val talentProfile = SavedArmoryProfileRecord(
+            armoryUrl = "https://example.com",
+            locale = "en_us",
+            characterId = hero.id,
+            cachedCharacter = hero,
+            lastSuccessfulImportMs = nowMs,
+            talentTrees = listOf(
+                ArmoryTalentTree(
+                    id = "enhancement",
+                    name = "Enhancement",
+                    spent = 6,
+                    talents = listOf(
+                        ArmoryTalent(29192, "Mental Dexterity", 3),
+                        ArmoryTalent(30814, "Mental Quickness", 2),
+                        ArmoryTalent(51530, "Maelstrom Weapon", 1)
+                    )
+                )
+            )
+        )
+
+        // 1. Live scan must score Lunar Mantle against Armory Rockshard Pauldrons and exclude it as a downgrade
+        val scan = AuctionUpgradeScan(context).run(
+            character = hero,
+            config = config,
+            refresh = false,
+            profile = talentProfile,
+            intent = CharacterPlayIntent.AUTO
+        )!!
+        assertNull(scan.offers.firstOrNull { it.item.itemId == 9882 })
+        assertNull(scan.unverifiedOffers.firstOrNull { it.item.itemId == 9882 })
+
+        // 2. Even if a stale positive Lunar Mantle estimate exists, Swap comparison shows a negative downgrade,
+        //    GearUpgradeBrowser excludes it, and resolveAhUpgradeTradeoffObservation ignores it.
+        val staleLunarMantle = UpgradeCandidateResult(
+            item = CatalogItem(
+                itemId = 9882,
+                name = "Lunar Mantle",
+                slot = GearSlot.SHOULDERS,
+                itemLevel = 44,
+                requiredLevel = 39,
+                rarity = ItemRarity.UNCOMMON,
+                acquireType = ItemAcquireType.AH_BOE,
+                sourceLocation = "Auction House",
+                bossOrQuestName = "Random suffix roll · check AH",
+                suitableClasses = setOf(WowClass.SHAMAN),
+                expectedOutscaleLevel = 49,
+                stats = CharacterStats(armor = 43.0, strength = 10.0, intellect = 10.0),
+                armorType = ArmorType.CLOTH
+            ),
+            currentItemName = "Rockshard Pauldrons",
+            metricDelta = 5.75,
+            pctGain = 40.0,
+            metricUnit = "pts",
+            longevityLabel = "Best roll: of the Gorilla · +10 Str, +10 Int\nAlso good: of the Tiger (+10 Str/+10 Agi) · of the Falcon (+10 Agi/+10 Int)",
+            ahPriceCopper = 4_473L,
+            copperPerDps = null,
+            equippedScore = 14.4,
+            candidateScore = 20.15,
+            isRandomSuffixRollEstimate = true
+        )
+        val lunarSheet = buildUpgradeOfferSheetData(
+            offer = staleLunarMantle,
+            character = hero,
+            marketPoolLabel = "EU Normal · Horde",
+            observedAtEpochMs = nowMs,
+            profileLabel = scorer.profile.displayName,
+            scorer = scorer,
+            currentHit = null,
+            nowMs = nowMs
+        )
+        assertTrue(
+            "Expected Lunar Mantle vs Rockshard Pauldrons to be a negative downgrade, was ${lunarSheet.swapComparison?.deltaPoints}",
+            (lunarSheet.swapComparison?.deltaPoints ?: 0.0) < -0.5
+        )
+        assertTrue((lunarSheet.swapComparison?.gainPercent ?: 0.0) < 0.0)
+
+        val wrappedDowngrade = GearUpgradeBrowser.wrapAhOffer(
+            offer = staleLunarMantle,
+            scorer = scorer,
+            equippedBySlot = equippedBySlot,
+            currentHit = null
+        )
+        assertTrue(wrappedDowngrade.displayedDelta < 0.0)
+        assertTrue(
+            GearUpgradeBrowser.filterAndSortEntries(
+                entries = listOf(wrappedDowngrade),
+                sourceFilter = GearUpgradeSourceFilter.ALL,
+                categoryFilter = GearCategoryFilter.ALL,
+                sortOrder = GearUpgradeSortOrder.BEST_VALUE
+            ).isEmpty()
+        )
+
+        val lordlyOffer = UpgradeCandidateResult(
+            item = CatalogItem(
+                itemId = 10328,
+                name = "Lordly Armguards",
+                slot = GearSlot.WRIST,
+                itemLevel = 54,
+                requiredLevel = 49,
+                rarity = ItemRarity.RARE,
+                acquireType = ItemAcquireType.AH_BOE,
+                sourceLocation = "Auction House",
+                bossOrQuestName = "Auction snapshot",
+                suitableClasses = setOf(WowClass.SHAMAN),
+                expectedOutscaleLevel = 59,
+                stats = CharacterStats(armor = 155.0, strength = 10.0, stamina = 6.0, intellect = 4.0),
+                armorType = ArmorType.MAIL
+            ),
+            currentItemName = "Empty slot",
+            metricDelta = 15.0,
+            pctGain = 100.0,
+            metricUnit = "pts",
+            longevityLabel = "Strength +10.0 pts",
+            ahPriceCopper = 20_000L,
+            copperPerDps = null,
+            equippedScore = 0.0,
+            candidateScore = 15.0
+        )
+        val helmOffer = UpgradeCandidateResult(
+            item = CatalogItem(
+                itemId = 15074,
+                name = "Black Dragonscale Helm",
+                slot = GearSlot.HEAD,
+                itemLevel = 60,
+                requiredLevel = 55,
+                rarity = ItemRarity.RARE,
+                acquireType = ItemAcquireType.AH_BOE,
+                sourceLocation = "Auction House",
+                bossOrQuestName = "Auction snapshot",
+                suitableClasses = setOf(WowClass.SHAMAN),
+                expectedOutscaleLevel = 60,
+                stats = CharacterStats(armor = 290.0, stamina = 18.0, attackPower = 40.0, hitPct = 1.0, critPct = 1.0),
+                armorType = ArmorType.MAIL
+            ),
+            currentItemName = "Empty slot",
+            metricDelta = 39.1,
+            pctGain = 100.0,
+            metricUnit = "pts",
+            longevityLabel = "Attack Power +20.0 pts",
+            ahPriceCopper = 994_400L,
+            copperPerDps = null,
+            equippedScore = 0.0,
+            candidateScore = 39.1
+        )
+
+        // Banner only uses genuine positive upgrades, excluding staleLunarMantle
+        val banner = resolveAhUpgradeTradeoffObservation(
+            offers = listOf(staleLunarMantle.copy(isRandomSuffixRollEstimate = false), lordlyOffer, helmOffer),
+            scorer = scorer,
+            equippedBySlot = equippedBySlot,
+            currentHit = null
+        )
+        assertNotNull(banner)
+        assertFalse(banner!!.message.contains("Lunar Mantle"))
+        assertTrue(banner.message.contains("Lordly Armguards leads value"))
+
+        // 3. SimScreen UI excludes staleLunarMantle from Gear feed while rendering genuine upgrades
+        val market = mapOf(
+            10328 to MarketItemSnapshot(
+                itemId = 10328, name = "Lordly Armguards", category = "Armor", rarity = ItemRarity.RARE,
+                minBuyoutCopper = 20_000L, marketAvg7dCopper = 20_000L, quantity = 3,
+                volatilityPct = 5.0, pctVsAvg = 0.0, dealScore = null,
+                provenance = QuoteProvenance.VERIFIED_UNIT_BUYOUT,
+                observedRegion = WowRegion.EU, observedRuleset = WowRuleset.Normal,
+                observedAtEpochMs = nowMs, sourceLabel = "AHledger"
+            ),
+            15074 to MarketItemSnapshot(
+                itemId = 15074, name = "Black Dragonscale Helm", category = "Armor", rarity = ItemRarity.RARE,
+                minBuyoutCopper = 994_400L, marketAvg7dCopper = 994_400L, quantity = 2,
+                volatilityPct = 5.0, pctVsAvg = 0.0, dealScore = null,
+                provenance = QuoteProvenance.VERIFIED_UNIT_BUYOUT,
+                observedRegion = WowRegion.EU, observedRuleset = WowRuleset.Normal,
+                observedAtEpochMs = nowMs, sourceLabel = "AHledger"
+            )
+        )
+        val staleScan = UpgradeScanResult(
+            observed = nowMs,
+            scored = 2,
+            positive = 2,
+            skipReasons = emptyMap(),
+            offers = listOf(lordlyOffer, helmOffer),
+            refreshFailed = false,
+            allRankedOffers = listOf(lordlyOffer, helmOffer),
+            unverifiedOffers = listOf(staleLunarMantle),
+            profileLabel = scorer.profile.displayName
+        )
+        val simResult = SimEngine.simulate(hero, config, market)
+
+        composeRule.setContent {
+            MaruTheme(darkTheme = true, activeClass = WowClass.SHAMAN, useClassColor = false) {
+                CompositionLocalProvider(LocalMaruMascot provides MaruMascotContext(WowClass.SHAMAN, true)) {
+                    Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+                        SimScreen(
+                            uiState = MaruUiState(
+                                activeCharacter = hero,
+                                characters = listOf(hero),
+                                simConfig = config,
+                                simResult = simResult,
+                                ahUpgradeScan = staleScan,
+                                marketItems = market,
+                                savedArmoryProfile = talentProfile
+                            ),
+                            listState = LazyListState(),
+                            onOpenArmory = {},
+                            onScanAhUpgrades = {}
+                        )
+                    }
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        assertTrue(
+            "Downgrade random-enchant Lunar Mantle must not appear in Gear upgrade feed",
+            composeRule.onAllNodes(hasTestTag("gear_upgrade_card_9882"), useUnmergedTree = true)
+                .fetchSemanticsNodes()
+                .isEmpty()
+        )
+        composeRule.onNodeWithTag("sim_lazy_column").performScrollToNode(hasTestTag("gear_upgrade_card_10328"))
+        composeRule.onNodeWithTag("gear_upgrade_card_10328", useUnmergedTree = true).assertIsDisplayed()
     }
 }
 

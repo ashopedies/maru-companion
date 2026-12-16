@@ -1991,32 +1991,19 @@ internal fun buildUpgradeOfferSheetData(
         ?: ItemDisplayResolver.displayName(0, offer.currentItemName)
     val oldStats = equipped?.stats ?: CharacterStats()
     val rawStatDeltas = computeRawStatDeltaLines(oldStats, base.stats, item.slot)
-    val liveExplanation = scorer?.explainSwap(
-        old = oldStats,
-        new = base.stats,
+    val eval = com.example.domain.GearUpgradeBrowser.evaluateOffer(
+        offer = offer,
+        scorer = scorer,
+        equipped = equipped,
         currentHit = currentHit,
-        slot = item.slot
+        candidateStatsOverride = base.stats
     )
-    val resolvedDelta = liveExplanation?.totalDeltaPoints ?: offer.metricDelta
-    val resolvedEquippedScore = when {
-        equipped != null && liveExplanation != null -> liveExplanation.equippedScore
-        offer.equippedScore > 0.0 -> offer.equippedScore
-        else -> liveExplanation?.equippedScore ?: offer.equippedScore
-    }
-    val resolvedCandidateScore = when {
-        equipped != null && liveExplanation != null -> liveExplanation.candidateScore
-        offer.candidateScore != 0.0 || offer.equippedScore > 0.0 -> offer.candidateScore
-        else -> liveExplanation?.candidateScore ?: resolvedDelta
-    }
-    val resolvedGainPercent = when {
-        equipped != null && liveExplanation != null -> liveExplanation.gainPercent
-        offer.gainPercent != 0.0 || offer.equippedScore > 0.0 -> offer.gainPercent
-        liveExplanation != null -> liveExplanation.gainPercent
-        else -> GearScore.computeGainPercent(resolvedEquippedScore, resolvedCandidateScore)
-    }
-    val resolvedGainPerGold = offer.ahPriceCopper?.takeIf { it > 0L }?.let { copper ->
-        resolvedDelta / (copper / 10_000.0)
-    } ?: offer.gainPerGold
+    val liveExplanation = eval.liveExplanation
+    val resolvedDelta = eval.deltaPoints
+    val resolvedEquippedScore = eval.equippedScore
+    val resolvedCandidateScore = eval.candidateScore
+    val resolvedGainPercent = eval.gainPercent
+    val resolvedGainPerGold = eval.ptsPerGold
     val resolvedProfileLabel = scorer?.profile?.displayName ?: profileLabel.ifBlank { "Character gear profile" }
     val assumptions = character?.let { scorer?.talentDisclosure(it) } ?: scorer?.profile?.assumptionsNote
     val mainReason = if (liveExplanation != null || scorer != null) {

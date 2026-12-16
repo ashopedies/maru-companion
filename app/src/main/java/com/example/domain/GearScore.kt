@@ -775,7 +775,10 @@ internal class GearScore(
             weaponDpsLabel to (new.weaponDps - old.weaponDps) * weaponDpsWeight
         )
 
-        if (slot == GearSlot.MAIN_HAND && profile.slowMainHandFactor > 0.0 && (oldSpeed > 0.0 || newSpeed > 0.0)) {
+        val canCompareMainHandSpeed = (old.weaponDps <= 0.0 || oldSpeed > 0.0) &&
+            (new.weaponDps <= 0.0 || newSpeed > 0.0) &&
+            (oldSpeed > 0.0 || newSpeed > 0.0)
+        if (slot == GearSlot.MAIN_HAND && profile.slowMainHandFactor > 0.0 && canCompareMainHandSpeed) {
             val oldHit = old.weaponDps * oldSpeed
             val newHit = new.weaponDps * newSpeed
             val hitGain = profile.slowMainHandFactor * (newHit - oldHit)
@@ -784,7 +787,10 @@ internal class GearScore(
             }
         }
 
-        if (slot == GearSlot.RANGED && profile.slowRangedFactor > 0.0 && (oldSpeed > 0.0 || newSpeed > 0.0)) {
+        val canCompareRangedSpeed = (old.weaponDps <= 0.0 || oldSpeed > 0.0) &&
+            (new.weaponDps <= 0.0 || newSpeed > 0.0) &&
+            (oldSpeed > 0.0 || newSpeed > 0.0)
+        if (slot == GearSlot.RANGED && profile.slowRangedFactor > 0.0 && canCompareRangedSpeed) {
             val oldShot = old.weaponDps * oldSpeed
             val newShot = new.weaponDps * newSpeed
             val shotGain = profile.slowRangedFactor * (newShot - oldShot)
