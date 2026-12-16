@@ -12,7 +12,12 @@ import com.example.data.MaruBridgeParseResult
 import com.example.data.MaruBridgeReadResult
 import com.example.data.MaterialVerdictObservation
 import com.example.data.PersonalStore
+import com.example.data.PoiseLuaParser
 import com.example.data.SaddlebagAndNewsClient
+import com.example.data.SavedVariablesFormat
+import com.example.data.SavedVariablesImportRouter
+import com.example.data.SyndicatorLuaParser
+import com.example.data.TrainerSpellsLuaParser
 import com.example.data.hasMaruBridgeDocumentChanged
 import com.example.data.WowheadReagentLookupClient
 import com.example.data.local.MarketHistoryStore
@@ -561,9 +566,15 @@ internal class GoldController(
     }
 
     fun importMaruBridgeLua(rawLua: String, silent: Boolean = false): Result<String> {
+        when (SavedVariablesImportRouter.detectFormat(rawLua)) {
+            SavedVariablesFormat.SYNDICATOR -> return importSyndicatorLua(rawLua, silent)
+            SavedVariablesFormat.TRAINER_SPELLS -> return importTrainerSpellsLua(rawLua, silent)
+            SavedVariablesFormat.POISE -> return importPoiseLua(rawLua, silent)
+            SavedVariablesFormat.MARU_BRIDGE, SavedVariablesFormat.UNKNOWN -> Unit
+        }
         val parsed = maruBridgeLuaParser(rawLua)
         if (parsed.characters.isEmpty()) {
-            val msg = "No MaruBridge character data found in that .lua file."
+            val msg = "No supported SavedVariables character data found in that .lua file."
             if (!silent) {
                 localState.update { it.copy(errorBanner = msg) }
             }
@@ -660,6 +671,197 @@ internal class GoldController(
         if (!silent) {
             localState.update { it.copy(statusMessage = summary, errorBanner = null) }
         }
+        return Result.success(summary)
+    }
+
+    private fun resolveKnownImportCharacters(): List<ForeverCharacter> {
+        val state = uiStateProvider()
+        val cachedFallbackChars = (personalStore.state.value.savedArmoryProfiles.values +
+            listOfNotNull(personalStore.state.value.savedArmoryProfile))
+            .mapNotNull { it.cachedCharacter }
+            .distinctBy { it.id }
+        return if (state.characters.isNotEmpty()) state.characters else cachedFallbackChars
+    }
+
+    private fun importSyndicatorLua(rawLua: String, silent: Boolean): Result<String> {
+        val parsed = SyndicatorLuaParser.parse(rawLua)
+        if (parsed.characters.isEmpty()) {
+            val msg = "No Syndicator character inventory found in that .lua file."
+            if (!silent) localState.update { it.copy(errorBanner = msg) }
+            return Result.failure(IllegalArgumentException(msg))
+        }
+        val knownCharacters = resolveKnownImportCharacters()
+        if (knownCharacters.isEmpty()) {
+            val msg = "Choose or add a character in Armory before importing Syndicator.lua."
+            if (!silent) localState.update { it.copy(errorBanner = msg) }
+            return Result.failure(IllegalStateException(msg))
+        }
+        val matched = knownCharacters.mapNotNull { hero ->
+            parsed.characterFor(hero)?.let { hero to it }
+        }
+        if (matched.isEmpty()) {
+            val msg = "Syndicator data parsed (${parsed.characters.size} character(s)), but none matched your characters by exact name."
+            if (!silent) localState.update { it.copy(errorBanner = msg) }
+            return Result.failure(IllegalStateException(msg))
+        }
+        val observedNames = linkedMapOf<Int, String>()
+        parsed.characters.forEach { inv ->
+            inv.observedItemNames.forEach { (id, name) -> observedNames.putIfAbsent(id, name) }
+        }
+        if (observedNames.isNotEmpty()) {
+            personalStore.saveVerifiedEnglishItemNames(observedNames)
+        }
+        matched.forEach { (hero, inv) ->
+            val existing = personalStore.state.value.professionProfiles[hero.id]
+            val existingProfs = existing?.professions.orEmpty()
+            val nextMaterials = if (inv.ownedMaterialCounts.isEmpty()) {
+                existing?.ownedMaterials.orEmpty()
+            } else {
+                inv.ownedMaterialCounts
+            }
+            val nextPresent = existing?.presentMaterialIds.orEmpty() - nextMaterials.keys
+            personalStore.saveProfessionProfile(
+                CharacterProfessionProfile(
+                    characterId = hero.id,
+                    professions = existingProfs,
+                    knownRecipeIds = existing?.knownRecipeIds.orEmpty(),
+                    ownedMaterials = nextMaterials,
+                    scannedRecipes = existing?.scannedRecipes.orEmpty(),
+                    presentMaterialIds = nextPresent
+                )
+            )
+            onObserveHeroProfessionsAndBank(hero, existingProfs, nextMaterials, clockMillis())
+            resolveUnknownScannedMaterials(nextMaterials, nextPresent)
+        }
+        val activeHero = uiStateProvider().activeCharacter
+        val focusPair = matched.firstOrNull { it.first.id == activeHero?.id } ?: matched.first()
+        val (focusHero, focusInv) = focusPair
+        val totalOwned = focusInv.ownedMaterialCounts.values.sum()
+        val goldText = formatGoldCompact(focusInv.moneyCopper)
+        val summary = if (matched.size == 1) {
+            "Imported Syndicator inventory for ${focusHero.name} ($totalOwned items across bags/bank/mail, $goldText)."
+        } else {
+            "Imported Syndicator inventory for ${matched.size} characters (${focusHero.name}: $totalOwned items, $goldText)."
+        }
+        if (!silent) localState.update { it.copy(statusMessage = summary, errorBanner = null) }
+        return Result.success(summary)
+    }
+
+    private fun importTrainerSpellsLua(rawLua: String, silent: Boolean): Result<String> {
+        val parsed = TrainerSpellsLuaParser.parse(rawLua)
+        if (parsed.characters.isEmpty()) {
+            val msg = "No TrainerSpells character data found in that .lua file."
+            if (!silent) localState.update { it.copy(errorBanner = msg) }
+            return Result.failure(IllegalArgumentException(msg))
+        }
+        val knownCharacters = resolveKnownImportCharacters()
+        if (knownCharacters.isEmpty()) {
+            val msg = "Choose or add a character in Armory before importing TrainerSpells.lua."
+            if (!silent) localState.update { it.copy(errorBanner = msg) }
+            return Result.failure(IllegalStateException(msg))
+        }
+        val matched = knownCharacters.mapNotNull { hero ->
+            parsed.characterFor(hero)?.let { hero to it }
+        }
+        if (matched.isEmpty()) {
+            val msg = "TrainerSpells data parsed (${parsed.characters.size} character(s)), but none matched your characters by exact name."
+            if (!silent) localState.update { it.copy(errorBanner = msg) }
+            return Result.failure(IllegalStateException(msg))
+        }
+        val scannedNames = buildMap<Int, String> {
+            parsed.spellMetadataById.values.forEach { meta ->
+                val itemId = meta.craftedItemId
+                val name = meta.name
+                if (itemId != null && itemId > 0 && !name.isNullOrBlank()) {
+                    putIfAbsent(itemId, name)
+                }
+            }
+        }
+        if (scannedNames.isNotEmpty()) {
+            personalStore.saveVerifiedEnglishItemNames(scannedNames)
+        }
+        matched.forEach { (hero, rec) ->
+            if (rec.professions.isEmpty()) return@forEach
+            val existing = personalStore.state.value.professionProfiles[hero.id]
+            val existingProfByKey = existing?.professions.orEmpty()
+                .associateBy { professionKey(it.name) }
+                .toMutableMap()
+            rec.toProfessionEntries().forEach { incomingProf ->
+                val pKey = professionKey(incomingProf.name)
+                val prev = existingProfByKey[pKey]
+                val skill = if (prev != null) maxOf(prev.skillLevel, incomingProf.skillLevel) else incomingProf.skillLevel
+                existingProfByKey[pKey] = CharacterProfessionEntry(incomingProf.name, skill.coerceIn(1, 300))
+            }
+            val mergedProfs = existingProfByKey.values.toList()
+            val incomingScans = rec.toScannedProfessionRecipes(parsed.spellMetadataById)
+            val mergedScans = mergeScannedRecipes(existing?.scannedRecipes.orEmpty(), incomingScans)
+            val nextKnownIds = existing?.knownRecipeIds.orEmpty() + rec.knownCraftedItemIds(parsed.spellMetadataById)
+            val nextMaterials = existing?.ownedMaterials.orEmpty()
+            personalStore.saveProfessionProfile(
+                CharacterProfessionProfile(
+                    characterId = hero.id,
+                    professions = mergedProfs,
+                    knownRecipeIds = nextKnownIds,
+                    ownedMaterials = nextMaterials,
+                    scannedRecipes = mergedScans,
+                    presentMaterialIds = existing?.presentMaterialIds.orEmpty()
+                )
+            )
+            onObserveHeroProfessionsAndBank(hero, mergedProfs, nextMaterials, clockMillis())
+        }
+        val activeHero = uiStateProvider().activeCharacter
+        val (focusHero, focusRec) = matched.firstOrNull { it.first.id == activeHero?.id } ?: matched.first()
+        val summary = if (focusRec.professions.isEmpty()) {
+            "Read TrainerSpells data for ${focusHero.name} (kept existing professions; no new recipes recorded)."
+        } else {
+            val profLabels = focusRec.professions.keys.joinToString(", ")
+            "Imported ${focusRec.totalLearnedRecipes} learned $profLabels recipes for ${focusHero.name}."
+        }
+        if (!silent) localState.update { it.copy(statusMessage = summary, errorBanner = null) }
+        return Result.success(summary)
+    }
+
+    private fun importPoiseLua(rawLua: String, silent: Boolean): Result<String> {
+        val parsed = PoiseLuaParser.parse(rawLua)
+        if (parsed.characters.isEmpty() && parsed.weightsByScale.isEmpty() && parsed.exportText == null) {
+            val msg = "No Poise data found in that .lua file."
+            if (!silent) localState.update { it.copy(errorBanner = msg) }
+            return Result.failure(IllegalArgumentException(msg))
+        }
+        val knownCharacters = resolveKnownImportCharacters()
+        val matched = knownCharacters.mapNotNull { hero ->
+            parsed.characterFor(hero)?.let { hero to it }
+        }
+        matched.forEach { (hero, rec) ->
+            if (rec.bankItems.isEmpty()) return@forEach
+            val existing = personalStore.state.value.professionProfiles[hero.id]
+            val nextMaterials = existing?.ownedMaterials.orEmpty() + rec.bankItems
+            val nextPresent = existing?.presentMaterialIds.orEmpty() - nextMaterials.keys
+            personalStore.saveProfessionProfile(
+                CharacterProfessionProfile(
+                    characterId = hero.id,
+                    professions = existing?.professions.orEmpty(),
+                    knownRecipeIds = existing?.knownRecipeIds.orEmpty(),
+                    ownedMaterials = nextMaterials,
+                    scannedRecipes = existing?.scannedRecipes.orEmpty(),
+                    presentMaterialIds = nextPresent
+                )
+            )
+            onObserveHeroProfessionsAndBank(hero, existing?.professions.orEmpty(), nextMaterials, clockMillis())
+        }
+        val activeHero = uiStateProvider().activeCharacter
+        val focusPair = matched.firstOrNull { it.first.id == activeHero?.id } ?: matched.firstOrNull()
+        val summary = if (focusPair != null) {
+            val (hero, rec) = focusPair
+            val scaleDesc = listOfNotNull(
+                rec.scale?.let { "scale: $it" },
+                rec.second?.let { "secondary: $it" }
+            ).joinToString(", ").ifBlank { "no spec scale set" }
+            "Imported Poise profile for ${hero.name} ($scaleDesc)."
+        } else {
+            "Read PoiseDB (${parsed.characters.size} character(s), ${parsed.weightsByScale.size} weight scale(s))."
+        }
+        if (!silent) localState.update { it.copy(statusMessage = summary, errorBanner = null) }
         return Result.success(summary)
     }
 
