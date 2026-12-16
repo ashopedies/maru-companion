@@ -673,6 +673,26 @@ class AuctionPriceHistoryRaceTest {
                 )
             )
 
+            // Watch both items without a captured baseline so Watch radar evaluates against 1-week history
+            harness.personalStore.saveWatchedItem(
+                WatchedItemRecord(
+                    itemId = 7067,
+                    itemName = "Elemental Earth",
+                    baselineBuyoutCopper = null,
+                    watchedAtEpochMs = nowMs - 7 * 24 * hourMs,
+                    sourceKind = WatchSourceKind.MARKET
+                )
+            )
+            harness.personalStore.saveWatchedItem(
+                WatchedItemRecord(
+                    itemId = 12811,
+                    itemName = "Righteous Orb",
+                    baselineBuyoutCopper = null,
+                    watchedAtEpochMs = nowMs - 7 * 24 * hourMs,
+                    sourceKind = WatchSourceKind.MARKET
+                )
+            )
+
             // Seed 4 historical quotes within the default 1-week window for both Market A and Market B
             for (i in 1..4) {
                 seedItemPrice(
