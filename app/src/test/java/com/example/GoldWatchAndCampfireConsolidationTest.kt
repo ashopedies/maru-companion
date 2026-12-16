@@ -470,9 +470,10 @@ class GoldWatchAndCampfireConsolidationTest {
             ruleset = WowRuleset.Normal
         ).copy(marketAvg7dCopper = 55_000L)
 
+        val vmStore = androidx.lifecycle.ViewModelStore()
         val vm = MaruViewModel(
             repository = fakeRepo(hero),
-            marketClient = SaddlebagAndNewsClient(),
+            marketClient = SaddlebagAndNewsClient(ioDispatcher = dispatcher),
             personalStore = personalStore,
             clockMillis = { baseNowMs },
             tickIntervalMs = 0L,
@@ -506,6 +507,7 @@ class GoldWatchAndCampfireConsolidationTest {
                 )
             }
         )
+        vmStore.put("vm", vm)
 
         val collectJob = backgroundScope.launch(dispatcher) { vm.uiState.collect {} }
         fun awaitCondition(predicate: () -> Boolean) {
@@ -539,6 +541,7 @@ class GoldWatchAndCampfireConsolidationTest {
         vm.toggleWatchItem(itemId = 7067)
         assertNull(personalStore.state.value.watchedItems.firstOrNull { it.itemId == 7067 })
         collectJob.cancel()
+        vmStore.clear()
         } finally {
             Dispatchers.resetMain()
         }
@@ -722,15 +725,17 @@ class GoldWatchAndCampfireConsolidationTest {
         runTest {
             val dispatcher = UnconfinedTestDispatcher(testScheduler)
             Dispatchers.setMain(dispatcher)
+            val vmStore = androidx.lifecycle.ViewModelStore()
             try {
                 val vm = MaruViewModel(
                     repository = fakeRepo(hero),
-                    marketClient = SaddlebagAndNewsClient(),
+                    marketClient = SaddlebagAndNewsClient(ioDispatcher = dispatcher),
                     personalStore = InMemoryPersonalStore(),
                     clockMillis = { baseNowMs },
                     tickIntervalMs = 0L,
                     autoFetchOnInit = false
                 )
+                vmStore.put("vm", vm)
                 val collectJob = backgroundScope.launch(dispatcher) { vm.uiState.collect {} }
                 advanceUntilIdle()
                 Shadows.shadowOf(Looper.getMainLooper()).idle()
@@ -742,6 +747,7 @@ class GoldWatchAndCampfireConsolidationTest {
                 assertEquals(13468, vm.uiState.value.makeGoldFilter.focusedWatchItemId)
                 collectJob.cancel()
             } finally {
+                vmStore.clear()
                 Dispatchers.resetMain()
             }
         }

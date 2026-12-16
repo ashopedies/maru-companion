@@ -434,11 +434,11 @@ class AhQuoteFallbackAndRecipesTest {
             var syncCall = 0
             val vm = MaruViewModel(
                 repository = repo,
-                marketClient = com.example.data.SaddlebagAndNewsClient(),
+                marketClient = com.example.data.SaddlebagAndNewsClient(ioDispatcher = dispatcher),
                 personalStore = personal,
                 blizzardApiClient = BlizzardApiClient(),
                 clockMillis = { nowMs },
-                tickIntervalMs = Long.MAX_VALUE,
+                tickIntervalMs = 0L,
                 autoFetchOnInit = false,
                 marketHistoryStore = historyStore,
                 marketLoader = { region, ruleset, faction, _ ->
@@ -597,6 +597,7 @@ class AhQuoteFallbackAndRecipesTest {
                     ownedMaterials = mapOf(10286 to 4, 13422 to 5)
                 )
             )
+            val vmStore = androidx.lifecycle.ViewModelStore()
             val ledger = AhLedgerMarket(context, http, ioDispatcher = dispatcher) { nowMs }
             val vm = MaruViewModel(
                 repository = repo,
@@ -604,11 +605,12 @@ class AhQuoteFallbackAndRecipesTest {
                 personalStore = personal,
                 blizzardApiClient = BlizzardApiClient(),
                 clockMillis = { nowMs },
-                tickIntervalMs = Long.MAX_VALUE,
+                tickIntervalMs = 0L,
                 autoFetchOnInit = false,
                 ledger = ledger,
                 marketHistoryStore = historyStore
             )
+            vmStore.put("vm", vm)
 
             val collector = backgroundScope.launch { vm.uiState.collect {} }
             testScheduler.runCurrent()
@@ -715,6 +717,7 @@ class AhQuoteFallbackAndRecipesTest {
             assertTrue(directScan.offers.any { it.item.itemId == 15063 && it.ahPriceCopper == 180_000L })
 
             collector.cancel()
+            vmStore.clear()
         } finally {
             dbFile.delete()
             context.getSharedPreferences("ahledger_tables_v1", Context.MODE_PRIVATE).edit().clear().commit()
@@ -754,6 +757,7 @@ class AhQuoteFallbackAndRecipesTest {
             val hero = testCharacter()
             val repo = AhTestRepo(listOf(hero), hero.id)
             val personal = InMemoryPersonalStore()
+            val vmStore = androidx.lifecycle.ViewModelStore()
             val ledger = AhLedgerMarket(context, http, ioDispatcher = dispatcher) { nowMs }
             val vm = MaruViewModel(
                 repository = repo,
@@ -761,11 +765,12 @@ class AhQuoteFallbackAndRecipesTest {
                 personalStore = personal,
                 blizzardApiClient = BlizzardApiClient(),
                 clockMillis = { nowMs },
-                tickIntervalMs = Long.MAX_VALUE,
+                tickIntervalMs = 0L,
                 autoFetchOnInit = false,
                 ledger = ledger,
                 marketHistoryStore = historyStore
             )
+            vmStore.put("vm", vm)
 
             val collector = backgroundScope.launch { vm.uiState.collect {} }
             testScheduler.runCurrent()
@@ -827,6 +832,7 @@ class AhQuoteFallbackAndRecipesTest {
             assertTrue(catalogScan == null || catalogScan.offers.none { it.item.itemId == 15062 })
 
             collector.cancel()
+            vmStore.clear()
         } finally {
             context.getSharedPreferences("ahledger_tables_v1", Context.MODE_PRIVATE).edit().clear().commit()
             File(context.filesDir, "auction-scans").deleteRecursively()

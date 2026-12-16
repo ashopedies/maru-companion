@@ -514,6 +514,7 @@ class ItemLocalizationGuildAndPairedSlotTest {
                 currentUserId = "local",
                 personalStore = store,
                 armoryLinkClient = fakeArmory,
+                tickIntervalMs = 0L,
                 autoFetchOnInit = false
             )
             val collector = backgroundScope.launch { vm.uiState.collect() }
@@ -886,50 +887,57 @@ class ItemLocalizationGuildAndPairedSlotTest {
                 htmlFetcher = { _ -> gate.await() }
             )
 
-            val vm = MaruViewModel(
-                repository = repo,
-                marketClient = SaddlebagAndNewsClient(ioDispatcher = dispatcher),
-                ledger = null,
-                currentUserId = "local",
-                personalStore = store,
-                armoryLinkClient = fakeArmory,
-                autoFetchOnInit = false
-            )
-            val collector = backgroundScope.launch { vm.uiState.collect() }
-            runCurrent()
-            assertEquals(shaman.id, vm.uiState.value.activeCharacter?.id)
+            val vmStore = androidx.lifecycle.ViewModelStore()
+            try {
+                val vm = MaruViewModel(
+                    repository = repo,
+                    marketClient = SaddlebagAndNewsClient(ioDispatcher = dispatcher),
+                    ledger = null,
+                    currentUserId = "local",
+                    personalStore = store,
+                    armoryLinkClient = fakeArmory,
+                    tickIntervalMs = 0L,
+                    autoFetchOnInit = false
+                )
+                vmStore.put("vm", vm)
+                val collector = backgroundScope.launch { vm.uiState.collect() }
+                runCurrent()
+                assertEquals(shaman.id, vm.uiState.value.activeCharacter?.id)
 
-            // Start in-flight refresh for Shaman (active at launch time)
-            vm.refreshSavedArmoryProfile()
-            runCurrent()
+                // Start in-flight refresh for Shaman (active at launch time)
+                vm.refreshSavedArmoryProfile()
+                runCurrent()
 
-            // Switch to Priest while Shaman refresh is still in flight
-            vm.selectCharacter(priest.id)
-            vm.setPlayIntent(priest.id, CharacterPlayIntent.HEALING)
-            runCurrent()
-            assertEquals(priest.id, vm.uiState.value.activeCharacter?.id)
-            assertEquals(CharacterPlayIntent.HEALING, vm.uiState.value.activePlayIntent)
+                // Switch to Priest while Shaman refresh is still in flight
+                vm.selectCharacter(priest.id)
+                vm.setPlayIntent(priest.id, CharacterPlayIntent.HEALING)
+                runCurrent()
+                assertEquals(priest.id, vm.uiState.value.activeCharacter?.id)
+                assertEquals(CharacterPlayIntent.HEALING, vm.uiState.value.activePlayIntent)
 
-            // Now complete Shaman refresh with Lv 53 update
-            gate.complete(
-                Result.success(
-                    ArmoryHttpResponse(
-                        statusCode = 200,
-                        body = syntheticArmoryHtml("Drug", "Freeyth", "SHAMAN", 53, 270081, "Geläuterter Ring")
+                // Now complete Shaman refresh with Lv 53 update
+                gate.complete(
+                    Result.success(
+                        ArmoryHttpResponse(
+                            statusCode = 200,
+                            body = syntheticArmoryHtml("Drug", "Freeyth", "SHAMAN", 53, 270081, "Geläuterter Ring")
+                        )
                     )
                 )
-            )
-            advanceUntilIdle()
-            runCurrent()
+                advanceUntilIdle()
+                runCurrent()
 
-            // Priest MUST remain active with Priest's Healing role, while Shaman updated quietly in background
-            assertNull("Unexpected refresh error: ${vm.uiState.value.armoryRefreshError}", vm.uiState.value.armoryRefreshError)
-            assertEquals(priest.id, vm.uiState.value.activeCharacter?.id)
-            assertEquals(CharacterPlayIntent.HEALING, vm.uiState.value.activePlayIntent)
-            val updatedShaman = vm.uiState.value.characters.first { it.id == shaman.id }
-            assertEquals(53, updatedShaman.level)
+                // Priest MUST remain active with Priest's Healing role, while Shaman updated quietly in background
+                assertNull("Unexpected refresh error: ${vm.uiState.value.armoryRefreshError}", vm.uiState.value.armoryRefreshError)
+                assertEquals(priest.id, vm.uiState.value.activeCharacter?.id)
+                assertEquals(CharacterPlayIntent.HEALING, vm.uiState.value.activePlayIntent)
+                val updatedShaman = vm.uiState.value.characters.first { it.id == shaman.id }
+                assertEquals(53, updatedShaman.level)
 
-            collector.cancel()
+                collector.cancel()
+            } finally {
+                vmStore.clear()
+            }
         } finally {
             Dispatchers.resetMain()
         }

@@ -422,9 +422,10 @@ class AhPriceHistoryAndFontTest {
             }
             .build()
 
+        val vmStore = androidx.lifecycle.ViewModelStore()
         val vm = MaruViewModel(
             repository = repo,
-            marketClient = SaddlebagAndNewsClient(httpClient = failingHttp),
+            marketClient = SaddlebagAndNewsClient(httpClient = failingHttp, ioDispatcher = testDispatcher),
             currentUserId = "local",
             personalStore = personalStore,
             clockMillis = { nowClockMs },
@@ -461,6 +462,7 @@ class AhPriceHistoryAndFontTest {
             },
             marketHistoryStore = historyStore
         )
+        vmStore.put("vm", vm)
         val uiJob = backgroundScope.launch(testDispatcher) {
             vm.uiState.collect()
         }
@@ -614,6 +616,7 @@ class AhPriceHistoryAndFontTest {
         assertEquals(callsBeforeOfflineInspect, requestCounter.get())
 
         uiJob.cancel()
+        vmStore.clear()
         db.close()
         context.deleteDatabase(dbName)
         context.deleteSharedPreferences(prefsName)
@@ -1063,6 +1066,7 @@ class AhPriceHistoryAndFontTest {
             }
             .build()
 
+        val vmStore = androidx.lifecycle.ViewModelStore()
         val ledger = AhLedgerMarket(context, http, ioDispatcher = testDispatcher) { nowClockMs }
         val vm = MaruViewModel(
             repository = repo,
@@ -1075,6 +1079,7 @@ class AhPriceHistoryAndFontTest {
             ledger = ledger,
             marketHistoryStore = historyStore
         )
+        vmStore.put("vm", vm)
         val uiJob = backgroundScope.launch(testDispatcher) { vm.uiState.collect() }
         advanceUntilIdle()
         org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
@@ -1159,6 +1164,7 @@ class AhPriceHistoryAndFontTest {
         assertEquals(listOf(tA, tC), dreamfoilAfterReplay.observations.map { it.observedAtEpochMs })
 
         uiJob.cancel()
+        vmStore.clear()
         db.close()
         context.deleteDatabase(dbName)
         context.deleteSharedPreferences(prefsName)

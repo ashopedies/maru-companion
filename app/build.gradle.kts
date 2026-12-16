@@ -127,9 +127,8 @@ android {
     unitTests {
       isIncludeAndroidResources = true
       all {
-        it.maxHeapSize = "1536m"
-        it.maxParallelForks = (Runtime.getRuntime().availableProcessors() / 2).coerceIn(1, 2)
-        it.forkEvery = 25L
+        it.maxHeapSize = "2g"
+        it.maxParallelForks = 1
         it.systemProperty(
           "captureRenders",
           providers.gradleProperty("captureRenders").getOrElse("false")

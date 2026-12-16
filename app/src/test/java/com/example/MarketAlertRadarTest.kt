@@ -470,9 +470,10 @@ class MarketAlertRadarTest {
         }
 
         val personalStore = InMemoryPersonalStore()
+        val vmStore = androidx.lifecycle.ViewModelStore()
         val vm = MaruViewModel(
             repository = repo,
-            marketClient = SaddlebagAndNewsClient(),
+            marketClient = SaddlebagAndNewsClient(ioDispatcher = dispatcher),
             personalStore = personalStore,
             clockMillis = { baseNowMs },
             tickIntervalMs = 0L,
@@ -504,6 +505,7 @@ class MarketAlertRadarTest {
                 )
             }
         )
+        vmStore.put("vm", vm)
 
             val collectJob = backgroundScope.launch(dispatcher) { vm.uiState.collect {} }
             fun awaitCondition(predicate: () -> Boolean) {
@@ -562,6 +564,7 @@ class MarketAlertRadarTest {
             assertEquals(1, vm.uiState.value.marketRadarSummary.totalCount)
 
             collectJob.cancel()
+            vmStore.clear()
         } finally {
             Dispatchers.resetMain()
         }

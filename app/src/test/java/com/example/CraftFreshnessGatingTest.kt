@@ -405,7 +405,7 @@ class CraftFreshnessGatingTest {
                 marketClient = SaddlebagAndNewsClient(),
                 personalStore = personal,
                 clockMillis = { nowMs },
-                tickIntervalMs = Long.MAX_VALUE,
+                tickIntervalMs = 0L,
                 autoFetchOnInit = false,
                 marketHistoryStore = InMemoryMarketHistoryStore(),
                 marketLoader = { region, ruleset, faction, _ ->

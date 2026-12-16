@@ -294,7 +294,7 @@ class MaruViewModel(
             } else {
                 flow {
                     emit(marketClient.computeResetTimers(region, clockMillis()))
-                    if (tickIntervalMs > 0L) {
+                    if (tickIntervalMs in 1L until Long.MAX_VALUE) {
                         while (true) {
                             delay(tickIntervalMs)
                             emit(marketClient.computeResetTimers(region, clockMillis()))

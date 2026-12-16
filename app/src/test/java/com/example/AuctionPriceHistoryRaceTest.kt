@@ -213,17 +213,23 @@ class AuctionPriceHistoryRaceTest {
         val prefsName: String,
         val personalStore: SharedPreferencesPersonalStore,
         val store: GatedMarketHistoryStore,
+        val vmStore: androidx.lifecycle.ViewModelStore,
         val vm: MaruViewModel,
         val bundles: ArrayDeque<MarketFetchBundle>
     ) {
         fun close(context: Context) {
+            vmStore.clear()
             db.close()
             context.deleteDatabase(dbName)
             context.deleteSharedPreferences(prefsName)
         }
     }
 
-    private fun createHarness(tag: String, nowMs: Long = 1_750_000_000_000L): Harness {
+    private fun createHarness(
+        tag: String,
+        dispatcher: TestDispatcher,
+        nowMs: Long = 1_750_000_000_000L
+    ): Harness {
         val dbName = "maru_history_race_${tag}_${System.nanoTime()}.db"
         val prefsName = "maru_history_race_${tag}_${System.nanoTime()}"
         context.deleteDatabase(dbName)
@@ -250,9 +256,10 @@ class AuctionPriceHistoryRaceTest {
             }
             .build()
 
+        val vmStore = androidx.lifecycle.ViewModelStore()
         val vm = MaruViewModel(
             repository = repo,
-            marketClient = SaddlebagAndNewsClient(httpClient = offlineHttp),
+            marketClient = SaddlebagAndNewsClient(httpClient = offlineHttp, ioDispatcher = dispatcher),
             currentUserId = "local",
             personalStore = personalStore,
             clockMillis = { nowMs },
@@ -289,8 +296,9 @@ class AuctionPriceHistoryRaceTest {
             },
             marketHistoryStore = historyStore
         )
+        vmStore.put("vm", vm)
 
-        return Harness(db, dbName, prefsName, personalStore, historyStore, vm, bundles)
+        return Harness(db, dbName, prefsName, personalStore, historyStore, vmStore, vm, bundles)
     }
 
     private suspend fun seedItemPrice(
@@ -322,7 +330,7 @@ class AuctionPriceHistoryRaceTest {
     @Test
     fun switchingItemsRapidly_slowFirstItemCompletingAfterSecond_keepsSecondItemHistory() = runRaceTest { dispatcher ->
         val nowMs = 1_750_000_000_000L
-        val harness = createHarness("item_switch", nowMs)
+        val harness = createHarness("item_switch", dispatcher, nowMs)
         val uiJob = backgroundScope.launch(dispatcher) { harness.vm.uiState.collect() }
         try {
             val euNormalHorde = marketHistoryKey(WowRegion.EU, WowRuleset.Normal, WowFaction.HORDE)
@@ -363,7 +371,7 @@ class AuctionPriceHistoryRaceTest {
     @Test
     fun switchingMarketsRapidlyForSameItem_slowFirstMarketCompletingAfterSecond_keepsSecondMarketHistory() = runRaceTest { dispatcher ->
         val nowMs = 1_750_000_000_000L
-        val harness = createHarness("market_switch", nowMs)
+        val harness = createHarness("market_switch", dispatcher, nowMs)
         val uiJob = backgroundScope.launch(dispatcher) { harness.vm.uiState.collect() }
         try {
             val market1 = marketHistoryKey(WowRegion.EU, WowRuleset.Normal, WowFaction.HORDE)
@@ -405,7 +413,7 @@ class AuctionPriceHistoryRaceTest {
     @Test
     fun closingSheetWhileHistoryLoadPending_loadCompletingAfterDismiss_keepsSheetDismissedAndHistoryNull() = runRaceTest { dispatcher ->
         val nowMs = 1_750_000_000_000L
-        val harness = createHarness("dismiss_race", nowMs)
+        val harness = createHarness("dismiss_race", dispatcher, nowMs)
         val uiJob = backgroundScope.launch(dispatcher) { harness.vm.uiState.collect() }
         try {
             val euNormalHorde = marketHistoryKey(WowRegion.EU, WowRuleset.Normal, WowFaction.HORDE)
@@ -437,7 +445,7 @@ class AuctionPriceHistoryRaceTest {
     @Test
     fun marketRefreshReloadCompletingAfterItemSwitch_neverOverwritesNewerItemHistory() = runRaceTest { dispatcher ->
         val nowMs = 1_750_000_000_000L
-        val harness = createHarness("refresh_reload_race", nowMs)
+        val harness = createHarness("refresh_reload_race", dispatcher, nowMs)
         val uiJob = backgroundScope.launch(dispatcher) { harness.vm.uiState.collect() }
         try {
             val euNormalHorde = marketHistoryKey(WowRegion.EU, WowRuleset.Normal, WowFaction.HORDE)
@@ -524,7 +532,7 @@ class AuctionPriceHistoryRaceTest {
     @Test
     fun syncReloadWhileSameItemOpen_slowInitialReadDeliveredAfterSync_keepsNewestPriceHistory() = runRaceTest { dispatcher ->
         val nowMs = 1_750_000_000_000L
-        val harness = createHarness("sync_reload_same_item", nowMs)
+        val harness = createHarness("sync_reload_same_item", dispatcher, nowMs)
         val uiJob = backgroundScope.launch(dispatcher) { harness.vm.uiState.collect() }
         try {
             val euNormalHorde = marketHistoryKey(WowRegion.EU, WowRuleset.Normal, WowFaction.HORDE)
@@ -670,7 +678,7 @@ class AuctionPriceHistoryRaceTest {
     ) {
         val nowMs = 1_750_000_000_000L
         val hourMs = 60L * 60_000L
-        val harness = createHarness(tag, nowMs)
+        val harness = createHarness(tag, dispatcher, nowMs)
         val uiJob = backgroundScope.launch(dispatcher) { harness.vm.uiState.collect() }
         try {
             val marketA = marketHistoryKey(WowRegion.EU, WowRuleset.Normal, WowFaction.HORDE)

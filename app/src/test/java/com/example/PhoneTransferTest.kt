@@ -226,6 +226,7 @@ class PhoneTransferTest {
             repository = sourceRepo,
             marketClient = SaddlebagAndNewsClient(),
             personalStore = sourceStore,
+            tickIntervalMs = 0L,
             autoFetchOnInit = false,
             clockMillis = { t0 + 10_000L }
         )
@@ -241,6 +242,7 @@ class PhoneTransferTest {
             repository = targetRepo,
             marketClient = SaddlebagAndNewsClient(),
             personalStore = targetStore,
+            tickIntervalMs = 0L,
             autoFetchOnInit = false,
             clockMillis = { t0 + 20_000L }
         )
@@ -318,6 +320,7 @@ class PhoneTransferTest {
             repository = repo,
             marketClient = SaddlebagAndNewsClient(),
             personalStore = store,
+            tickIntervalMs = 0L,
             autoFetchOnInit = false
         )
 
@@ -341,8 +344,11 @@ class PhoneTransferTest {
     fun witaWandUpgrade_phoneTransferRoundTrip_doesNotReplayMilestone_andDetectsNextWand() = runTest {
         val mainDispatcher = UnconfinedTestDispatcher(testScheduler)
         Dispatchers.setMain(mainDispatcher)
-        val sourceDb = openFileDb("wita_src_${System.nanoTime()}.db")
-        val targetDb = openFileDb("wita_dst_${System.nanoTime()}.db")
+        val sourceDbName = "wita_src_${System.nanoTime()}.db"
+        val targetDbName = "wita_dst_${System.nanoTime()}.db"
+        val sourceDb = openFileDb(sourceDbName)
+        val targetDb = openFileDb(targetDbName)
+        val vmStore = androidx.lifecycle.ViewModelStore()
         try {
             var nowMs = 1_796_560_000_000L
             val witaUrl = "https://worldofwarcraft.blizzard.com/en-gb/forever/eu/armory/character/wita-pargur"
@@ -454,8 +460,10 @@ class PhoneTransferTest {
                     Result.success(ArmoryHttpResponse(200, armoryHtml))
                 },
                 clockMillis = { nowMs },
+                tickIntervalMs = 0L,
                 autoFetchOnInit = false
             )
+            vmStore.put("sourceVm", sourceVm)
             val sourceCollectJob = backgroundScope.launch(mainDispatcher) { sourceVm.uiState.collect() }
             advanceUntilIdle()
             assertEquals(witaBaseline.id, sourceVm.uiState.value.activeCharacter?.id)
@@ -497,8 +505,10 @@ class PhoneTransferTest {
                     Result.success(ArmoryHttpResponse(200, targetArmoryHtml))
                 },
                 clockMillis = { nowMs },
+                tickIntervalMs = 0L,
                 autoFetchOnInit = false
             )
+            vmStore.put("targetVm", targetVm)
             val targetCollectJob = backgroundScope.launch(mainDispatcher) { targetVm.uiState.collect() }
 
             targetVm.importPhoneTransferBundleJsonSuspend(exportedJson).getOrThrow()
@@ -578,8 +588,11 @@ class PhoneTransferTest {
             sourceCollectJob.cancel()
             targetCollectJob.cancel()
         } finally {
+            vmStore.clear()
             sourceDb.close()
             targetDb.close()
+            context.deleteDatabase(sourceDbName)
+            context.deleteDatabase(targetDbName)
             Dispatchers.resetMain()
         }
     }
