@@ -1729,11 +1729,11 @@ private fun GearUpgradeEntryCard(
                         )
                     ) {
                         Text(
-                            text = if (isUnverifiedRoll) {
-                                "Possible roll: ${rolls.bestRollLabel}"
-                            } else {
-                                "Best roll: ${rolls.bestRollLabel}"
-                            },
+                            text = RandomSuffixResolver.formatBestRollPillLabel(
+                                itemTitle = displayItemName,
+                                bestRollLabel = rolls.bestRollLabel,
+                                isUnverifiedRoll = isUnverifiedRoll
+                            ),
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.SemiBold,
                             color = rollAccent,

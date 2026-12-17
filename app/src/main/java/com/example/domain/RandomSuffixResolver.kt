@@ -480,6 +480,60 @@ object RandomSuffixResolver {
         )
     }
 
+    /**
+     * Formats the Gear card's best/possible roll pill without repeating the evaluated suffix name
+     * when [itemTitle] already includes it (e.g. `"Royal Boots of the Gorilla"` ->
+     * `"Possible roll: +10 Str, +10 Int"` instead of `"Possible roll: of the Gorilla · +10 Str, +10 Int"`).
+     * When [itemTitle] does not include the suffix, keeps the suffix name in the pill.
+     */
+    fun formatBestRollPillLabel(
+        itemTitle: String,
+        bestRollLabel: String,
+        isUnverifiedRoll: Boolean
+    ): String {
+        val prefix = if (isUnverifiedRoll) "Possible roll" else "Best roll"
+        val cleanRoll = bestRollLabel.trim()
+        if (cleanRoll.isEmpty()) return prefix
+
+        val bulletIdx = cleanRoll.indexOf(" · ")
+        val suffixPart: String
+        val statsPart: String?
+        if (bulletIdx > 0) {
+            suffixPart = cleanRoll.substring(0, bulletIdx).trim()
+            statsPart = cleanRoll.substring(bulletIdx + 3).trim().takeIf { it.isNotEmpty() }
+        } else {
+            val openIdx = cleanRoll.indexOf('(')
+            val closeIdx = cleanRoll.lastIndexOf(')')
+            if (openIdx > 0 && closeIdx > openIdx) {
+                suffixPart = cleanRoll.substring(0, openIdx).trim()
+                statsPart = cleanRoll.substring(openIdx + 1, closeIdx).trim().takeIf { it.isNotEmpty() }
+            } else {
+                suffixPart = cleanRoll
+                statsPart = null
+            }
+        }
+
+        val titleIncludesSuffix = if (suffixPart.isEmpty()) {
+            false
+        } else {
+            val matchIdx = itemTitle.indexOf(suffixPart, ignoreCase = true)
+            if (matchIdx < 0) {
+                false
+            } else {
+                val beforeOk = matchIdx == 0 || !itemTitle[matchIdx - 1].isLetterOrDigit()
+                val afterIdx = matchIdx + suffixPart.length
+                val afterOk = afterIdx == itemTitle.length || !itemTitle[afterIdx].isLetterOrDigit()
+                beforeOk && afterOk
+            }
+        }
+
+        return if (titleIncludesSuffix) {
+            if (statsPart != null) "$prefix: $statsPart" else prefix
+        } else {
+            "$prefix: $cleanRoll"
+        }
+    }
+
     private fun splitTopRollEntries(raw: String): List<String> {
         val result = mutableListOf<String>()
         var depth = 0

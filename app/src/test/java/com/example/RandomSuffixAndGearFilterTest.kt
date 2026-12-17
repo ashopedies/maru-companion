@@ -430,9 +430,15 @@ class RandomSuffixAndGearFilterTest {
             useUnmergedTree = true
         ).assertIsDisplayed()
         composeRule.onNode(
-            hasTestTag("gear_random_suffix_best_roll_10222") and hasText("Best roll: of the Gorilla · +10 Str, +10 Int"),
+            hasTestTag("gear_random_suffix_best_roll_10222") and hasText("Best roll: +10 Str, +10 Int"),
             useUnmergedTree = true
         ).assertIsDisplayed()
+        assertTrue(
+            composeRule.onAllNodes(
+                hasTestTag("gear_random_suffix_best_roll_10222") and hasText("of the Gorilla", substring = true),
+                useUnmergedTree = true
+            ).fetchSemanticsNodes().isEmpty()
+        )
         composeRule.onNode(
             hasTestTag("gear_random_suffix_runners_up_10222") and
                 hasText("Also good: of the Tiger (+10 Str/+10 Agi) · of the Falcon (+10 Agi/+10 Int)"),
@@ -1437,6 +1443,19 @@ class RandomSuffixAndGearFilterTest {
             hasTestTag("gear_random_suffix_best_roll_9912") and hasText("Possible roll:", substring = true),
             useUnmergedTree = true
         ).assertIsDisplayed()
+        val royalSuffix = unverifiedRoyal.evaluatedSuffixLabel
+        if (!royalSuffix.isNullOrBlank()) {
+            composeRule.onNode(
+                hasAnyAncestor(hasTestTag("gear_upgrade_card_9912")) and hasText("Royal Boots $royalSuffix"),
+                useUnmergedTree = true
+            ).assertIsDisplayed()
+            assertTrue(
+                composeRule.onAllNodes(
+                    hasTestTag("gear_random_suffix_best_roll_9912") and hasText(royalSuffix, substring = true),
+                    useUnmergedTree = true
+                ).fetchSemanticsNodes().isEmpty()
+            )
+        }
     }
 
     @Test
@@ -2361,6 +2380,50 @@ class RandomSuffixAndGearFilterTest {
             "Confirmed item must still win exact ties in auctionOfferComparator",
             10257,
             rankedTie.first().item.itemId
+        )
+    }
+
+    @Test
+    fun formatBestRollPillLabel_omitsDuplicateSuffixWhenIncludedInTitle_andKeepsFallbackOtherwise() {
+        assertEquals(
+            "Possible roll: +10 Str, +10 Int",
+            RandomSuffixResolver.formatBestRollPillLabel(
+                itemTitle = "Royal Boots of the Gorilla",
+                bestRollLabel = "of the Gorilla · +10 Str, +10 Int",
+                isUnverifiedRoll = true
+            )
+        )
+        assertEquals(
+            "Best roll: +10 Str, +10 Int",
+            RandomSuffixResolver.formatBestRollPillLabel(
+                itemTitle = "Nightshade Boots of the Gorilla",
+                bestRollLabel = "of the Gorilla · +10 Str, +10 Int",
+                isUnverifiedRoll = false
+            )
+        )
+        assertEquals(
+            "Possible roll: of the Gorilla · +10 Str, +10 Int",
+            RandomSuffixResolver.formatBestRollPillLabel(
+                itemTitle = "Royal Boots",
+                bestRollLabel = "of the Gorilla · +10 Str, +10 Int",
+                isUnverifiedRoll = true
+            )
+        )
+        assertEquals(
+            "Best roll: of the Owl · +5 Int, +5 Spi",
+            RandomSuffixResolver.formatBestRollPillLabel(
+                itemTitle = "Ring of the Owlbear",
+                bestRollLabel = "of the Owl · +5 Int, +5 Spi",
+                isUnverifiedRoll = false
+            )
+        )
+        assertEquals(
+            "Best roll: +24 Heal",
+            RandomSuffixResolver.formatBestRollPillLabel(
+                itemTitle = "Royal Boots of Healing",
+                bestRollLabel = "of Healing (+24 Heal)",
+                isUnverifiedRoll = false
+            )
         )
     }
 }
