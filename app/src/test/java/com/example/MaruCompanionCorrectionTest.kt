@@ -420,57 +420,60 @@ class MaruCompanionCorrectionTest {
     fun campfire_normal_motion_blink_does_not_queue_and_character_switch_resets_state() {
         var currentHero by mutableStateOf(witaPriest())
         composeRule.mainClock.autoAdvance = false
-
-        composeRule.setContent {
-            MaruTheme(darkTheme = true, activeClass = currentHero.wowClass, useClassColor = false) {
-                CompositionLocalProvider(LocalMaruMascot provides MaruMascotContext(currentHero.wowClass, true)) {
-                    CampfireScreen(
-                        uiState = MaruUiState(activeCharacter = currentHero, characters = listOf(witaPriest(), drugShaman())),
-                        onNavigateTab = {},
-                        onOpenGold = {},
-                        onPreviewFixInSim = { _, _ -> },
-                        onInspectMarketItem = {},
-                        onOpenQuickPriceCheck = {},
-                        reducedMotionOverride = false,
-                        nowMs = 1_796_560_000_000L
-                    )
+        try {
+            composeRule.setContent {
+                MaruTheme(darkTheme = true, activeClass = currentHero.wowClass, useClassColor = false) {
+                    CompositionLocalProvider(LocalMaruMascot provides MaruMascotContext(currentHero.wowClass, true)) {
+                        CampfireScreen(
+                            uiState = MaruUiState(activeCharacter = currentHero, characters = listOf(witaPriest(), drugShaman())),
+                            onNavigateTab = {},
+                            onOpenGold = {},
+                            onPreviewFixInSim = { _, _ -> },
+                            onInspectMarketItem = {},
+                            onOpenQuickPriceCheck = {},
+                            reducedMotionOverride = false,
+                            nowMs = 1_796_560_000_000L
+                        )
+                    }
                 }
             }
+
+            composeRule.mainClock.advanceTimeByFrame()
+            composeRule.onNodeWithTag("campfire_maru_tap_target").assert(
+                SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Maru watching by the hearth")
+            )
+
+            // Tap once -> immediately enters blink frame
+            composeRule.onNodeWithTag("campfire_maru_tap_target").performClick()
+            composeRule.mainClock.advanceTimeBy(40L)
+            composeRule.onNodeWithTag("campfire_maru_blink_frame", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithTag("campfire_maru_tap_target").assert(
+                SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Maru blinking")
+            )
+
+            // Rapid second tap during blink must NOT queue another blink or show any text pill
+            composeRule.onNodeWithTag("campfire_maru_tap_target").performClick()
+            composeRule.mainClock.advanceTimeBy(320L) // well past 240ms single blink
+            composeRule.mainClock.advanceTimeByFrame()
+            composeRule.onNodeWithTag("campfire_maru_blink_frame", useUnmergedTree = true).assertDoesNotExist()
+            composeRule.onNodeWithTag("campfire_maru_tap_target").assert(
+                SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Maru watching by the hearth")
+            )
+            composeRule.onNodeWithTag("campfire_maru_reaction", useUnmergedTree = true).assertDoesNotExist()
+
+            // Tap again and immediately switch character mid-blink -> new character opens cleanly un-stuck
+            composeRule.onNodeWithTag("campfire_maru_tap_target").performClick()
+            composeRule.mainClock.advanceTimeBy(30L)
+            composeRule.onNodeWithTag("campfire_maru_blink_frame", useUnmergedTree = true).assertIsDisplayed()
+            currentHero = drugShaman()
+            composeRule.mainClock.advanceTimeByFrame()
+            composeRule.onNodeWithTag("campfire_maru_blink_frame", useUnmergedTree = true).assertDoesNotExist()
+            composeRule.onNodeWithTag("campfire_maru_tap_target").assert(
+                SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Maru watching by the hearth")
+            )
+        } finally {
+            composeRule.mainClock.autoAdvance = true
         }
-
-        composeRule.mainClock.advanceTimeByFrame()
-        composeRule.onNodeWithTag("campfire_maru_tap_target").assert(
-            SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Maru watching by the hearth")
-        )
-
-        // Tap once -> immediately enters blink frame
-        composeRule.onNodeWithTag("campfire_maru_tap_target").performClick()
-        composeRule.mainClock.advanceTimeBy(40L)
-        composeRule.onNodeWithTag("campfire_maru_blink_frame", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNodeWithTag("campfire_maru_tap_target").assert(
-            SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Maru blinking")
-        )
-
-        // Rapid second tap during blink must NOT queue another blink or show any text pill
-        composeRule.onNodeWithTag("campfire_maru_tap_target").performClick()
-        composeRule.mainClock.advanceTimeBy(320L) // well past 240ms single blink
-        composeRule.mainClock.advanceTimeByFrame()
-        composeRule.onNodeWithTag("campfire_maru_blink_frame", useUnmergedTree = true).assertDoesNotExist()
-        composeRule.onNodeWithTag("campfire_maru_tap_target").assert(
-            SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Maru watching by the hearth")
-        )
-        composeRule.onNodeWithTag("campfire_maru_reaction", useUnmergedTree = true).assertDoesNotExist()
-
-        // Tap again and immediately switch character mid-blink -> new character opens cleanly un-stuck
-        composeRule.onNodeWithTag("campfire_maru_tap_target").performClick()
-        composeRule.mainClock.advanceTimeBy(30L)
-        composeRule.onNodeWithTag("campfire_maru_blink_frame", useUnmergedTree = true).assertIsDisplayed()
-        currentHero = drugShaman()
-        composeRule.mainClock.advanceTimeByFrame()
-        composeRule.onNodeWithTag("campfire_maru_blink_frame", useUnmergedTree = true).assertDoesNotExist()
-        composeRule.onNodeWithTag("campfire_maru_tap_target").assert(
-            SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Maru watching by the hearth")
-        )
     }
 
     @Test

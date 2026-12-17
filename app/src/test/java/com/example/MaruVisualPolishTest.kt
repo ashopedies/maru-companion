@@ -395,30 +395,34 @@ class MaruVisualPolishTest {
         )
 
         composeRule.mainClock.autoAdvance = false
-        composeRule.setContent {
-            MaruTheme(darkTheme = true, activeClass = WowClass.SHAMAN, useClassColor = false) {
-                CompositionLocalProvider(LocalMaruMascot provides MaruMascotContext(WowClass.SHAMAN, true)) {
-                    CampfireScreen(
-                        uiState = state,
-                        onNavigateTab = {},
-                        onOpenGold = {},
-                        onPreviewFixInSim = { _, _ -> },
-                        onInspectMarketItem = {},
-                        onOpenQuickPriceCheck = {},
-                        reducedMotionOverride = false,
-                        isOfflineOverride = false,
-                        nowMs = anchorMs
-                    )
+        try {
+            composeRule.setContent {
+                MaruTheme(darkTheme = true, activeClass = WowClass.SHAMAN, useClassColor = false) {
+                    CompositionLocalProvider(LocalMaruMascot provides MaruMascotContext(WowClass.SHAMAN, true)) {
+                        CampfireScreen(
+                            uiState = state,
+                            onNavigateTab = {},
+                            onOpenGold = {},
+                            onPreviewFixInSim = { _, _ -> },
+                            onInspectMarketItem = {},
+                            onOpenQuickPriceCheck = {},
+                            reducedMotionOverride = false,
+                            isOfflineOverride = false,
+                            nowMs = anchorMs
+                        )
+                    }
                 }
             }
+            composeRule.mainClock.advanceTimeBy(100)
+
+            composeRule.onNodeWithTag("campfire_ambient_effects_active", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithTag("campfire_maru_tap_target").performTouchInput { longClick() }
+            composeRule.mainClock.advanceTimeBy(120)
+
+            composeRule.onNodeWithTag("campfire_pet_spark_effect", useUnmergedTree = true).assertIsDisplayed()
+        } finally {
+            composeRule.mainClock.autoAdvance = true
         }
-        composeRule.mainClock.advanceTimeBy(100)
-
-        composeRule.onNodeWithTag("campfire_ambient_effects_active", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNodeWithTag("campfire_maru_tap_target").performTouchInput { longClick() }
-        composeRule.mainClock.advanceTimeBy(120)
-
-        composeRule.onNodeWithTag("campfire_pet_spark_effect", useUnmergedTree = true).assertIsDisplayed()
     }
 
     @Test
@@ -444,39 +448,43 @@ class MaruVisualPolishTest {
         var syncInvoked = false
 
         composeRule.mainClock.autoAdvance = false
-        composeRule.setContent {
-            MaruTheme(darkTheme = true, activeClass = WowClass.SHAMAN, useClassColor = false) {
-                CompositionLocalProvider(LocalMaruMascot provides MaruMascotContext(WowClass.SHAMAN, true)) {
-                    CampfireScreen(
-                        uiState = state,
-                        onNavigateTab = {},
-                        onOpenGold = {},
-                        onPreviewFixInSim = { _, _ -> },
-                        onInspectMarketItem = {},
-                        onOpenQuickPriceCheck = {},
-                        onSync = { syncInvoked = true },
-                        reducedMotionOverride = false,
-                        isOfflineOverride = false,
-                        nowMs = anchorMs
-                    )
+        try {
+            composeRule.setContent {
+                MaruTheme(darkTheme = true, activeClass = WowClass.SHAMAN, useClassColor = false) {
+                    CompositionLocalProvider(LocalMaruMascot provides MaruMascotContext(WowClass.SHAMAN, true)) {
+                        CampfireScreen(
+                            uiState = state,
+                            onNavigateTab = {},
+                            onOpenGold = {},
+                            onPreviewFixInSim = { _, _ -> },
+                            onInspectMarketItem = {},
+                            onOpenQuickPriceCheck = {},
+                            onSync = { syncInvoked = true },
+                            reducedMotionOverride = false,
+                            isOfflineOverride = false,
+                            nowMs = anchorMs
+                        )
+                    }
                 }
             }
+            composeRule.mainClock.advanceTimeBy(100)
+
+            composeRule.onAllNodesWithTag("campfire_sync_ember_burst", useUnmergedTree = true).assertCountEquals(0)
+            composeRule.onNodeWithTag("campfire_header_sync_all").performClick()
+            composeRule.mainClock.advanceTimeBy(160)
+
+            assertTrue(syncInvoked)
+            composeRule.onNodeWithTag("campfire_sync_ember_burst", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithTag("campfire_maru_quiet_peek", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onAllNodesWithTag("campfire_sleep_blink_effect", useUnmergedTree = true).assertCountEquals(0)
+
+            // Tapping Maru directly should display the sleepy z Z overlay
+            composeRule.onNodeWithTag("campfire_maru_tap_target").performClick()
+            composeRule.mainClock.advanceTimeBy(160)
+            composeRule.onNodeWithTag("campfire_sleep_blink_effect", useUnmergedTree = true).assertIsDisplayed()
+        } finally {
+            composeRule.mainClock.autoAdvance = true
         }
-        composeRule.mainClock.advanceTimeBy(100)
-
-        composeRule.onAllNodesWithTag("campfire_sync_ember_burst", useUnmergedTree = true).assertCountEquals(0)
-        composeRule.onNodeWithTag("campfire_header_sync_all").performClick()
-        composeRule.mainClock.advanceTimeBy(160)
-
-        assertTrue(syncInvoked)
-        composeRule.onNodeWithTag("campfire_sync_ember_burst", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNodeWithTag("campfire_maru_quiet_peek", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onAllNodesWithTag("campfire_sleep_blink_effect", useUnmergedTree = true).assertCountEquals(0)
-
-        // Tapping Maru directly should display the sleepy z Z overlay
-        composeRule.onNodeWithTag("campfire_maru_tap_target").performClick()
-        composeRule.mainClock.advanceTimeBy(160)
-        composeRule.onNodeWithTag("campfire_sleep_blink_effect", useUnmergedTree = true).assertIsDisplayed()
     }
 
     @Test

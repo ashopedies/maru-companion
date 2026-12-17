@@ -280,58 +280,62 @@ class HearthCompanionRedesignTest {
         )
 
         composeRule.mainClock.autoAdvance = false
-        composeRule.setContent {
-            MaruTheme(darkTheme = true, activeClass = WowClass.SHAMAN, useClassColor = false) {
-                CompositionLocalProvider(LocalMaruMascot provides MaruMascotContext(WowClass.SHAMAN, true)) {
-                    CampfireScreen(
-                        uiState = quietState,
-                        onNavigateTab = {},
-                        onOpenGold = {},
-                        onPreviewFixInSim = { _, _ -> },
-                        onInspectMarketItem = {},
-                        onOpenQuickPriceCheck = {},
-                        reducedMotionOverride = false,
-                        isOfflineOverride = false,
-                        nowMs = sampleNowMs
-                    )
+        try {
+            composeRule.setContent {
+                MaruTheme(darkTheme = true, activeClass = WowClass.SHAMAN, useClassColor = false) {
+                    CompositionLocalProvider(LocalMaruMascot provides MaruMascotContext(WowClass.SHAMAN, true)) {
+                        CampfireScreen(
+                            uiState = quietState,
+                            onNavigateTab = {},
+                            onOpenGold = {},
+                            onPreviewFixInSim = { _, _ -> },
+                            onInspectMarketItem = {},
+                            onOpenQuickPriceCheck = {},
+                            reducedMotionOverride = false,
+                            isOfflineOverride = false,
+                            nowMs = sampleNowMs
+                        )
+                    }
                 }
             }
+
+            composeRule.mainClock.advanceTimeByFrame()
+            composeRule.onNodeWithTag("campfire_maru_quiet_sleep", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithTag("campfire_maru_tap_target").assert(
+                SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Maru curled asleep by the hearth")
+            )
+            // Strictly caption-free quiet sleep
+            composeRule.onNodeWithText("Oh, it's you", substring = true, useUnmergedTree = true).assertDoesNotExist()
+            composeRule.onNodeWithText("Ear flick", substring = true, useUnmergedTree = true).assertDoesNotExist()
+            composeRule.onNodeWithTag("campfire_maru_reaction", useUnmergedTree = true).assertDoesNotExist()
+            composeRule.onNodeWithTag("campfire_arrival_greeting", useUnmergedTree = true).assertDoesNotExist()
+            captureUiPng("01_hearth_quiet_sleeping_360dp.png")
+
+            // Tap sleeping Maru -> triggers ~900ms sleepy blink/peek reaction WITHOUT waking Maru or showing captions
+            composeRule.onNodeWithTag("campfire_maru_tap_target").performClick()
+            composeRule.mainClock.advanceTimeBy(120L)
+            composeRule.mainClock.advanceTimeByFrame()
+            composeRule.onNodeWithTag("campfire_maru_quiet_peek", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithTag("campfire_sleep_blink_effect", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onAllNodesWithTag("campfire_class_maru_art", useUnmergedTree = true).assertCountEquals(0)
+            composeRule.onNodeWithTag("campfire_maru_tap_target").assert(
+                SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Maru peeking sleepily from the hearth rug")
+            )
+            composeRule.onNodeWithText("Oh, it's you", substring = true, useUnmergedTree = true).assertDoesNotExist()
+
+            // Rapid second tap during sleepy peek must not queue or wake; settles cleanly back into Quiet Sleep after ~900ms
+            composeRule.onNodeWithTag("campfire_maru_tap_target").performClick()
+            composeRule.mainClock.advanceTimeBy(880L)
+            composeRule.mainClock.advanceTimeByFrame()
+            composeRule.onNodeWithTag("campfire_maru_quiet_sleep", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onAllNodesWithTag("campfire_sleep_blink_effect", useUnmergedTree = true).assertCountEquals(0)
+            composeRule.onAllNodesWithTag("campfire_class_maru_art", useUnmergedTree = true).assertCountEquals(0)
+            composeRule.onNodeWithTag("campfire_maru_tap_target").assert(
+                SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Maru curled asleep by the hearth")
+            )
+        } finally {
+            composeRule.mainClock.autoAdvance = true
         }
-
-        composeRule.mainClock.advanceTimeByFrame()
-        composeRule.onNodeWithTag("campfire_maru_quiet_sleep", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNodeWithTag("campfire_maru_tap_target").assert(
-            SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Maru curled asleep by the hearth")
-        )
-        // Strictly caption-free quiet sleep
-        composeRule.onNodeWithText("Oh, it's you", substring = true, useUnmergedTree = true).assertDoesNotExist()
-        composeRule.onNodeWithText("Ear flick", substring = true, useUnmergedTree = true).assertDoesNotExist()
-        composeRule.onNodeWithTag("campfire_maru_reaction", useUnmergedTree = true).assertDoesNotExist()
-        composeRule.onNodeWithTag("campfire_arrival_greeting", useUnmergedTree = true).assertDoesNotExist()
-        captureUiPng("01_hearth_quiet_sleeping_360dp.png")
-
-        // Tap sleeping Maru -> triggers ~900ms sleepy blink/peek reaction WITHOUT waking Maru or showing captions
-        composeRule.onNodeWithTag("campfire_maru_tap_target").performClick()
-        composeRule.mainClock.advanceTimeBy(120L)
-        composeRule.mainClock.advanceTimeByFrame()
-        composeRule.onNodeWithTag("campfire_maru_quiet_peek", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNodeWithTag("campfire_sleep_blink_effect", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onAllNodesWithTag("campfire_class_maru_art", useUnmergedTree = true).assertCountEquals(0)
-        composeRule.onNodeWithTag("campfire_maru_tap_target").assert(
-            SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Maru peeking sleepily from the hearth rug")
-        )
-        composeRule.onNodeWithText("Oh, it's you", substring = true, useUnmergedTree = true).assertDoesNotExist()
-
-        // Rapid second tap during sleepy peek must not queue or wake; settles cleanly back into Quiet Sleep after ~900ms
-        composeRule.onNodeWithTag("campfire_maru_tap_target").performClick()
-        composeRule.mainClock.advanceTimeBy(880L)
-        composeRule.mainClock.advanceTimeByFrame()
-        composeRule.onNodeWithTag("campfire_maru_quiet_sleep", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onAllNodesWithTag("campfire_sleep_blink_effect", useUnmergedTree = true).assertCountEquals(0)
-        composeRule.onAllNodesWithTag("campfire_class_maru_art", useUnmergedTree = true).assertCountEquals(0)
-        composeRule.onNodeWithTag("campfire_maru_tap_target").assert(
-            SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Maru curled asleep by the hearth")
-        )
     }
 
     @Test
@@ -769,43 +773,47 @@ class HearthCompanionRedesignTest {
         )
 
         composeRule.mainClock.autoAdvance = false
-        composeRule.setContent {
-            MaruTheme(darkTheme = true, activeClass = WowClass.MAGE, useClassColor = false) {
-                CompositionLocalProvider(LocalMaruMascot provides MaruMascotContext(WowClass.MAGE, true)) {
-                    CampfireScreen(
-                        uiState = state,
-                        onNavigateTab = {},
-                        onOpenGold = {},
-                        onPreviewFixInSim = { _, _ -> },
-                        onInspectMarketItem = {},
-                        onOpenQuickPriceCheck = {},
-                        reducedMotionOverride = false,
-                        isOfflineOverride = false,
-                        nowMs = sampleNowMs
-                    )
+        try {
+            composeRule.setContent {
+                MaruTheme(darkTheme = true, activeClass = WowClass.MAGE, useClassColor = false) {
+                    CompositionLocalProvider(LocalMaruMascot provides MaruMascotContext(WowClass.MAGE, true)) {
+                        CampfireScreen(
+                            uiState = state,
+                            onNavigateTab = {},
+                            onOpenGold = {},
+                            onPreviewFixInSim = { _, _ -> },
+                            onInspectMarketItem = {},
+                            onOpenQuickPriceCheck = {},
+                            reducedMotionOverride = false,
+                            isOfflineOverride = false,
+                            nowMs = sampleNowMs
+                        )
+                    }
                 }
             }
-        }
 
-        composeRule.mainClock.advanceTimeByFrame()
-        composeRule.onNodeWithTag("campfire_ambient_effects_active", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onAllNodesWithTag("campfire_ambient_effects_frozen", useUnmergedTree = true).assertCountEquals(0)
+            composeRule.mainClock.advanceTimeByFrame()
+            composeRule.onNodeWithTag("campfire_ambient_effects_active", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onAllNodesWithTag("campfire_ambient_effects_frozen", useUnmergedTree = true).assertCountEquals(0)
 
-        composeRule.onAllNodesWithTag("hearth_keepsake_shelf", useUnmergedTree = true).assertCountEquals(0)
-        assertEquals(16, HearthKeepsakeKind.entries.size)
-        val kindsWithPaintedRaster = setOf(
-            HearthKeepsakeKind.LEVEL_40_BRIDLE,
-            HearthKeepsakeKind.LEVEL_60_CREST,
-            HearthKeepsakeKind.PROF_ALCHEMY_300
-        )
-        HearthKeepsakeKind.entries.forEach { kind ->
-            composeRule.onAllNodesWithTag("hearth_keepsake_${kind.name.lowercase()}", useUnmergedTree = true).assertCountEquals(0)
-            if (kind in kindsWithPaintedRaster) {
-                composeRule.onNodeWithTag("campfire_quiet_keepsake_overlay_${kind.name.lowercase()}", useUnmergedTree = true).assertIsDisplayed()
-            } else {
-                // Milestones without a painted WebP sprite leave the Hearth painting clean (zero flat icons/placeholders)
-                composeRule.onAllNodesWithTag("campfire_quiet_keepsake_overlay_${kind.name.lowercase()}", useUnmergedTree = true).assertCountEquals(0)
+            composeRule.onAllNodesWithTag("hearth_keepsake_shelf", useUnmergedTree = true).assertCountEquals(0)
+            assertEquals(16, HearthKeepsakeKind.entries.size)
+            val kindsWithPaintedRaster = setOf(
+                HearthKeepsakeKind.LEVEL_40_BRIDLE,
+                HearthKeepsakeKind.LEVEL_60_CREST,
+                HearthKeepsakeKind.PROF_ALCHEMY_300
+            )
+            HearthKeepsakeKind.entries.forEach { kind ->
+                composeRule.onAllNodesWithTag("hearth_keepsake_${kind.name.lowercase()}", useUnmergedTree = true).assertCountEquals(0)
+                if (kind in kindsWithPaintedRaster) {
+                    composeRule.onNodeWithTag("campfire_quiet_keepsake_overlay_${kind.name.lowercase()}", useUnmergedTree = true).assertIsDisplayed()
+                } else {
+                    // Milestones without a painted WebP sprite leave the Hearth painting clean (zero flat icons/placeholders)
+                    composeRule.onAllNodesWithTag("campfire_quiet_keepsake_overlay_${kind.name.lowercase()}", useUnmergedTree = true).assertCountEquals(0)
+                }
             }
+        } finally {
+            composeRule.mainClock.autoAdvance = true
         }
     }
 
@@ -1662,55 +1670,59 @@ class HearthCompanionRedesignTest {
     fun tapping_awake_maru_triggers_hearth_spark_reaction_preserving_blink_and_active_class_scene() {
         val wita = witaHero(oldWand)
         composeRule.mainClock.autoAdvance = false
-        composeRule.setContent {
-            // First meeting (no baseline) renders awake active Priest Campfire scene (which has dedicated blink frame)
-            MaruTheme(darkTheme = true, activeClass = WowClass.PRIEST, useClassColor = false) {
-                CompositionLocalProvider(LocalMaruMascot provides MaruMascotContext(WowClass.PRIEST, true)) {
-                    CampfireScreen(
-                        uiState = MaruUiState(
-                            activeCharacter = wita,
-                            characters = listOf(wita),
-                            region = WowRegion.EU,
-                            ruleset = WowRuleset.Normal,
-                            faction = WowFaction.HORDE
-                        ),
-                        onNavigateTab = {},
-                        onOpenGold = {},
-                        onPreviewFixInSim = { _, _ -> },
-                        onInspectMarketItem = {},
-                        onOpenQuickPriceCheck = {},
-                        reducedMotionOverride = false,
-                        isOfflineOverride = false,
-                        nowMs = sampleNowMs
-                    )
+        try {
+            composeRule.setContent {
+                // First meeting (no baseline) renders awake active Priest Campfire scene (which has dedicated blink frame)
+                MaruTheme(darkTheme = true, activeClass = WowClass.PRIEST, useClassColor = false) {
+                    CompositionLocalProvider(LocalMaruMascot provides MaruMascotContext(WowClass.PRIEST, true)) {
+                        CampfireScreen(
+                            uiState = MaruUiState(
+                                activeCharacter = wita,
+                                characters = listOf(wita),
+                                region = WowRegion.EU,
+                                ruleset = WowRuleset.Normal,
+                                faction = WowFaction.HORDE
+                            ),
+                            onNavigateTab = {},
+                            onOpenGold = {},
+                            onPreviewFixInSim = { _, _ -> },
+                            onInspectMarketItem = {},
+                            onOpenQuickPriceCheck = {},
+                            reducedMotionOverride = false,
+                            isOfflineOverride = false,
+                            nowMs = sampleNowMs
+                        )
+                    }
                 }
             }
+
+            composeRule.mainClock.advanceTimeByFrame()
+            composeRule.onNodeWithTag("campfire_class_maru_art", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onAllNodesWithTag("campfire_awake_tap_effect", useUnmergedTree = true).assertCountEquals(0)
+
+            // Tap awake Maru -> triggers both existing blink frame AND ~720ms atmospheric hearth/totem light pulse while staying awake
+            composeRule.onNodeWithTag("campfire_maru_tap_target").performClick()
+            composeRule.mainClock.advanceTimeBy(48L)
+            composeRule.mainClock.advanceTimeByFrame()
+            composeRule.onNodeWithTag("campfire_maru_blink_frame", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithTag("campfire_awake_tap_effect", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onAllNodesWithTag("campfire_maru_quiet_sleep", useUnmergedTree = true).assertCountEquals(0)
+
+            // After blink ends (~320ms), active class art is back while warm hearth light bloom is still fading smoothly
+            composeRule.mainClock.advanceTimeBy(320L)
+            composeRule.mainClock.advanceTimeByFrame()
+            composeRule.onNodeWithTag("campfire_class_maru_art", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithTag("campfire_awake_tap_effect", useUnmergedTree = true).assertIsDisplayed()
+
+            // After ~720ms total, hearth light bloom finishes and Maru remains cleanly in his active class scene
+            composeRule.mainClock.advanceTimeBy(520L)
+            composeRule.mainClock.advanceTimeByFrame()
+            composeRule.onNodeWithTag("campfire_class_maru_art", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onAllNodesWithTag("campfire_awake_tap_effect", useUnmergedTree = true).assertCountEquals(0)
+            composeRule.onAllNodesWithTag("campfire_maru_quiet_sleep", useUnmergedTree = true).assertCountEquals(0)
+        } finally {
+            composeRule.mainClock.autoAdvance = true
         }
-
-        composeRule.mainClock.advanceTimeByFrame()
-        composeRule.onNodeWithTag("campfire_class_maru_art", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onAllNodesWithTag("campfire_awake_tap_effect", useUnmergedTree = true).assertCountEquals(0)
-
-        // Tap awake Maru -> triggers both existing blink frame AND ~720ms atmospheric hearth/totem light pulse while staying awake
-        composeRule.onNodeWithTag("campfire_maru_tap_target").performClick()
-        composeRule.mainClock.advanceTimeBy(48L)
-        composeRule.mainClock.advanceTimeByFrame()
-        composeRule.onNodeWithTag("campfire_maru_blink_frame", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNodeWithTag("campfire_awake_tap_effect", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onAllNodesWithTag("campfire_maru_quiet_sleep", useUnmergedTree = true).assertCountEquals(0)
-
-        // After blink ends (~320ms), active class art is back while warm hearth light bloom is still fading smoothly
-        composeRule.mainClock.advanceTimeBy(320L)
-        composeRule.mainClock.advanceTimeByFrame()
-        composeRule.onNodeWithTag("campfire_class_maru_art", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNodeWithTag("campfire_awake_tap_effect", useUnmergedTree = true).assertIsDisplayed()
-
-        // After ~720ms total, hearth light bloom finishes and Maru remains cleanly in his active class scene
-        composeRule.mainClock.advanceTimeBy(520L)
-        composeRule.mainClock.advanceTimeByFrame()
-        composeRule.onNodeWithTag("campfire_class_maru_art", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onAllNodesWithTag("campfire_awake_tap_effect", useUnmergedTree = true).assertCountEquals(0)
-        composeRule.onAllNodesWithTag("campfire_maru_quiet_sleep", useUnmergedTree = true).assertCountEquals(0)
     }
 
     @Test

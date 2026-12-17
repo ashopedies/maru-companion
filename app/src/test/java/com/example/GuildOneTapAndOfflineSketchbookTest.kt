@@ -902,81 +902,85 @@ class GuildOneTapAndOfflineSketchbookTest {
         val currentHero = mutableStateOf(wita)
 
         composeRule.mainClock.autoAdvance = false
-        composeRule.setContent {
-            val hero = currentHero.value
-            MaruTheme(darkTheme = true, activeClass = hero.wowClass, useClassColor = false) {
-                CompositionLocalProvider(LocalMaruMascot provides MaruMascotContext(hero.wowClass, true)) {
-                    CampfireScreen(
-                        uiState = baseState.copy(activeCharacter = hero),
-                        onNavigateTab = {},
-                        onOpenGold = {},
-                        onPreviewFixInSim = { _, _ -> },
-                        onInspectMarketItem = {},
-                        onOpenQuickPriceCheck = {},
-                        reducedMotionOverride = true,
-                        isOfflineOverride = true,
-                        nowMs = fixedNowMs
-                    )
+        try {
+            composeRule.setContent {
+                val hero = currentHero.value
+                MaruTheme(darkTheme = true, activeClass = hero.wowClass, useClassColor = false) {
+                    CompositionLocalProvider(LocalMaruMascot provides MaruMascotContext(hero.wowClass, true)) {
+                        CampfireScreen(
+                            uiState = baseState.copy(activeCharacter = hero),
+                            onNavigateTab = {},
+                            onOpenGold = {},
+                            onPreviewFixInSim = { _, _ -> },
+                            onInspectMarketItem = {},
+                            onOpenQuickPriceCheck = {},
+                            reducedMotionOverride = true,
+                            isOfflineOverride = true,
+                            nowMs = fixedNowMs
+                        )
+                    }
                 }
             }
+
+            // 1. Offline Wita opens to quiet sleeping Maru + caption-free sleep -> peek -> sleep
+            composeRule.mainClock.advanceTimeByFrame()
+            composeRule.onNodeWithTag("campfire_offline_badge", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithTag("campfire_maru_quiet_sleep", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithTag("campfire_arrival_greeting", useUnmergedTree = true).assertDoesNotExist()
+            composeRule.onNodeWithTag("campfire_maru_tap_target").performClick()
+            composeRule.waitForIdle()
+            composeRule.mainClock.advanceTimeBy(300L)
+            composeRule.mainClock.advanceTimeByFrame()
+            composeRule.onNodeWithTag("campfire_maru_quiet_peek", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithTag("campfire_maru_reaction", useUnmergedTree = true).assertDoesNotExist()
+
+            // 2. Re-enable autoAdvance cleanly for ModalBottomSheet transitions -> Wita's Sketchbook opens Page 1 of 3
+            composeRule.mainClock.autoAdvance = true
+            composeRule.onNodeWithTag("campfire_sketchbook_btn").performScrollTo().performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("maru_sketchbook_sheet").assertIsDisplayed()
+            composeRule.onNodeWithTag("sketchbook_page_indicator").assertTextContains("Page 1 of 3")
+            composeRule.onNodeWithTag("sketchbook_memory_${witaWandMemory.id}").assertIsDisplayed()
+            composeRule.onNodeWithTag("sketchbook_page_score_delta", useUnmergedTree = true).assertTextContains("+14.35 pts", substring = true)
+
+            captureUiPng("07_sketchbook_wand_page_360dp.png", includeDialogs = true)
+
+            // 3. Turn to Page 2 (missing scoreDeltaPoints) -> must NEVER fabricate a number
+            composeRule.onNodeWithTag("sketchbook_next_page_btn").performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("sketchbook_page_indicator").assertTextContains("Page 2 of 3")
+            composeRule.onNodeWithTag("sketchbook_page_score_delta", useUnmergedTree = true).assertTextContains("unavailable", substring = true)
+
+            // Turn back to Page 1 -> inspect wand comparison -> dismiss -> returns straight to Page 1!
+            composeRule.onNodeWithTag("sketchbook_prev_page_btn").performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("sketchbook_inspect_gear_btn").performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("item_sheet_compare_view", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onAllNodes(hasText("Excavation Rod", substring = true), useUnmergedTree = true).onFirst().assertIsDisplayed()
+            composeRule.onNodeWithTag("item_sheet_close_button", useUnmergedTree = true).performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("maru_sketchbook_sheet").assertIsDisplayed()
+            composeRule.onNodeWithTag("sketchbook_page_indicator").assertTextContains("Page 1 of 3")
+            composeRule.onNodeWithTag("sketchbook_memory_${witaWandMemory.id}").assertIsDisplayed()
+            composeRule.onNodeWithTag("close_sketchbook_sheet").performClick()
+            composeRule.waitForIdle()
+
+            // 4. Switch active character to Drug -> opening Sketchbook prefers Drug's Alchemy memory as Page 1, and "All pages" works
+            composeRule.runOnUiThread { currentHero.value = drug }
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("campfire_sketchbook_btn").performScrollTo().performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("sketchbook_page_indicator").assertTextContains("Page 1 of 3")
+            composeRule.onNodeWithTag("sketchbook_memory_${drugAlchemyMemory.id}").assertIsDisplayed()
+            composeRule.onNodeWithTag("sketchbook_view_mode_toggle").performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("sketchbook_index_${witaWandMemory.id}").performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("sketchbook_memory_${witaWandMemory.id}").assertIsDisplayed()
+        } finally {
+            composeRule.mainClock.autoAdvance = true
         }
-
-        // 1. Offline Wita opens to quiet sleeping Maru + caption-free sleep -> peek -> sleep
-        composeRule.mainClock.advanceTimeByFrame()
-        composeRule.onNodeWithTag("campfire_offline_badge", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNodeWithTag("campfire_maru_quiet_sleep", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNodeWithTag("campfire_arrival_greeting", useUnmergedTree = true).assertDoesNotExist()
-        composeRule.onNodeWithTag("campfire_maru_tap_target").performClick()
-        composeRule.waitForIdle()
-        composeRule.mainClock.advanceTimeBy(300L)
-        composeRule.mainClock.advanceTimeByFrame()
-        composeRule.onNodeWithTag("campfire_maru_quiet_peek", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNodeWithTag("campfire_maru_reaction", useUnmergedTree = true).assertDoesNotExist()
-
-        // 2. Re-enable autoAdvance cleanly for ModalBottomSheet transitions -> Wita's Sketchbook opens Page 1 of 3
-        composeRule.mainClock.autoAdvance = true
-        composeRule.onNodeWithTag("campfire_sketchbook_btn").performScrollTo().performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("maru_sketchbook_sheet").assertIsDisplayed()
-        composeRule.onNodeWithTag("sketchbook_page_indicator").assertTextContains("Page 1 of 3")
-        composeRule.onNodeWithTag("sketchbook_memory_${witaWandMemory.id}").assertIsDisplayed()
-        composeRule.onNodeWithTag("sketchbook_page_score_delta", useUnmergedTree = true).assertTextContains("+14.35 pts", substring = true)
-
-        captureUiPng("07_sketchbook_wand_page_360dp.png", includeDialogs = true)
-
-        // 3. Turn to Page 2 (missing scoreDeltaPoints) -> must NEVER fabricate a number
-        composeRule.onNodeWithTag("sketchbook_next_page_btn").performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("sketchbook_page_indicator").assertTextContains("Page 2 of 3")
-        composeRule.onNodeWithTag("sketchbook_page_score_delta", useUnmergedTree = true).assertTextContains("unavailable", substring = true)
-
-        // Turn back to Page 1 -> inspect wand comparison -> dismiss -> returns straight to Page 1!
-        composeRule.onNodeWithTag("sketchbook_prev_page_btn").performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("sketchbook_inspect_gear_btn").performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("item_sheet_compare_view", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onAllNodes(hasText("Excavation Rod", substring = true), useUnmergedTree = true).onFirst().assertIsDisplayed()
-        composeRule.onNodeWithTag("item_sheet_close_button", useUnmergedTree = true).performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("maru_sketchbook_sheet").assertIsDisplayed()
-        composeRule.onNodeWithTag("sketchbook_page_indicator").assertTextContains("Page 1 of 3")
-        composeRule.onNodeWithTag("sketchbook_memory_${witaWandMemory.id}").assertIsDisplayed()
-        composeRule.onNodeWithTag("close_sketchbook_sheet").performClick()
-        composeRule.waitForIdle()
-
-        // 4. Switch active character to Drug -> opening Sketchbook prefers Drug's Alchemy memory as Page 1, and "All pages" works
-        composeRule.runOnUiThread { currentHero.value = drug }
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("campfire_sketchbook_btn").performScrollTo().performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("sketchbook_page_indicator").assertTextContains("Page 1 of 3")
-        composeRule.onNodeWithTag("sketchbook_memory_${drugAlchemyMemory.id}").assertIsDisplayed()
-        composeRule.onNodeWithTag("sketchbook_view_mode_toggle").performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("sketchbook_index_${witaWandMemory.id}").performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("sketchbook_memory_${witaWandMemory.id}").assertIsDisplayed()
     }
 
     @Test

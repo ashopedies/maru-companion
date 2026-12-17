@@ -575,81 +575,85 @@ class PolishAndCleanupTest {
         var latestNewUpgradeMs by mutableStateOf<Long?>(null)
 
         composeRule.mainClock.autoAdvance = false
-        composeRule.setContent {
-            MaruTheme(darkTheme = true, activeClass = WowClass.WARRIOR) {
-                androidx.compose.runtime.CompositionLocalProvider(
-                    com.example.ui.components.LocalMaruMascot provides
-                        com.example.ui.components.MaruMascotContext(WowClass.WARRIOR, true)
-                ) {
-                    CampfireScreen(
-                        uiState = MaruUiState(
-                            characters = listOf(warrior),
-                            activeCharacter = warrior,
-                            region = WowRegion.EU,
-                            ruleset = WowRuleset.Normal,
-                            faction = WowFaction.HORDE,
-                            characterHearthBaselines = mapOf(charKey to baseline),
-                            sessionSummary = summary,
-                            latestNewAhUpgradeMs = latestNewUpgradeMs
-                        ),
-                        onNavigateTab = {},
-                        onOpenGold = {},
-                        onPreviewFixInSim = { _, _ -> },
-                        onInspectMarketItem = {},
-                        onOpenQuickPriceCheck = {},
-                        onSync = {
-                            summary = com.example.data.CampfireSync(
-                                checked = nowMs,
-                                hasNewResult = false,
-                                lines = listOf("No changes since last sync")
-                            )
-                        },
-                        reducedMotionOverride = false,
-                        isOfflineOverride = false,
-                        nowMs = nowMs
-                    )
+        try {
+            composeRule.setContent {
+                MaruTheme(darkTheme = true, activeClass = WowClass.WARRIOR) {
+                    androidx.compose.runtime.CompositionLocalProvider(
+                        com.example.ui.components.LocalMaruMascot provides
+                            com.example.ui.components.MaruMascotContext(WowClass.WARRIOR, true)
+                    ) {
+                        CampfireScreen(
+                            uiState = MaruUiState(
+                                characters = listOf(warrior),
+                                activeCharacter = warrior,
+                                region = WowRegion.EU,
+                                ruleset = WowRuleset.Normal,
+                                faction = WowFaction.HORDE,
+                                characterHearthBaselines = mapOf(charKey to baseline),
+                                sessionSummary = summary,
+                                latestNewAhUpgradeMs = latestNewUpgradeMs
+                            ),
+                            onNavigateTab = {},
+                            onOpenGold = {},
+                            onPreviewFixInSim = { _, _ -> },
+                            onInspectMarketItem = {},
+                            onOpenQuickPriceCheck = {},
+                            onSync = {
+                                summary = com.example.data.CampfireSync(
+                                    checked = nowMs,
+                                    hasNewResult = false,
+                                    lines = listOf("No changes since last sync")
+                                )
+                            },
+                            reducedMotionOverride = false,
+                            isOfflineOverride = false,
+                            nowMs = nowMs
+                        )
+                    }
                 }
             }
+
+            composeRule.mainClock.advanceTimeByFrame()
+            // 1. Sleeping initially; no-change Sync All keeps Maru asleep
+            composeRule.onNodeWithTag("campfire_maru_quiet_sleep", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithTag("campfire_header_sync_all").performClick()
+            composeRule.mainClock.advanceTimeByFrame()
+            composeRule.onNodeWithTag("campfire_maru_quiet_sleep", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onAllNodesWithTag("campfire_class_maru_art", useUnmergedTree = true).assertCountEquals(0)
+
+            // 2. Tap while sleeping -> triggers ~900ms sleepy blink/peek animation without waking Maru
+            composeRule.onNodeWithTag("campfire_maru_tap_target").performClick()
+            composeRule.mainClock.advanceTimeBy(120L)
+            composeRule.mainClock.advanceTimeByFrame()
+            composeRule.onNodeWithTag("campfire_sleep_blink_effect", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithTag("campfire_maru_quiet_peek", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onAllNodesWithTag("campfire_class_maru_art", useUnmergedTree = true).assertCountEquals(0)
+
+            composeRule.mainClock.advanceTimeBy(880L)
+            composeRule.mainClock.advanceTimeByFrame()
+            composeRule.onNodeWithTag("campfire_maru_quiet_sleep", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onAllNodesWithTag("campfire_sleep_blink_effect", useUnmergedTree = true).assertCountEquals(0)
+
+            // 3. When real progress wakes Maru (newly found AH upgrade), tapping triggers ~800ms awake reaction and stays awake
+            composeRule.runOnIdle { latestNewUpgradeMs = nowMs }
+            composeRule.mainClock.advanceTimeBy(260L)
+            composeRule.mainClock.advanceTimeByFrame()
+            composeRule.onNodeWithTag("campfire_class_maru_art", useUnmergedTree = true).assertIsDisplayed()
+
+            composeRule.onNodeWithTag("campfire_maru_tap_target").performClick()
+            composeRule.mainClock.advanceTimeBy(120L)
+            composeRule.mainClock.advanceTimeByFrame()
+            composeRule.onNodeWithTag("campfire_awake_tap_effect", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithTag("campfire_class_maru_art", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onAllNodesWithTag("campfire_maru_quiet_sleep", useUnmergedTree = true).assertCountEquals(0)
+
+            composeRule.mainClock.advanceTimeBy(800L)
+            composeRule.mainClock.advanceTimeByFrame()
+            composeRule.onAllNodesWithTag("campfire_awake_tap_effect", useUnmergedTree = true).assertCountEquals(0)
+            composeRule.onNodeWithTag("campfire_class_maru_art", useUnmergedTree = true).assertIsDisplayed()
+        } finally {
+            composeRule.mainClock.autoAdvance = true
         }
-
-        composeRule.mainClock.advanceTimeByFrame()
-        // 1. Sleeping initially; no-change Sync All keeps Maru asleep
-        composeRule.onNodeWithTag("campfire_maru_quiet_sleep", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNodeWithTag("campfire_header_sync_all").performClick()
-        composeRule.mainClock.advanceTimeByFrame()
-        composeRule.onNodeWithTag("campfire_maru_quiet_sleep", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onAllNodesWithTag("campfire_class_maru_art", useUnmergedTree = true).assertCountEquals(0)
-
-        // 2. Tap while sleeping -> triggers ~900ms sleepy blink/peek animation without waking Maru
-        composeRule.onNodeWithTag("campfire_maru_tap_target").performClick()
-        composeRule.mainClock.advanceTimeBy(120L)
-        composeRule.mainClock.advanceTimeByFrame()
-        composeRule.onNodeWithTag("campfire_sleep_blink_effect", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNodeWithTag("campfire_maru_quiet_peek", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onAllNodesWithTag("campfire_class_maru_art", useUnmergedTree = true).assertCountEquals(0)
-
-        composeRule.mainClock.advanceTimeBy(880L)
-        composeRule.mainClock.advanceTimeByFrame()
-        composeRule.onNodeWithTag("campfire_maru_quiet_sleep", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onAllNodesWithTag("campfire_sleep_blink_effect", useUnmergedTree = true).assertCountEquals(0)
-
-        // 3. When real progress wakes Maru (newly found AH upgrade), tapping triggers ~800ms awake reaction and stays awake
-        composeRule.runOnIdle { latestNewUpgradeMs = nowMs }
-        composeRule.mainClock.advanceTimeBy(260L)
-        composeRule.mainClock.advanceTimeByFrame()
-        composeRule.onNodeWithTag("campfire_class_maru_art", useUnmergedTree = true).assertIsDisplayed()
-
-        composeRule.onNodeWithTag("campfire_maru_tap_target").performClick()
-        composeRule.mainClock.advanceTimeBy(120L)
-        composeRule.mainClock.advanceTimeByFrame()
-        composeRule.onNodeWithTag("campfire_awake_tap_effect", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNodeWithTag("campfire_class_maru_art", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onAllNodesWithTag("campfire_maru_quiet_sleep", useUnmergedTree = true).assertCountEquals(0)
-
-        composeRule.mainClock.advanceTimeBy(800L)
-        composeRule.mainClock.advanceTimeByFrame()
-        composeRule.onAllNodesWithTag("campfire_awake_tap_effect", useUnmergedTree = true).assertCountEquals(0)
-        composeRule.onNodeWithTag("campfire_class_maru_art", useUnmergedTree = true).assertIsDisplayed()
     }
 
     @Test
