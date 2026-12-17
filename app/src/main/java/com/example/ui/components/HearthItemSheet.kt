@@ -81,6 +81,7 @@ import com.example.data.GearSlotHistorySectionData
 import com.example.domain.CatalogItem
 import com.example.domain.CharacterStats
 import com.example.domain.CraftGoldOpportunity
+import com.example.domain.CraftSelfUseVerdict
 import com.example.domain.DropRateBasis
 import com.example.domain.EquippedSlotItem
 import com.example.domain.FarmGoldOpportunity
@@ -89,6 +90,7 @@ import com.example.domain.ForeverCharacter
 import com.example.domain.GearScore
 import com.example.domain.GearSlot
 import com.example.domain.GearSwapExplanation
+import com.example.domain.GoldCraftSpec
 import com.example.domain.ItemDisplayResolver
 import com.example.domain.ItemPriceHistoryRecord
 import com.example.domain.ItemRarity
@@ -116,7 +118,10 @@ data class BaseItemFacts(
     val requiredLevel: Int,
     val categoryLabel: String,
     val sourceLabel: String,
-    val stats: CharacterStats
+    val stats: CharacterStats,
+    val effectLines: List<String> = emptyList(),
+    val bondingLabel: String? = null,
+    val weaponSpeedSec: Double? = null
 )
 
 @Immutable
@@ -233,6 +238,10 @@ object HearthItemCatalogIndex {
         ForeverCatalog.trackedMarketItems.associateBy { it.itemId }
     }
 
+    val craftSpecById: Map<Int, GoldCraftSpec> by lazy {
+        MakeGoldEngine.defaultCraftSpecs.associateBy { it.finishedItemId }
+    }
+
     fun resolveBaseItemFacts(
         itemId: Int,
         fallbackName: String = "",
@@ -247,7 +256,9 @@ object HearthItemCatalogIndex {
     ): BaseItemFacts {
         val gear = gearById[itemId]
         val marketCatalog = marketCatalogById[itemId]
-        val resolvedSlot = gear?.slot ?: fallbackSlot
+        val dbMeta = ItemDisplayResolver.upgradeDbItemDetails(itemId)
+        val craftSpec = craftSpecById[itemId]
+        val resolvedSlot = gear?.slot ?: fallbackSlot ?: dbMeta?.slot
         val resolvedName = ItemDisplayResolver.resolve(
             itemId = itemId,
             rawName = fallbackName,
@@ -256,29 +267,56 @@ object HearthItemCatalogIndex {
         val resolvedRarity = gear?.rarity
             ?: marketCatalog?.rarity
             ?: fallbackRarity
+            ?: dbMeta?.rarity
             ?: marketItem?.rarity
             ?: ItemRarity.COMMON
+        val dbCategory = dbMeta?.let { meta ->
+            when {
+                meta.itemClass.isNotBlank() && meta.subclass.isNotBlank() &&
+                    !meta.subclass.equals(meta.itemClass, ignoreCase = true) ->
+                    "${meta.itemClass} · ${meta.subclass}"
+                meta.subclass.isNotBlank() -> meta.subclass
+                meta.itemClass.isNotBlank() -> meta.itemClass
+                else -> ""
+            }
+        }.orEmpty()
         val resolvedCategory = when {
             resolvedSlot != null -> itemCategoryLabel(resolvedSlot, resolvedName)
             !marketCatalog?.category.isNullOrBlank() -> marketCatalog.category
+            dbCategory.isNotBlank() -> dbCategory
             fallbackCategory.isNotBlank() -> fallbackCategory
             !marketItem?.category.isNullOrBlank() -> marketItem.category
+            craftSpec != null -> "${craftSpec.profession} craft"
             else -> "Item"
+        }
+        val craftSource = craftSpec?.let { spec ->
+            val skill = spec.requiredSkill?.let { " $it" }.orEmpty()
+            "Crafted · ${spec.profession}$skill"
         }
         val resolvedSource = when {
             gear != null && gear.sourceLocation.isNotBlank() -> gear.sourceLocation
+            dbMeta != null && dbMeta.sourceSummary.isNotBlank() -> dbMeta.sourceSummary
             fallbackSource.isNotBlank() -> fallbackSource
+            craftSource != null -> craftSource
             marketCatalog != null -> "${marketCatalog.category} · Forever catalog"
             !marketItem?.sourceLabel.isNullOrBlank() -> marketItem!!.sourceLabel
             else -> "Offline catalog"
         }
-        val resolvedStats = if (fallbackStats != CharacterStats()) {
-            fallbackStats
-        } else {
-            gear?.stats ?: CharacterStats()
+        val resolvedStats = when {
+            fallbackStats != CharacterStats() -> fallbackStats
+            gear != null && gear.stats != CharacterStats() -> gear.stats
+            dbMeta != null && dbMeta.stats != CharacterStats() -> dbMeta.stats
+            else -> CharacterStats()
         }
-        val resolvedItemLevel = fallbackItemLevel.takeIf { it > 0 } ?: gear?.itemLevel ?: 0
-        val resolvedReqLevel = fallbackRequiredLevel.takeIf { it > 0 } ?: gear?.requiredLevel ?: 0
+        val resolvedItemLevel = fallbackItemLevel.takeIf { it > 0 }
+            ?: gear?.itemLevel?.takeIf { it > 0 }
+            ?: dbMeta?.itemLevel
+            ?: 0
+        val resolvedReqLevel = fallbackRequiredLevel.takeIf { it > 0 }
+            ?: gear?.requiredLevel?.takeIf { it > 0 }
+            ?: dbMeta?.requiredLevel
+            ?: 0
+        val resolvedSpeed = gear?.weaponSpeedSec ?: dbMeta?.weaponSpeedSec
         return BaseItemFacts(
             itemId = itemId,
             name = resolvedName,
@@ -288,7 +326,10 @@ object HearthItemCatalogIndex {
             requiredLevel = resolvedReqLevel,
             categoryLabel = resolvedCategory,
             sourceLabel = resolvedSource,
-            stats = resolvedStats
+            stats = resolvedStats,
+            effectLines = dbMeta?.effectLines.orEmpty(),
+            bondingLabel = dbMeta?.bonding?.takeIf { it.isNotBlank() },
+            weaponSpeedSec = resolvedSpeed
         )
     }
 }
@@ -765,7 +806,12 @@ fun MaruItemDetailSheetContent(
                 }.joinToString(" · "),
                 modifier = Modifier.testTag("item_sheet_base_facts")
             ) {
-                val statLines = data.baseItem.slot?.let { formatItemStatLines(data.baseItem.stats, it) }.orEmpty()
+                val statLines = formatItemStatLines(data.baseItem.stats, data.baseItem.slot)
+                val effectLines = data.baseItem.effectLines
+                val isCraftedOrConsumable = data.recipeContext?.recipes?.any {
+                    it.spec.finishedItemId == data.baseItem.itemId
+                } == true || data.baseItem.categoryLabel.contains("Consumable", ignoreCase = true)
+
                 if (statLines.isNotEmpty()) {
                     statLines.forEach { statLine ->
                         Text(
@@ -774,18 +820,60 @@ fun MaruItemDetailSheetContent(
                             color = MaterialTheme.colorScheme.onSurface
                         )
                     }
-                } else if (data.baseItem.slot != null) {
+                }
+                if (effectLines.isNotEmpty()) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("item_sheet_effect_lines"),
+                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        effectLines.forEach { effectLine ->
+                            Text(
+                                text = effectLine,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.maruColors.dealGreen
+                            )
+                        }
+                    }
+                }
+                data.baseItem.weaponSpeedSec?.takeIf { it > 0.0 }?.let { speed ->
                     Text(
-                        text = "Fixed base stat breakdown unavailable offline.",
+                        text = "Attack speed ${String.format(Locale.US, "%.2f", speed)} sec",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                } else {
+                }
+                data.baseItem.bondingLabel?.takeIf { it.isNotBlank() }?.let { bonding ->
                     Text(
-                        text = "${itemRarityLabel(data.baseItem.rarity)} · ${data.baseItem.categoryLabel}",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurface
+                        text = bonding,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                }
+
+                if (statLines.isEmpty() && effectLines.isEmpty()) {
+                    if (data.baseItem.slot != null) {
+                        Text(
+                            text = "Fixed base stat breakdown unavailable offline.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    } else {
+                        Text(
+                            text = "${itemRarityLabel(data.baseItem.rarity)} · ${data.baseItem.categoryLabel}",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        if (isCraftedOrConsumable) {
+                            Text(
+                                text = "Use-effect & tooltip text isn't in the offline catalog yet — no stats or mechanics guessed. Tap the recipe lookup icon below to verify exact in-game effects.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.testTag("item_sheet_effect_fallback")
+                            )
+                        }
+                    }
                 }
             }
 
@@ -859,6 +947,7 @@ fun MaruItemDetailSheetContent(
             data.recipeContext?.let { recipeCtx ->
                 RecipeContextCard(
                     context = recipeCtx,
+                    itemId = data.baseItem.itemId,
                     itemName = data.baseItem.name,
                     onCloseSheet = onClose
                 )
@@ -1236,6 +1325,7 @@ private fun MarketQuoteAndHistoryCard(
 @Composable
 private fun RecipeContextCard(
     context: ItemRecipeContext,
+    itemId: Int,
     itemName: String,
     onCloseSheet: () -> Unit
 ) {
@@ -1340,6 +1430,47 @@ private fun RecipeContextCard(
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onSurface
                 )
+
+                if (recipe.spec.finishedItemId == itemId) {
+                    val selfUse = remember(recipe) { MakeGoldEngine.summarizeSelfUse(recipe) }
+                    val selfUseTint = when (selfUse.verdict) {
+                        CraftSelfUseVerdict.CRAFT_CHEAPER -> MaterialTheme.maruColors.dealGreen
+                        CraftSelfUseVerdict.BUY_AH_CHEAPER -> MaterialTheme.maruColors.volatilityAmber
+                        CraftSelfUseVerdict.BREAK_EVEN, CraftSelfUseVerdict.MISSING_QUOTE -> MaterialTheme.colorScheme.onSurfaceVariant
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.72f),
+                        border = BorderStroke(0.75.dp, selfUseTint.copy(alpha = 0.45f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("item_sheet_self_use_${recipe.spec.finishedItemId}")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = selfUse.headline,
+                                style = MaterialTheme.typography.labelLarge.copy(fontFamily = maruTabularFontFamily()),
+                                fontWeight = FontWeight.SemiBold,
+                                color = selfUseTint
+                            )
+                            Text(
+                                text = selfUse.detail,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            selfUse.cashOutlayLine?.let { outlay ->
+                                Text(
+                                    text = outlay,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
+                    }
+                }
 
                 recipe.reagents.forEach { mat ->
                     val marked = mat.ownedQty > 0
@@ -1918,14 +2049,14 @@ private fun LedgerFactCard(
     }
 }
 
-fun formatItemStatLines(stats: CharacterStats, slot: GearSlot): List<String> = buildList {
+fun formatItemStatLines(stats: CharacterStats, slot: GearSlot? = null): List<String> = buildList {
     if (stats.weaponDps > 0.05) {
         val label = if (slot == GearSlot.RANGED) "Wand / Ranged DPS" else "Weapon DPS"
-        add("${"%.1f".format(stats.weaponDps)} $label")
+        add("${"%.1f".format(Locale.US, stats.weaponDps)} $label")
     }
     fun addIntStat(value: Double, label: String) {
         if (abs(value) >= 0.05) {
-            val formatted = if (abs(value - value.toInt()) < 0.05) "%+d".format(value.toInt()) else "%+.1f".format(value)
+            val formatted = if (abs(value - value.toInt()) < 0.05) "%+d".format(value.toInt()) else "%+.1f".format(Locale.US, value)
             add("$formatted $label")
         }
     }
@@ -1937,11 +2068,16 @@ fun formatItemStatLines(stats: CharacterStats, slot: GearSlot): List<String> = b
     addIntStat(stats.attackPower, "Attack Power")
     addIntStat(stats.spellPower, "Spell Power")
     addIntStat(stats.healingPower, "Healing Power")
-    if (abs(stats.hitPct) >= 0.05) add("${"%+.1f".format(stats.hitPct)}% Hit")
-    if (abs(stats.critPct) >= 0.05) add("${"%+.1f".format(stats.critPct)}% Crit")
-    if (abs(stats.hastePct) >= 0.05) add("${"%+.1f".format(stats.hastePct)}% Haste")
+    if (abs(stats.hitPct) >= 0.05) add("${"%+.1f".format(Locale.US, stats.hitPct)}% Hit")
+    if (abs(stats.critPct) >= 0.05) add("${"%+.1f".format(Locale.US, stats.critPct)}% Crit")
+    if (abs(stats.hastePct) >= 0.05) add("${"%+.1f".format(Locale.US, stats.hastePct)}% Haste")
     addIntStat(stats.mp5, "MP5")
     if (stats.armor >= 1.0) add("${stats.armor.toInt()} Armor")
+    addIntStat(stats.defense, "Defense")
+    if (abs(stats.dodgePct) >= 0.05) add("${"%+.1f".format(Locale.US, stats.dodgePct)}% Dodge")
+    if (abs(stats.parryPct) >= 0.05) add("${"%+.1f".format(Locale.US, stats.parryPct)}% Parry")
+    if (abs(stats.blockPct) >= 0.05) add("${"%+.1f".format(Locale.US, stats.blockPct)}% Block")
+    addIntStat(stats.blockValue, "Block Value")
 }
 
 private fun buildSwapMainReason(

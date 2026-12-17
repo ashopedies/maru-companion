@@ -340,6 +340,23 @@ data class CraftGoldOpportunity(
     val closeThreshold: Long get() = maxOf(1L, (grossProceedsCopper ?: 0L) / 100)
 }
 
+enum class CraftSelfUseVerdict {
+    CRAFT_CHEAPER,
+    BUY_AH_CHEAPER,
+    BREAK_EVEN,
+    MISSING_QUOTE
+}
+
+data class CraftSelfUseSummary(
+    val verdict: CraftSelfUseVerdict,
+    val headline: String,
+    val detail: String,
+    val cashOutlayLine: String? = null,
+    val craftCostPerUnitCopper: Long? = null,
+    val ahBuyPerUnitCopper: Long? = null,
+    val savingsPerBatchCopper: Long? = null
+)
+
 data class FarmGoldOpportunity(
     val spec: GoldFarmSpec,
     val dropObservation: FarmDropObservation,

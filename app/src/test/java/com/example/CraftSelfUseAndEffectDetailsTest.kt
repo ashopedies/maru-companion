@@ -1,0 +1,463 @@
+package com.example
+
+import android.content.Context
+import android.database.sqlite.SQLiteDatabase
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToKey
+import androidx.test.core.app.ApplicationProvider
+import com.example.domain.CharacterProfessionEntry
+import com.example.domain.CharacterProfessionProfile
+import com.example.domain.CharacterSourceType
+import com.example.domain.CraftGoldOpportunity
+import com.example.domain.CraftReagentBreakdown
+import com.example.domain.CraftSelfUseVerdict
+import com.example.domain.DemandAssessment
+import com.example.domain.DemandStatus
+import com.example.domain.ForeverCharacter
+import com.example.domain.GoldCraftSpec
+import com.example.domain.ItemDisplayResolver
+import com.example.domain.ItemRarity
+import com.example.domain.MakeGoldEngine
+import com.example.domain.MakeGoldFilterState
+import com.example.domain.MakeGoldSegment
+import com.example.domain.MarketItemSnapshot
+import com.example.domain.OpportunityReadiness
+import com.example.domain.QuoteProvenance
+import com.example.domain.WowClass
+import com.example.domain.WowFaction
+import com.example.domain.WowRegion
+import com.example.domain.WowRuleset
+import com.example.ui.MaruUiState
+import com.example.ui.components.HearthItemCatalogIndex
+import com.example.ui.screens.MakeGoldScreen
+import com.example.ui.theme.MaruTheme
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import java.io.File
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], qualifiers = "w412dp-h915dp-xxhdpi")
+class CraftSelfUseAndEffectDetailsTest {
+
+    @get:Rule
+    val composeRule = createComposeRule()
+
+    private lateinit var context: Context
+
+    @Before
+    fun setUp() {
+        context = ApplicationProvider.getApplicationContext()
+        ItemDisplayResolver.clearDynamicCachesForTest()
+        File(context.filesDir, "forever-upgrade-items.db").delete()
+    }
+
+    @After
+    fun tearDown() {
+        ItemDisplayResolver.clearDynamicCachesForTest()
+        File(context.filesDir, "forever-upgrade-items.db").delete()
+    }
+
+    private fun testHero(): ForeverCharacter = ForeverCharacter(
+        id = "craft-selfuse-hero",
+        name = "Vaelith",
+        region = WowRegion.EU,
+        ruleset = WowRuleset.Normal,
+        faction = WowFaction.HORDE,
+        wowClass = WowClass.PRIEST,
+        spec = "Holy",
+        level = 60,
+        averageItemLevel = 58,
+        sourceType = CharacterSourceType.WOWSIMS_IMPORT
+    )
+
+    private fun sampleCraftOpp(
+        itemId: Int,
+        name: String,
+        profession: String = "Alchemy",
+        requiredSkill: Int = 295,
+        outputQty: Int? = 1,
+        finishedUnitBuyoutCopper: Long?,
+        fullMaterialCostCopper: Long?,
+        cashOutlayNowCopper: Long? = fullMaterialCostCopper,
+        estimatedEconomicMarginCopper: Long? = null,
+        reagents: List<CraftReagentBreakdown> = listOf(
+            CraftReagentBreakdown(
+                itemId = 13463,
+                itemName = "Dreamfoil",
+                requiredQty = 3,
+                ownedQty = 0,
+                toBuyQty = 3,
+                unitBuyoutCopper = 3_000L,
+                fullOpportunityCostCopper = 9_000L,
+                cashOutlayCopper = 9_000L
+            )
+        )
+    ): CraftGoldOpportunity {
+        val gross = if (finishedUnitBuyoutCopper != null && outputQty != null) finishedUnitBuyoutCopper * outputQty else null
+        val ahFee = gross?.let { (it * 5L) / 100L }
+        val net = if (gross != null && ahFee != null) gross - ahFee else null
+        val margin = estimatedEconomicMarginCopper ?: if (net != null && fullMaterialCostCopper != null) {
+            net - fullMaterialCostCopper
+        } else null
+        return CraftGoldOpportunity(
+            spec = GoldCraftSpec(
+                finishedItemId = itemId,
+                name = name,
+                profession = profession,
+                requiredSkill = requiredSkill,
+                requiresLearnedRecipe = true,
+                reagents = reagents.map { it.itemId to it.requiredQty },
+                confirmedOutputQuantity = outputQty
+            ),
+            readiness = OpportunityReadiness.READY_NOW,
+            readinessReason = "Learned recipe & skill $requiredSkill+",
+            crossProfessionNote = null,
+            demand = DemandAssessment(DemandStatus.MODERATE_DEMAND, "14 AH listings observed"),
+            outputPerBatch = outputQty,
+            finishedUnitBuyoutCopper = finishedUnitBuyoutCopper,
+            grossProceedsCopper = gross,
+            ahFeeCopper = ahFee,
+            estimatedNetProceedsCopper = net,
+            fullMaterialCostCopper = fullMaterialCostCopper,
+            cashOutlayNowCopper = cashOutlayNowCopper,
+            estimatedEconomicMarginCopper = margin,
+            priceBasisLabel = "Current AH asking price",
+            pricingStatusNote = null,
+            reagents = reagents,
+            sourceLabel = "AHledger",
+            region = WowRegion.EU,
+            ruleset = WowRuleset.Normal,
+            observedAtEpochMs = 1_796_560_000_000L,
+            isStale = false,
+            listingCount = 14,
+            calculationSummary = "Batch math",
+            isRecipeConfirmedKnown = true
+        )
+    }
+
+    @Test
+    fun summarizeSelfUse_distinguishesAhCutSavings_fromBuyingFinishedAndMissingQuotes() {
+        // Selling loses 1s after 5% AH cut (95s net - 96s mats = -1s),
+        // yet keeping for self-use saves 4s vs buying on AH (100s - 96s = +4s)!
+        val saveByKeeping = sampleCraftOpp(
+            itemId = 13444,
+            name = "Major Mana Potion",
+            outputQty = 1,
+            finishedUnitBuyoutCopper = 10_000L,
+            fullMaterialCostCopper = 9_600L,
+            cashOutlayNowCopper = 4_000L,
+            estimatedEconomicMarginCopper = -100L
+        )
+        val selfUseSave = MakeGoldEngine.summarizeSelfUse(saveByKeeping)
+        assertEquals(CraftSelfUseVerdict.CRAFT_CHEAPER, selfUseSave.verdict)
+        assertEquals(400L, selfUseSave.savingsPerBatchCopper)
+        assertTrue(selfUseSave.headline.contains("4s"))
+        assertTrue(selfUseSave.detail.contains("5% AH cut"))
+        assertTrue(selfUseSave.cashOutlayLine?.contains("40s") == true)
+
+        // Multi-yield craft where buying on AH is cheaper than reagent value
+        val buyFinished = sampleCraftOpp(
+            itemId = 18641,
+            name = "Dense Dynamite",
+            profession = "Engineering",
+            requiredSkill = 250,
+            outputQty = 2,
+            finishedUnitBuyoutCopper = 3_500L,
+            fullMaterialCostCopper = 8_000L
+        )
+        val selfUseBuy = MakeGoldEngine.summarizeSelfUse(buyFinished)
+        assertEquals(CraftSelfUseVerdict.BUY_AH_CHEAPER, selfUseBuy.verdict)
+        assertEquals(-1_000L, selfUseBuy.savingsPerBatchCopper)
+        assertEquals(4_000L, selfUseBuy.craftCostPerUnitCopper)
+        assertEquals(3_500L, selfUseBuy.ahBuyPerUnitCopper)
+        assertNull(selfUseBuy.cashOutlayLine)
+
+        // Missing AH quote on finished product still surfaces per-unit reagent cost honestly
+        val missingOutputQuote = sampleCraftOpp(
+            itemId = 7068,
+            name = "Transmute: Elemental Fire",
+            outputQty = 3,
+            finishedUnitBuyoutCopper = null,
+            fullMaterialCostCopper = 6_000L
+        )
+        val selfUseMissing = MakeGoldEngine.summarizeSelfUse(missingOutputQuote)
+        assertEquals(CraftSelfUseVerdict.MISSING_QUOTE, selfUseMissing.verdict)
+        assertEquals(2_000L, selfUseMissing.craftCostPerUnitCopper)
+        assertNull(selfUseMissing.ahBuyPerUnitCopper)
+    }
+
+    @Test
+    fun warmFromUpgradeDb_readsConsumableEffectsAndRequirementsWithoutInventingMechanics() {
+        val dbFile = File(context.filesDir, "forever-upgrade-items.db")
+        SQLiteDatabase.openOrCreateDatabase(dbFile, null).use { db ->
+            db.execSQL(
+                """
+                CREATE TABLE items (
+                    id INTEGER PRIMARY KEY,
+                    name TEXT,
+                    quality INTEGER,
+                    item_level INTEGER,
+                    required_level INTEGER,
+                    item_class TEXT,
+                    subclass TEXT,
+                    bonding TEXT,
+                    effects TEXT,
+                    other_stats TEXT,
+                    item_set TEXT
+                )
+                """.trimIndent()
+            )
+            db.execSQL(
+                """
+                INSERT INTO items (id, name, quality, item_level, required_level, item_class, subclass, bonding, effects)
+                VALUES (13444, 'Major Mana Potion', 1, 55, 49, 'Consumable', 'Potion', 'Does not bind', 'Use: Restores 1350 to 2250 mana.')
+                """.trimIndent()
+            )
+            db.execSQL(
+                """
+                INSERT INTO items (id, name, quality, item_level, required_level, item_class, subclass, effects)
+                VALUES (13454, 'Greater Arcane Elixir', 1, 57, 47, 'Consumable', 'Elixir', '')
+                """.trimIndent()
+            )
+        }
+
+        ItemDisplayResolver.warmFromUpgradeDb(context)
+
+        val potionFacts = HearthItemCatalogIndex.resolveBaseItemFacts(itemId = 13444, fallbackName = "Major Mana Potion")
+        assertEquals(49, potionFacts.requiredLevel)
+        assertEquals(listOf("Use: Restores 1350 to 2250 mana."), potionFacts.effectLines)
+        assertEquals("Does not bind", potionFacts.bondingLabel)
+
+        val elixirFacts = HearthItemCatalogIndex.resolveBaseItemFacts(itemId = 13454, fallbackName = "Greater Arcane Elixir")
+        assertEquals(47, elixirFacts.requiredLevel)
+        assertTrue(
+            "Must never invent effect lines when DB effects are blank",
+            elixirFacts.effectLines.isEmpty()
+        )
+    }
+
+    @Test
+    fun craftCard_expandAndItemSheet_showDbEffectsAndSelfUseSummary() {
+        val dbFile = File(context.filesDir, "forever-upgrade-items.db")
+        SQLiteDatabase.openOrCreateDatabase(dbFile, null).use { db ->
+            db.execSQL(
+                """
+                CREATE TABLE items (
+                    id INTEGER PRIMARY KEY,
+                    name TEXT,
+                    quality INTEGER,
+                    item_level INTEGER,
+                    required_level INTEGER,
+                    item_class TEXT,
+                    subclass TEXT,
+                    effects TEXT
+                )
+                """.trimIndent()
+            )
+            db.execSQL(
+                """
+                INSERT INTO items (id, name, quality, item_level, required_level, item_class, subclass, effects)
+                VALUES (13444, 'Major Mana Potion', 1, 55, 49, 'Consumable', 'Potion', 'Use: Restores 1350 to 2250 mana.')
+                """.trimIndent()
+            )
+        }
+        ItemDisplayResolver.warmFromUpgradeDb(context)
+
+        val hero = testHero()
+        val opp = sampleCraftOpp(
+            itemId = 13444,
+            name = "Major Mana Potion",
+            outputQty = 1,
+            finishedUnitBuyoutCopper = 26_500L,
+            fullMaterialCostCopper = 18_000L,
+            cashOutlayNowCopper = 9_000L
+        )
+        var filterState by mutableStateOf(MakeGoldFilterState(segment = MakeGoldSegment.CRAFT))
+        composeRule.setContent {
+            MaruTheme(darkTheme = true) {
+                MakeGoldScreen(
+                    uiState = MaruUiState(
+                        activeCharacter = hero,
+                        characters = listOf(hero),
+                        activeProfessionProfile = CharacterProfessionProfile(
+                            characterId = hero.id,
+                            professions = listOf(CharacterProfessionEntry("Alchemy", 300)),
+                            knownRecipeIds = setOf(13444)
+                        ),
+                        marketItems = mapOf(
+                            13444 to MarketItemSnapshot(
+                                itemId = 13444,
+                                name = "Major Mana Potion",
+                                category = "Consumables",
+                                rarity = ItemRarity.COMMON,
+                                minBuyoutCopper = 26_500L,
+                                provenance = QuoteProvenance.VERIFIED_UNIT_BUYOUT,
+                                observedRegion = WowRegion.EU,
+                                observedRuleset = WowRuleset.Normal,
+                                observedAtEpochMs = 1_796_560_000_000L
+                            )
+                        ),
+                        marketLastSyncedMs = 1_796_560_000_000L,
+                        makeGoldFilter = filterState,
+                        craftGoldOpportunities = listOf(opp)
+                    ),
+                    listState = LazyListState(),
+                    onUpdateFilter = { transform -> filterState = transform(filterState) },
+                    onRefreshMarket = {},
+                    onSaveProfessions = { _, _, _, _ -> },
+                    onPinFarm = {},
+                    onPinCraft = {},
+                    onUnpinPlan = {},
+                    onOpenArmory = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("make_gold_list").performScrollToKey(13444)
+        composeRule.waitForIdle()
+
+        // Collapsed craft rows remain compact without inline self-use detail
+        composeRule.onAllNodesWithTag("craft_self_use_panel_13444", useUnmergedTree = true).let {
+            assertEquals(0, it.fetchSemanticsNodes().size)
+        }
+
+        // Tapping the craft card expands to show DB effect text, level requirement, and self-use savings
+        composeRule.onNodeWithTag("craft_card_13444").performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("craft_self_use_panel_13444", useUnmergedTree = true)
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule.onNodeWithTag("craft_effect_lines_13444", useUnmergedTree = true)
+            .assertIsDisplayed()
+        composeRule.onNode(
+            hasText("Restores 1350 to 2250 mana", substring = true) and
+                hasAnyAncestor(hasTestTag("craft_self_use_panel_13444")),
+            useUnmergedTree = true
+        ).assertIsDisplayed()
+        composeRule.onNode(
+            hasText("Requires Lv 49", substring = true) and
+                hasAnyAncestor(hasTestTag("craft_self_use_panel_13444")),
+            useUnmergedTree = true
+        ).assertIsDisplayed()
+        composeRule.onNodeWithTag("craft_self_use_verdict_13444", useUnmergedTree = true)
+            .assertIsDisplayed()
+            .assertTextContains("Crafting saves", substring = true)
+
+        // Opening the Item sheet also surfaces DB effects in Base item facts and self-use in Recipe context
+        composeRule.onNodeWithTag("craft_open_sheet_btn_13444").performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("maru_offline_item_sheet").assertIsDisplayed()
+        composeRule.onNodeWithTag("item_sheet_effect_lines", useUnmergedTree = true)
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule.onNodeWithTag("item_sheet_self_use_13444", useUnmergedTree = true)
+            .performScrollTo()
+            .assertIsDisplayed()
+            .assertTextContains("Crafting saves", substring = true)
+        composeRule.onNodeWithTag("item_sheet_recipe_math_13444", useUnmergedTree = true)
+            .performScrollTo()
+            .assertIsDisplayed()
+    }
+
+    @Test
+    fun craftCard_andItemSheet_showHonestFallbackWhenOfflineDbHasNoEffectText() {
+        val hero = testHero()
+        val opp = sampleCraftOpp(
+            itemId = 13458,
+            name = "Greater Nature Protection Potion",
+            requiredSkill = 290,
+            outputQty = 1,
+            finishedUnitBuyoutCopper = 15_000L,
+            fullMaterialCostCopper = 22_000L
+        )
+        var filterState by mutableStateOf(MakeGoldFilterState(segment = MakeGoldSegment.CRAFT))
+        composeRule.setContent {
+            MaruTheme(darkTheme = true) {
+                MakeGoldScreen(
+                    uiState = MaruUiState(
+                        activeCharacter = hero,
+                        characters = listOf(hero),
+                        activeProfessionProfile = CharacterProfessionProfile(
+                            characterId = hero.id,
+                            professions = listOf(CharacterProfessionEntry("Alchemy", 300)),
+                            knownRecipeIds = setOf(13458)
+                        ),
+                        marketItems = mapOf(
+                            13458 to MarketItemSnapshot(
+                                itemId = 13458,
+                                name = "Greater Nature Protection Potion",
+                                category = "Consumables",
+                                rarity = ItemRarity.COMMON,
+                                minBuyoutCopper = 15_000L,
+                                provenance = QuoteProvenance.VERIFIED_UNIT_BUYOUT,
+                                observedRegion = WowRegion.EU,
+                                observedRuleset = WowRuleset.Normal,
+                                observedAtEpochMs = 1_796_560_000_000L
+                            )
+                        ),
+                        marketLastSyncedMs = 1_796_560_000_000L,
+                        makeGoldFilter = filterState,
+                        craftGoldOpportunities = listOf(opp)
+                    ),
+                    listState = LazyListState(),
+                    onUpdateFilter = { transform -> filterState = transform(filterState) },
+                    onRefreshMarket = {},
+                    onSaveProfessions = { _, _, _, _ -> },
+                    onPinFarm = {},
+                    onPinCraft = {},
+                    onUnpinPlan = {},
+                    onOpenArmory = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("make_gold_list").performScrollToKey(13458)
+        composeRule.onNodeWithTag("craft_card_13458").performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("craft_effect_fallback_13458", useUnmergedTree = true)
+            .performScrollTo()
+            .assertIsDisplayed()
+            .assertTextContains("offline catalog", substring = true)
+        composeRule.onNodeWithTag("craft_self_use_verdict_13458", useUnmergedTree = true)
+            .assertIsDisplayed()
+            .assertTextContains("Buying on AH is", substring = true)
+
+        composeRule.onNodeWithTag("craft_item_sheet_13458").performScrollTo().performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("item_sheet_effect_fallback", useUnmergedTree = true)
+            .performScrollTo()
+            .assertIsDisplayed()
+            .assertTextContains("no stats or mechanics guessed", substring = true)
+        composeRule.onNodeWithTag("item_sheet_self_use_13458", useUnmergedTree = true)
+            .performScrollTo()
+            .assertIsDisplayed()
+            .assertTextContains("Buying on AH is", substring = true)
+    }
+}

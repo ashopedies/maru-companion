@@ -688,6 +688,7 @@ class AuctionUpgradeScan(
             val fetch = if (refresh) ledger.load(character.region, character.ruleset, character.faction, true) else null
             val table = store.read(pool) ?: if (refresh) throw IOException(fetch?.sourceSummary ?: "No auction snapshot") else return@withContext null
             val file = database(refresh)
+            ItemDisplayResolver.warmFromUpgradeDb(context)
             val bit = mapOf(
                 "Warrior" to 1, "Paladin" to 2, "Hunter" to 3, "Rogue" to 4, "Priest" to 5,
                 "Shaman" to 7, "Mage" to 8, "Warlock" to 9, "Druid" to 11

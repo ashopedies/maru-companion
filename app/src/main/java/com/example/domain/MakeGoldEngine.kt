@@ -2021,4 +2021,104 @@ object MakeGoldEngine {
             cachedAtEpochMs = null
         )
     }
+
+    /**
+     * Summarizes whether crafting [opp] for personal / self-use saves gold compared to buying the
+     * finished item directly on the AH (where keeping the craft avoids the 5% AH selling cut).
+     * Strictly uses existing observed quotes and reagent costs without inventing mechanics.
+     */
+    fun summarizeSelfUse(opp: CraftGoldOpportunity): CraftSelfUseSummary {
+        val outputQty = opp.outputPerBatch?.takeIf { it > 0 }
+        val fullCost = opp.fullMaterialCostCopper
+        val ahUnit = opp.finishedUnitBuyoutCopper?.takeIf { it > 0L }
+        val craftUnit = if (outputQty != null && fullCost != null) {
+            (fullCost.toDouble() / outputQty).roundToLong()
+        } else null
+        val cashOutlayLine = if (
+            opp.cashOutlayNowCopper != null &&
+            fullCost != null &&
+            opp.cashOutlayNowCopper < fullCost
+        ) {
+            "With bank mats: ${formatGoldCompact(opp.cashOutlayNowCopper)} cash needed now (full mat value ${formatGoldCompact(fullCost)})."
+        } else null
+
+        if (outputQty != null && fullCost != null && ahUnit != null && craftUnit != null) {
+            val buyBatchCopper = ahUnit * outputQty
+            val savingsPerBatch = buyBatchCopper - fullCost
+            val batchTag = if (outputQty > 1) " (${outputQty}x/batch)" else ""
+            return when {
+                savingsPerBatch > 0L -> {
+                    val headline = if (outputQty > 1) {
+                        "Self-use: Crafting saves ${formatGoldCompact(savingsPerBatch)} per batch (${outputQty}x)"
+                    } else {
+                        "Self-use: Crafting saves ${formatGoldCompact(savingsPerBatch)} vs AH"
+                    }
+                    val ahCutNote = if (opp.estimatedEconomicMarginCopper != null && opp.estimatedEconomicMarginCopper <= 0L) {
+                        " Selling loses to the 5% AH cut, but keeping it still beats buying."
+                    } else {
+                        " Keeping avoids the 5% AH fee."
+                    }
+                    CraftSelfUseSummary(
+                        verdict = CraftSelfUseVerdict.CRAFT_CHEAPER,
+                        headline = headline,
+                        detail = "Craft cost ${formatGoldCompact(craftUnit)} ea vs AH ask ${formatGoldCompact(ahUnit)} ea$batchTag.$ahCutNote",
+                        cashOutlayLine = cashOutlayLine,
+                        craftCostPerUnitCopper = craftUnit,
+                        ahBuyPerUnitCopper = ahUnit,
+                        savingsPerBatchCopper = savingsPerBatch
+                    )
+                }
+                savingsPerBatch < 0L -> {
+                    CraftSelfUseSummary(
+                        verdict = CraftSelfUseVerdict.BUY_AH_CHEAPER,
+                        headline = "Self-use: Buying on AH is ${formatGoldCompact(-savingsPerBatch)} cheaper$batchTag",
+                        detail = "AH ask ${formatGoldCompact(ahUnit)} ea vs ${formatGoldCompact(craftUnit)} ea in reagents — buy finished or sell mats.",
+                        cashOutlayLine = cashOutlayLine,
+                        craftCostPerUnitCopper = craftUnit,
+                        ahBuyPerUnitCopper = ahUnit,
+                        savingsPerBatchCopper = savingsPerBatch
+                    )
+                }
+                else -> {
+                    CraftSelfUseSummary(
+                        verdict = CraftSelfUseVerdict.BREAK_EVEN,
+                        headline = "Self-use: Break-even with AH (${formatGoldCompact(craftUnit)} ea)",
+                        detail = "Reagent value matches AH asking price$batchTag.",
+                        cashOutlayLine = cashOutlayLine,
+                        craftCostPerUnitCopper = craftUnit,
+                        ahBuyPerUnitCopper = ahUnit,
+                        savingsPerBatchCopper = 0L
+                    )
+                }
+            }
+        }
+
+        if (craftUnit != null && outputQty != null) {
+            val batchTag = if (outputQty > 1) " (${outputQty}x/batch)" else ""
+            return CraftSelfUseSummary(
+                verdict = CraftSelfUseVerdict.MISSING_QUOTE,
+                headline = "Self-use cost: ${formatGoldCompact(craftUnit)} ea in reagents",
+                detail = "No AH quote on the finished item$batchTag to compare buying vs crafting.",
+                cashOutlayLine = cashOutlayLine,
+                craftCostPerUnitCopper = craftUnit,
+                ahBuyPerUnitCopper = null,
+                savingsPerBatchCopper = null
+            )
+        }
+
+        val fallbackDetail = if (ahUnit != null) {
+            "AH ask is ${formatGoldCompact(ahUnit)} ea; missing a reagent quote or yield to compare craft cost."
+        } else {
+            "Missing AH quotes to compare crafting for yourself vs buying."
+        }
+        return CraftSelfUseSummary(
+            verdict = CraftSelfUseVerdict.MISSING_QUOTE,
+            headline = "Self-use comparison unavailable",
+            detail = fallbackDetail,
+            cashOutlayLine = cashOutlayLine,
+            craftCostPerUnitCopper = craftUnit,
+            ahBuyPerUnitCopper = ahUnit,
+            savingsPerBatchCopper = null
+        )
+    }
 }

@@ -39,6 +39,29 @@ data class ResolvedItemName(
  * Works retroactively on already-saved characters on disk by resolving verified English base names
  * dynamically by stable [itemId], without requiring a rescan or changing gear scores.
  */
+data class UpgradeDbItemDetails(
+    val itemId: Int,
+    val name: String,
+    val rarity: ItemRarity? = null,
+    val slot: GearSlot? = null,
+    val itemLevel: Int = 0,
+    val requiredLevel: Int = 0,
+    val itemClass: String = "",
+    val subclass: String = "",
+    val bonding: String = "",
+    val sourceSummary: String = "",
+    val effectLines: List<String> = emptyList(),
+    val stats: CharacterStats = CharacterStats(),
+    val weaponSpeedSec: Double? = null
+)
+
+/**
+ * Single shared item-name and spec/class normalization policy used across
+ * Campfire, Gear, Armory, AH Upgrades, Gold, Market, shared item sheet, and guildmate views.
+ *
+ * Works retroactively on already-saved characters on disk by resolving verified English base names
+ * dynamically by stable [itemId], without requiring a rescan or changing gear scores.
+ */
 object ItemDisplayResolver {
 
     private val bundledCatalogNames: Map<Int, String> by lazy {
@@ -56,6 +79,9 @@ object ItemDisplayResolver {
 
     /** Verified English names loaded lazily from cached `forever-upgrade-items.db` on disk. */
     private val upgradeDbEnglishNames = ConcurrentHashMap<Int, String>()
+
+    /** Static item facts and effect/tooltip lines loaded lazily from cached `forever-upgrade-items.db`. */
+    private val upgradeDbDetails = ConcurrentHashMap<Int, UpgradeDbItemDetails>()
 
     @Volatile
     private var upgradeDbLoadedTimestamp: Long = -1L
@@ -86,6 +112,19 @@ object ItemDisplayResolver {
         }
     }
 
+    /** Registers static offline item details (stats, effects, requirements) from `forever-upgrade-items.db`. */
+    fun registerUpgradeDbDetails(detailsById: Map<Int, UpgradeDbItemDetails>) {
+        detailsById.forEach { (id, details) ->
+            if (id > 0) {
+                upgradeDbDetails[id] = details
+            }
+        }
+    }
+
+    /** Looks up offline DB item facts/effects cached for [itemId], if loaded from `forever-upgrade-items.db`. */
+    fun upgradeDbItemDetails(itemId: Int): UpgradeDbItemDetails? =
+        if (itemId > 0) upgradeDbDetails[itemId] else null
+
     /** Snapshot of verified Armory-learned English names for offline persistence in LocalPersonalStore. */
     fun snapshotPersistedEnglishNames(): Map<Int, String> = armoryEnglishNames.toMap()
 
@@ -93,12 +132,85 @@ object ItemDisplayResolver {
     internal fun clearDynamicCachesForTest() {
         armoryEnglishNames.clear()
         upgradeDbEnglishNames.clear()
+        upgradeDbDetails.clear()
         upgradeDbLoadedTimestamp = -1L
     }
 
+    internal fun parseUpgradeDbEffectLines(
+        effects: String = "",
+        otherStats: String = "",
+        itemSet: String = "",
+        description: String = "",
+        spellDescription: String = "",
+        useEffect: String = "",
+        tooltip: String = ""
+    ): List<String> {
+        val out = LinkedHashSet<String>()
+        fun addSegments(raw: String) {
+            if (raw.isBlank()) return
+            raw.split('\n', '\r', '|').forEach { part ->
+                val cleaned = part.trim()
+                if (cleaned.isNotBlank()) out.add(cleaned)
+            }
+        }
+        addSegments(useEffect)
+        addSegments(effects)
+        addSegments(spellDescription)
+        addSegments(description)
+        addSegments(tooltip)
+        addSegments(otherStats)
+        val trimmedSet = itemSet.trim()
+        if (trimmedSet.isNotBlank()) {
+            out.add(if (trimmedSet.startsWith("Set:", ignoreCase = true)) trimmedSet else "Set: $trimmedSet")
+        }
+        return out.toList()
+    }
+
+    private fun slotFromUpgradeDb(inventoryType: Int, rawSlot: String): GearSlot? = when (inventoryType) {
+        1 -> GearSlot.HEAD
+        2 -> GearSlot.NECK
+        3 -> GearSlot.SHOULDERS
+        5, 20 -> GearSlot.CHEST
+        6 -> GearSlot.WAIST
+        7 -> GearSlot.LEGS
+        8 -> GearSlot.FEET
+        9 -> GearSlot.WRIST
+        10 -> GearSlot.HANDS
+        11 -> GearSlot.FINGER1
+        12 -> GearSlot.TRINKET1
+        13, 17, 21 -> GearSlot.MAIN_HAND
+        14, 22, 23 -> GearSlot.OFF_HAND
+        15, 25, 26, 28 -> GearSlot.RANGED
+        16 -> GearSlot.BACK
+        else -> rawSlot.trim().takeIf { it.isNotEmpty() }?.let { token ->
+            GearSlot.entries.firstOrNull { it.name.equals(token, ignoreCase = true) }
+        }
+    }
+
+    private fun rarityFromUpgradeDb(qualityInt: Int?, qualityName: String): ItemRarity? {
+        val trimmed = qualityName.trim()
+        if (trimmed.isNotEmpty()) {
+            when {
+                trimmed.equals("Poor", ignoreCase = true) || trimmed.equals("Common", ignoreCase = true) -> return ItemRarity.COMMON
+                trimmed.equals("Uncommon", ignoreCase = true) -> return ItemRarity.UNCOMMON
+                trimmed.equals("Rare", ignoreCase = true) -> return ItemRarity.RARE
+                trimmed.equals("Epic", ignoreCase = true) -> return ItemRarity.EPIC
+                trimmed.equals("Legendary", ignoreCase = true) -> return ItemRarity.LEGENDARY
+            }
+        }
+        return when (qualityInt) {
+            0, 1 -> ItemRarity.COMMON
+            2 -> ItemRarity.UNCOMMON
+            3 -> ItemRarity.RARE
+            4 -> ItemRarity.EPIC
+            5 -> ItemRarity.LEGENDARY
+            else -> null
+        }
+    }
+
     /**
-     * Lazily warms verified English item names from the locally cached `forever-upgrade-items.db`
-     * without blocking the UI thread or performing any network call.
+     * Lazily warms verified English item names and static item details/effects from the locally
+     * cached `forever-upgrade-items.db` without blocking the UI thread or performing any network call.
      */
     fun warmFromUpgradeDb(context: Context) {
         val dbFile = File(context.filesDir, "forever-upgrade-items.db")
@@ -107,12 +219,117 @@ object ItemDisplayResolver {
         if (modified == upgradeDbLoadedTimestamp && upgradeDbEnglishNames.isNotEmpty()) return
         runCatching {
             SQLiteDatabase.openDatabase(dbFile.absolutePath, null, SQLiteDatabase.OPEN_READONLY).use { db ->
-                db.rawQuery("SELECT id, name FROM items WHERE name IS NOT NULL AND length(trim(name)) > 0", null).use { c ->
+                val availableCols = linkedSetOf<String>()
+                db.rawQuery("PRAGMA table_info(items)", null).use { pragma ->
+                    val colNameIdx = pragma.getColumnIndex("name")
+                    while (pragma.moveToNext()) {
+                        if (colNameIdx >= 0 && !pragma.isNull(colNameIdx)) {
+                            availableCols += pragma.getString(colNameIdx).lowercase(Locale.ROOT)
+                        }
+                    }
+                }
+                if ("id" !in availableCols || "name" !in availableCols) return@use
+                val candidateCols = listOf(
+                    "id", "name", "quality", "quality_name", "item_level", "required_level",
+                    "item_class", "subclass", "inventory_type", "slot", "bonding", "source_summary",
+                    "effects", "other_stats", "item_set",
+                    "description", "spell_description", "use_effect", "tooltip",
+                    "strength", "agility", "stamina", "intellect", "spirit",
+                    "attack_power", "ranged_attack_power", "spell_damage", "spell_power",
+                    "healing", "mp5", "armor", "bonus_armor", "hit", "crit", "haste",
+                    "dps", "speed", "defense", "dodge", "parry", "block", "block_value"
+                ).filter { it in availableCols }
+
+                db.rawQuery(
+                    "SELECT ${candidateCols.joinToString(", ")} FROM items WHERE name IS NOT NULL AND length(trim(name)) > 0",
+                    null
+                ).use { c ->
+                    val colIdx = candidateCols.associateWith { c.getColumnIndex(it) }
+                    fun text(col: String): String {
+                        val idx = colIdx[col] ?: -1
+                        return if (idx >= 0 && !c.isNull(idx)) c.getString(idx).orEmpty().trim() else ""
+                    }
+                    fun num(col: String): Double {
+                        val idx = colIdx[col] ?: -1
+                        return if (idx >= 0 && !c.isNull(idx)) c.getDouble(idx) else 0.0
+                    }
+                    fun intOrNull(col: String): Int? {
+                        val idx = colIdx[col] ?: -1
+                        return if (idx >= 0 && !c.isNull(idx)) c.getInt(idx) else null
+                    }
                     while (c.moveToNext()) {
-                        val id = c.getInt(0)
-                        val name = cleanBaseEnglishName(c.getString(1).orEmpty())
-                        if (id > 0 && name.isNotBlank()) {
-                            upgradeDbEnglishNames[id] = name
+                        val id = intOrNull("id") ?: continue
+                        val name = cleanBaseEnglishName(text("name"))
+                        if (id <= 0 || name.isBlank()) continue
+                        upgradeDbEnglishNames[id] = name
+
+                        val qualityInt = intOrNull("quality")
+                        val rarity = rarityFromUpgradeDb(qualityInt, text("quality_name"))
+                        val invType = intOrNull("inventory_type") ?: 0
+                        val slot = slotFromUpgradeDb(invType, text("slot"))
+                        val itemLevel = (intOrNull("item_level") ?: 0).coerceAtLeast(0)
+                        val requiredLevel = (intOrNull("required_level") ?: 0).coerceAtLeast(0)
+                        val itemClass = text("item_class")
+                        val subclass = text("subclass")
+                        val bonding = text("bonding")
+                        val sourceSummary = text("source_summary")
+                        val effectLines = parseUpgradeDbEffectLines(
+                            effects = text("effects"),
+                            otherStats = text("other_stats"),
+                            itemSet = text("item_set"),
+                            description = text("description"),
+                            spellDescription = text("spell_description"),
+                            useEffect = text("use_effect"),
+                            tooltip = text("tooltip")
+                        )
+                        val speed = num("speed").takeIf { it > 0.0 }
+                        val stats = CharacterStats(
+                            strength = num("strength"),
+                            agility = num("agility"),
+                            stamina = num("stamina"),
+                            intellect = num("intellect"),
+                            spirit = num("spirit"),
+                            attackPower = num("attack_power") + num("ranged_attack_power"),
+                            spellPower = maxOf(num("spell_damage"), num("spell_power")),
+                            healingPower = maxOf(num("healing"), num("spell_power")),
+                            mp5 = num("mp5"),
+                            armor = num("armor") + num("bonus_armor"),
+                            hitPct = num("hit") / 10.0,
+                            critPct = num("crit") / 14.0,
+                            hastePct = num("haste") / 10.0,
+                            weaponDps = num("dps"),
+                            defense = num("defense"),
+                            dodgePct = num("dodge"),
+                            parryPct = num("parry"),
+                            blockPct = num("block"),
+                            blockValue = num("block_value")
+                        )
+                        if (effectLines.isNotEmpty() ||
+                            stats != CharacterStats() ||
+                            itemLevel > 0 ||
+                            requiredLevel > 0 ||
+                            rarity != null ||
+                            slot != null ||
+                            itemClass.isNotEmpty() ||
+                            subclass.isNotEmpty() ||
+                            bonding.isNotEmpty() ||
+                            sourceSummary.isNotEmpty()
+                        ) {
+                            upgradeDbDetails[id] = UpgradeDbItemDetails(
+                                itemId = id,
+                                name = name,
+                                rarity = rarity,
+                                slot = slot,
+                                itemLevel = itemLevel,
+                                requiredLevel = requiredLevel,
+                                itemClass = itemClass,
+                                subclass = subclass,
+                                bonding = bonding,
+                                sourceSummary = sourceSummary,
+                                effectLines = effectLines,
+                                stats = stats,
+                                weaponSpeedSec = speed
+                            )
                         }
                     }
                 }

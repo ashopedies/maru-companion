@@ -91,6 +91,7 @@ import androidx.compose.ui.unit.dp
 import com.example.domain.CharacterProfessionEntry
 import com.example.domain.CharacterProfessionProfile
 import com.example.domain.CraftGoldOpportunity
+import com.example.domain.CraftSelfUseVerdict
 import com.example.domain.DemandStatus
 import com.example.domain.FarmGoldOpportunity
 import com.example.domain.ForeverCatalog
@@ -207,9 +208,16 @@ fun MakeGoldScreen(
     val professions = activeProfile?.professions.orEmpty().map { it.name }
     var bookProfession by remember(activeChar?.id, professions) { mutableStateOf(professions.firstOrNull()) }
     val assets = LocalContext.current.assets
+    var upgradeDbRevision by remember { androidx.compose.runtime.mutableIntStateOf(0) }
     LaunchedEffect(assets) {
         MakeGoldEngine.ensureTsvRecipesLoaded(assets)
         MakeGoldEngine.ensureForeverDropRatesLoaded(assets)
+    }
+    LaunchedEffect(context) {
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            com.example.domain.ItemDisplayResolver.warmFromUpgradeDb(context)
+        }
+        upgradeDbRevision++
     }
     val inBook = filter.segment == MakeGoldSegment.CRAFT && craftView == CraftView.BOOK
     val professionKeys = remember(professions) { professions.map(::professionKey).toSet() }
@@ -454,13 +462,14 @@ fun MakeGoldScreen(
             knownRecipeIds = activeProfile?.knownRecipeIds.orEmpty(),
             onToggleKnownRecipe = toggleKnownCallback
         )
-        val sheetData = com.example.ui.components.buildUnifiedItemSheetData(
-            itemId = spec.itemId,
-            uiState = uiState,
-            fallbackName = spec.fallbackName,
-            focusCraft = spec.focusCraft,
-            focusFarm = spec.focusFarm,
-            recipeContextOverride = resolvedRecipeOverride,
+        val sheetData = androidx.compose.runtime.key(upgradeDbRevision) {
+            com.example.ui.components.buildUnifiedItemSheetData(
+                itemId = spec.itemId,
+                uiState = uiState,
+                fallbackName = spec.fallbackName,
+                focusCraft = spec.focusCraft,
+                focusFarm = spec.focusFarm,
+                recipeContextOverride = resolvedRecipeOverride,
             onTogglePinCraft = { craftOpp ->
                 onToggleWatchItem(
                     craftOpp.spec.finishedItemId,
@@ -500,9 +509,10 @@ fun MakeGoldScreen(
             onToggleKnownRecipe = toggleKnownCallback,
             isOffline = !uiState.isLiveMarketApi && uiState.marketLastSyncedMs > 0L,
             priceHistory = inspectedGoldHistory?.takeIf { it.itemId == spec.itemId },
-            showPriceHistory = true,
-            nowMs = nowMs
-        )
+                showPriceHistory = true,
+                nowMs = nowMs
+            )
+        }
         com.example.ui.components.MaruItemDetailSheet(
             data = sheetData,
             onDismiss = { inspectedGoldSpec = null }
@@ -765,6 +775,7 @@ fun MakeGoldScreen(
                             activeProfile = activeProfile,
                             isExpanded = filter.expandedOpportunityId == cardId,
                             isWatched = isWatched,
+                            upgradeDbRevision = upgradeDbRevision,
                             onToggleExpand = {
                                 onUpdateFilter {
                                     it.copy(
@@ -1205,6 +1216,7 @@ private fun CraftOpportunityCard(
     activeProfile: CharacterProfessionProfile?,
     isExpanded: Boolean,
     isWatched: Boolean,
+    upgradeDbRevision: Int = 0,
     onToggleExpand: () -> Unit,
     onToggleWatch: () -> Unit,
     onInspectItem: () -> Unit = {},
@@ -1214,11 +1226,13 @@ private fun CraftOpportunityCard(
 ) {
     val recipeStatus = com.example.domain.deriveCraftRecipeStatus(opp, activeProfile)
     val isMaterialsReady = isCraftRecipeMaterialsReady(opp, activeProfile)
-    val baseItem = com.example.ui.components.HearthItemCatalogIndex.resolveBaseItemFacts(
-        itemId = opp.spec.finishedItemId,
-        fallbackName = opp.spec.name,
-        fallbackCategory = opp.spec.profession
-    )
+    val baseItem = remember(opp.spec.finishedItemId, opp.spec.name, opp.spec.profession, upgradeDbRevision) {
+        com.example.ui.components.HearthItemCatalogIndex.resolveBaseItemFacts(
+            itemId = opp.spec.finishedItemId,
+            fallbackName = opp.spec.name,
+            fallbackCategory = opp.spec.profession
+        )
+    }
     Surface(
         shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.surface,
@@ -1541,6 +1555,106 @@ private fun CraftOpportunityCard(
                             color = MaterialTheme.maruColors.volatilityAmber,
                             modifier = Modifier.testTag("craft_thin_supply_note_${opp.spec.finishedItemId}")
                         )
+                    }
+
+                    val statLines = remember(baseItem) {
+                        com.example.ui.components.formatItemStatLines(baseItem.stats, baseItem.slot)
+                    }
+                    val selfUse = remember(opp) { MakeGoldEngine.summarizeSelfUse(opp) }
+                    val selfUseTint = when (selfUse.verdict) {
+                        CraftSelfUseVerdict.CRAFT_CHEAPER -> MaterialTheme.maruColors.dealGreen
+                        CraftSelfUseVerdict.BUY_AH_CHEAPER -> MaterialTheme.maruColors.volatilityAmber
+                        CraftSelfUseVerdict.BREAK_EVEN, CraftSelfUseVerdict.MISSING_QUOTE ->
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                        border = BorderStroke(0.75.dp, MaterialTheme.maruColors.cardBorder),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("craft_self_use_panel_${opp.spec.finishedItemId}")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = "What it makes",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            if (statLines.isNotEmpty()) {
+                                Text(
+                                    text = statLines.joinToString(" · "),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = FontWeight.Medium,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                            if (baseItem.effectLines.isNotEmpty()) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("craft_effect_lines_${opp.spec.finishedItemId}"),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    baseItem.effectLines.forEach { effectLine ->
+                                        Text(
+                                            text = effectLine,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.maruColors.dealGreen
+                                        )
+                                    }
+                                }
+                            }
+                            if (statLines.isEmpty() && baseItem.effectLines.isEmpty()) {
+                                Text(
+                                    text = "${com.example.ui.components.itemRarityLabel(baseItem.rarity)} · ${baseItem.categoryLabel}. Effect & tooltip text isn't in the offline catalog yet.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.testTag("craft_effect_fallback_${opp.spec.finishedItemId}")
+                                )
+                            }
+                            val metaLine = buildList {
+                                if (baseItem.requiredLevel > 0) add("Requires Lv ${baseItem.requiredLevel}")
+                                baseItem.bondingLabel?.takeIf { it.isNotBlank() }?.let { add(it) }
+                                baseItem.weaponSpeedSec?.takeIf { it > 0.0 }?.let {
+                                    add("Speed ${String.format(java.util.Locale.US, "%.2f", it)}s")
+                                }
+                            }.joinToString(" · ")
+                            if (metaLine.isNotEmpty()) {
+                                Text(
+                                    text = metaLine,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.maruColors.mutedText
+                                )
+                            }
+                            HorizontalDivider(
+                                color = MaterialTheme.maruColors.cardBorder.copy(alpha = 0.55f),
+                                modifier = Modifier.padding(vertical = 2.dp)
+                            )
+                            Text(
+                                text = selfUse.headline,
+                                style = MaterialTheme.typography.labelMedium.copy(fontFamily = maruTabularFontFamily()),
+                                fontWeight = FontWeight.SemiBold,
+                                color = selfUseTint,
+                                modifier = Modifier.testTag("craft_self_use_verdict_${opp.spec.finishedItemId}")
+                            )
+                            Text(
+                                text = selfUse.detail,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            selfUse.cashOutlayLine?.let { outlay ->
+                                Text(
+                                    text = outlay,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
                     }
 
                     val unit = opp.finishedUnitBuyoutCopper
