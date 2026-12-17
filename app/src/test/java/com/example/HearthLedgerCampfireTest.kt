@@ -636,10 +636,13 @@ class HearthLedgerCampfireTest {
     @Test
     fun standard_phone_suffixed_gear_names_keep_consistent_top_right_price_placement() {
         composeRule.setContent {
-            CompositionLocalProvider(LocalDensity provides Density(density = 2f, fontScale = 1.0f)) {
+            val baseDensity = LocalDensity.current
+            CompositionLocalProvider(
+                LocalDensity provides Density(density = baseDensity.density, fontScale = 1.0f)
+            ) {
                 MaruTheme(darkTheme = true) {
                     Column(
-                        modifier = Modifier.width(340.dp),
+                        modifier = Modifier.width(310.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         HearthItemSummaryRow(
