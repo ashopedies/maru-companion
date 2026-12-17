@@ -85,6 +85,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -1524,7 +1526,11 @@ private fun CraftOpportunityCard(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         com.example.ui.components.RecipeStatusIcon(status = recipeStatus)
-                        DemandBadge(opp.demand)
+                        DemandBadge(
+                            demand = opp.demand,
+                            listingCount = opp.listingCount,
+                            modifier = Modifier.testTag("craft_demand_badge_${opp.spec.finishedItemId}")
+                        )
                         if (opp.crossProfessionNote != null) {
                             Surface(
                                 shape = RoundedCornerShape(999.dp),
@@ -1685,16 +1691,11 @@ private fun CraftOpportunityCard(
                         )
                     }
                     opp.spec.cooldownMinutes?.let {
-                        Text("One cooldown use · " + (if (it % 60 == 0) "${it / 60}h" else "${it}m") +
-                            " · requires a reusable transmutation stone")
-                    }
-                    Text(opp.priceBasisLabel, style = MaterialTheme.typography.labelSmall)
-                    if (opp.depositCautionNote != null) {
                         Text(
-                            text = opp.depositCautionNote,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.testTag("craft_deposit_caution_${opp.spec.finishedItemId}")
+                            text = "One cooldown use · " + (if (it % 60 == 0) "${it / 60}h" else "${it}m") +
+                                " · requires a reusable transmutation stone",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                     HorizontalDivider(color = MaterialTheme.maruColors.cardBorder)
@@ -1702,11 +1703,6 @@ private fun CraftOpportunityCard(
                         text = "Readiness: ${opp.readinessReason}",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Text(
-                        text = "Demand: ${opp.demand.evidenceSummary}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Text(
                         text = "Reagents per batch (tap any reagent to inspect):",
@@ -1746,17 +1742,42 @@ private fun CraftOpportunityCard(
                                 .padding(vertical = 2.dp)
                         )
                     }
+                    val compactMathLines = remember(opp) { formatCompactCraftMathLines(opp) }
+                    if (compactMathLines.isNotEmpty()) {
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("craft_batch_math_${opp.spec.finishedItemId}")
+                        ) {
+                            compactMathLines.forEach { line ->
+                                Text(
+                                    text = line,
+                                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = maruTabularFontFamily()),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                    val footerNote = remember(opp.priceBasisLabel, opp.depositCautionNote) {
+                        formatCraftFooterNote(opp.priceBasisLabel, opp.depositCautionNote)
+                    }
+                    if (footerNote.isNotEmpty()) {
+                        Text(
+                            text = footerNote,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.testTag("craft_deposit_caution_${opp.spec.finishedItemId}")
+                        )
+                    }
+                    val sourceAndAgeLine = remember(opp, nowMs) {
+                        formatCraftSourceAndAgeLine(opp, nowMs)
+                    }
                     Text(
-                        text = opp.calculationSummary,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Text(
-                        text = "${opp.sourceLabel} · ${opp.region.code} ${opp.ruleset.apiName} · ${
-                            MakeGoldEngine.formatObservationAge(opp.observedAtEpochMs, nowMs, opp.isStale)
-                        }",
+                        text = sourceAndAgeLine,
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.maruColors.mutedText
+                        color = MaterialTheme.maruColors.mutedText,
+                        modifier = Modifier.testTag("craft_source_age_${opp.spec.finishedItemId}")
                     )
                     if (onToggleKnownRecipe != null && !activeCharacterName.isNullOrBlank()) {
                         if (opp.isRecipeConfirmedKnown) {
@@ -1843,8 +1864,111 @@ internal fun craftDecisionVerdict(opp: CraftGoldOpportunity): String {
 
 
 
+internal fun formatCompactDemandBadgeLabel(
+    demand: com.example.domain.DemandAssessment,
+    listingCount: Int?
+): String {
+    val count = listingCount?.takeIf { it > 0 }
+    return if (count != null) "${demand.status.label} · $count listed" else demand.status.label
+}
+
+internal fun formatCompactCraftMathLines(opp: CraftGoldOpportunity): List<String> {
+    val gross = opp.grossProceedsCopper
+    val fee = opp.ahFeeCopper
+    val net = opp.estimatedNetProceedsCopper
+    val fullMat = opp.fullMaterialCostCopper
+    val margin = opp.estimatedEconomicMarginCopper
+    if (gross == null || fee == null || net == null || fullMat == null || margin == null) {
+        return listOfNotNull(opp.pricingStatusNote?.takeIf { it.isNotBlank() })
+    }
+    val feePct = (opp.spec.ahFeeRate * 100).toInt()
+    val qty = opp.outputPerBatch ?: 1
+    val unitPrice = opp.finishedUnitBuyoutCopper ?: (if (qty > 0) gross / qty else gross)
+    val outputPrefix = if (qty > 1) {
+        "Output ${qty}x @ ${formatGoldCompact(unitPrice)} (${formatGoldCompact(gross)})"
+    } else {
+        "Output ${formatGoldCompact(gross)}"
+    }
+    val line1 = "$outputPrefix − ${feePct}% fee (${formatGoldCompact(fee)}) → ${formatGoldCompact(net)} net"
+
+    val cashOutlay = opp.cashOutlayNowCopper
+    val outlayPart = if (cashOutlay != null && cashOutlay != fullMat) {
+        " (buy ${formatGoldCompact(cashOutlay)})"
+    } else {
+        ""
+    }
+    val signedMargin = "${if (margin >= 0L) "+" else ""}${formatGoldCompact(margin)}"
+    val line2 = "Inputs ${formatGoldCompact(fullMat)}$outlayPart · Margin $signedMargin"
+    return buildList {
+        add(line1)
+        add(line2)
+        opp.markedGain?.let { gain ->
+            add("Extra vs selling owned inputs: ${formatGoldCompact(gain)}/batch")
+        }
+    }
+}
+
+internal fun formatCraftFooterNote(
+    priceBasisLabel: String,
+    depositCautionNote: String?
+): String {
+    val basis = priceBasisLabel.trim()
+    val hasDepositNote = !depositCautionNote.isNullOrBlank()
+    return when {
+        basis.isNotEmpty() && hasDepositNote -> "$basis · AH deposit not included."
+        basis.isNotEmpty() -> basis
+        hasDepositNote -> "AH deposit not included."
+        else -> ""
+    }
+}
+
+internal fun formatCraftSourceAndAgeLine(
+    opp: CraftGoldOpportunity,
+    nowMs: Long
+): String {
+    val poolToken = "${opp.region.code} ${opp.ruleset.apiName}"
+    val hasObservedTimestamp = opp.observedAtEpochMs != null && opp.observedAtEpochMs > 0L
+    val tokens = mutableListOf<String>()
+    val seenLower = mutableSetOf<String>()
+
+    opp.sourceLabel
+        .split(" · ")
+        .map { it.trim() }
+        .filter { it.isNotEmpty() }
+        .forEach { token ->
+            val lower = token.lowercase(java.util.Locale.US)
+            val isRedundantScanTimestamp = hasObservedTimestamp &&
+                (lower.startsWith("scanned ") || lower.startsWith("saved scan "))
+            if (!isRedundantScanTimestamp && seenLower.add(lower)) {
+                tokens += token
+            }
+        }
+
+    if (seenLower.add(poolToken.lowercase(java.util.Locale.US))) {
+        tokens += poolToken
+    }
+
+    val rawAge = MakeGoldEngine.formatObservationAge(opp.observedAtEpochMs, nowMs, opp.isStale)
+    val compactAge = when {
+        rawAge.startsWith("Observed ") -> rawAge.removePrefix("Observed ")
+        rawAge.startsWith("Stale · observed ") -> "Stale · ${rawAge.removePrefix("Stale · observed ")}"
+        else -> rawAge
+    }
+    val redundantNoQuote = compactAge.equals("No quote", ignoreCase = true) &&
+        tokens.any { it.contains("no observed quote", ignoreCase = true) }
+    if (!redundantNoQuote && seenLower.add(compactAge.lowercase(java.util.Locale.US))) {
+        tokens += compactAge
+    }
+
+    return tokens.joinToString(" · ")
+}
+
 @Composable
-private fun DemandBadge(demand: com.example.domain.DemandAssessment) {
+private fun DemandBadge(
+    demand: com.example.domain.DemandAssessment,
+    listingCount: Int? = null,
+    modifier: Modifier = Modifier
+) {
     val (bg, fg) = when (demand.status) {
         DemandStatus.HIGH_DEMAND ->
             MaterialTheme.maruColors.dealGreenContainer to MaterialTheme.maruColors.dealGreen
@@ -1855,9 +1979,16 @@ private fun DemandBadge(demand: com.example.domain.DemandAssessment) {
         DemandStatus.DEMAND_UNKNOWN ->
             MaterialTheme.colorScheme.surfaceVariant to MaterialTheme.colorScheme.onSurfaceVariant
     }
-    Surface(shape = RoundedCornerShape(999.dp), color = bg) {
+    val badgeLabel = formatCompactDemandBadgeLabel(demand, listingCount)
+    Surface(
+        shape = RoundedCornerShape(999.dp),
+        color = bg,
+        modifier = modifier.semantics {
+            contentDescription = demand.evidenceSummary.ifBlank { badgeLabel }
+        }
+    ) {
         Text(
-            text = demand.status.label,
+            text = badgeLabel,
             style = MaterialTheme.typography.labelSmall,
             color = fg,
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)

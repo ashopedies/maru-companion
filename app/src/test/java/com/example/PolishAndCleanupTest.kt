@@ -377,9 +377,9 @@ class PolishAndCleanupTest {
             }
         }
 
-        // 1. Armory linked -> single upper-header Sync All & scope/age status; no redundant bottom sync footer
+        // 1. Armory linked -> single upper-header Gather Latest control & scope/age status; no redundant bottom sync footer
         composeRule.onNodeWithTag("campfire_header_sync_all").assertIsDisplayed()
-        composeRule.onAllNodesWithText("Sync All", useUnmergedTree = true).assertCountEquals(1)
+        composeRule.onAllNodesWithText("Gather Latest", useUnmergedTree = true).assertCountEquals(1)
         composeRule.onNodeWithTag("campfire_header_sync_status").assertIsDisplayed()
         composeRule.onNodeWithText("Character & AH · Synced 2h ago", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onAllNodesWithTag("campfire_footer_sync", useUnmergedTree = true).assertCountEquals(0)
@@ -520,9 +520,9 @@ class PolishAndCleanupTest {
             }
         }
 
-        // Above the fold (zero scrolling): Single Sync All pill & scope + freshness status are immediately visible and clickable
+        // Above the fold (zero scrolling): Single Gather Latest button & scope + freshness status are immediately visible and clickable
         composeRule.onNodeWithTag("campfire_header_sync_all").assertIsDisplayed()
-        composeRule.onAllNodesWithText("Sync All", useUnmergedTree = true).assertCountEquals(1)
+        composeRule.onAllNodesWithText("Gather Latest", useUnmergedTree = true).assertCountEquals(1)
         composeRule.onAllNodesWithTag("campfire_footer_sync", useUnmergedTree = true).assertCountEquals(0)
         composeRule.onNodeWithTag("campfire_header_sync_status").assertIsDisplayed()
         composeRule.onNodeWithText("Character, Guild & AH · Synced 2h ago", useUnmergedTree = true).assertIsDisplayed()

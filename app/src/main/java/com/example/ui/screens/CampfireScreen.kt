@@ -98,6 +98,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
@@ -164,6 +166,7 @@ import com.example.ui.components.HearthHeroReactionState
 import com.example.ui.components.HearthItemSummaryRow
 import com.example.ui.components.HearthMetaPill
 import com.example.ui.components.HearthPropMemoryNote
+import com.example.ui.components.HearthScanProgressArc
 import com.example.ui.components.HearthSceneProp
 import com.example.ui.components.LocalMaruMascot
 import com.example.ui.components.MaruItemDetailSheet
@@ -180,10 +183,14 @@ import com.example.ui.components.deriveCampfireMaruMood
 import com.example.ui.components.rememberHearthFlareStrength
 import com.example.ui.components.rememberHearthHeroReactionState
 import com.example.ui.components.resolveHearthPropMemoryNote
+import com.example.ui.theme.AmberHighlight
+import com.example.ui.theme.DealEmerald
+import com.example.ui.theme.ShibaGingerGold
 import com.example.ui.theme.maruTabularFontFamily
 import com.example.ui.theme.maruColors
 import com.example.ui.theme.wowClassBorderAccent
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.text.NumberFormat
 import java.util.Locale
@@ -847,25 +854,38 @@ fun CampfireScreen(
                         ?.text
                         ?.takeIf { it.isNotBlank() }
 
-                    // Dedicated readable character identity surface BELOW the artwork + above-the-fold Sync All pill
-                    Column(
+                    // Dedicated readable character identity surface BELOW the artwork + above-the-fold Hearth Sync button
+                    BoxWithConstraints(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(
                                 start = 16.dp,
                                 end = 14.dp,
                                 top = 12.dp,
-                                bottom = if (arrivalVerdict.isQuietCaptionFree && quietGreetingText == null) 12.dp else 4.dp
-                            ),
-                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                                bottom = if (arrivalVerdict.isQuietCaptionFree && quietGreetingText == null) 12.dp else 6.dp
+                            )
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
+                        val density = LocalDensity.current
+                        val stackSyncBelow = maxWidth < 332.dp || density.fontScale >= 1.2f
+                        val heroMetaLine = if (activeHero != null) {
+                            val normalizedSpec = activeHero.spec.trim().takeIf { it.isNotBlank() }?.let { raw ->
+                                ItemDisplayResolver.canonicalSpecName(raw).takeUnless {
+                                    it.equals("Unknown", ignoreCase = true)
+                                }
+                            }
+                            listOfNotNull(normalizedSpec, marketFullLabel).joinToString(" · ")
+                        } else {
+                            "Add a character to start your Hearth Ledger"
+                        }
+                        val statusColor = if (busySyncing) {
+                            if (isDarkSurface) AmberHighlight else Color(0xFFA8540D)
+                        } else {
+                            MaterialTheme.maruColors.mutedText
+                        }
+
+                        val identityColumn: @Composable (Modifier) -> Unit = { colModifier ->
                             Column(
-                                modifier = Modifier.weight(1f),
+                                modifier = colModifier,
                                 verticalArrangement = Arrangement.spacedBy(2.dp)
                             ) {
                                 Text(
@@ -877,16 +897,6 @@ fun CampfireScreen(
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.testTag("campfire_active_character_title")
                                 )
-                                val heroMetaLine = if (activeHero != null) {
-                                    val normalizedSpec = activeHero.spec.trim().takeIf { it.isNotBlank() }?.let { raw ->
-                                        ItemDisplayResolver.canonicalSpecName(raw).takeUnless {
-                                            it.equals("Unknown", ignoreCase = true)
-                                        }
-                                    }
-                                    listOfNotNull(normalizedSpec, marketFullLabel).joinToString(" · ")
-                                } else {
-                                    "Add a character to start your Hearth Ledger"
-                                }
                                 Text(
                                     text = heroMetaLine,
                                     style = MaterialTheme.typography.bodySmall,
@@ -899,7 +909,7 @@ fun CampfireScreen(
                                     Text(
                                         text = headerFreshnessLabel,
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = if (busySyncing) MaterialTheme.colorScheme.primary else MaterialTheme.maruColors.mutedText,
+                                        color = statusColor,
                                         fontWeight = if (busySyncing) FontWeight.SemiBold else FontWeight.Normal,
                                         maxLines = 2,
                                         overflow = TextOverflow.Ellipsis,
@@ -907,17 +917,54 @@ fun CampfireScreen(
                                     )
                                 }
                             }
-                            if (activeHero != null) {
-                                CampfireSyncAllPillButton(
-                                    busySyncing = busySyncing,
-                                    reducedMotion = reducedMotion,
-                                    syncScopeLabel = syncScopeLabel,
-                                    onClick = {
-                                        hearthReaction.onSyncRequested(isQuietSleepMode, reducedMotion)
-                                        onSync()
-                                    },
-                                    modifier = Modifier.testTag("campfire_header_sync_all")
-                                )
+                        }
+
+                        if (stackSyncBelow) {
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                identityColumn(Modifier.fillMaxWidth())
+                                if (activeHero != null) {
+                                    CampfireSyncAllPillButton(
+                                        busySyncing = busySyncing,
+                                        reducedMotion = reducedMotion,
+                                        syncScopeLabel = syncScopeLabel,
+                                        showSuccessOnComplete = !isOffline,
+                                        heroKey = activeHero.id,
+                                        fillMaxWidth = true,
+                                        onClick = {
+                                            hearthReaction.onSyncRequested(isQuietSleepMode, reducedMotion)
+                                            onSync()
+                                        },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("campfire_header_sync_all")
+                                    )
+                                }
+                            }
+                        } else {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                identityColumn(Modifier.weight(1f))
+                                if (activeHero != null) {
+                                    CampfireSyncAllPillButton(
+                                        busySyncing = busySyncing,
+                                        reducedMotion = reducedMotion,
+                                        syncScopeLabel = syncScopeLabel,
+                                        showSuccessOnComplete = !isOffline,
+                                        heroKey = activeHero.id,
+                                        fillMaxWidth = false,
+                                        onClick = {
+                                            hearthReaction.onSyncRequested(isQuietSleepMode, reducedMotion)
+                                            onSync()
+                                        },
+                                        modifier = Modifier.testTag("campfire_header_sync_all")
+                                    )
+                                }
                             }
                         }
                     }
@@ -2812,71 +2859,297 @@ private fun CampfireGuildCaughtUpPill(
     }
 }
 
+private enum class CampfireSyncButtonPhase {
+    IDLE,
+    SYNCING,
+    DONE
+}
+
 @Composable
 private fun CampfireSyncAllPillButton(
     busySyncing: Boolean,
     reducedMotion: Boolean,
     syncScopeLabel: String,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    showSuccessOnComplete: Boolean = true,
+    heroKey: String? = null,
+    fillMaxWidth: Boolean = false
 ) {
-    val rotationDeg = if (busySyncing && !reducedMotion && !LocalInspectionMode.current) {
-        val transition = rememberInfiniteTransition(label = "campfire_sync_all_spin")
-        val angle by transition.animateFloat(
-            initialValue = 0f,
-            targetValue = 360f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 900, easing = LinearEasing),
-                repeatMode = RepeatMode.Restart
-            ),
-            label = "campfire_sync_all_rotation"
-        )
-        angle
-    } else {
-        0f
+    val isInspection = LocalInspectionMode.current
+    val effectiveReducedMotion = reducedMotion || isInspection
+    val isDarkSurface = MaterialTheme.colorScheme.surface.luminance() <= 0.5f
+
+    var wasSyncing by remember(heroKey) { mutableStateOf(busySyncing) }
+    var showDoneConfirmation by remember(heroKey) { mutableStateOf(false) }
+
+    LaunchedEffect(busySyncing, showSuccessOnComplete, heroKey) {
+        if (busySyncing) {
+            wasSyncing = true
+            showDoneConfirmation = false
+        } else if (wasSyncing) {
+            wasSyncing = false
+            if (showSuccessOnComplete) {
+                showDoneConfirmation = true
+                delay(2_200L)
+                showDoneConfirmation = false
+            }
+        }
     }
 
-    val containerColor = if (busySyncing) {
-        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)
-    } else {
-        MaterialTheme.colorScheme.primaryContainer
+    val phase = when {
+        busySyncing -> CampfireSyncButtonPhase.SYNCING
+        showDoneConfirmation -> CampfireSyncButtonPhase.DONE
+        else -> CampfireSyncButtonPhase.IDLE
     }
-    val contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+
+    // Subtle ember pulse & firelight sheen while actively scouting (suppressed under Reduced Motion)
+    val syncPulse = if (phase == CampfireSyncButtonPhase.SYNCING && !effectiveReducedMotion) {
+        val transition = rememberInfiniteTransition(label = "campfire_sync_ember_pulse")
+        val pulse by transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 1200, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "campfire_sync_ember_alpha"
+        )
+        pulse
+    } else {
+        0.5f
+    }
+
+    // Brief tactile settle pop when sync completes (suppressed under Reduced Motion)
+    val doneSettleScale = remember(heroKey) { Animatable(1f) }
+    LaunchedEffect(phase, effectiveReducedMotion) {
+        if (phase == CampfireSyncButtonPhase.DONE && !effectiveReducedMotion) {
+            doneSettleScale.snapTo(1.04f)
+            doneSettleScale.animateTo(
+                targetValue = 1f,
+                animationSpec = spring(
+                    dampingRatio = 0.62f,
+                    stiffness = Spring.StiffnessMedium
+                )
+            )
+        } else {
+            doneSettleScale.snapTo(1f)
+        }
+    }
+
+    val shape = RoundedCornerShape(16.dp)
+
+    val gradientColors = when (phase) {
+        CampfireSyncButtonPhase.IDLE -> if (isDarkSurface) {
+            listOf(Color(0xFF6A3D15), Color(0xFF512C0D), Color(0xFF3A1E08))
+        } else {
+            listOf(Color(0xFFFFEBD0), Color(0xFFFAD8AA), Color(0xFFF3C68B))
+        }
+        CampfireSyncButtonPhase.SYNCING -> if (isDarkSurface) {
+            listOf(Color(0xFF573111), Color(0xFF42240B), Color(0xFF301A08))
+        } else {
+            listOf(Color(0xFFFAE3C3), Color(0xFFF5D5A8), Color(0xFFEFCA95))
+        }
+        CampfireSyncButtonPhase.DONE -> if (isDarkSurface) {
+            listOf(Color(0xFF204C35), Color(0xFF173A28), Color(0xFF122E1F))
+        } else {
+            listOf(Color(0xFFE3F8EC), Color(0xFFD2F2E1), Color(0xFFC4ECD7))
+        }
+    }
+
+    val borderBrush = when (phase) {
+        CampfireSyncButtonPhase.IDLE -> if (isDarkSurface) {
+            Brush.verticalGradient(
+                listOf(AmberHighlight.copy(alpha = 0.78f), ShibaGingerGold.copy(alpha = 0.45f))
+            )
+        } else {
+            Brush.verticalGradient(
+                listOf(Color(0xFFD98A36), Color(0xFFB5641A))
+            )
+        }
+        CampfireSyncButtonPhase.SYNCING -> {
+            val alpha = if (effectiveReducedMotion) 0.65f else (0.44f + 0.42f * syncPulse)
+            val base = if (isDarkSurface) AmberHighlight else Color(0xFFC26E1B)
+            Brush.verticalGradient(listOf(base.copy(alpha = alpha), base.copy(alpha = alpha * 0.65f)))
+        }
+        CampfireSyncButtonPhase.DONE -> {
+            val base = if (isDarkSurface) DealEmerald else Color(0xFF1A8452)
+            Brush.verticalGradient(listOf(base.copy(alpha = 0.75f), base.copy(alpha = 0.48f)))
+        }
+    }
+
+    val topSheenColor = when (phase) {
+        CampfireSyncButtonPhase.DONE -> if (isDarkSurface) DealEmerald.copy(alpha = 0.18f) else Color.White.copy(alpha = 0.50f)
+        else -> if (isDarkSurface) AmberHighlight.copy(alpha = 0.20f) else Color.White.copy(alpha = 0.58f)
+    }
+
+    val contentColor = when (phase) {
+        CampfireSyncButtonPhase.IDLE -> if (isDarkSurface) Color(0xFFFFEED6) else Color(0xFF3B1A03)
+        CampfireSyncButtonPhase.SYNCING -> if (isDarkSurface) Color(0xFFFCE4C0) else Color(0xFF4A2307)
+        CampfireSyncButtonPhase.DONE -> if (isDarkSurface) Color(0xFFDFFAEA) else Color(0xFF0A3D25)
+    }
+
+    val iconTint = when (phase) {
+        CampfireSyncButtonPhase.IDLE -> if (isDarkSurface) AmberHighlight else Color(0xFF9E4B0A)
+        CampfireSyncButtonPhase.SYNCING -> if (isDarkSurface) AmberHighlight else Color(0xFF9E4B0A)
+        CampfireSyncButtonPhase.DONE -> if (isDarkSurface) DealEmerald else Color(0xFF157A4B)
+    }
+
+    val medallionBg = iconTint.copy(alpha = if (isDarkSurface) 0.17f else 0.14f)
+    val medallionBorder = iconTint.copy(alpha = if (isDarkSurface) 0.34f else 0.28f)
+
+    val labelText = when (phase) {
+        CampfireSyncButtonPhase.IDLE -> "Gather Latest"
+        CampfireSyncButtonPhase.SYNCING -> "Scouting Realm…"
+        CampfireSyncButtonPhase.DONE -> "Up to Date"
+    }
+
+    val shadowElevation = when (phase) {
+        CampfireSyncButtonPhase.IDLE -> if (isDarkSurface) 4.dp else 2.dp
+        CampfireSyncButtonPhase.SYNCING -> 1.dp
+        CampfireSyncButtonPhase.DONE -> if (isDarkSurface) 3.dp else 2.dp
+    }
 
     Surface(
         onClick = onClick,
         enabled = !busySyncing,
-        shape = RoundedCornerShape(999.dp),
-        color = containerColor,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = if (busySyncing) 0.35f else 0.55f)),
+        shape = shape,
+        color = gradientColors[1],
+        shadowElevation = shadowElevation,
+        border = BorderStroke(1.1.dp, borderBrush),
         modifier = modifier
             .heightIn(min = 48.dp)
+            .graphicsLayer {
+                val s = doneSettleScale.value
+                scaleX = s
+                scaleY = s
+            }
             .semantics {
                 role = Role.Button
-                contentDescription = "Sync $syncScopeLabel"
+                contentDescription = when (phase) {
+                    CampfireSyncButtonPhase.SYNCING -> "Scouting realm, syncing $syncScopeLabel"
+                    CampfireSyncButtonPhase.DONE -> "Up to date, $syncScopeLabel synced"
+                    CampfireSyncButtonPhase.IDLE -> "Gather latest for $syncScopeLabel"
+                }
+                stateDescription = when (phase) {
+                    CampfireSyncButtonPhase.SYNCING -> "Syncing"
+                    CampfireSyncButtonPhase.DONE -> "Up to date"
+                    CampfireSyncButtonPhase.IDLE -> "Ready"
+                }
             }
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .then(if (fillMaxWidth) Modifier.fillMaxWidth() else Modifier)
+                .background(Brush.verticalGradient(gradientColors), shape)
+                .drawWithContent {
+                    val cornerPx = 16.dp.toPx()
+                    drawRoundRect(
+                        brush = Brush.verticalGradient(
+                            colors = listOf(topSheenColor, Color.Transparent),
+                            startY = 0f,
+                            endY = size.height * 0.48f
+                        ),
+                        cornerRadius = CornerRadius(cornerPx, cornerPx)
+                    )
+                    if (phase == CampfireSyncButtonPhase.SYNCING && !effectiveReducedMotion) {
+                        val glowX = size.width * (0.18f + 0.64f * syncPulse)
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                colors = listOf(
+                                    AmberHighlight.copy(alpha = if (isDarkSurface) 0.14f else 0.18f),
+                                    Color.Transparent
+                                ),
+                                center = Offset(glowX, size.height * 0.5f),
+                                radius = size.width * 0.45f
+                            ),
+                            radius = size.width * 0.45f,
+                            center = Offset(glowX, size.height * 0.5f)
+                        )
+                    }
+                    drawContent()
+                }
         ) {
-            Icon(
-                imageVector = Icons.Filled.Refresh,
-                contentDescription = null,
-                tint = contentColor,
-                modifier = Modifier
-                    .size(16.dp)
-                    .graphicsLayer { rotationZ = rotationDeg }
-            )
-            Text(
-                text = "Sync All",
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.SemiBold,
-                color = contentColor,
-                maxLines = 1,
-                softWrap = false
-            )
+            Row(
+                modifier = Modifier.padding(horizontal = 13.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)
+            ) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(26.dp)
+                        .clip(CircleShape)
+                        .background(medallionBg)
+                        .border(0.75.dp, medallionBorder, CircleShape)
+                ) {
+                    val renderLeadingIcon: @Composable (CampfireSyncButtonPhase) -> Unit = { targetPhase ->
+                        when (targetPhase) {
+                            CampfireSyncButtonPhase.IDLE -> Icon(
+                                imageVector = Icons.Filled.Refresh,
+                                contentDescription = null,
+                                tint = iconTint,
+                                modifier = Modifier
+                                    .size(16.dp)
+                                    .testTag("campfire_sync_icon_idle")
+                            )
+                            CampfireSyncButtonPhase.SYNCING -> HearthScanProgressArc(
+                                color = iconTint,
+                                strokeWidth = 2.dp,
+                                size = 16.dp,
+                                reducedMotion = effectiveReducedMotion,
+                                modifier = Modifier.testTag("campfire_sync_icon_syncing")
+                            )
+                            CampfireSyncButtonPhase.DONE -> Icon(
+                                imageVector = Icons.Filled.CheckCircle,
+                                contentDescription = null,
+                                tint = iconTint,
+                                modifier = Modifier
+                                    .size(16.dp)
+                                    .testTag("campfire_sync_icon_done")
+                            )
+                        }
+                    }
+                    if (effectiveReducedMotion) {
+                        renderLeadingIcon(phase)
+                    } else {
+                        AnimatedContent(
+                            targetState = phase,
+                            transitionSpec = {
+                                fadeIn(tween(180)) togetherWith fadeOut(tween(130))
+                            },
+                            label = "campfire_sync_icon"
+                        ) { targetPhase ->
+                            renderLeadingIcon(targetPhase)
+                        }
+                    }
+                }
+                val renderLabel: @Composable (String) -> Unit = { text ->
+                    Text(
+                        text = text,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = contentColor,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                if (effectiveReducedMotion) {
+                    renderLabel(labelText)
+                } else {
+                    AnimatedContent(
+                        targetState = labelText,
+                        transitionSpec = {
+                            fadeIn(tween(180)) togetherWith fadeOut(tween(130))
+                        },
+                        label = "campfire_sync_label"
+                    ) { text ->
+                        renderLabel(text)
+                    }
+                }
+            }
         }
     }
 }

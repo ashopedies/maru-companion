@@ -2,10 +2,17 @@ package com.example
 
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.longClick
@@ -751,5 +758,76 @@ class MaruVisualPolishTest {
 
         composeRule.onAllNodesWithTag("guild_header_lantern_glow", useUnmergedTree = true).assertCountEquals(0)
         composeRule.onAllNodesWithTag("guild_member_lantern_drug", useUnmergedTree = true).assertCountEquals(0)
+    }
+
+    @Test
+    fun campfire_syncButton_transitionsThroughGatherLatestScoutingRealmAndBriefUpToDateSettle() {
+        val drug = sampleHero()
+        val drugKey = CampfireMemory.key(drug)
+        var syncingKey by mutableStateOf<String?>(null)
+        var syncClicks = 0
+
+        composeRule.mainClock.autoAdvance = false
+        composeRule.setContent {
+            MaruTheme(darkTheme = true, activeClass = WowClass.SHAMAN, useClassColor = true) {
+                CompositionLocalProvider(LocalMaruMascot provides MaruMascotContext(WowClass.SHAMAN, true)) {
+                    CampfireScreen(
+                        uiState = MaruUiState(
+                            activeCharacter = drug,
+                            characters = listOf(drug),
+                            campfireMemory = CampfireMemory(drug, null, anchorMs - 2L * hourMs, null),
+                            syncKey = syncingKey
+                        ),
+                        onNavigateTab = {},
+                        onOpenGold = {},
+                        onPreviewFixInSim = { _, _ -> },
+                        onInspectMarketItem = {},
+                        onOpenQuickPriceCheck = {},
+                        onSync = { syncClicks += 1 },
+                        reducedMotionOverride = true,
+                        isOfflineOverride = false,
+                        nowMs = anchorMs
+                    )
+                }
+            }
+        }
+        composeRule.mainClock.advanceTimeByFrame()
+
+        // 1. Idle state: "Gather Latest", enabled, >= 48dp touch target, refresh icon
+        composeRule.onNodeWithTag("campfire_header_sync_all")
+            .assertIsDisplayed()
+            .assertIsEnabled()
+            .assertHeightIsAtLeast(48.dp)
+            .assertTextContains("Gather Latest", substring = true)
+        composeRule.onNodeWithTag("campfire_sync_icon_idle", useUnmergedTree = true).assertIsDisplayed()
+
+        composeRule.onNodeWithTag("campfire_header_sync_all").performClick()
+        assertEquals(1, syncClicks)
+
+        // 2. Syncing state: "Scouting Realm…", disabled, HearthScanProgressArc
+        composeRule.runOnIdle { syncingKey = drugKey }
+        composeRule.mainClock.advanceTimeBy(50L)
+        composeRule.mainClock.advanceTimeByFrame()
+        composeRule.onNodeWithTag("campfire_header_sync_all")
+            .assertIsNotEnabled()
+            .assertTextContains("Scouting Realm…", substring = true)
+        composeRule.onNodeWithTag("campfire_sync_icon_syncing", useUnmergedTree = true).assertIsDisplayed()
+
+        // 3. Completion state: briefly shows "Up to Date" + check icon and re-enables button
+        composeRule.runOnIdle { syncingKey = null }
+        composeRule.mainClock.advanceTimeBy(150L)
+        composeRule.mainClock.advanceTimeByFrame()
+        composeRule.onNodeWithTag("campfire_header_sync_all")
+            .assertIsEnabled()
+            .assertTextContains("Up to Date", substring = true)
+        composeRule.onNodeWithTag("campfire_sync_icon_done", useUnmergedTree = true).assertIsDisplayed()
+
+        // 4. After ~2.2s settle window, returns cleanly to "Gather Latest"
+        composeRule.mainClock.advanceTimeBy(2_300L)
+        composeRule.mainClock.advanceTimeByFrame()
+        composeRule.onNodeWithTag("campfire_header_sync_all")
+            .assertIsEnabled()
+            .assertTextContains("Gather Latest", substring = true)
+        composeRule.onNodeWithTag("campfire_sync_icon_idle", useUnmergedTree = true).assertIsDisplayed()
     }
 }

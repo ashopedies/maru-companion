@@ -1529,8 +1529,8 @@ class HearthCompanionRedesignTest {
             }
         }
 
-        // 1. Only one Sync All control on CampfireScreen
-        composeRule.onAllNodesWithText("Sync All", useUnmergedTree = true).assertCountEquals(1)
+        // 1. Only one Gather Latest sync control on CampfireScreen
+        composeRule.onAllNodesWithText("Gather Latest", useUnmergedTree = true).assertCountEquals(1)
         composeRule.onAllNodesWithTag("campfire_footer_sync", useUnmergedTree = true).assertCountEquals(0)
 
         // 2. New gear arrival -> active class scene is shown with greeting

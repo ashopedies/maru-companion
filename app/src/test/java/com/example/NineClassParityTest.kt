@@ -109,15 +109,15 @@ class NineClassParityTest {
             WowClass.DRUID to R.drawable.maru_portrait_druid
         )
         val expectedColors = mapOf(
-            WowClass.WARRIOR to Color(0xFFC79C6E),
-            WowClass.PALADIN to Color(0xFFF58CBA),
-            WowClass.HUNTER to Color(0xFFABD473),
-            WowClass.ROGUE to Color(0xFFFFF569),
-            WowClass.PRIEST to Color(0xFFFFFFFF),
-            WowClass.SHAMAN to Color(0xFF0070DD),
-            WowClass.MAGE to Color(0xFF69CCF0),
-            WowClass.WARLOCK to Color(0xFF9482C9),
-            WowClass.DRUID to Color(0xFFFF7D0A)
+            WowClass.WARRIOR to Color(0xFFB88E68),
+            WowClass.PALADIN to Color(0xFFC9828D),
+            WowClass.HUNTER to Color(0xFF7E9A61),
+            WowClass.ROGUE to Color(0xFFD4B45A),
+            WowClass.PRIEST to Color(0xFFE6DDD0),
+            WowClass.SHAMAN to Color(0xFF5B829E),
+            WowClass.MAGE to Color(0xFF6E9EA6),
+            WowClass.WARLOCK to Color(0xFF8C729C),
+            WowClass.DRUID to Color(0xFFCC7D47)
         )
 
         assertEquals(9, WowClass.entries.size)

@@ -6,6 +6,7 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasAnyAncestor
@@ -13,6 +14,7 @@ import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -24,6 +26,7 @@ import com.example.domain.CharacterSourceType
 import com.example.domain.CraftGoldOpportunity
 import com.example.domain.CraftReagentBreakdown
 import com.example.domain.CraftSelfUseVerdict
+import com.example.domain.DealScore
 import com.example.domain.DemandAssessment
 import com.example.domain.DemandStatus
 import com.example.domain.ForeverCharacter
@@ -43,9 +46,14 @@ import com.example.domain.WowRuleset
 import com.example.ui.MaruUiState
 import com.example.ui.components.HearthItemCatalogIndex
 import com.example.ui.screens.MakeGoldScreen
+import com.example.ui.screens.formatCompactCraftMathLines
+import com.example.ui.screens.formatCompactDemandBadgeLabel
+import com.example.ui.screens.formatCraftFooterNote
+import com.example.ui.screens.formatCraftSourceAndAgeLine
 import com.example.ui.theme.MaruTheme
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -312,10 +320,16 @@ class CraftSelfUseAndEffectDetailsTest {
                                 category = "Consumables",
                                 rarity = ItemRarity.COMMON,
                                 minBuyoutCopper = 26_500L,
+                                marketAvg7dCopper = 26_500L,
+                                quantity = 14,
+                                volatilityPct = 8.0,
+                                pctVsAvg = 0.0,
+                                dealScore = DealScore.FAIR,
                                 provenance = QuoteProvenance.VERIFIED_UNIT_BUYOUT,
                                 observedRegion = WowRegion.EU,
                                 observedRuleset = WowRuleset.Normal,
-                                observedAtEpochMs = 1_796_560_000_000L
+                                observedAtEpochMs = 1_796_560_000_000L,
+                                sourceLabel = "AHledger"
                             )
                         ),
                         marketLastSyncedMs = 1_796_560_000_000L,
@@ -413,10 +427,16 @@ class CraftSelfUseAndEffectDetailsTest {
                                 category = "Consumables",
                                 rarity = ItemRarity.COMMON,
                                 minBuyoutCopper = 15_000L,
+                                marketAvg7dCopper = 15_000L,
+                                quantity = 14,
+                                volatilityPct = 8.0,
+                                pctVsAvg = 0.0,
+                                dealScore = DealScore.FAIR,
                                 provenance = QuoteProvenance.VERIFIED_UNIT_BUYOUT,
                                 observedRegion = WowRegion.EU,
                                 observedRuleset = WowRuleset.Normal,
-                                observedAtEpochMs = 1_796_560_000_000L
+                                observedAtEpochMs = 1_796_560_000_000L,
+                                sourceLabel = "AHledger"
                             )
                         ),
                         marketLastSyncedMs = 1_796_560_000_000L,
@@ -459,5 +479,195 @@ class CraftSelfUseAndEffectDetailsTest {
             .performScrollTo()
             .assertIsDisplayed()
             .assertTextContains("Buying on AH is", substring = true)
+    }
+
+    @Test
+    fun compactCraftingFormatters_mergeDemandCollapseMathAndDeduplicateSourceAndFooter() {
+        val nowMs = 1_796_563_600_000L
+        val oneHourAgo = nowMs - 3_600_000L
+        val arcaniteBar = sampleCraftOpp(
+            itemId = 12360,
+            name = "Arcanite Bar",
+            requiredSkill = 300,
+            outputQty = 1,
+            finishedUnitBuyoutCopper = 237_000L,
+            fullMaterialCostCopper = 115_800L,
+            cashOutlayNowCopper = 115_800L
+        ).copy(
+            demand = DemandAssessment(
+                DemandStatus.DEMAND_UNKNOWN,
+                "Demand unknown (450 listed; listings alone do not prove sales)."
+            ),
+            listingCount = 450,
+            priceBasisLabel = "Asking-price estimate (5% AH fee)",
+            depositCautionNote = "AH listing deposit not included (unsold relists add cost).",
+            sourceLabel = "AHledger · EU Normal · Horde · scanned 17.12.2026 19:38:29",
+            observedAtEpochMs = oneHourAgo
+        )
+
+        assertEquals(
+            "Demand unknown · 450 listed",
+            formatCompactDemandBadgeLabel(arcaniteBar.demand, arcaniteBar.listingCount)
+        )
+
+        val equalOutlayLines = formatCompactCraftMathLines(arcaniteBar)
+        assertEquals(2, equalOutlayLines.size)
+        assertTrue(equalOutlayLines[0].contains("23g 70s"))
+        assertTrue(equalOutlayLines[0].contains("5% fee"))
+        assertTrue(equalOutlayLines[0].contains("22g 51s net"))
+        assertTrue(equalOutlayLines[1].contains("Inputs 11g 58s"))
+        assertTrue(equalOutlayLines[1].contains("Margin +"))
+        assertFalse("Must omit buy-now outlay when equal to full inputs", equalOutlayLines[1].contains("(buy "))
+
+        val partialOwnedLines = formatCompactCraftMathLines(arcaniteBar.copy(cashOutlayNowCopper = 50_000L))
+        assertEquals(2, partialOwnedLines.size)
+        assertTrue(partialOwnedLines[1].contains("(buy 5g)"))
+
+        assertEquals(
+            "Asking-price estimate (5% AH fee) · AH deposit not included.",
+            formatCraftFooterNote(arcaniteBar.priceBasisLabel, arcaniteBar.depositCautionNote)
+        )
+
+        assertEquals(
+            "AHledger · EU Normal · Horde · 1h ago",
+            formatCraftSourceAndAgeLine(arcaniteBar, nowMs)
+        )
+    }
+
+    @Test
+    fun expandedCraftCard_eliminatesDuplicateDisclaimersAndPreservesActions() {
+        val hero = testHero()
+        val opp = sampleCraftOpp(
+            itemId = 12360,
+            name = "Arcanite Bar",
+            requiredSkill = 300,
+            outputQty = 1,
+            finishedUnitBuyoutCopper = 237_000L,
+            fullMaterialCostCopper = 115_800L,
+            cashOutlayNowCopper = 115_800L,
+            reagents = listOf(
+                CraftReagentBreakdown(
+                    itemId = 12359,
+                    itemName = "Thorium Bar",
+                    requiredQty = 1,
+                    ownedQty = 0,
+                    toBuyQty = 1,
+                    unitBuyoutCopper = 2_055L,
+                    fullOpportunityCostCopper = 2_055L,
+                    cashOutlayCopper = 2_055L
+                ),
+                CraftReagentBreakdown(
+                    itemId = 12363,
+                    itemName = "Arcane Crystal",
+                    requiredQty = 1,
+                    ownedQty = 0,
+                    toBuyQty = 1,
+                    unitBuyoutCopper = 113_745L,
+                    fullOpportunityCostCopper = 113_745L,
+                    cashOutlayCopper = 113_745L
+                )
+            )
+        ).copy(
+            demand = DemandAssessment(
+                DemandStatus.DEMAND_UNKNOWN,
+                "Demand unknown (450 listed; listings alone do not prove sales)."
+            ),
+            listingCount = 450,
+            priceBasisLabel = "Asking-price estimate (5% AH fee)",
+            depositCautionNote = "AH listing deposit not included (unsold relists add cost).",
+            sourceLabel = "AHledger · EU Normal · Horde · scanned 17.12.2026 19:38:29",
+            observedAtEpochMs = System.currentTimeMillis() - 3_900_000L
+        )
+        var filterState by mutableStateOf(MakeGoldFilterState(segment = MakeGoldSegment.CRAFT))
+        var inspectedReagentId: Int? = null
+        var undoCalled = false
+
+        composeRule.setContent {
+            MaruTheme(darkTheme = true) {
+                MakeGoldScreen(
+                    uiState = MaruUiState(
+                        activeCharacter = hero,
+                        characters = listOf(hero),
+                        activeProfessionProfile = CharacterProfessionProfile(
+                            characterId = hero.id,
+                            professions = listOf(CharacterProfessionEntry("Alchemy", 300)),
+                            knownRecipeIds = setOf(12360)
+                        ),
+                        makeGoldFilter = filterState,
+                        craftGoldOpportunities = listOf(opp)
+                    ),
+                    listState = LazyListState(),
+                    onUpdateFilter = { transform -> filterState = transform(filterState) },
+                    onRefreshMarket = {},
+                    onSaveProfessions = { _, _, _, _ -> },
+                    onPinFarm = {},
+                    onPinCraft = {},
+                    onUnpinPlan = {},
+                    onOpenArmory = {},
+                    onInspectMarketItem = { inspectedReagentId = it },
+                    onToggleKnownRecipe = { _, _, known -> if (!known) undoCalled = true }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("make_gold_list").performScrollToKey(12360)
+        composeRule.onNodeWithTag("craft_card_12360").performClick()
+        composeRule.waitForIdle()
+
+        // Demand merged into badge; verbose Demand: line removed
+        composeRule.onNodeWithTag("craft_demand_badge_12360", useUnmergedTree = true)
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule.onNode(
+            hasText("Demand unknown · 450 listed") and
+                hasAnyAncestor(hasTestTag("craft_demand_badge_12360")),
+            useUnmergedTree = true
+        ).assertIsDisplayed()
+        composeRule.onAllNodesWithText("listings alone do not prove sales", substring = true, useUnmergedTree = true)
+            .assertCountEquals(0)
+
+        // Self-use panel intact
+        composeRule.onNodeWithTag("craft_self_use_panel_12360", useUnmergedTree = true)
+            .performScrollTo()
+            .assertIsDisplayed()
+
+        // Reagent tap-to-inspect intact
+        composeRule.onNodeWithTag("craft_reagent_tap_12359", useUnmergedTree = true)
+            .performScrollTo()
+            .performClick()
+        assertEquals(12359, inspectedReagentId)
+
+        // Compact batch math omits Buy unmarked inputs
+        composeRule.onNodeWithTag("craft_batch_math_12360", useUnmergedTree = true)
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule.onAllNodesWithText("Buy unmarked inputs", substring = true, useUnmergedTree = true)
+            .assertCountEquals(0)
+
+        // Single footer disclaimer only (no duplicates)
+        composeRule.onAllNodesWithText("Asking-price estimate (5% AH fee)", substring = true, useUnmergedTree = true)
+            .assertCountEquals(1)
+        composeRule.onNodeWithTag("craft_deposit_caution_12360", useUnmergedTree = true)
+            .performScrollTo()
+            .assertIsDisplayed()
+            .assertTextContains("AH deposit not included", substring = true)
+
+        // Deduplicated source/age line
+        composeRule.onNodeWithTag("craft_source_age_12360", useUnmergedTree = true)
+            .performScrollTo()
+            .assertIsDisplayed()
+            .assertTextContains("AHledger · EU Normal · Horde · 1h ago", substring = true)
+        composeRule.onAllNodesWithText("scanned 17.12.2026", substring = true, useUnmergedTree = true)
+            .assertCountEquals(0)
+
+        // Known by / Undo intact
+        composeRule.onNodeWithTag("known_by_label_12360", useUnmergedTree = true)
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule.onNodeWithTag("undo_known_recipe_btn_12360", useUnmergedTree = true)
+            .performScrollTo()
+            .performClick()
+        assertTrue(undoCalled)
     }
 }

@@ -1338,7 +1338,9 @@ object MakeGoldEngine {
                     append("Batch output: ${yieldQty}x @ ${formatGoldCompact(finishedResolvedUnit!!)} = ${formatGoldCompact(grossProceeds!!)} gross\n")
                     append("AH fee (${feePct}%): -${formatGoldCompact(ahFee!!)} → ${formatGoldCompact(netProceeds!!)} net proceeds\n")
                     append("Buy all inputs: ${formatGoldCompact(fullMatCost!!)}\n")
-                    append("Buy unmarked inputs: ${formatGoldCompact(cashOutlay!!)}\n")
+                    if (cashOutlay != fullMatCost) {
+                        append("Buy unmarked inputs: ${formatGoldCompact(cashOutlay!!)}\n")
+                    }
                     append("Estimated margin: ${if (econMargin!! >= 0) "+" else ""}${formatGoldCompact(econMargin)} · $priceBasisLabel")
                 } else {
                     append(pricingStatusNote ?: "Pricing unavailable.")

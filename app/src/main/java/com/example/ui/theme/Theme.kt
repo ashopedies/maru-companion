@@ -108,150 +108,150 @@ fun resolveClassAccentTokens(
     return if (darkTheme) {
         when (wowClass) {
             WowClass.WARRIOR -> ClassAccentTokens(
-                primary = Color(0xFFD1A679),
-                onPrimary = Color(0xFF1D140B),
-                primaryContainer = Color(0xFF473321),
-                onPrimaryContainer = Color(0xFFF3DEC8),
-                secondary = Color(0xFFE0BE99),
-                onSecondary = Color(0xFF1D140B)
+                primary = Color(0xFFC79E7A),
+                onPrimary = Color(0xFF1F1308),
+                primaryContainer = Color(0xFF45301E),
+                onPrimaryContainer = Color(0xFFF2DFC7),
+                secondary = Color(0xFFD6B392),
+                onSecondary = Color(0xFF1F1308)
             )
             WowClass.MAGE -> ClassAccentTokens(
-                primary = Color(0xFF4FD0F2),
-                onPrimary = Color(0xFF05202A),
-                primaryContainer = Color(0xFF103F4E),
-                onPrimaryContainer = Color(0xFFC8F1FC),
-                secondary = Color(0xFF88E0F7),
-                onSecondary = Color(0xFF05202A)
+                primary = Color(0xFF7EAEB5),
+                onPrimary = Color(0xFF071E22),
+                primaryContainer = Color(0xFF1D3E44),
+                onPrimaryContainer = Color(0xFFD4ECF0),
+                secondary = Color(0xFF99C4CB),
+                onSecondary = Color(0xFF071E22)
             )
             WowClass.ROGUE -> ClassAccentTokens(
-                primary = Color(0xFFF5E663),
-                onPrimary = Color(0xFF211D04),
-                primaryContainer = Color(0xFF47400E),
-                onPrimaryContainer = Color(0xFFFAF3B2),
-                secondary = Color(0xFFF8EE90),
-                onSecondary = Color(0xFF211D04)
+                primary = Color(0xFFD4B45A),
+                onPrimary = Color(0xFF211A03),
+                primaryContainer = Color(0xFF443810),
+                onPrimaryContainer = Color(0xFFFDF0CB),
+                secondary = Color(0xFFE4CB7C),
+                onSecondary = Color(0xFF211A03)
             )
             WowClass.PRIEST -> ClassAccentTokens(
-                primary = Color(0xFFE6ECF5),
-                onPrimary = Color(0xFF141920),
-                primaryContainer = Color(0xFF39414D),
-                onPrimaryContainer = Color(0xFFF5F7FA),
-                secondary = Color(0xFFCFD8E6),
-                onSecondary = Color(0xFF141920)
+                primary = Color(0xFFE6DDD0),
+                onPrimary = Color(0xFF1A1610),
+                primaryContainer = Color(0xFF3E362C),
+                onPrimaryContainer = Color(0xFFF7F1E7),
+                secondary = Color(0xFFD5C9BB),
+                onSecondary = Color(0xFF1A1610)
             )
             WowClass.HUNTER -> ClassAccentTokens(
-                primary = Color(0xFFAAD372),
-                onPrimary = Color(0xFF152408),
-                primaryContainer = Color(0xFF2E4716),
-                onPrimaryContainer = Color(0xFFDDF0C0),
-                secondary = Color(0xFFC5E39B),
-                onSecondary = Color(0xFF152408)
+                primary = Color(0xFF8FA973),
+                onPrimary = Color(0xFF121E08),
+                primaryContainer = Color(0xFF2B3D1B),
+                onPrimaryContainer = Color(0xFFDEEBCF),
+                secondary = Color(0xFFA6C08C),
+                onSecondary = Color(0xFF121E08)
             )
             WowClass.WARLOCK -> ClassAccentTokens(
-                primary = Color(0xFFA5A6FF),
-                onPrimary = Color(0xFF14133D),
-                primaryContainer = Color(0xFF2E2E6E),
-                onPrimaryContainer = Color(0xFFE0E0FF),
-                secondary = Color(0xFFC2C3FF),
-                onSecondary = Color(0xFF14133D)
+                primary = Color(0xFF9E84AE),
+                onPrimary = Color(0xFF1D1123),
+                primaryContainer = Color(0xFF3F2C4A),
+                onPrimaryContainer = Color(0xFFEFDEF6),
+                secondary = Color(0xFFB89EC7),
+                onSecondary = Color(0xFF1D1123)
             )
             WowClass.PALADIN -> ClassAccentTokens(
-                primary = Color(0xFFF48CBA),
-                onPrimary = Color(0xFF360B20),
-                primaryContainer = Color(0xFF5A223D),
-                onPrimaryContainer = Color(0xFFFCD4E6),
-                secondary = Color(0xFFF8B0D0),
-                onSecondary = Color(0xFF360B20)
+                primary = Color(0xFFD48F9B),
+                onPrimary = Color(0xFF2E0E15),
+                primaryContainer = Color(0xFF50272F),
+                onPrimaryContainer = Color(0xFFFBDCE1),
+                secondary = Color(0xFFE2A8B2),
+                onSecondary = Color(0xFF2E0E15)
             )
             WowClass.SHAMAN -> ClassAccentTokens(
-                primary = Color(0xFF58A6FF),
-                onPrimary = Color(0xFF041C38),
-                primaryContainer = Color(0xFF0F3B6E),
-                onPrimaryContainer = Color(0xFFD0E6FF),
-                secondary = Color(0xFF8CC1FF),
-                onSecondary = Color(0xFF041C38)
+                primary = Color(0xFF6E94B0),
+                onPrimary = Color(0xFF071B26),
+                primaryContainer = Color(0xFF1A3648),
+                onPrimaryContainer = Color(0xFFD4E6F2),
+                secondary = Color(0xFF8EB1CB),
+                onSecondary = Color(0xFF071B26)
             )
             WowClass.DRUID -> ClassAccentTokens(
-                primary = Color(0xFFFF9233),
-                onPrimary = Color(0xFF2B1300),
-                primaryContainer = Color(0xFF572B04),
-                onPrimaryContainer = Color(0xFFFFDBBA),
-                secondary = Color(0xFFFFB26B),
-                onSecondary = Color(0xFF2B1300)
+                primary = Color(0xFFD98A53),
+                onPrimary = Color(0xFF261102),
+                primaryContainer = Color(0xFF4E2A10),
+                onPrimaryContainer = Color(0xFFFBDDC5),
+                secondary = Color(0xFFE8A372),
+                onSecondary = Color(0xFF261102)
             )
         }
     } else {
         when (wowClass) {
             WowClass.WARRIOR -> ClassAccentTokens(
-                primary = Color(0xFF7B522B),
+                primary = Color(0xFF704A27),
                 onPrimary = Color(0xFFFFFFFF),
-                primaryContainer = Color(0xFFF2DFCC),
-                onPrimaryContainer = Color(0xFF36210E),
-                secondary = Color(0xFF94683E),
+                primaryContainer = Color(0xFFF0DFD1),
+                onPrimaryContainer = Color(0xFF301B09),
+                secondary = Color(0xFF8A6038),
                 onSecondary = Color(0xFFFFFFFF)
             )
             WowClass.MAGE -> ClassAccentTokens(
-                primary = Color(0xFF006B8F),
+                primary = Color(0xFF2D6169),
                 onPrimary = Color(0xFFFFFFFF),
-                primaryContainer = Color(0xFFCBEFFF),
-                onPrimaryContainer = Color(0xFF002E3F),
-                secondary = Color(0xFF1782A6),
+                primaryContainer = Color(0xFFD3EBEE),
+                onPrimaryContainer = Color(0xFF0E2C31),
+                secondary = Color(0xFF427881),
                 onSecondary = Color(0xFFFFFFFF)
             )
             WowClass.ROGUE -> ClassAccentTokens(
-                primary = Color(0xFF7D6300),
+                primary = Color(0xFF755C12),
                 onPrimary = Color(0xFFFFFFFF),
-                primaryContainer = Color(0xFFFFF1B8),
-                onPrimaryContainer = Color(0xFF362900),
-                secondary = Color(0xFF967700),
+                primaryContainer = Color(0xFFFBF0CC),
+                onPrimaryContainer = Color(0xFF312400),
+                secondary = Color(0xFF8F711E),
                 onSecondary = Color(0xFFFFFFFF)
             )
             WowClass.PRIEST -> ClassAccentTokens(
-                primary = Color(0xFF475569),
+                primary = Color(0xFF52483D),
                 onPrimary = Color(0xFFFFFFFF),
-                primaryContainer = Color(0xFFE2E8F0),
-                onPrimaryContainer = Color(0xFF1E293B),
-                secondary = Color(0xFF64748B),
+                primaryContainer = Color(0xFFECE3D6),
+                onPrimaryContainer = Color(0xFF231C14),
+                secondary = Color(0xFF6B5F52),
                 onSecondary = Color(0xFFFFFFFF)
             )
             WowClass.HUNTER -> ClassAccentTokens(
-                primary = Color(0xFF3F6B1F),
+                primary = Color(0xFF425E28),
                 onPrimary = Color(0xFFFFFFFF),
-                primaryContainer = Color(0xFFDDF2C9),
-                onPrimaryContainer = Color(0xFF1B3309),
-                secondary = Color(0xFF558531),
+                primaryContainer = Color(0xFFDEEDCE),
+                onPrimaryContainer = Color(0xFF19280B),
+                secondary = Color(0xFF58763C),
                 onSecondary = Color(0xFFFFFFFF)
             )
             WowClass.WARLOCK -> ClassAccentTokens(
-                primary = Color(0xFF4E47B8),
+                primary = Color(0xFF533B61),
                 onPrimary = Color(0xFFFFFFFF),
-                primaryContainer = Color(0xFFE3E2FF),
-                onPrimaryContainer = Color(0xFF1F1A66),
-                secondary = Color(0xFF6760CF),
+                primaryContainer = Color(0xFFEEDDF5),
+                onPrimaryContainer = Color(0xFF241230),
+                secondary = Color(0xFF6B517A),
                 onSecondary = Color(0xFFFFFFFF)
             )
             WowClass.PALADIN -> ClassAccentTokens(
-                primary = Color(0xFFA6346B),
+                primary = Color(0xFF82434E),
                 onPrimary = Color(0xFFFFFFFF),
-                primaryContainer = Color(0xFFFFD8E8),
-                onPrimaryContainer = Color(0xFF4A0F2C),
-                secondary = Color(0xFFC24A83),
+                primaryContainer = Color(0xFFF8DDE0),
+                onPrimaryContainer = Color(0xFF3A151B),
+                secondary = Color(0xFF9B5663),
                 onSecondary = Color(0xFFFFFFFF)
             )
             WowClass.SHAMAN -> ClassAccentTokens(
-                primary = Color(0xFF0054AD),
+                primary = Color(0xFF28506C),
                 onPrimary = Color(0xFFFFFFFF),
-                primaryContainer = Color(0xFFD2E6FF),
-                onPrimaryContainer = Color(0xFF00254F),
-                secondary = Color(0xFF186CC7),
+                primaryContainer = Color(0xFFD4E5F2),
+                onPrimaryContainer = Color(0xFF0C2434),
+                secondary = Color(0xFF3E6685),
                 onSecondary = Color(0xFFFFFFFF)
             )
             WowClass.DRUID -> ClassAccentTokens(
-                primary = Color(0xFFB34700),
+                primary = Color(0xFF854316),
                 onPrimary = Color(0xFFFFFFFF),
-                primaryContainer = Color(0xFFFFDFC7),
-                onPrimaryContainer = Color(0xFF471900),
-                secondary = Color(0xFFCC5B10),
+                primaryContainer = Color(0xFFFADCC4),
+                onPrimaryContainer = Color(0xFF361702),
+                secondary = Color(0xFFA05623),
                 onSecondary = Color(0xFFFFFFFF)
             )
         }
