@@ -1286,11 +1286,16 @@ class MakeGoldAndAppearanceTest {
         composeRule.waitForIdle()
 
         composeRule.onNodeWithTag("sim_lazy_column").performScrollToKey("gear_score_weights")
-        composeRule.onNodeWithTag("gear_poise_scale_badge", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("gear_poise_scale_badge", useUnmergedTree = true)
+            .performScrollTo()
+            .assertIsDisplayed()
 
         useUnmatched = true
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("gear_poise_unmatched_note", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("sim_lazy_column").performScrollToKey("gear_score_weights")
+        composeRule.onNodeWithTag("gear_poise_unmatched_note", useUnmergedTree = true)
+            .performScrollTo()
+            .assertIsDisplayed()
     }
 
     @Test
@@ -1392,21 +1397,35 @@ class MakeGoldAndAppearanceTest {
 
         // Scroll to "How gear is scored" and verify active footer + comparison panel
         composeRule.onNodeWithTag("sim_lazy_column").performScrollToKey("gear_score_weights")
-        composeRule.onNodeWithText("Poise active: Fury", substring = true, useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNodeWithTag("gear_active_scorer_footer", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNodeWithText("Active scorer: Poise weights (Fury)", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Poise active: Fury", substring = true, useUnmergedTree = true)
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule.onNodeWithTag("gear_active_scorer_footer", useUnmergedTree = true)
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule.onNodeWithText("Active scorer: Poise weights (Fury)", useUnmergedTree = true)
+            .performScrollTo()
+            .assertIsDisplayed()
 
         // Switch to scale-tag-only Poise -> clearly tells the user Maru Forever is scoring
         activeSnapshot = PoiseProfileSnapshot(characterId = hero.id, scale = "Fury", weightsByScale = emptyMap())
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("Active scorer: Maru Forever stat weight model", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("sim_lazy_column").performScrollToKey("gear_score_weights")
+        composeRule.onNodeWithText("Active scorer: Maru Forever stat weight model", useUnmergedTree = true)
+            .performScrollTo()
+            .assertIsDisplayed()
         composeRule.onNodeWithTag("sim_lazy_column").performScrollToKey("gear_summary_and_caps")
-        composeRule.onNodeWithText("Active weights: Maru Forever · Poise tag only (Fury)", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Active weights: Maru Forever · Poise tag only (Fury)", useUnmergedTree = true)
+            .performScrollTo()
+            .assertIsDisplayed()
 
         // Switch to no Poise synced -> shows Maru Forever default
         activeSnapshot = null
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("Active weights: Maru Forever default", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("sim_lazy_column").performScrollToKey("gear_summary_and_caps")
+        composeRule.onNodeWithText("Active weights: Maru Forever default", useUnmergedTree = true)
+            .performScrollTo()
+            .assertIsDisplayed()
     }
 }
 
