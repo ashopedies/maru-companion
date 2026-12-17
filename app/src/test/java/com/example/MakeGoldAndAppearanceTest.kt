@@ -1113,7 +1113,7 @@ class MakeGoldAndAppearanceTest {
     @Test
     fun simScreen_displaysPoiseScaleBadgeAndComparisonOrEmptyWeightsNote() {
         val hero = warriorHero()
-        val simResult = com.example.domain.SimEngine.simulate(hero, com.example.domain.SimConfig())
+        val simResult = com.example.domain.SimEngine.simulate(hero, com.example.domain.SimConfig(), emptyMap())
         var useEmptyWeights by mutableStateOf(false)
 
         val populatedPoise = PoiseProfileSnapshot(

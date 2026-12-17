@@ -36,7 +36,7 @@ object SimEngine {
     fun simulate(
         character: ForeverCharacter,
         config: SimConfig,
-        marketMap: Map<Int, MarketItemSnapshot>,
+        marketMap: Map<Int, MarketItemSnapshot> = emptyMap(),
         whatIfSlot: GearSlot? = null,
         whatIfItem: CatalogItem? = null,
         intent: CharacterPlayIntent = CharacterPlayIntent.AUTO
