@@ -360,7 +360,7 @@ class GuildPerEventTimestampTest {
         composeRule.waitForIdle()
 
         // Campfire: outer header shows guild title only (no shared relative age), each event row carries its own age
-        composeRule.onNodeWithTag("campfire_guild_entry_row").assertIsDisplayed()
+        composeRule.onNodeWithTag("campfire_guild_entry_row").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("campfire_guild_entry_title", useUnmergedTree = true)
             .assertTextEquals("People Centered Violence")
         val headerSemanticsText = composeRule

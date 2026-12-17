@@ -116,6 +116,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
@@ -3026,6 +3027,7 @@ private fun CampfireSyncAllPillButton(
             }
             .semantics {
                 role = Role.Button
+                if (busySyncing) disabled()
                 contentDescription = when (phase) {
                     CampfireSyncButtonPhase.SYNCING -> "Scouting realm, syncing $syncScopeLabel"
                     CampfireSyncButtonPhase.DONE -> "Up to date, $syncScopeLabel synced"
