@@ -1445,8 +1445,6 @@ private fun RecipeContextCard(
                         border = BorderStroke(0.75.dp, selfUseTint.copy(alpha = 0.45f)),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .semantics(mergeDescendants = true) {}
-                            .testTag("item_sheet_self_use_${recipe.spec.finishedItemId}")
                     ) {
                         Column(
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
@@ -1456,7 +1454,8 @@ private fun RecipeContextCard(
                                 text = selfUse.headline,
                                 style = MaterialTheme.typography.labelLarge.copy(fontFamily = maruTabularFontFamily()),
                                 fontWeight = FontWeight.SemiBold,
-                                color = selfUseTint
+                                color = selfUseTint,
+                                modifier = Modifier.testTag("item_sheet_self_use_${recipe.spec.finishedItemId}")
                             )
                             Text(
                                 text = selfUse.detail,
