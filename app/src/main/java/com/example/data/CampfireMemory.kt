@@ -5,7 +5,8 @@ import com.example.domain.*
 enum class CampfireDestinationKind {
     NONE,
     VIEW_GEAR,
-    VIEW_CRAFT
+    VIEW_CRAFT,
+    VIEW_GOLD
 }
 
 /**
@@ -340,7 +341,8 @@ data class CampfireSync(
     val previousGear: ForeverCharacter? = null,
     val armoryOutcome: SyncSourceOutcome = SyncSourceOutcome.NOT_ATTEMPTED,
     val guildOutcome: SyncSourceOutcome = SyncSourceOutcome.NOT_ATTEMPTED,
-    val marketOutcome: SyncSourceOutcome = SyncSourceOutcome.NOT_ATTEMPTED
+    val marketOutcome: SyncSourceOutcome = SyncSourceOutcome.NOT_ATTEMPTED,
+    val luaOutcome: SyncSourceOutcome = SyncSourceOutcome.NOT_ATTEMPTED
 )
 
 fun formatCraftVerdictComparison(markedGain: Long): String {

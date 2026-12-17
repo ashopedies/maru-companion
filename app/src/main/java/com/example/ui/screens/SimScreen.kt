@@ -1094,7 +1094,16 @@ fun SimScreen(
         // 4. How gear is scored (Forever stat weight model + optional Poise comparison)
         item(key = "gear_score_weights") {
             val poise = uiState.activePoiseSnapshot
-            val hasPoiseBadge = poise != null && (!poise.scale.isNullOrBlank() || !poise.second.isNullOrBlank())
+            val hasPoiseWeights = poise != null &&
+                (poise.primaryWeights()?.isNotEmpty() == true || poise.weightsByScale.isNotEmpty())
+            val hasPoiseBadge = poise != null && (
+                !poise.scale.isNullOrBlank() ||
+                    !poise.second.isNullOrBlank() ||
+                    hasPoiseWeights
+                )
+            val hasSyncedPoiseFile = uiState.linkedLuaFiles.any {
+                it.detectedKind == "Poise" && it.lastSyncedAtMs != null
+            }
             var showPoiseCompare by rememberSaveable(activeChar.id) { mutableStateOf(false) }
 
             MaruCard(modifier = Modifier.testTag("gear_weights_card")) {
@@ -1105,15 +1114,25 @@ fun SimScreen(
                     )
                     if (hasPoiseBadge && poise != null) {
                         val badgeLine = listOfNotNull(
-                            poise.scale?.let { "Poise scale: $it" },
-                            poise.second?.let { "Alt: $it" }
-                        ).joinToString(" · ")
+                            poise.scale?.takeIf { it.isNotBlank() }?.let { "Poise scale: $it" },
+                            poise.second?.takeIf { it.isNotBlank() }?.let { "Alt: $it" }
+                        ).joinToString(" · ").ifBlank {
+                            val scaleNames = poise.weightsByScale.keys.take(2).joinToString(", ")
+                            "Poise weights: $scaleNames"
+                        }
                         Text(
                             text = badgeLine,
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.testTag("gear_poise_scale_badge")
+                        )
+                    } else if (hasSyncedPoiseFile) {
+                        Text(
+                            text = "Poise.lua synced · no scale matched ${activeChar.name} yet",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.testTag("gear_poise_unmatched_note")
                         )
                     }
                     Text(
@@ -1171,6 +1190,7 @@ fun SimScreen(
                         }
                         if (showPoiseCompare) {
                             val poiseWeights = poise.primaryWeights()
+                                ?: poise.weightsByScale.values.singleOrNull()
                             Surface(
                                 shape = RoundedCornerShape(10.dp),
                                 color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),

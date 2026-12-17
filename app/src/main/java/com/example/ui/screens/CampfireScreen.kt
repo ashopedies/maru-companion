@@ -431,6 +431,14 @@ fun CampfireScreen(
         guildMoment == null
 
     var localSyncedQuietPin by remember(activeCharKey) { mutableStateOf<CampfirePinnedGreeting?>(null) }
+    val activeSyndicator = uiState.activeSyndicatorSnapshot
+    val activePoise = uiState.activePoiseSnapshot
+    val activeProf = uiState.activeProfessionProfile
+    val hasExistingLuaBaseline = activeSyndicator != null ||
+        activePoise != null ||
+        activeProf?.knownRecipeIds?.isNotEmpty() == true ||
+        uiState.linkedLuaFiles.any { it.lastSyncedAtMs != null }
+    val syndicatorMailQty = activeSyndicator?.mailByItemId?.values?.sum() ?: 0
     val initialLocalQuietPin = remember(activeCharKey, isEligibleForQuietGreeting) {
         val charKey = activeCharKey
         if (!isEligibleForQuietGreeting || activeHero == null || charKey == null) {
@@ -446,10 +454,22 @@ fun CampfireScreen(
                     activeHero = activeHero,
                     armoryOutcome = summary?.armoryOutcome ?: SyncSourceOutcome.NOT_ATTEMPTED,
                     hasExistingBaseline = hasExistingBaseline,
+                    luaOutcome = summary?.luaOutcome ?: SyncSourceOutcome.NOT_ATTEMPTED,
+                    hasExistingLuaBaseline = hasExistingLuaBaseline,
+                    hasSyncedSyndicator = activeSyndicator != null,
+                    syndicatorMailItemCount = syndicatorMailQty,
+                    syndicatorMoneyCopper = activeSyndicator?.moneyCopper,
+                    poiseScale = activePoise?.scale,
+                    hasSyncedTrainerSpells = activeProf?.knownRecipeIds?.isNotEmpty() == true,
                     memory = uiState.maruGreetingHistory,
                     visitSeed = "$charKey|visit|$currentNowMs|${token.orEmpty()}"
                 )
-                val syncSelection = if (!token.isNullOrBlank() && summary?.hasNewResult != true) {
+                val canUseSyncGreeting = !token.isNullOrBlank() &&
+                    summary?.hasNewResult != true &&
+                    summary?.armoryOutcome != SyncSourceOutcome.FAILED &&
+                    summary?.armoryOutcome != SyncSourceOutcome.INCOMPLETE &&
+                    summary?.luaOutcome != SyncSourceOutcome.FAILED
+                val syncSelection = if (canUseSyncGreeting) {
                     MaruGreetingSelector.selectUnchangedArmorySync(ctx)
                 } else null
                 val resolved = syncSelection ?: MaruGreetingSelector.selectQuietAmbient(ctx)
@@ -473,17 +493,31 @@ fun CampfireScreen(
         val existing = uiState.pinnedCampfireGreeting?.takeIf { it.characterKey == charKey }
             ?: localSyncedQuietPin
             ?: initialLocalQuietPin
+        val eligibleSyncSummary = summary != null &&
+            !summary.hasNewResult &&
+            summary.armoryOutcome != SyncSourceOutcome.FAILED &&
+            summary.armoryOutcome != SyncSourceOutcome.INCOMPLETE &&
+            summary.luaOutcome != SyncSourceOutcome.FAILED &&
+            (summary.armoryOutcome == SyncSourceOutcome.SUCCEEDED_UNCHANGED ||
+                summary.luaOutcome == SyncSourceOutcome.SUCCEEDED_UNCHANGED)
         if (!isEligibleForQuietGreeting || activeHero == null || charKey == null || token.isNullOrBlank()) {
             null
         } else if (existing?.appliedSyncToken != null) {
             // Deliberate sync replaces an ambient welcome at most once per visit.
             null
-        } else if (summary?.armoryOutcome == SyncSourceOutcome.SUCCEEDED_UNCHANGED && !summary.hasNewResult) {
+        } else if (eligibleSyncSummary && summary != null) {
             val hasExistingBaseline = activeBaseline != null || gearMemory != null || summary.gear != null
             val ctx = MaruGreetingContext(
                 activeHero = activeHero,
                 armoryOutcome = summary.armoryOutcome,
                 hasExistingBaseline = hasExistingBaseline,
+                luaOutcome = summary.luaOutcome,
+                hasExistingLuaBaseline = hasExistingLuaBaseline,
+                hasSyncedSyndicator = activeSyndicator != null,
+                syndicatorMailItemCount = syndicatorMailQty,
+                syndicatorMoneyCopper = activeSyndicator?.moneyCopper,
+                poiseScale = activePoise?.scale,
+                hasSyncedTrainerSpells = activeProf?.knownRecipeIds?.isNotEmpty() == true,
                 memory = uiState.maruGreetingHistory,
                 visitSeed = "$charKey|sync|$token"
             )
@@ -575,6 +609,7 @@ fun CampfireScreen(
     val busySyncing = activeHero != null && (
         uiState.syncKey == CampfireMemory.key(activeHero) ||
             uiState.isRefreshingSavedArmory ||
+            uiState.isSyncingLinkedLuaFiles ||
             (guildSelection.resolvedGuild != null && uiState.syncingGuildKey == guildSelection.resolvedGuild.guildKey)
         )
     val characterSyncObservedMs = maxOf(
@@ -583,6 +618,7 @@ fun CampfireScreen(
         uiState.campfireMemory?.observed ?: 0L
     ).takeIf { it > 0L }
     val guildSyncObservedMs = guildSelection.resolvedGuild?.lastCheckedAtEpochMs?.takeIf { it > 0L }
+    val luaSyncObservedMs = uiState.linkedLuaFiles.mapNotNull { it.lastSyncedAtMs }.maxOrNull()?.takeIf { it > 0L }
     val ahSyncObservedMs = maxOf(
         scanObservedMsForHero ?: 0L,
         summary?.marketTime ?: 0L
@@ -714,11 +750,16 @@ fun CampfireScreen(
             !uiState.campfireMemory?.armoryUrl.isNullOrBlank()
         )
     val hasGuildToSync = guildSelection.resolvedGuild != null
-    val syncScopeLabel = when {
-        hasArmoryLink && hasGuildToSync -> "Character, Guild & AH"
-        hasArmoryLink -> "Character & AH"
-        hasGuildToSync -> "Guild & AH"
-        else -> "AH"
+    val hasLuaFilesToSync = uiState.linkedLuaFiles.isNotEmpty()
+    val scopesForLabel = buildList {
+        if (hasArmoryLink) add("Character")
+        if (hasGuildToSync) add("Guild")
+        if (hasLuaFilesToSync) add("Lua")
+        add("AH")
+    }
+    val syncScopeLabel = when (scopesForLabel.size) {
+        1 -> scopesForLabel.single()
+        else -> scopesForLabel.dropLast(1).joinToString(", ") + " & " + scopesForLabel.last()
     }
     val headerSyncProgressLabel = uiState.activeSyncStep?.takeIf { it.isNotBlank() }
         ?: "Syncing $syncScopeLabel…"
@@ -732,7 +773,9 @@ fun CampfireScreen(
         guildSyncMs = guildSyncObservedMs,
         ahSyncMs = ahSyncObservedMs,
         isOffline = isOffline,
-        nowMs = currentNowMs
+        nowMs = currentNowMs,
+        hasLuaFilesToSync = hasLuaFilesToSync,
+        luaSyncMs = luaSyncObservedMs
     )
 
     LazyColumn(
@@ -859,6 +902,7 @@ fun CampfireScreen(
                                 CampfireSyncAllPillButton(
                                     busySyncing = busySyncing,
                                     reducedMotion = reducedMotion,
+                                    syncScopeLabel = syncScopeLabel,
                                     onClick = {
                                         hearthReaction.onSyncRequested(isQuietSleepMode, reducedMotion)
                                         onSync()
@@ -1040,6 +1084,16 @@ fun CampfireScreen(
 
                                                     HearthArrivalKind.BANK_INSIGHT -> {
                                                         onOpenGold(MakeGoldSegment.PROFESSIONS)
+                                                    }
+
+                                                    HearthArrivalKind.LUA_PROGRESS -> when (summary?.destinationKind) {
+                                                        CampfireDestinationKind.VIEW_GEAR -> onNavigateTab(MaruTab.SIM)
+                                                        CampfireDestinationKind.VIEW_CRAFT -> onOpenGold(MakeGoldSegment.CRAFT)
+                                                        CampfireDestinationKind.VIEW_GOLD -> onOpenGold(MakeGoldSegment.PROFESSIONS)
+                                                        CampfireDestinationKind.NONE, null -> {
+                                                            unseenKeepsakesAtSheetOpen = unseenKeepsakeIds
+                                                            sketchbookOpen = true
+                                                        }
                                                     }
 
                                                     HearthArrivalKind.FIRST_PAIRING -> onOpenGuild()
@@ -2628,13 +2682,16 @@ internal fun resolveCampfireHeaderFreshnessLabel(
     guildSyncMs: Long?,
     ahSyncMs: Long?,
     isOffline: Boolean,
-    nowMs: Long
+    nowMs: Long,
+    hasLuaFilesToSync: Boolean = false,
+    luaSyncMs: Long? = null
 ): String {
     if (busySyncing) return headerSyncProgressLabel
 
     val scopes = buildList {
         if (hasArmoryLink) add("Character" to characterSyncMs?.takeIf { it > 0L })
         if (hasGuildToSync) add("Guild" to guildSyncMs?.takeIf { it > 0L })
+        if (hasLuaFilesToSync) add("Lua" to luaSyncMs?.takeIf { it > 0L })
         add("AH" to ahSyncMs?.takeIf { it > 0L })
     }
     val synced = scopes.mapNotNull { (label, ts) -> ts?.let { label to it } }
@@ -2732,6 +2789,7 @@ private fun CampfireGuildCaughtUpPill(
 private fun CampfireSyncAllPillButton(
     busySyncing: Boolean,
     reducedMotion: Boolean,
+    syncScopeLabel: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -2768,7 +2826,7 @@ private fun CampfireSyncAllPillButton(
             .heightIn(min = 48.dp)
             .semantics {
                 role = Role.Button
-                contentDescription = "Sync Character, Guild & AH"
+                contentDescription = "Sync $syncScopeLabel"
             }
     ) {
         Row(

@@ -10,6 +10,11 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.test.core.app.ApplicationProvider
+import com.example.data.CampfireDestinationKind
+import com.example.data.CampfireMemory
+import com.example.data.HearthArrivalKind
+import com.example.data.HearthCompanion
+import com.example.data.HearthDogPose
 import com.example.data.InMemoryPersonalStore
 import com.example.data.LinkedLuaFile
 import com.example.data.MaruRepository
@@ -20,6 +25,7 @@ import com.example.data.SavedVariablesReadResult
 import com.example.data.SaddlebagAndNewsClient
 import com.example.data.SavedArmoryProfileRecord
 import com.example.data.SharedPreferencesPersonalStore
+import com.example.data.SyncSourceOutcome
 import com.example.data.mergePersonalStateIdempotent
 import com.example.data.sha256Hex
 import com.example.domain.AppearanceSettings
@@ -45,9 +51,11 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -535,5 +543,123 @@ class LinkedLuaSyncTest {
         composeRule.onNodeWithTag("settings_linked_lua_sync_all_button")
             .performScrollTo()
             .assertIsNotEnabled()
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun campfireSyncAll_syncsLinkedLuaFiles_detectsPoiseAndSyndicatorChanges_andEmitsQuietLuaToken() = runTest {
+        val dispatcher = UnconfinedTestDispatcher(testScheduler)
+        Dispatchers.setMain(dispatcher)
+        val vmStore = androidx.lifecycle.ViewModelStore()
+        try {
+            val hero = drugHero()
+            val store = InMemoryPersonalStore()
+            val uriSyn = "content://drive/doc/syndicator"
+            val uriPoi = "content://drive/doc/poise"
+
+            val resultsMap = mutableMapOf<String, SavedVariablesReadResult>(
+                uriSyn to SavedVariablesReadResult.Success(
+                    SavedVariablesDocumentSnapshot("Syndicator.lua", 10_000L, syndicatorLua(), sha256Hex(syndicatorLua()))
+                ),
+                uriPoi to SavedVariablesReadResult.Success(
+                    SavedVariablesDocumentSnapshot("Poise.lua", 20_000L, poiseLua(), sha256Hex(poiseLua()))
+                )
+            )
+            val reader = MultiFileFakeReader(
+                displayNamesByUri = mapOf(uriSyn to "Syndicator.lua", uriPoi to "Poise.lua"),
+                resultsByUri = resultsMap
+            )
+            store.upsertLinkedLuaFiles(
+                listOf(
+                    LinkedLuaFile(uriString = uriSyn, displayName = "Syndicator.lua"),
+                    LinkedLuaFile(uriString = uriPoi, displayName = "Poise.lua")
+                )
+            )
+
+            var nowMs = 1_796_601_000_000L
+            val vm = MaruViewModel(
+                repository = FakeRepo(hero),
+                marketClient = SaddlebagAndNewsClient(ioDispatcher = dispatcher),
+                personalStore = store,
+                clockMillis = { nowMs },
+                tickIntervalMs = 0L,
+                autoFetchOnInit = false,
+                savedVariablesReader = reader
+            )
+            vmStore.put("vm", vm)
+            val collectJob = backgroundScope.launch(dispatcher) { vm.uiState.collect {} }
+            runCurrent()
+
+            // 1. First Campfire Sync All saves Lua baseline without inventing deltas
+            vm.syncAndCompare()
+            runCurrent()
+            val baselineSummary = vm.uiState.value.sessionSummary!!
+            assertEquals(SyncSourceOutcome.BASELINE_SAVED, baselineSummary.luaOutcome)
+            assertFalse(baselineSummary.hasNewResult)
+            assertEquals("ShamanResto", store.state.value.poiseSnapshots[hero.id]?.scale)
+            assertNull(vm.uiState.value.deliberateQuietSyncToken)
+
+            // 2. Second Campfire Sync All with unchanged Lua -> SUCCEEDED_UNCHANGED + emits quiet-sync token
+            nowMs += 60_000L
+            vm.syncAndCompare()
+            runCurrent()
+            val unchangedSummary = vm.uiState.value.sessionSummary!!
+            assertEquals(SyncSourceOutcome.SUCCEEDED_UNCHANGED, unchangedSummary.luaOutcome)
+            assertFalse(unchangedSummary.hasNewResult)
+            assertNotNull(vm.uiState.value.deliberateQuietSyncToken)
+
+            // 3. Poise scale switch -> SUCCEEDED_CHANGED + VIEW_GEAR + LUA_PROGRESS arrival
+            nowMs += 60_000L
+            val updatedPoise = poiseLua().replace("[\"scale\"] = \"ShamanResto\"", "[\"scale\"] = \"ShamanElem\"")
+            resultsMap[uriPoi] = SavedVariablesReadResult.Success(
+                SavedVariablesDocumentSnapshot("Poise.lua", 20_500L, updatedPoise, sha256Hex(updatedPoise))
+            )
+            vm.syncAndCompare()
+            runCurrent()
+            val poiseSummary = vm.uiState.value.sessionSummary!!
+            assertEquals(SyncSourceOutcome.SUCCEEDED_CHANGED, poiseSummary.luaOutcome)
+            assertTrue(poiseSummary.hasNewResult)
+            assertEquals(CampfireDestinationKind.VIEW_GEAR, poiseSummary.destinationKind)
+            assertEquals("New priorities on the scale.", poiseSummary.reactionLine)
+            assertTrue(poiseSummary.lines.first().contains("ShamanResto → ShamanElem"))
+
+            val poiseVerdict = HearthCompanion.evaluateArrival(
+                activeHero = hero,
+                gearMemory = null,
+                summary = poiseSummary,
+                baseline = store.state.value.characterHearthBaselines[CampfireMemory.key(hero)],
+                perItemEvaluations = emptyList(),
+                levelGain = null,
+                recentMemories = store.state.value.sketchbookMemories,
+                keepsakes = store.state.value.hearthKeepsakes.values.toList(),
+                acknowledgedArrivalKeys = store.state.value.acknowledgedArrivalKeys,
+                marketItems = emptyMap(),
+                lastAppOpenEpochMs = nowMs - 60_000L,
+                nowMs = nowMs
+            )
+            assertEquals(HearthArrivalKind.LUA_PROGRESS, poiseVerdict.kind)
+            assertEquals(HearthDogPose.ATTENTIVE_CLASS, poiseVerdict.dogPose)
+            assertEquals("New priorities on the scale.", poiseVerdict.headline)
+
+            // 4. Syndicator mailbox arrival -> SUCCEEDED_CHANGED + VIEW_GOLD reaction
+            nowMs += 60_000L
+            val updatedSyndicator = syndicatorLua().replace("[\"itemCount\"] = 5,", "[\"itemCount\"] = 9,")
+            resultsMap[uriSyn] = SavedVariablesReadResult.Success(
+                SavedVariablesDocumentSnapshot("Syndicator.lua", 10_500L, updatedSyndicator, sha256Hex(updatedSyndicator))
+            )
+            vm.syncAndCompare()
+            runCurrent()
+            val mailSummary = vm.uiState.value.sessionSummary!!
+            assertEquals(SyncSourceOutcome.SUCCEEDED_CHANGED, mailSummary.luaOutcome)
+            assertTrue(mailSummary.hasNewResult)
+            assertEquals(CampfireDestinationKind.VIEW_GOLD, mailSummary.destinationKind)
+            assertEquals("Something landed in your mailbox.", mailSummary.reactionLine)
+            assertTrue(mailSummary.lines.first().contains("Mailbox: +4 Dreamfoil"))
+
+            collectJob.cancel()
+            vmStore.clear()
+        } finally {
+            Dispatchers.resetMain()
+        }
     }
 }

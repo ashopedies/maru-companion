@@ -745,6 +745,54 @@ class CampfireGreetingsSlice1Test {
         assertEquals(1, recordedKeys.size)
     }
 
+    @Test
+    fun quietLuaSync_selectsGroundedLuaReaction_andPreservesFailedGuardrail() {
+        val drug = drugHero()
+        val missingBaseline = MaruGreetingSelector.selectUnchangedArmorySync(
+            MaruGreetingContext(
+                activeHero = drug,
+                armoryOutcome = SyncSourceOutcome.NOT_ATTEMPTED,
+                luaOutcome = SyncSourceOutcome.SUCCEEDED_UNCHANGED,
+                hasExistingLuaBaseline = false,
+                poiseScale = "Enhancement",
+                visitSeed = "lua-no-baseline"
+            )
+        )
+        assertNull("Missing Lua baseline must not produce quiet Lua reaction", missingBaseline)
+
+        val poiseSelection = MaruGreetingSelector.selectUnchangedArmorySync(
+            MaruGreetingContext(
+                activeHero = drug,
+                armoryOutcome = SyncSourceOutcome.NOT_ATTEMPTED,
+                luaOutcome = SyncSourceOutcome.SUCCEEDED_UNCHANGED,
+                hasExistingLuaBaseline = true,
+                poiseScale = "Enhancement",
+                hasSyncedSyndicator = true,
+                syndicatorMoneyCopper = 123_456L,
+                syndicatorMailItemCount = 3,
+                hasSyncedTrainerSpells = true,
+                visitSeed = "lua-poise-check"
+            )
+        )
+        assertNotNull(poiseSelection)
+        assertEquals("sync.lua.poise_scale", poiseSelection!!.lineId)
+        assertEquals("Poise is still tuned for Enhancement.", poiseSelection.text)
+
+        val wita = witaHero()
+        val wandStillWinsFirst = MaruGreetingSelector.selectUnchangedArmorySync(
+            MaruGreetingContext(
+                activeHero = wita,
+                armoryOutcome = SyncSourceOutcome.SUCCEEDED_UNCHANGED,
+                hasExistingBaseline = true,
+                luaOutcome = SyncSourceOutcome.SUCCEEDED_UNCHANGED,
+                hasExistingLuaBaseline = true,
+                poiseScale = "Shadow",
+                visitSeed = "wita-armory-and-lua"
+            )
+        )
+        assertEquals("sync.wand.respectable", wandStillWinsFirst?.lineId)
+    }
+
     private fun capturePreviewPng(fileName: String) {
         composeRule.waitForIdle()
         if (!shouldCaptureRenders()) return

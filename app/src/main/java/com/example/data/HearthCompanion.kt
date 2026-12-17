@@ -406,6 +406,7 @@ enum class HearthArrivalKind {
     PROFESSION_MILESTONE,
     WATCH_PRICE_SWING,
     BANK_INSIGHT,
+    LUA_PROGRESS,
     FIRST_PAIRING,
     WELCOME_BACK,
     QUIET_SLEEP
@@ -1047,6 +1048,32 @@ object HearthCompanion {
                     detail = detail,
                     actionLabel = "Open Watch",
                     watchAlert = topWatchAlert
+                )
+            }
+        }
+
+        // 5b. Grounded Lua sync reaction (Poise scale change, Syndicator mail/gold delta, TrainerSpells progress)
+        if (summary != null &&
+            summary.luaOutcome == SyncSourceOutcome.SUCCEEDED_CHANGED &&
+            summary.hasNewResult &&
+            summary.destinationKind != CampfireDestinationKind.VIEW_CRAFT &&
+            !summary.reactionLine.isNullOrBlank()
+        ) {
+            val arrivalKey = "lua_progress|$charKey|${summary.checked}|${summary.destinationKind.name}|${summary.lines.firstOrNull().orEmpty()}"
+            if (arrivalKey !in acknowledgedArrivalKeys) {
+                val actionLabel = when (summary.destinationKind) {
+                    CampfireDestinationKind.VIEW_GEAR -> "Open Gear"
+                    CampfireDestinationKind.VIEW_GOLD -> "Open Gold"
+                    CampfireDestinationKind.NONE -> "Open Sketchbook"
+                    CampfireDestinationKind.VIEW_CRAFT -> null
+                }
+                return HearthArrivalVerdict(
+                    kind = HearthArrivalKind.LUA_PROGRESS,
+                    dogPose = HearthDogPose.ATTENTIVE_CLASS,
+                    arrivalKey = arrivalKey,
+                    headline = summary.reactionLine,
+                    detail = summary.lines.joinToString(" · ").takeIf { it.isNotBlank() },
+                    actionLabel = actionLabel
                 )
             }
         }

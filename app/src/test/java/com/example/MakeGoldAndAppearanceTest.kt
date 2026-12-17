@@ -1243,6 +1243,49 @@ class MakeGoldAndAppearanceTest {
         composeRule.onNodeWithTag("settings_guild_search_input", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithTag("settings_guild_search_btn", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
     }
+
+    @Test
+    fun simScreen_showsWeightsOnlyPoiseBadge_andUnmatchedNoteWhenSyncedWithoutHeroMatch() {
+        val hero = warriorHero()
+        val simResult = com.example.domain.SimEngine.simulate(hero, com.example.domain.SimConfig(), emptyMap())
+        var useUnmatched by mutableStateOf(false)
+
+        val weightsOnlyPoise = PoiseProfileSnapshot(
+            characterId = hero.id,
+            scale = null,
+            second = null,
+            weightsByScale = mapOf("Fury" to mapOf("Strength" to 2.2))
+        )
+
+        composeRule.setContent {
+            MaruTheme {
+                com.example.ui.screens.SimScreen(
+                    uiState = MaruUiState(
+                        activeCharacter = hero,
+                        simResult = simResult,
+                        activePoiseSnapshot = if (useUnmatched) null else weightsOnlyPoise,
+                        linkedLuaFiles = listOf(
+                            LinkedLuaFile(
+                                uriString = "content://doc/poise",
+                                displayName = "Poise.lua",
+                                detectedKind = "Poise",
+                                lastSyncedAtMs = 1_796_600_500_000L
+                            )
+                        )
+                    ),
+                    onOpenArmory = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("sim_lazy_column").performScrollToKey("gear_score_weights")
+        composeRule.onNodeWithTag("gear_poise_scale_badge", useUnmergedTree = true).assertIsDisplayed()
+
+        useUnmatched = true
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("gear_poise_unmatched_note", useUnmergedTree = true).assertIsDisplayed()
+    }
 }
 
 

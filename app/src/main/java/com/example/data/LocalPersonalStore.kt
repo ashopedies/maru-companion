@@ -1424,6 +1424,9 @@ class SharedPreferencesPersonalStore(
                     } else {
                         json.optInt("destinationRecipeId", 0).takeIf { it > 0 }
                     }
+                    fun decodeOutcome(field: String): SyncSourceOutcome = runCatching {
+                        SyncSourceOutcome.valueOf(json.optString(field, SyncSourceOutcome.NOT_ATTEMPTED.name))
+                    }.getOrDefault(SyncSourceOutcome.NOT_ATTEMPTED)
                     entry.key.removePrefix("session.v1.") to CampfireSync(
                         gear = json.optJSONObject("gear")?.let(::decodeCharacter),
                         marketTime = json.optLong("market", 0L),
@@ -1441,7 +1444,11 @@ class SharedPreferencesPersonalStore(
                         destinationIsTransmute = json.optBoolean("destinationIsTransmute", false),
                         destinationRecipeGain = if (!json.has("destinationRecipeGain") || json.isNull("destinationRecipeGain")) null else json.optLong("destinationRecipeGain"),
                         reactionLine = json.optString("reactionLine").takeIf { it.isNotBlank() && it != "null" },
-                        previousGear = json.optJSONObject("previousGear")?.let(::decodeCharacter)
+                        previousGear = json.optJSONObject("previousGear")?.let(::decodeCharacter),
+                        armoryOutcome = decodeOutcome("armoryOutcome"),
+                        guildOutcome = decodeOutcome("guildOutcome"),
+                        marketOutcome = decodeOutcome("marketOutcome"),
+                        luaOutcome = decodeOutcome("luaOutcome")
                     )
                 }.getOrNull()
             }.toMap()
@@ -2446,6 +2453,7 @@ internal fun encodeCampfireSyncJson(
     .put("armoryOutcome", sync.armoryOutcome.name)
     .put("guildOutcome", sync.guildOutcome.name)
     .put("marketOutcome", sync.marketOutcome.name)
+    .put("luaOutcome", sync.luaOutcome.name)
 
 internal fun decodeCampfireSyncJson(
     json: JSONObject,
@@ -2486,7 +2494,8 @@ internal fun decodeCampfireSyncJson(
         previousGear = json.optJSONObject("previousGear")?.let(decodeChar),
         armoryOutcome = decodeOutcome("armoryOutcome"),
         guildOutcome = decodeOutcome("guildOutcome"),
-        marketOutcome = decodeOutcome("marketOutcome")
+        marketOutcome = decodeOutcome("marketOutcome"),
+        luaOutcome = decodeOutcome("luaOutcome")
     )
 }
 

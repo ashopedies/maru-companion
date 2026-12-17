@@ -88,6 +88,8 @@ internal class GoldController(
     private val savedVariablesReader: SavedVariablesDocumentReader? = null
 ) {
     val marketAndNews = MutableStateFlow(MarketAndNewsState())
+    val hasSavedVariablesReader: Boolean
+        get() = savedVariablesReader != null
     val makeGoldFilterFlow = MutableStateFlow<Pair<Pair<String?, Set<String>>, MakeGoldFilterState>?>(null)
     val marketHistoryRevisionFlow = MutableStateFlow(0L)
     val inspectedItemHistoryFlow = MutableStateFlow<ItemPriceHistoryRecord?>(null)
@@ -743,23 +745,40 @@ internal class GoldController(
     }
 
     private fun importPoiseLua(parsed: PoiseParseResult, silent: Boolean): Result<String> {
-        if (parsed.characters.isEmpty() && parsed.weightsByScale.isEmpty() && parsed.exportText == null) {
+        val resolvedWeights = parsed.resolvedWeightsByScale()
+        if (parsed.characters.isEmpty() && resolvedWeights.isEmpty() && parsed.exportText == null) {
             val msg = "No Poise data found in that .lua file."
             if (!silent) localState.update { it.copy(errorBanner = msg) }
             return Result.failure(IllegalArgumentException(msg))
         }
         val knownCharacters = resolveKnownImportCharacters()
         val matched = knownCharacters.mapNotNull { hero ->
-            parsed.characterFor(hero)?.let { hero to it }
+            parsed.characterFor(hero, totalKnownCharacters = knownCharacters.size)?.let { hero to it }
         }
         val syncedAtMs = clockMillis()
+        if (matched.isEmpty() && parsed.characters.isEmpty() && resolvedWeights.isNotEmpty() && knownCharacters.size == 1) {
+            val onlyHero = knownCharacters.first()
+            personalStore.savePoiseProfileSnapshot(
+                PoiseProfileSnapshot(
+                    characterId = onlyHero.id,
+                    scale = resolvedWeights.keys.firstOrNull(),
+                    second = resolvedWeights.keys.drop(1).firstOrNull(),
+                    weightsByScale = resolvedWeights,
+                    weightsFromExportFallback = parsed.weightsFromExportFallback,
+                    syncedAtMs = syncedAtMs
+                )
+            )
+            val summary = "Imported Poise weights for ${onlyHero.name} (${resolvedWeights.keys.joinToString(", ")})."
+            if (!silent) localState.update { it.copy(statusMessage = summary, errorBanner = null) }
+            return Result.success(summary)
+        }
         matched.forEach { (hero, rec) ->
             personalStore.savePoiseProfileSnapshot(
                 PoiseProfileSnapshot(
                     characterId = hero.id,
                     scale = rec.scale,
                     second = rec.second,
-                    weightsByScale = parsed.resolvedWeightsByScale(),
+                    weightsByScale = resolvedWeights,
                     weightsFromExportFallback = parsed.weightsFromExportFallback,
                     syncedAtMs = syncedAtMs
                 )
@@ -790,7 +809,7 @@ internal class GoldController(
             ).joinToString(", ").ifBlank { "no spec scale set" }
             "Imported Poise profile for ${hero.name} ($scaleDesc)."
         } else {
-            "Read PoiseDB (${parsed.characters.size} character(s), ${parsed.weightsByScale.size} weight scale(s))."
+            "Read PoiseDB (${parsed.characters.size} character(s), ${resolvedWeights.size} weight scale(s))."
         }
         if (!silent) localState.update { it.copy(statusMessage = summary, errorBanner = null) }
         return Result.success(summary)

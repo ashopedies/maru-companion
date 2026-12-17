@@ -584,4 +584,67 @@ class SavedVariablesParsersTest {
         assertNull(snapshot.stockFor(-1))
         assertNull(snapshot.stockFor(0))
     }
+
+    @Test
+    fun poise_handlesGuidKeyedCharactersWithoutName_realmInName_andAceDbProfileKeys() {
+        val shaman = hero("s1", "Drug Freeyth", WowClass.SHAMAN)
+        val priest = hero("p1", "Wita Pargur", WowClass.PRIEST, WowFaction.ALLIANCE)
+        val shortPriest = hero("p2", "Wita", WowClass.PRIEST, WowFaction.ALLIANCE)
+
+        val guidAndRealmInNameLua = """
+            PoiseDB = {
+                ["chars"] = {
+                    ["Player-1234-00ABCDEF"] = {
+                        ["scale"] = "Enhancement Shaman",
+                        ["second"] = "Restoration",
+                    },
+                    ["Player-1234-00DEAD01"] = {
+                        ["name"] = "Wita Pargur-Freeyth",
+                        ["activeScale"] = "Holy Priest",
+                        ["secondaryScale"] = "Shadow",
+                    },
+                },
+                ["weights"] = {},
+            }
+        """.trimIndent()
+
+        val parsedGuid = PoiseLuaParser.parse(guidAndRealmInNameLua)
+        assertEquals(2, parsedGuid.characters.size)
+        val matchedShaman = parsedGuid.characterFor(shaman, totalKnownCharacters = 2)
+        val matchedPriest = parsedGuid.characterFor(priest, totalKnownCharacters = 2)
+        val unmatchedShort = parsedGuid.characterFor(shortPriest, totalKnownCharacters = 2)
+
+        assertNotNull(matchedShaman)
+        assertEquals("Enhancement Shaman", matchedShaman!!.scale)
+        assertEquals("Restoration", matchedShaman.second)
+
+        assertNotNull(matchedPriest)
+        assertEquals("Holy Priest", matchedPriest!!.scale)
+        assertEquals("Shadow", matchedPriest.second)
+        assertNull("Wita must not inherit Wita Pargur's scale", unmatchedShort)
+
+        val aceDbLua = """
+            PoiseDB = {
+                ["profileKeys"] = {
+                    ["Wita Pargur - CAMWOW EU5"] = "Default",
+                },
+                ["profiles"] = {
+                    ["Default"] = {
+                        ["scale"] = "Discipline",
+                        ["second"] = "Holy",
+                        ["weights"] = {
+                            ["Discipline"] = { ["Healing"] = 2.1, ["Intellect"] = 1.5 },
+                        },
+                    },
+                },
+            }
+        """.trimIndent()
+
+        val parsedAce = PoiseLuaParser.parse(aceDbLua)
+        val acePriest = parsedAce.characterFor(priest, totalKnownCharacters = 1)
+        assertNotNull(acePriest)
+        assertEquals("Discipline", acePriest!!.scale)
+        assertEquals("Holy", acePriest.second)
+        assertEquals(2.1, parsedAce.primaryWeightsFor(acePriest)?.get("Healing") ?: 0.0, 0.001)
+    }
 }

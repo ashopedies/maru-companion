@@ -10,6 +10,7 @@ import com.example.data.CharacterHearthBaseline
 import com.example.data.ForeverArmoryLinkClient
 import com.example.data.GearChangeEvaluation
 import com.example.data.GuildLedger
+import com.example.data.GuildPlanning
 import com.example.data.HearthCompanion
 import com.example.data.MarketFetchBundle
 import com.example.data.MaruGreetingTrigger
@@ -30,11 +31,13 @@ import com.example.domain.ForeverCharacter
 import com.example.domain.GearScore
 import com.example.domain.GearSlot
 import com.example.domain.ItemDisplayResolver
+import com.example.domain.MakeGoldEngine
 import com.example.domain.MarketItemSnapshot
 import com.example.domain.SimConfig
 import com.example.domain.WowFaction
 import com.example.domain.WowRegion
 import com.example.domain.WowRuleset
+import com.example.domain.formatGoldCompact
 import com.example.domain.formatRelativeAge
 import com.example.ui.CampfirePinnedGreeting
 import com.example.ui.MaruUiState
@@ -46,6 +49,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlin.math.abs
 
 internal class CampfireController(
     private val scope: CoroutineScope,
@@ -221,6 +225,12 @@ internal class CampfireController(
             try {
                 val startPersonal = personalStore.state.value
                 val previous = startPersonal.syncs[key] ?: CampfireSync()
+                val preSyndicator = startPersonal.syndicatorSnapshots[hero.id]
+                val preProf = startPersonal.professionProfiles[hero.id]
+                val prePoise = startPersonal.poiseSnapshots[hero.id]
+                val preHadSyncedLuaBefore = startPersonal.linkedLuaFiles.any { it.lastSyncedAtMs != null } ||
+                    preSyndicator != null ||
+                    prePoise != null
                 val priorGearBaseline = previous.gear ?: startPersonal.campfire[key]?.latest
                 val priorGearObserved = maxOf(
                     previous.gearObserved,
@@ -450,6 +460,151 @@ internal class CampfireController(
                     }
                 }
 
+                var luaChecked = false
+                var luaFailed = false
+                var luaPartialErrorFile: String? = null
+                var luaBaselineSaved = false
+                var luaHeadline: String? = null
+                var luaDetail: String? = null
+                var luaReaction: String? = null
+                var luaDestKind: CampfireDestinationKind? = null
+
+                val canSyncLuaFiles = personalStore.state.value.linkedLuaFiles.isNotEmpty() &&
+                    goldController.hasSavedVariablesReader
+                if (canSyncLuaFiles) {
+                    localState.update { it.copy(syncStepByKey = it.syncStepByKey + (key to "Syncing Lua files…")) }
+                    luaChecked = true
+                    val luaSyncResult = try {
+                        goldController.syncAllLinkedLuaFilesSuspend(silent = true)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        Result.failure(IllegalStateException("Could not sync Lua files."))
+                    }
+                    val postPersonal = personalStore.state.value
+                    val postLinked = postPersonal.linkedLuaFiles
+                    val failedFiles = postLinked.filter { !it.lastError.isNullOrBlank() }
+                    val anyLuaSucceeded = postLinked.any { it.lastSyncedAtMs != null && it.lastError.isNullOrBlank() }
+                    luaFailed = luaSyncResult.isFailure && !anyLuaSucceeded
+                    if (!luaFailed && failedFiles.isNotEmpty()) {
+                        luaPartialErrorFile = failedFiles.first().displayName
+                    }
+
+                    val postSyndicator = postPersonal.syndicatorSnapshots[hero.id]
+                    val postProf = postPersonal.professionProfiles[hero.id]
+                    val postPoise = postPersonal.poiseSnapshots[hero.id]
+                    val marketMap = goldController.marketAndNews.value.items
+
+                    // Grounded Lua deltas strictly against pre-sync baselines
+                    val preScale = prePoise?.scale?.trim()?.takeIf { it.isNotEmpty() }
+                    val postScale = postPoise?.scale?.trim()?.takeIf { it.isNotEmpty() }
+                    val poiseScaleSwitched = prePoise != null &&
+                        preScale != null &&
+                        postScale != null &&
+                        !preScale.equals(postScale, ignoreCase = true)
+
+                    val profGain: Triple<String, Int, Int>? = if (preProf != null && postProf != null) {
+                        val preByProf = preProf.professions.associate {
+                            GuildPlanning.canonicalProfessionName(it.name) to it.skillLevel
+                        }
+                        postProf.professions.mapNotNull { entry ->
+                            val canonical = GuildPlanning.canonicalProfessionName(entry.name)
+                            val oldSkill = preByProf[canonical] ?: return@mapNotNull null
+                            val gain = entry.skillLevel - oldSkill
+                            if (gain > 0) Triple(canonical, oldSkill, entry.skillLevel) else null
+                        }.maxByOrNull { it.third - it.second }
+                    } else null
+
+                    val newRecipeIds = if (preProf != null && postProf != null && preProf.knownRecipeIds.isNotEmpty()) {
+                        postProf.knownRecipeIds - preProf.knownRecipeIds
+                    } else {
+                        emptySet()
+                    }
+                    val firstNewRecipeName = if (newRecipeIds.isNotEmpty()) {
+                        val targetId = newRecipeIds.first()
+                        postProf?.scannedRecipes?.values
+                            ?.asSequence()
+                            ?.flatMap { it.entries.asSequence() }
+                            ?.firstOrNull { it.craftedItemId == targetId }
+                            ?.name
+                            ?: MakeGoldEngine.craftSpecs().firstOrNull { it.finishedItemId == targetId }?.name
+                            ?: ItemDisplayResolver.verifiedEnglishBaseName(itemId = targetId, marketItems = marketMap)
+                    } else null
+
+                    val mailAdditions = if (preSyndicator != null && postSyndicator != null) {
+                        postSyndicator.mailByItemId.mapNotNull { (itemId, postCount) ->
+                            val delta = postCount - (preSyndicator.mailByItemId[itemId] ?: 0)
+                            if (delta > 0) itemId to delta else null
+                        }.toMap()
+                    } else {
+                        emptyMap()
+                    }
+                    val totalNewMailQty = mailAdditions.values.sum()
+                    val topMailItemName = if (mailAdditions.isNotEmpty() && postSyndicator != null) {
+                        val topId = mailAdditions.maxByOrNull { it.value }?.key
+                        topId?.let { id ->
+                            postSyndicator.itemNamesById[id]?.takeIf { it.isNotBlank() }
+                                ?: ItemDisplayResolver.verifiedEnglishBaseName(itemId = id, marketItems = marketMap)
+                        }
+                    } else null
+
+                    val goldDeltaCopper = if (preSyndicator != null && postSyndicator != null) {
+                        postSyndicator.moneyCopper - preSyndicator.moneyCopper
+                    } else 0L
+                    val notableGoldChange = abs(goldDeltaCopper) >= 10_000L // >= 1g
+
+                    when {
+                        poiseScaleSwitched -> {
+                            luaHeadline = "Poise scale: $preScale → $postScale"
+                            luaReaction = "New priorities on the scale."
+                            luaDestKind = CampfireDestinationKind.VIEW_GEAR
+                        }
+                        profGain != null -> {
+                            luaHeadline = "${profGain.first} ${profGain.second} → ${profGain.third}"
+                            if (newRecipeIds.isNotEmpty()) {
+                                luaDetail = "+${newRecipeIds.size} new recipe${if (newRecipeIds.size == 1) "" else "s"}"
+                            }
+                            luaReaction = "Steady hands at the workbench."
+                            luaDestKind = CampfireDestinationKind.VIEW_GOLD
+                        }
+                        newRecipeIds.isNotEmpty() -> {
+                            luaHeadline = if (newRecipeIds.size == 1 && !firstNewRecipeName.isNullOrBlank()) {
+                                "Learned $firstNewRecipeName"
+                            } else {
+                                "Learned ${newRecipeIds.size} new recipe${if (newRecipeIds.size == 1) "" else "s"}"
+                            }
+                            luaReaction = "New ink in the recipe book."
+                            luaDestKind = CampfireDestinationKind.VIEW_GOLD
+                        }
+                        totalNewMailQty > 0 -> {
+                            luaHeadline = if (mailAdditions.size == 1 && !topMailItemName.isNullOrBlank()) {
+                                "Mailbox: +$totalNewMailQty $topMailItemName"
+                            } else {
+                                "Mailbox: +$totalNewMailQty item${if (totalNewMailQty == 1) "" else "s"} waiting"
+                            }
+                            luaReaction = "Something landed in your mailbox."
+                            luaDestKind = CampfireDestinationKind.VIEW_GOLD
+                        }
+                        notableGoldChange && postSyndicator != null -> {
+                            val totalGold = formatGoldCompact(postSyndicator.moneyCopper)
+                            if (goldDeltaCopper > 0L) {
+                                luaHeadline = "Purse +${formatGoldCompact(goldDeltaCopper)} ($totalGold total)"
+                                luaReaction = "Purse sounds heavier from here."
+                            } else {
+                                luaHeadline = "Purse -${formatGoldCompact(-goldDeltaCopper)} ($totalGold total)"
+                                luaReaction = "Spent a bit since last check."
+                            }
+                            luaDestKind = CampfireDestinationKind.VIEW_GOLD
+                        }
+                    }
+
+                    luaBaselineSaved = luaHeadline == null && !luaFailed && (
+                        (preSyndicator == null && postSyndicator != null) ||
+                            (prePoise == null && postPoise != null) ||
+                            (preProf == null && postProf != null && !preHadSyncedLuaBefore)
+                        )
+                }
+
                 val nowMs = clockMillis()
                 fun ageText(ts: Long): String = if (ts > 0L) formatRelativeAge(ts, nowMs) else "none saved"
 
@@ -493,6 +648,7 @@ internal class CampfireController(
                                     gearEval.alternateVerdict.deltaPoints
                                 )
                             }
+                            luaHeadline != null -> lines += luaHeadline
                             marketFailed -> lines += "AH failed · saved prices ${ageText(previous.marketTime)}"
                         }
                         reactionLine = when (first.slot) {
@@ -507,17 +663,34 @@ internal class CampfireController(
 
                     levelGain != null -> {
                         lines += "Level ${levelGain.first} → ${levelGain.second}"
-                        if (marketFailed) {
+                        if (luaHeadline != null) {
+                            lines += luaHeadline
+                        } else if (marketFailed) {
                             lines += "AH failed · saved prices ${ageText(previous.marketTime)}"
                         }
                         reactionLine = "One level higher than last visit."
                         hasNewResult = true
                     }
 
-                    armoryFailed || armoryIncomplete || marketFailed -> {
+                    luaHeadline != null -> {
+                        lines += luaHeadline
+                        if (luaDetail != null) {
+                            lines += luaDetail
+                        } else if (marketFailed) {
+                            lines += "AH failed · saved prices ${ageText(previous.marketTime)}"
+                        } else if (armoryFailed) {
+                            lines += "Armory failed · saved gear ${ageText(priorGearObserved)}"
+                        }
+                        reactionLine = luaReaction
+                        hasNewResult = true
+                        destKind = luaDestKind ?: CampfireDestinationKind.VIEW_GOLD
+                    }
+
+                    armoryFailed || armoryIncomplete || marketFailed || luaFailed -> {
                         val checkedParts = buildList {
                             if (armoryChecked) add("Armory")
                             if (marketChecked) add("AH")
+                            if (luaChecked) add("Lua")
                         }.joinToString(" & ")
                         when {
                             (armoryFailed || armoryIncomplete) && marketFailed -> {
@@ -539,25 +712,36 @@ internal class CampfireController(
                                     else "AH checked · prices updated"
                                 }
                             }
-                            else -> {
+                            marketFailed -> {
                                 lines += "AH failed · saved prices ${ageText(previous.marketTime)}"
                                 if (armoryChecked) {
                                     lines += if (armoryBaselineSaved) "Armory checked · gear baseline saved"
                                     else "Armory checked · no gear or level changes"
+                                } else if (luaChecked && !luaFailed) {
+                                    lines += "Lua files checked"
                                 }
+                            }
+                            else -> {
+                                lines += "Lua sync failed · saved addon data kept"
+                                val note = personalStore.state.value.linkedLuaFiles
+                                    .firstOrNull { !it.lastError.isNullOrBlank() }
+                                    ?.let { "${it.displayName}: ${it.lastError}" }
+                                if (note != null) lines += note
                             }
                         }
                     }
 
-                    armoryBaselineSaved || marketBaselineSaved -> {
+                    armoryBaselineSaved || marketBaselineSaved || luaBaselineSaved -> {
                         val heroNow = nextGear ?: hero
-                        lines += if (armoryBaselineSaved) {
-                            "Baseline saved · Lv ${heroNow.level} ${heroNow.name}"
-                        } else {
-                            "First price snapshot saved"
+                        lines += when {
+                            armoryBaselineSaved -> "Baseline saved · Lv ${heroNow.level} ${heroNow.name}"
+                            luaBaselineSaved -> "Addon data baseline saved for ${heroNow.name}"
+                            else -> "First price snapshot saved"
                         }
-                        if (url == null) {
+                        if (url == null && !luaBaselineSaved) {
                             lines += "Link official Armory to compare gear"
+                        } else if (luaPartialErrorFile != null) {
+                            lines += "$luaPartialErrorFile needs attention"
                         }
                     }
 
@@ -568,11 +752,18 @@ internal class CampfireController(
 
                     url == null -> {
                         lines += "No changes since last sync"
-                        lines += "Link official Armory to compare gear"
+                        if (luaPartialErrorFile != null) {
+                            lines += "$luaPartialErrorFile needs attention"
+                        } else if (!luaChecked) {
+                            lines += "Link official Armory to compare gear"
+                        }
                     }
 
                     else -> {
                         lines += "No changes since last sync"
+                        if (luaPartialErrorFile != null) {
+                            lines += "$luaPartialErrorFile needs attention"
+                        }
                     }
                 }
 
@@ -604,6 +795,14 @@ internal class CampfireController(
                     marketBaselineSaved -> SyncSourceOutcome.BASELINE_SAVED
                     else -> SyncSourceOutcome.SUCCEEDED_UNCHANGED
                 }
+                val luaOutcome = when {
+                    !luaChecked -> SyncSourceOutcome.NOT_ATTEMPTED
+                    luaFailed -> SyncSourceOutcome.FAILED
+                    luaBaselineSaved -> SyncSourceOutcome.BASELINE_SAVED
+                    luaHeadline != null -> SyncSourceOutcome.SUCCEEDED_CHANGED
+                    luaPartialErrorFile != null -> SyncSourceOutcome.INCOMPLETE
+                    else -> SyncSourceOutcome.SUCCEEDED_UNCHANGED
+                }
 
                 personalStore.saveCampfireSync(
                     key,
@@ -627,10 +826,16 @@ internal class CampfireController(
                         reactionLine = reactionLine,
                         armoryOutcome = armoryOutcome,
                         guildOutcome = guildOutcome,
-                        marketOutcome = marketOutcome
+                        marketOutcome = marketOutcome,
+                        luaOutcome = luaOutcome
                     )
                 )
-                if (armoryOutcome == SyncSourceOutcome.SUCCEEDED_UNCHANGED && !hasNewResult) {
+                val canEmitQuietSyncToken = !hasNewResult &&
+                    armoryOutcome != SyncSourceOutcome.FAILED &&
+                    armoryOutcome != SyncSourceOutcome.INCOMPLETE &&
+                    luaOutcome != SyncSourceOutcome.FAILED &&
+                    (armoryOutcome == SyncSourceOutcome.SUCCEEDED_UNCHANGED || luaOutcome == SyncSourceOutcome.SUCCEEDED_UNCHANGED)
+                if (canEmitQuietSyncToken) {
                     val token = "$key|$nowMs|${++quietSyncTokenSeq}"
                     campfireGreetingSessionFlow.update { current ->
                         current.copy(

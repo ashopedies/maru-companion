@@ -3,6 +3,7 @@ package com.example.data
 import com.example.domain.ForeverCharacter
 import com.example.domain.GearSlot
 import com.example.domain.WowClass
+import com.example.domain.formatGoldCompact
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -71,8 +72,11 @@ data class MaruPhrase(
     val ideaGroup: String,
     val text: String,
     val specificity: Int = 0,
-    val isEligible: (MaruGreetingContext) -> Boolean = { true }
-)
+    val isEligible: (MaruGreetingContext) -> Boolean = { true },
+    val textFor: ((MaruGreetingContext) -> String)? = null
+) {
+    fun renderText(ctx: MaruGreetingContext): String = textFor?.invoke(ctx) ?: text
+}
 
 data class MaruGreetingContext(
     val activeHero: ForeverCharacter?,
@@ -80,6 +84,13 @@ data class MaruGreetingContext(
     val hasExistingBaseline: Boolean = false,
     val hasVerifiedWand: Boolean = hasVerifiedEquippedWand(activeHero),
     val hasVerifiedMainHand: Boolean = hasVerifiedEquippedMainHand(activeHero),
+    val luaOutcome: SyncSourceOutcome = SyncSourceOutcome.NOT_ATTEMPTED,
+    val hasExistingLuaBaseline: Boolean = false,
+    val hasSyncedSyndicator: Boolean = false,
+    val syndicatorMailItemCount: Int = 0,
+    val syndicatorMoneyCopper: Long? = null,
+    val poiseScale: String? = null,
+    val hasSyncedTrainerSpells: Boolean = false,
     val memory: MaruGreetingMemory = MaruGreetingMemory(),
     val visitSeed: String = ""
 ) {
@@ -91,6 +102,18 @@ data class MaruGreetingContext(
 
     val isVerifiedUnchangedMainHand: Boolean
         get() = isVerifiedUnchangedArmory && hasVerifiedMainHand
+
+    val isVerifiedUnchangedLua: Boolean
+        get() = luaOutcome == SyncSourceOutcome.SUCCEEDED_UNCHANGED && hasExistingLuaBaseline
+
+    val isVerifiedUnchangedSyndicator: Boolean
+        get() = isVerifiedUnchangedLua && hasSyncedSyndicator
+
+    val isVerifiedUnchangedPoise: Boolean
+        get() = isVerifiedUnchangedLua && !poiseScale.isNullOrBlank()
+
+    val isVerifiedUnchangedTrainerSpells: Boolean
+        get() = isVerifiedUnchangedLua && hasSyncedTrainerSpells
 }
 
 data class MaruGreetingSelection(
@@ -330,6 +353,62 @@ object MaruGreetingCatalog {
             text = "Counted every slot. All accounted for.",
             specificity = 0,
             isEligible = { it.isVerifiedUnchangedArmory }
+        ),
+        // 6. sync_lua_poise (specificity = 1)
+        MaruPhrase(
+            id = "sync.lua.poise_scale",
+            trigger = MaruGreetingTrigger.QUIET_SYNC_ARMORY,
+            ideaGroup = "sync_lua_poise",
+            text = "Poise weights still match.",
+            specificity = 1,
+            isEligible = { it.isVerifiedUnchangedPoise },
+            textFor = { ctx -> "Poise is still tuned for ${ctx.poiseScale}." }
+        ),
+        // 7. sync_lua_purse (specificity = 1)
+        MaruPhrase(
+            id = "sync.lua.syndicator_purse",
+            trigger = MaruGreetingTrigger.QUIET_SYNC_ARMORY,
+            ideaGroup = "sync_lua_purse",
+            text = "Same coin in the purse as last check.",
+            specificity = 1,
+            isEligible = { it.isVerifiedUnchangedSyndicator && (it.syndicatorMoneyCopper ?: 0L) > 0L },
+            textFor = { ctx -> "Same ${formatGoldCompact(ctx.syndicatorMoneyCopper ?: 0L)} in the purse." }
+        ),
+        // 8. sync_lua_mail (specificity = 1)
+        MaruPhrase(
+            id = "sync.lua.syndicator_mail",
+            trigger = MaruGreetingTrigger.QUIET_SYNC_ARMORY,
+            ideaGroup = "sync_lua_mail",
+            text = "Mail's still waiting in the box.",
+            specificity = 1,
+            isEligible = { it.isVerifiedUnchangedSyndicator && it.syndicatorMailItemCount > 0 }
+        ),
+        // 9. sync_lua_bags (specificity = 0)
+        MaruPhrase(
+            id = "sync.lua.syndicator_bags",
+            trigger = MaruGreetingTrigger.QUIET_SYNC_ARMORY,
+            ideaGroup = "sync_lua_bags",
+            text = "Bags, bank, and mail match last count.",
+            specificity = 0,
+            isEligible = { it.isVerifiedUnchangedSyndicator }
+        ),
+        // 10. sync_lua_recipes (specificity = 0)
+        MaruPhrase(
+            id = "sync.lua.trainer_spells",
+            trigger = MaruGreetingTrigger.QUIET_SYNC_ARMORY,
+            ideaGroup = "sync_lua_recipes",
+            text = "Spellbook and recipes haven't shifted.",
+            specificity = 0,
+            isEligible = { it.isVerifiedUnchangedTrainerSpells }
+        ),
+        // 11. sync_lua_quiet (specificity = 0)
+        MaruPhrase(
+            id = "sync.lua.quiet",
+            trigger = MaruGreetingTrigger.QUIET_SYNC_ARMORY,
+            ideaGroup = "sync_lua_quiet",
+            text = "Checked the addon files. All quiet.",
+            specificity = 0,
+            isEligible = { it.isVerifiedUnchangedLua }
         )
     )
 }
@@ -387,7 +466,7 @@ object MaruGreetingSelector {
      * without evidence.
      */
     fun selectUnchangedArmorySync(ctx: MaruGreetingContext): MaruGreetingSelection? {
-        if (!ctx.isVerifiedUnchangedArmory) return null
+        if (!ctx.isVerifiedUnchangedArmory && !ctx.isVerifiedUnchangedLua) return null
         val eligible = MaruGreetingCatalog.unchangedSyncLines.filter { it.isEligible(ctx) }
         if (eligible.isEmpty()) return null
 
@@ -421,7 +500,7 @@ object MaruGreetingSelector {
                     trigger = MaruGreetingTrigger.QUIET_SYNC_ARMORY,
                     lineId = lead.id,
                     ideaGroup = lead.ideaGroup,
-                    text = lead.text,
+                    text = lead.renderText(ctx),
                     isSilence = false,
                     suggestEarPeek = false
                 )
@@ -446,7 +525,7 @@ object MaruGreetingSelector {
             trigger = MaruGreetingTrigger.QUIET_SYNC_ARMORY,
             lineId = chosen.id,
             ideaGroup = chosen.ideaGroup,
-            text = chosen.text,
+            text = chosen.renderText(ctx),
             isSilence = false,
             suggestEarPeek = false
         )
