@@ -639,6 +639,9 @@ internal class GoldController(
                 inv.ownedMaterialCounts
             }
             val nextPresent = existing?.presentMaterialIds.orEmpty() - nextMaterials.keys
+            val charObservedNames = (inv.bags + inv.bank + inv.mail + inv.equipped)
+                .mapNotNull { slot -> slot.itemName?.trim()?.takeIf { it.isNotEmpty() } }
+                .distinct()
             personalStore.saveSyndicatorSnapshot(
                 SyndicatorCharacterSnapshot(
                     characterId = hero.id,
@@ -646,7 +649,8 @@ internal class GoldController(
                     bankByItemId = bank,
                     mailByItemId = mail,
                     moneyCopper = inv.moneyCopper,
-                    syncedAtMs = syncedAtMs
+                    syncedAtMs = syncedAtMs,
+                    observedItemNames = charObservedNames
                 )
             )
             personalStore.saveProfessionProfile(

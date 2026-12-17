@@ -60,10 +60,16 @@ object ItemDisplayResolver {
     @Volatile
     private var upgradeDbLoadedTimestamp: Long = -1L
 
+    private fun cleanBaseEnglishName(rawName: String): String {
+        val clean = rawName.trim()
+        if (clean.isBlank()) return clean
+        return RandomSuffixResolver.splitBaseNameAndSuffix(clean)?.first ?: clean
+    }
+
     /** Registers verified English names (e.g. from canonical `/en-us/` Armory fetch or persisted cache). */
     fun registerEnglishNames(namesById: Map<Int, String>) {
         namesById.forEach { (id, raw) ->
-            val clean = raw.trim()
+            val clean = cleanBaseEnglishName(raw)
             if (id > 0 && clean.isNotBlank() && !clean.startsWith("Item #")) {
                 armoryEnglishNames[id] = clean
             }
@@ -73,7 +79,7 @@ object ItemDisplayResolver {
     /** Registers verified English names from `forever-upgrade-items.db` (lower precedence than Armory/bundled). */
     fun registerUpgradeDbNames(namesById: Map<Int, String>) {
         namesById.forEach { (id, raw) ->
-            val clean = raw.trim()
+            val clean = cleanBaseEnglishName(raw)
             if (id > 0 && clean.isNotBlank() && !clean.startsWith("Item #")) {
                 upgradeDbEnglishNames.putIfAbsent(id, clean)
             }
@@ -104,7 +110,7 @@ object ItemDisplayResolver {
                 db.rawQuery("SELECT id, name FROM items WHERE name IS NOT NULL AND length(trim(name)) > 0", null).use { c ->
                     while (c.moveToNext()) {
                         val id = c.getInt(0)
-                        val name = c.getString(1)?.trim().orEmpty()
+                        val name = cleanBaseEnglishName(c.getString(1).orEmpty())
                         if (id > 0 && name.isNotBlank()) {
                             upgradeDbEnglishNames[id] = name
                         }
@@ -238,8 +244,9 @@ object ItemDisplayResolver {
 
     /**
      * Resolves an upgrade offer's display title, preserving any valid random-enchant affix on
-     * [offer] (or recovering one from [marketItems] when the offer is not an unfixed roll estimate)
-     * while keeping localized base-name resolution intact.
+     * [offer], appending the evaluated roll suffix on random-suffix estimates, or recovering an
+     * observed affix from [marketItems] for confirmed non-estimate offers while keeping localized
+     * base-name resolution intact.
      */
     fun displayOfferName(
         offer: UpgradeCandidateResult,
@@ -247,15 +254,32 @@ object ItemDisplayResolver {
         sourceLocale: String? = null
     ): String {
         val raw = offer.item.name.trim()
-        val resolved = resolve(
+        val resolvedInfo = resolve(
             itemId = offer.item.itemId,
             rawName = raw,
             sourceLocale = sourceLocale,
             marketItems = marketItems
-        ).displayName
-        if (!offer.isRandomSuffixRollEstimate &&
-            RandomSuffixResolver.splitBaseNameAndSuffix(resolved) == null
-        ) {
+        )
+        val resolved = resolvedInfo.displayName
+        if (offer.isRandomSuffixRollEstimate) {
+            if (resolvedInfo.randomSuffixNote == null &&
+                RandomSuffixResolver.splitBaseNameAndSuffix(resolved) == null &&
+                !resolved.startsWith("Item #")
+            ) {
+                val rollSuffix = offer.evaluatedSuffixLabel?.trim()?.takeIf { it.isNotEmpty() }
+                    ?: RandomSuffixResolver.parseTopRollsBreakdown(offer.longevityLabel)
+                        ?.bestRollLabel
+                        ?.substringBefore(" · ")
+                        ?.substringBefore(" (")
+                        ?.trim()
+                        ?.takeIf { it.isNotEmpty() }
+                if (rollSuffix != null && !resolved.endsWith(rollSuffix, ignoreCase = true)) {
+                    return "$resolved $rollSuffix"
+                }
+            }
+            return resolved
+        }
+        if (RandomSuffixResolver.splitBaseNameAndSuffix(resolved) == null) {
             val snapName = marketItems[offer.item.itemId]?.name?.trim()
             if (!snapName.isNullOrBlank()) {
                 val snapSplit = RandomSuffixResolver.splitBaseNameAndSuffix(snapName)
@@ -283,7 +307,7 @@ object ItemDisplayResolver {
     )
 
     private val englishRandomSuffixRegex = Regex(
-        """\s+(of\s+(?:the\s+(?:Bear|Monkey|Eagle|Owl|Whale|Tiger|Falcon|Gorilla|Wolf|Boar|Eluding)|Bear|Monkey|Eagle|Owl|Whale|Tiger|Falcon|Gorilla|Wolf|Boar|Stamina|Spirit|Intellect|Agility|Strength|Healing|Restoration|Concentration|Shadow\s+Wrath|Nature(?:'s)?\s+Wrath|Fiery\s+Wrath|Frozen\s+Wrath|Arcane\s+Wrath|Holy\s+Wrath|Defense|Power|Striking|Sorcery|Regeneration|Blocking|Marksmanship))$""",
+        """\s+(of\s+(?:the\s+(?:Bear|Monkey|Eagle|Owl|Whale|Tiger|Falcon|Gorilla|Wolf|Boar|Bandit|Champion|Prophet|Invoker|Elder|Physician|Sorcerer|Soldier|Vision|Sun)|Bear|Monkey|Eagle|Owl|Whale|Tiger|Falcon|Gorilla|Wolf|Boar|Stamina|Spirit|Intellect|Agility|Strength|Healing|Restoration|Concentration|Shadow\s+Wrath|Nature(?:'s)?\s+Wrath|Fiery\s+Wrath|Frozen\s+Wrath|Arcane\s+Wrath|Holy\s+Wrath|(?:Fire|Frost|Nature|Shadow|Arcane)\s+Resistance|Resistance|Defense|Protection|Power|Striking|Sorcery|Regeneration|Blocking|Eluding|Marksmanship|Retribution|Precision))$""",
         RegexOption.IGNORE_CASE
     )
 

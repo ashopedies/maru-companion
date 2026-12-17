@@ -478,7 +478,8 @@ data class UpgradeCandidateResult(
         RandomSuffixRollConfidence.UNVERIFIED_THEORETICAL
     } else {
         RandomSuffixRollConfidence.CONFIRMED_FIXED_OR_EXPLICIT
-    }
+    },
+    val evaluatedSuffixLabel: String? = null
 ) {
     val gainPercent: Double get() = pctGain
     val isUnverifiedRandomSuffixGuess: Boolean

@@ -123,7 +123,8 @@ data class SyndicatorCharacterSnapshot(
     val bankByItemId: Map<Int, Int> = emptyMap(),
     val mailByItemId: Map<Int, Int> = emptyMap(),
     val moneyCopper: Long = 0L,
-    val syncedAtMs: Long = 0L
+    val syncedAtMs: Long = 0L,
+    val observedItemNames: List<String> = emptyList()
 ) {
     fun stockFor(itemId: Int): SyndicatorItemStock? {
         if (itemId <= 0) return null

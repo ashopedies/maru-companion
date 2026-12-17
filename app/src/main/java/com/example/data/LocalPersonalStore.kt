@@ -2202,16 +2202,17 @@ class SharedPreferencesPersonalStore(
             fun Map<Int, Int>.toJson(): JSONObject = JSONObject().apply {
                 forEach { (id, qty) -> if (id > 0 && qty > 0) put(id.toString(), qty) }
             }
-            root.put(
-                snap.characterId,
-                JSONObject()
-                    .put("characterId", snap.characterId)
-                    .put("bags", snap.bagsByItemId.toJson())
-                    .put("bank", snap.bankByItemId.toJson())
-                    .put("mail", snap.mailByItemId.toJson())
-                    .put("moneyCopper", snap.moneyCopper)
-                    .put("syncedAtMs", snap.syncedAtMs)
-            )
+            val snapObj = JSONObject()
+                .put("characterId", snap.characterId)
+                .put("bags", snap.bagsByItemId.toJson())
+                .put("bank", snap.bankByItemId.toJson())
+                .put("mail", snap.mailByItemId.toJson())
+                .put("moneyCopper", snap.moneyCopper)
+                .put("syncedAtMs", snap.syncedAtMs)
+            if (snap.observedItemNames.isNotEmpty()) {
+                snapObj.put("observedItemNames", JSONArray(snap.observedItemNames))
+            }
+            root.put(snap.characterId, snapObj)
         }
         return root.toString()
     }
@@ -2234,13 +2235,25 @@ class SharedPreferencesPersonalStore(
             root.keys().forEach { key ->
                 val obj = root.optJSONObject(key) ?: return@forEach
                 val charId = obj.optString("characterId").ifBlank { key }.takeIf { it.isNotBlank() } ?: return@forEach
+                val namesArr = obj.optJSONArray("observedItemNames")
+                val observedNames = if (namesArr != null) {
+                    buildList {
+                        for (i in 0 until namesArr.length()) {
+                            val name = namesArr.optString(i).trim()
+                            if (name.isNotEmpty()) add(name)
+                        }
+                    }.distinct()
+                } else {
+                    emptyList()
+                }
                 out[charId] = SyndicatorCharacterSnapshot(
                     characterId = charId,
                     bagsByItemId = obj.optJSONObject("bags").toIntMap(),
                     bankByItemId = obj.optJSONObject("bank").toIntMap(),
                     mailByItemId = obj.optJSONObject("mail").toIntMap(),
                     moneyCopper = obj.optLong("moneyCopper", 0L).coerceAtLeast(0L),
-                    syncedAtMs = obj.optLong("syncedAtMs", 0L).coerceAtLeast(0L)
+                    syncedAtMs = obj.optLong("syncedAtMs", 0L).coerceAtLeast(0L),
+                    observedItemNames = observedNames
                 )
             }
             out

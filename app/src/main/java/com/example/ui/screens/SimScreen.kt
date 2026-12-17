@@ -230,6 +230,9 @@ fun SimScreen(
                             if (equipped.name.isNotBlank()) add(equipped.name)
                         }
                     }
+                    uiState.activeSyndicatorSnapshot?.observedItemNames?.forEach { name ->
+                        if (name.isNotBlank()) add(name)
+                    }
                 }
                 localScan = scanner.run(
                     activeChar,

@@ -36,6 +36,7 @@ import com.example.domain.EquippedSlotItem
 import com.example.domain.GearMaruCallout
 import com.example.domain.GearScore
 import com.example.domain.GearSlot
+import com.example.domain.ItemDisplayResolver
 import com.example.domain.MakeGoldEngine
 import com.example.domain.UpgradeCandidateResult
 import com.example.domain.WowClass
@@ -247,9 +248,11 @@ internal fun resolveAhUpgradeTradeoffObservation(
         String.format(Locale.US, "%.2f", bestValue.ptsPerGold)
     }
     val gainLabel = String.format(Locale.US, "+%.1f", bestGain.delta)
+    val bestValueName = ItemDisplayResolver.displayOfferName(bestValue.offer)
+    val bestGainName = ItemDisplayResolver.displayOfferName(bestGain.offer)
     return MaruSingleObservation(
         id = "ah_tradeoff_${bestValue.offer.item.itemId}_${bestGain.offer.item.itemId}",
-        message = "${bestValue.offer.item.name} leads value ($ppgLabel pts/g for ${formatGoldCompact(bestValue.priceCopper)}), while ${bestGain.offer.item.name} gives the largest gain ($gainLabel pts at ${formatGoldCompact(bestGain.priceCopper)}).",
+        message = "$bestValueName leads value ($ppgLabel pts/g for ${formatGoldCompact(bestValue.priceCopper)}), while $bestGainName gives the largest gain ($gainLabel pts at ${formatGoldCompact(bestGain.priceCopper)}).",
         targetItemId = bestGain.offer.item.itemId,
         testTag = "gear_single_maru_observation"
     )

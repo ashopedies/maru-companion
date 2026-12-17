@@ -408,8 +408,12 @@ class RandomSuffixAndGearFilterTest {
         assertTrue(composeRule.onAllNodes(hasTestTag("ah_upgrade_slot_filters"), useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
         assertTrue(composeRule.onAllNodes(hasTestTag("gear_filters_sheet_button"), useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
 
-        // Nightshade Boots surfaces with Check AH roll pill, ilvl 59, highlighted #1 Best roll, and compact Also good line (max 2 runners-up)
+        // Nightshade Boots surfaces with evaluated suffix in title, Check AH roll pill, ilvl 59, highlighted #1 Best roll, and compact Also good line (max 2 runners-up)
         composeRule.onNodeWithTag("sim_lazy_column").performScrollToNode(hasTestTag("gear_upgrade_card_10222"))
+        composeRule.onNode(
+            hasAnyAncestor(hasTestTag("gear_upgrade_card_10222")) and hasText("Nightshade Boots of the Gorilla"),
+            useUnmergedTree = true
+        ).assertIsDisplayed()
         composeRule.onNode(
             hasAnyAncestor(hasTestTag("gear_item_level_10222")) and hasText("ilvl 59"),
             useUnmergedTree = true
@@ -427,6 +431,17 @@ class RandomSuffixAndGearFilterTest {
                 hasText("Also good: of the Tiger (+10 Str/+10 Agi) · of the Falcon (+10 Agi/+10 Int)"),
             useUnmergedTree = true
         ).assertIsDisplayed()
+
+        val nightshadeSheet = buildUpgradeOfferSheetData(
+            offer = nightshadeEstimate,
+            character = shaman54,
+            marketPoolLabel = "EU Normal · Horde",
+            observedAtEpochMs = 1_796_560_000_000L,
+            profileLabel = "Enhancement · Melee + Shocks",
+            nowMs = 1_796_560_000_000L
+        )
+        assertEquals("Nightshade Boots of the Gorilla", nightshadeSheet.baseItem.name)
+        assertEquals("Nightshade Boots of the Gorilla", nightshadeSheet.swapComparison?.candidateName)
 
         // Switch segmented filter to Armor -> Nightshade Boots + Mail Hauberk stay visible, Totem relic is hidden
         composeRule.onNodeWithTag("sim_lazy_column").performScrollToNode(hasTestTag("gear_category_armor"))
@@ -1443,6 +1458,11 @@ class RandomSuffixAndGearFilterTest {
                 "Nightshade Boots of the Monkey",
                 ItemDisplayResolver.resolve(10222, "Nightshade Boots of the Monkey").displayName
             )
+            // Persisted/cached base English name strips stale suffixes so a bare lookup returns the clean base name
+            assertEquals(
+                "Nightshade Boots",
+                ItemDisplayResolver.resolve(10222, "").displayName
+            )
             assertEquals(
                 "Nightshade Boots",
                 ItemDisplayResolver.resolve(10222, "Nightshade Boots").displayName
@@ -1455,9 +1475,15 @@ class RandomSuffixAndGearFilterTest {
                 "Copper Band of the Tiger",
                 ItemDisplayResolver.resolve(20102, "Copper Band of the Tiger", marketItems = conflictingMarket).displayName
             )
+            assertEquals(
+                "Iron Shield of Eluding",
+                ItemDisplayResolver.resolve(20106, "Iron Shield of Eluding").displayName
+            )
+            assertEquals("of Eluding", ItemDisplayResolver.extractLocalizedRandomSuffix("Iron Shield of Eluding", ""))
+            assertEquals("of the Bandit", ItemDisplayResolver.extractLocalizedRandomSuffix("Leather Vest of the Bandit", ""))
 
             // displayOfferName recovers affix from market snapshot when not a random-suffix estimate,
-            // and leaves random-suffix estimates un-affixed in the title
+            // appends evaluated suffix for random-suffix estimates, and keeps bare title when no roll suffix exists
             val baseFixedOffer = UpgradeCandidateResult(
                 item = sampleCatalogItem(20103, "Nightshade Boots", GearSlot.FEET, CharacterStats(agility = 13.0, stamina = 13.0)),
                 currentItemName = "Old Boots", metricDelta = 12.0, pctGain = 15.0,
@@ -1471,6 +1497,26 @@ class RandomSuffixAndGearFilterTest {
             assertEquals(
                 "Nightshade Boots",
                 ItemDisplayResolver.displayOfferName(baseFixedOffer.copy(isRandomSuffixRollEstimate = true), conflictingMarket)
+            )
+            assertEquals(
+                "Nightshade Boots of the Gorilla",
+                ItemDisplayResolver.displayOfferName(
+                    baseFixedOffer.copy(
+                        isRandomSuffixRollEstimate = true,
+                        evaluatedSuffixLabel = "of the Gorilla"
+                    ),
+                    conflictingMarket
+                )
+            )
+            assertEquals(
+                "Nightshade Boots of the Tiger",
+                ItemDisplayResolver.displayOfferName(
+                    baseFixedOffer.copy(
+                        isRandomSuffixRollEstimate = true,
+                        longevityLabel = "Best roll: of the Tiger · +10 Str, +10 Agi"
+                    ),
+                    conflictingMarket
+                )
             )
 
             // Unique "of ..." item titles stay completely untouched
@@ -1753,6 +1799,79 @@ class RandomSuffixAndGearFilterTest {
                 hasAnyAncestor(hasTestTag("gear_upgrade_card_20203")) and hasText("Copper Band of the Tiger"),
                 useUnmergedTree = true
             ).assertIsDisplayed()
+        } finally {
+            ItemDisplayResolver.clearDynamicCachesForTest()
+        }
+    }
+
+    @Test
+    fun tradeoffObservation_preservesEvaluatedAndMarketSuffixes() {
+        ItemDisplayResolver.clearDynamicCachesForTest()
+        try {
+            val hero = enhancementShaman(level = 54)
+            val config = SimConfig(FightStyle.PATCHWERK, leveling = true, bossLevelDelta = 0)
+            val scorer = GearScore.forCharacter(hero, config, ranks = emptyMap())
+            val equippedBySlot = hero.equippedItems.associateBy { it.slot }
+
+            val gorillaBootsValueLead = UpgradeCandidateResult(
+                item = sampleCatalogItem(
+                    itemId = 20301,
+                    name = "Nightshade Boots",
+                    slot = GearSlot.FEET,
+                    stats = CharacterStats(armor = 105.0, strength = 10.0, intellect = 10.0),
+                    requiredLevel = 54,
+                    itemLevel = 59,
+                    rarity = ItemRarity.UNCOMMON
+                ).copy(armorType = ArmorType.LEATHER),
+                currentItemName = "Southsea Mojo Boots",
+                metricDelta = 15.0,
+                pctGain = 20.0,
+                metricUnit = "pts",
+                longevityLabel = "Observed on Forever AH · verify suffix before buying\nBest roll: of the Gorilla · +10 Str, +10 Int",
+                ahPriceCopper = 5_000L,
+                copperPerDps = null,
+                equippedScore = 4.0,
+                candidateScore = 19.0,
+                isRandomSuffixRollEstimate = true,
+                randomSuffixConfidence = RandomSuffixRollConfidence.OBSERVED_FOREVER_POOL,
+                evaluatedSuffixLabel = "of the Gorilla"
+            )
+            val strengthGlovesGainLead = UpgradeCandidateResult(
+                item = sampleCatalogItem(
+                    itemId = 20302,
+                    name = "Brigandine Gloves of Strength",
+                    slot = GearSlot.HANDS,
+                    stats = CharacterStats(armor = 160.0, strength = 19.0),
+                    requiredLevel = 53,
+                    itemLevel = 58,
+                    rarity = ItemRarity.UNCOMMON
+                ).copy(armorType = ArmorType.MAIL),
+                currentItemName = "Empty slot",
+                metricDelta = 26.0,
+                pctGain = 100.0,
+                metricUnit = "pts",
+                longevityLabel = "Strength +26.00 pts",
+                ahPriceCopper = 90_000L,
+                copperPerDps = null,
+                equippedScore = 0.0,
+                candidateScore = 26.0
+            )
+
+            val observation = resolveAhUpgradeTradeoffObservation(
+                offers = listOf(gorillaBootsValueLead, strengthGlovesGainLead),
+                scorer = scorer,
+                equippedBySlot = equippedBySlot,
+                currentHit = null
+            )
+            assertNotNull(observation)
+            assertTrue(
+                "Expected tradeoff message to include evaluated suffix, got: ${observation?.message}",
+                observation!!.message.contains("Nightshade Boots of the Gorilla")
+            )
+            assertTrue(
+                "Expected tradeoff message to include explicit suffix, got: ${observation.message}",
+                observation.message.contains("Brigandine Gloves of Strength")
+            )
         } finally {
             ItemDisplayResolver.clearDynamicCachesForTest()
         }

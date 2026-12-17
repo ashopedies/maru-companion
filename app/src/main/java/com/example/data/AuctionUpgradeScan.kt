@@ -923,7 +923,8 @@ class AuctionUpgradeScan(
                                             equippedScore = equippedScore,
                                             candidateScore = candidateScore,
                                             isRandomSuffixRollEstimate = true,
-                                            randomSuffixConfidence = eval.confidence
+                                            randomSuffixConfidence = eval.confidence,
+                                            evaluatedSuffixLabel = eval.topRolls.firstOrNull()?.canonicalLabel
                                         )
                                     }
                                 }

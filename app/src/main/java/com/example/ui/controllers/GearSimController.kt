@@ -106,6 +106,9 @@ internal class GearSimController(
                         if (equipped.name.isNotBlank()) add(equipped.name)
                     }
                 }
+                state.activeSyndicatorSnapshot?.observedItemNames?.forEach { name ->
+                    if (name.isNotBlank()) add(name)
+                }
             }
             val defaultRunner: suspend (
                 ForeverCharacter,
