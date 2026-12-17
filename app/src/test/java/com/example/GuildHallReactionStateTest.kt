@@ -159,7 +159,7 @@ class GuildHallReactionStateTest {
                 isQuietSleepMode = true,
                 isQuietPeeking = false,
                 isSyncing = false,
-                maruMood = CampfireMaruMood.RESTING_WARM
+                maruMood = CampfireMaruMood.SLEEPY_NIGHT
             )
         )
         assertEquals(
@@ -168,7 +168,16 @@ class GuildHallReactionStateTest {
                 isQuietSleepMode = true,
                 isQuietPeeking = true,
                 isSyncing = false,
-                maruMood = CampfireMaruMood.RESTING_WARM
+                maruMood = CampfireMaruMood.CALM
+            )
+        )
+        assertEquals(
+            CampfireScenePose.AWAKE_IDLE,
+            resolveCampfireScenePose(
+                isQuietSleepMode = false,
+                isQuietPeeking = false,
+                isSyncing = false,
+                maruMood = CampfireMaruMood.CALM
             )
         )
         assertEquals(
@@ -177,7 +186,7 @@ class GuildHallReactionStateTest {
                 isQuietSleepMode = false,
                 isQuietPeeking = false,
                 isSyncing = true,
-                maruMood = CampfireMaruMood.WATCHFUL_IDLE
+                maruMood = CampfireMaruMood.CALM
             )
         )
         assertEquals(
