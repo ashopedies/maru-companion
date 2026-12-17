@@ -197,7 +197,16 @@ fun scoreCatalogAhGearOffers(
         }
         .forEach { rawItem ->
             val snap = marketItems[rawItem.itemId] ?: return@forEach
-            val effectiveName = rawItem.name.ifBlank { snap.name }
+            val snapName = snap.name.trim()
+            val rawName = rawItem.name.trim()
+            val snapSplit = RandomSuffixResolver.splitBaseNameAndSuffix(snapName)
+            val effectiveName = when {
+                rawName.isBlank() -> snapName
+                snapSplit != null &&
+                    RandomSuffixResolver.splitBaseNameAndSuffix(rawName) == null &&
+                    snapSplit.first.equals(rawName, ignoreCase = true) -> snapName
+                else -> rawName
+            }
             val resolvedSuffix = if (rawItem.stats.copy(armor = 0.0, weaponDps = 0.0) == CharacterStats()) {
                 RandomSuffixResolver.resolveExplicitSuffixStats(
                     name = effectiveName,
@@ -209,10 +218,10 @@ fun scoreCatalogAhGearOffers(
             } else {
                 null
             }
-            val item = if (resolvedSuffix != null) {
-                rawItem.copy(name = effectiveName, stats = rawItem.stats + resolvedSuffix.stats)
-            } else {
-                rawItem
+            val item = when {
+                resolvedSuffix != null -> rawItem.copy(name = effectiveName, stats = rawItem.stats + resolvedSuffix.stats)
+                effectiveName.isNotBlank() && effectiveName != rawItem.name -> rawItem.copy(name = effectiveName)
+                else -> rawItem
             }
             if (snap.isBidOnlyListing ||
                 snap.isStale ||
@@ -487,11 +496,12 @@ private fun Cursor.fixedGear(
         4 -> ItemRarity.EPIC
         else -> ItemRarity.UNCOMMON
     }
+    val rawSuffixCol = optText("suffix").ifBlank { optText("random_suffix") }.trim()
     val baseNoSecondaryStats = baseStats.copy(armor = 0.0, weaponDps = 0.0) == CharacterStats()
     val explicitSuffix = if (baseNoSecondaryStats && qualityInt >= 2) {
         RandomSuffixResolver.resolveExplicitSuffixStats(
             name = optText("name"),
-            explicitSuffix = optText("suffix").ifBlank { optText("random_suffix") },
+            explicitSuffix = rawSuffixCol,
             itemLevel = optN("item_level")?.toInt() ?: 0,
             inventoryType = inventory,
             rarity = itemRarity,
@@ -500,6 +510,10 @@ private fun Cursor.fixedGear(
     } else {
         null
     }
+    val explicitSuffixLabel = explicitSuffix?.canonicalLabel
+        ?: rawSuffixCol.takeIf { it.isNotEmpty() }?.let {
+            RandomSuffixResolver.matchSuffixLabel(it) ?: it
+        }
     val stats = if (explicitSuffix != null) baseStats + explicitSuffix.stats else baseStats
     val noSecondaryStats = stats.copy(armor = 0.0, weaponDps = 0.0) == CharacterStats()
     val isScorableFixedWand = isWand && extractedWeaponDps > 0.0 && n("dps_approx") == 0.0
@@ -530,7 +544,7 @@ private fun Cursor.fixedGear(
             "No scorable fixed bonus"
         else -> null
     }
-    return FixedGear(stats, inventory, n("speed"), reason, explicitSuffix?.canonicalLabel)
+    return FixedGear(stats, inventory, n("speed"), reason, explicitSuffixLabel)
 }
 
 class AuctionUpgradeScan(
@@ -725,7 +739,13 @@ class AuctionUpgradeScan(
                         if (number("is_unique") != 0.0 && equipment.values.any { it.itemId == id }) continue
                         listedEligible++
                         if (slots.isEmpty()) { skip("Unverified slot data"); continue }
-                        val resolvedName = str("name").trim().ifBlank {
+                        val rawDbName = str("name").trim()
+                        val resolvedInfo = if (rawDbName.isNotBlank()) {
+                            ItemDisplayResolver.resolve(id, rawDbName)
+                        } else {
+                            null
+                        }
+                        val resolvedName = resolvedInfo?.displayName?.trim().orEmpty().ifBlank {
                             ItemDisplayResolver.verifiedEnglishBaseName(id).orEmpty()
                         }
                         if (!isVerifiedItemName(resolvedName)) {
@@ -734,7 +754,13 @@ class AuctionUpgradeScan(
                         }
                         val candidate = c.fixedGear(character.wowClass, allowDefensiveStats)
                         val displayItemName = candidate.explicitSuffixLabel?.let { suffix ->
-                            if (resolvedName.endsWith(suffix, ignoreCase = true)) resolvedName else "$resolvedName $suffix"
+                            when {
+                                resolvedName.endsWith(suffix, ignoreCase = true) -> resolvedName
+                                resolvedInfo?.randomSuffixNote != null && resolvedInfo.baseEnglishName != null ->
+                                    "${resolvedInfo.baseEnglishName} $suffix"
+                                resolvedInfo?.randomSuffixNote != null -> resolvedName
+                                else -> "$resolvedName $suffix"
+                            }
                         } ?: resolvedName
                         val itemClass = str("item_class")
                         val subclass = str("subclass")

@@ -1994,9 +1994,13 @@ internal fun buildUpgradeOfferSheetData(
         (offer.ahPriceCopper != null && offer.ahPriceCopper > 0L)
     val dropMeta = if (!isAhOffer) com.example.domain.GearUpgradeBrowser.resolveDropMeta(item) else null
     val resolvedSource = dropMeta?.summaryBadge() ?: item.sourceLocation.ifBlank { "Auction House" }
+    val resolvedOfferName = ItemDisplayResolver.displayOfferName(
+        offer = offer,
+        marketItems = marketItem?.let { mapOf(item.itemId to it) } ?: emptyMap()
+    )
     val base = HearthItemCatalogIndex.resolveBaseItemFacts(
         itemId = item.itemId,
-        fallbackName = item.name,
+        fallbackName = resolvedOfferName,
         fallbackSlot = item.slot,
         fallbackRarity = item.rarity,
         fallbackItemLevel = item.itemLevel,

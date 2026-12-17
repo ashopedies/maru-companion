@@ -139,6 +139,7 @@ object GearMaruVoice {
         resolvePowerJumpCallout(
             characterKey = characterKey,
             displayedEntries = displayedEntries,
+            marketItems = marketItems,
             epochDay = epochDay
         )?.let { return it }
 
@@ -155,6 +156,7 @@ object GearMaruVoice {
     private fun resolvePowerJumpCallout(
         characterKey: String,
         displayedEntries: List<GearBrowserEntry>,
+        marketItems: Map<Int, MarketItemSnapshot>,
         epochDay: Long
     ): GearMaruCallout.PowerJump? {
         if (displayedEntries.size < 2) return null
@@ -187,7 +189,8 @@ object GearMaruVoice {
         } else {
             GearMaruQuipBucket.POWER_JUMP_AFFORDABLE
         }
-        val itemName = bestGainEntry.offer.item.name.ifBlank { "Item #${bestGainEntry.offer.item.itemId}" }
+        val itemName = ItemDisplayResolver.displayOfferName(bestGainEntry.offer, marketItems)
+            .ifBlank { "Item #${bestGainEntry.offer.item.itemId}" }
         val ptsLabel = formatPointsCompact(bestGainEntry.displayedDelta)
         val priceLabel = formatGoldCompact(priceCopper)
         val pool = if (isExpensive) {

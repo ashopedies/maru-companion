@@ -156,25 +156,40 @@ object ItemDisplayResolver {
             )
         }
 
+        val baseSplit = RandomSuffixResolver.splitBaseNameAndSuffix(baseEnglish)
+        val effectiveBase = baseSplit?.first ?: baseEnglish
+
         if (imported.isBlank() || imported.equals(baseEnglish, ignoreCase = true)) {
             return ResolvedItemName(
                 itemId = itemId,
                 displayName = baseEnglish,
-                baseEnglishName = baseEnglish,
+                baseEnglishName = effectiveBase,
                 originalImportedName = imported.takeIf { it.isNotBlank() },
+                sourceLocale = sourceLocale,
+                randomSuffixNote = baseSplit?.second,
+                resolvedFromEnglishCatalog = true
+            )
+        }
+
+        if (baseSplit != null && imported.equals(effectiveBase, ignoreCase = true)) {
+            return ResolvedItemName(
+                itemId = itemId,
+                displayName = effectiveBase,
+                baseEnglishName = effectiveBase,
+                originalImportedName = imported,
                 sourceLocale = sourceLocale,
                 resolvedFromEnglishCatalog = true
             )
         }
 
         // Preserve English random-enchant suffix directly when the worn name extends the English base name
-        // (e.g. "Ivory Wand of Healing" with base "Ivory Wand").
-        if (imported.startsWith("$baseEnglish ", ignoreCase = true)) {
-            val suffix = imported.substring(baseEnglish.length).trim()
+        // (e.g. "Ivory Wand of Healing" with base "Ivory Wand", or when baseEnglish carried another suffix).
+        if (imported.startsWith("$effectiveBase ", ignoreCase = true)) {
+            val suffix = imported.substring(effectiveBase.length).trim()
             return ResolvedItemName(
                 itemId = itemId,
-                displayName = "$baseEnglish $suffix",
-                baseEnglishName = baseEnglish,
+                displayName = "$effectiveBase $suffix",
+                baseEnglishName = effectiveBase,
                 originalImportedName = imported,
                 sourceLocale = sourceLocale,
                 randomSuffixNote = suffix,
@@ -184,12 +199,12 @@ object ItemDisplayResolver {
 
         // Preserve localized random-enchant suffix (e.g. German "des Bären", "der Heilung")
         // without inventing an unverified translation or dropping the suffix!
-        val localizedSuffix = extractLocalizedRandomSuffix(imported, baseEnglish)
+        val localizedSuffix = extractLocalizedRandomSuffix(imported, effectiveBase)
         if (localizedSuffix != null) {
             return ResolvedItemName(
                 itemId = itemId,
-                displayName = "$baseEnglish ($localizedSuffix)",
-                baseEnglishName = baseEnglish,
+                displayName = "$effectiveBase ($localizedSuffix)",
+                baseEnglishName = effectiveBase,
                 originalImportedName = imported,
                 sourceLocale = sourceLocale,
                 randomSuffixNote = localizedSuffix,
@@ -201,7 +216,7 @@ object ItemDisplayResolver {
         return ResolvedItemName(
             itemId = itemId,
             displayName = baseEnglish,
-            baseEnglishName = baseEnglish,
+            baseEnglishName = effectiveBase,
             originalImportedName = imported,
             sourceLocale = sourceLocale,
             resolvedFromEnglishCatalog = true
@@ -221,13 +236,54 @@ object ItemDisplayResolver {
         sourceLocale: String? = null
     ): String = resolve(item.itemId, item.name, sourceLocale, marketItems).displayName
 
+    /**
+     * Resolves an upgrade offer's display title, preserving any valid random-enchant affix on
+     * [offer] (or recovering one from [marketItems] when the offer is not an unfixed roll estimate)
+     * while keeping localized base-name resolution intact.
+     */
+    fun displayOfferName(
+        offer: UpgradeCandidateResult,
+        marketItems: Map<Int, MarketItemSnapshot> = emptyMap(),
+        sourceLocale: String? = null
+    ): String {
+        val raw = offer.item.name.trim()
+        val resolved = resolve(
+            itemId = offer.item.itemId,
+            rawName = raw,
+            sourceLocale = sourceLocale,
+            marketItems = marketItems
+        ).displayName
+        if (!offer.isRandomSuffixRollEstimate &&
+            RandomSuffixResolver.splitBaseNameAndSuffix(resolved) == null
+        ) {
+            val snapName = marketItems[offer.item.itemId]?.name?.trim()
+            if (!snapName.isNullOrBlank()) {
+                val snapSplit = RandomSuffixResolver.splitBaseNameAndSuffix(snapName)
+                if (snapSplit != null && (
+                        resolved.isBlank() ||
+                            resolved.startsWith("Item #") ||
+                            snapSplit.first.equals(resolved, ignoreCase = true)
+                        )
+                ) {
+                    return resolve(
+                        itemId = offer.item.itemId,
+                        rawName = snapName,
+                        sourceLocale = sourceLocale,
+                        marketItems = marketItems
+                    ).displayName
+                }
+            }
+        }
+        return resolved
+    }
+
     private val germanRandomSuffixRegex = Regex(
         """\s+((?:des|der|von)\s+(?:Bären|Affen|Adlers|Eule|Wals|Tigers|Falken|Gorillas|Wolfs|Ebers|Ausdauer|Geistes|Intelligenz|Beweglichkeit|Stärke|Heilung|Zauberschadens|Zaubermacht|Schattenzorns|Naturzorns|Feuerzorns|Frostzorns|Arkanzorns|Verteidigung|Kraft|Regeneration|Elfen|Propheten|Banditen|Gladiators|Champions|Hexenmeisters|Zauberers|Soldaten)[\p{L}\s'-]*)$""",
         RegexOption.IGNORE_CASE
     )
 
     private val englishRandomSuffixRegex = Regex(
-        """\s+(of\s+(?:the\s+(?:Bear|Monkey|Eagle|Owl|Whale|Tiger|Falcon|Gorilla|Wolf|Boar|Eluding)|Stamina|Spirit|Intellect|Agility|Strength|Healing|Shadow\s+Wrath|Nature(?:'s)?\s+Wrath|Fiery\s+Wrath|Frozen\s+Wrath|Arcane\s+Wrath|Defense|Power|Striking|Sorcery|Regeneration|Blocking|Marksmanship))$""",
+        """\s+(of\s+(?:the\s+(?:Bear|Monkey|Eagle|Owl|Whale|Tiger|Falcon|Gorilla|Wolf|Boar|Eluding)|Bear|Monkey|Eagle|Owl|Whale|Tiger|Falcon|Gorilla|Wolf|Boar|Stamina|Spirit|Intellect|Agility|Strength|Healing|Restoration|Concentration|Shadow\s+Wrath|Nature(?:'s)?\s+Wrath|Fiery\s+Wrath|Frozen\s+Wrath|Arcane\s+Wrath|Holy\s+Wrath|Defense|Power|Striking|Sorcery|Regeneration|Blocking|Marksmanship))$""",
         RegexOption.IGNORE_CASE
     )
 
@@ -240,6 +296,9 @@ object ItemDisplayResolver {
         }
         if (!baseHasOf) {
             englishRandomSuffixRegex.find(importedName)?.groupValues?.getOrNull(1)?.trim()?.let { suffix ->
+                return suffix
+            }
+            RandomSuffixResolver.splitBaseNameAndSuffix(importedName)?.second?.let { suffix ->
                 return suffix
             }
         }

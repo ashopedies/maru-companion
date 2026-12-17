@@ -950,16 +950,17 @@ fun SimScreen(
                     !uiState.isLiveMarketApi && quoteAge != null -> "Cached · $quoteAge"
                     else -> quoteAge
                 }
+                val displayItemName = ItemDisplayResolver.displayOfferName(candidate, uiState.marketItems)
                 MaruCard(
                     modifier = Modifier
-                        .clickable(onClickLabel = "Compare ${candidate.item.name} with equipped") {
+                        .clickable(onClickLabel = "Compare $displayItemName with equipped") {
                             inspectedOffer = candidate
                         }
                         .testTag("gear_compare_card_${candidate.item.itemId}")
                 ) {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         HearthItemSummaryRow(
-                            name = candidate.item.name,
+                            name = displayItemName,
                             slot = candidate.item.slot,
                             rarity = candidate.item.rarity,
                             subtitle = "Replaces $resolvedReplacedName",
@@ -1030,10 +1031,11 @@ fun SimScreen(
                 val unverifiedGainPct = GearScore.computeGainPercent(upgrade.equippedScore, upgrade.candidateScore)
                     .let { computed -> if (upgrade.gainPercent != 0.0 || upgrade.equippedScore > 0.0) upgrade.gainPercent else computed }
                 val scoreSummary = if (hasScore) GearScore.formatGainPercentBadge(unverifiedGainPct) else "Unscored"
+                val displayItemName = ItemDisplayResolver.displayOfferName(upgrade, uiState.marketItems)
                 MaruCard(
                     accentBorder = MaterialTheme.maruColors.volatilityAmber.copy(alpha = 0.55f),
                     modifier = Modifier
-                        .clickable(onClickLabel = "Compare ${upgrade.item.name} with equipped") {
+                        .clickable(onClickLabel = "Compare $displayItemName with equipped") {
                             inspectedOffer = upgrade
                         }
                         .testTag("gear_upgrade_unverified_card_${upgrade.item.itemId}")
@@ -1045,7 +1047,7 @@ fun SimScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = upgrade.item.name.ifBlank { "Item #${upgrade.item.itemId}" },
+                                text = displayItemName.ifBlank { "Item #${upgrade.item.itemId}" },
                                 style = MaterialTheme.typography.titleSmall,
                                 color = upgrade.item.rarity.color,
                                 maxLines = 2,
@@ -1542,10 +1544,14 @@ private fun GearUpgradeEntryCard(
     val reqLevelLabel = entry.requiredLevelLabel(activeChar.level)
     val canEquipNow = entry.canEquipNow(activeChar.level)
 
+    val displayItemName = remember(upgrade, marketItems) {
+        ItemDisplayResolver.displayOfferName(upgrade, marketItems)
+    }
+
     MaruCard(
         contentPadding = PaddingValues(12.dp),
         modifier = Modifier
-            .clickable(onClickLabel = "Compare ${upgrade.item.name} with equipped", onClick = onInspect)
+            .clickable(onClickLabel = "Compare $displayItemName with equipped", onClick = onInspect)
             .testTag("gear_upgrade_card_${upgrade.item.itemId}")
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -1581,7 +1587,7 @@ private fun GearUpgradeEntryCard(
                 else RandomSuffixResolver.parseTopRollsBreakdown(upgrade.longevityLabel)
             }
             HearthItemSummaryRow(
-                name = upgrade.item.name,
+                name = displayItemName,
                 slot = upgrade.item.slot,
                 rarity = upgrade.item.rarity,
                 subtitle = if (entry.isAhOffer) {
@@ -1769,8 +1775,8 @@ private fun GearUpgradeEntryCard(
                         }
                     }
                     CompactExternalLinkButton(
-                        contentDescription = "Open ${upgrade.item.name} on AHledger",
-                        onClick = { onOpenAhledger(upgrade.item.itemId, upgrade.item.name) },
+                        contentDescription = "Open $displayItemName on AHledger",
+                        onClick = { onOpenAhledger(upgrade.item.itemId, displayItemName) },
                         modifier = Modifier.testTag("ah_upgrade_ahledger_${upgrade.item.itemId}")
                     )
                 }

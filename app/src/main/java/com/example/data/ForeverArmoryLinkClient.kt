@@ -7,6 +7,7 @@ import com.example.domain.ForeverCharacter
 import com.example.domain.GearSlot
 import com.example.domain.ItemDisplayResolver
 import com.example.domain.ItemRarity
+import com.example.domain.RandomSuffixResolver
 import com.example.domain.WowClass
 import com.example.domain.WowFaction
 import com.example.domain.WowRegion
@@ -295,7 +296,8 @@ class ForeverArmoryLinkClient(
                 val clean = item.name.trim()
                 if (item.itemId > 0 && clean.isNotBlank() && !clean.startsWith("Item #")) {
                     // Only register the base name when there is no English random-enchant suffix
-                    val hasRandomSuffix = ItemDisplayResolver.extractLocalizedRandomSuffix(clean, "") != null
+                    val hasRandomSuffix = ItemDisplayResolver.extractLocalizedRandomSuffix(clean, "") != null ||
+                        RandomSuffixResolver.splitBaseNameAndSuffix(clean) != null
                     if (!hasRandomSuffix) {
                         put(item.itemId, clean)
                     }
@@ -485,7 +487,8 @@ class ForeverArmoryLinkClient(
                 fetched.forEach { item ->
                     val clean = item.name.trim()
                     if (item.itemId > 0 && clean.isNotBlank() && !clean.startsWith("Item #")) {
-                        val hasRandomSuffix = ItemDisplayResolver.extractLocalizedRandomSuffix(clean, "") != null
+                        val hasRandomSuffix = ItemDisplayResolver.extractLocalizedRandomSuffix(clean, "") != null ||
+                            RandomSuffixResolver.splitBaseNameAndSuffix(clean) != null
                         if (!hasRandomSuffix) put(item.itemId, clean)
                     }
                 }

@@ -2038,7 +2038,7 @@ private fun CampfireFindOpportunityCard(
                             resolveUpgradeGainPercent(offer, hero, scorer, currentHit)
                         )
                         HearthItemSummaryRow(
-                            name = offer.item.name,
+                            name = ItemDisplayResolver.displayOfferName(offer),
                             slot = offer.item.slot,
                             rarity = offer.item.rarity,
                             subtitle = "Replaces $resolvedReplacedFind",

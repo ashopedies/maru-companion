@@ -22,6 +22,7 @@ import androidx.test.core.app.ApplicationProvider
 import com.example.data.ArmoryTalent
 import com.example.data.ArmoryTalentTree
 import com.example.data.AuctionUpgradeScan
+import com.example.data.ForeverArmoryLinkClient
 import com.example.data.LedgerScanStore
 import com.example.data.SavedArmoryProfileRecord
 import com.example.data.UpgradeScanResult
@@ -37,6 +38,7 @@ import com.example.domain.ForeverCharacter
 import com.example.domain.GearFilterSlot
 import com.example.domain.GearSlot
 import com.example.domain.ItemAcquireType
+import com.example.domain.ItemDisplayResolver
 import com.example.domain.ItemRarity
 import com.example.domain.MarketItemSnapshot
 import com.example.domain.GearMaruCallout
@@ -52,6 +54,7 @@ import com.example.domain.WowFaction
 import com.example.domain.WowRegion
 import com.example.domain.WowRuleset
 import com.example.ui.MaruUiState
+import com.example.ui.components.HearthItemCatalogIndex
 import com.example.ui.components.LocalMaruMascot
 import com.example.ui.components.MaruMascotContext
 import com.example.ui.screens.SimScreen
@@ -1404,6 +1407,351 @@ class RandomSuffixAndGearFilterTest {
             "Expected caster-consistent fallback suffix, got ${eval.topRolls.map { it.canonicalLabel }}",
             eval.topRolls.none { it.canonicalLabel in setOf("of the Gorilla", "of the Tiger", "of the Bear", "of Strength") }
         )
+    }
+
+    @Test
+    fun itemDisplayResolver_and_armoryExtractor_preserveAffixesWithoutBreakingUniqueTitles() {
+        ItemDisplayResolver.clearDynamicCachesForTest()
+        try {
+            // Even if a base ID had another suffixed entry cached, resolving an explicit affix preserves the item's affix
+            ItemDisplayResolver.registerEnglishNames(
+                mapOf(
+                    10222 to "Nightshade Boots of the Gorilla",
+                    20101 to "Brigandine Boots"
+                )
+            )
+            val conflictingMarket = mapOf(
+                20102 to MarketItemSnapshot(
+                    itemId = 20102, name = "Copper Band of the Bear", category = "Armor", rarity = ItemRarity.UNCOMMON,
+                    minBuyoutCopper = 10_000L, marketAvg7dCopper = 10_000L, quantity = 1,
+                    volatilityPct = 0.0, pctVsAvg = 0.0, dealScore = null,
+                    provenance = QuoteProvenance.VERIFIED_UNIT_BUYOUT,
+                    observedRegion = WowRegion.EU, observedRuleset = WowRuleset.Normal,
+                    observedAtEpochMs = 1_796_560_000_000L, sourceLabel = "AHledger"
+                ),
+                20103 to MarketItemSnapshot(
+                    itemId = 20103, name = "Nightshade Boots of the Monkey", category = "Armor", rarity = ItemRarity.UNCOMMON,
+                    minBuyoutCopper = 15_000L, marketAvg7dCopper = 15_000L, quantity = 1,
+                    volatilityPct = 0.0, pctVsAvg = 0.0, dealScore = null,
+                    provenance = QuoteProvenance.VERIFIED_UNIT_BUYOUT,
+                    observedRegion = WowRegion.EU, observedRuleset = WowRuleset.Normal,
+                    observedAtEpochMs = 1_796_560_000_000L, sourceLabel = "AHledger"
+                )
+            )
+
+            assertEquals(
+                "Nightshade Boots of the Monkey",
+                ItemDisplayResolver.resolve(10222, "Nightshade Boots of the Monkey").displayName
+            )
+            assertEquals(
+                "Nightshade Boots",
+                ItemDisplayResolver.resolve(10222, "Nightshade Boots").displayName
+            )
+            assertEquals(
+                "Brigandine Boots of Strength",
+                ItemDisplayResolver.resolve(20101, "Brigandine Boots of Strength").displayName
+            )
+            assertEquals(
+                "Copper Band of the Tiger",
+                ItemDisplayResolver.resolve(20102, "Copper Band of the Tiger", marketItems = conflictingMarket).displayName
+            )
+
+            // displayOfferName recovers affix from market snapshot when not a random-suffix estimate,
+            // and leaves random-suffix estimates un-affixed in the title
+            val baseFixedOffer = UpgradeCandidateResult(
+                item = sampleCatalogItem(20103, "Nightshade Boots", GearSlot.FEET, CharacterStats(agility = 13.0, stamina = 13.0)),
+                currentItemName = "Old Boots", metricDelta = 12.0, pctGain = 15.0,
+                metricUnit = "pts", longevityLabel = "", ahPriceCopper = 15_000L, copperPerDps = null,
+                isRandomSuffixRollEstimate = false
+            )
+            assertEquals(
+                "Nightshade Boots of the Monkey",
+                ItemDisplayResolver.displayOfferName(baseFixedOffer, conflictingMarket)
+            )
+            assertEquals(
+                "Nightshade Boots",
+                ItemDisplayResolver.displayOfferName(baseFixedOffer.copy(isRandomSuffixRollEstimate = true), conflictingMarket)
+            )
+
+            // Unique "of ..." item titles stay completely untouched
+            assertEquals("Ring of Saviors", ItemDisplayResolver.resolve(1447, "Ring of Saviors").displayName)
+            assertNull(ItemDisplayResolver.extractLocalizedRandomSuffix("Ring of Saviors", ""))
+            assertNull(ItemDisplayResolver.extractLocalizedRandomSuffix("Axe of the Deep Woods", ""))
+            assertEquals("of Restoration", ItemDisplayResolver.extractLocalizedRandomSuffix("Royal Boots of Restoration", ""))
+
+            // Armory /en-us/ extractor skips all random-suffix items while retaining unique "of ..." base names
+            val enArmoryHtml = """
+                <html><body><script id="character-profile-mount-initial-state">
+                var characterProfileInitialState = {
+                  "character": {
+                    "gear": {
+                      "foot": { "id": 10222, "slot": {"type": "FEET"}, "quality": {"type": "UNCOMMON"}, "name": "Nightshade Boots of the Monkey" },
+                      "waist": { "id": 20104, "slot": {"type": "WAIST"}, "quality": {"type": "UNCOMMON"}, "name": "Girdle of Restoration" },
+                      "hand": { "id": 20105, "slot": {"type": "HANDS"}, "quality": {"type": "UNCOMMON"}, "name": "Gloves of Strength" },
+                      "leftFinger": { "id": 1447, "slot": {"type": "FINGER_1"}, "quality": {"type": "RARE"}, "name": "Ring of Saviors" },
+                      "rightFinger": { "id": 20102, "slot": {"type": "FINGER_2"}, "quality": {"type": "UNCOMMON"}, "name": "Copper Band of the Tiger" }
+                    }
+                  }
+                };
+                </script></body></html>
+            """.trimIndent()
+            val extracted = ForeverArmoryLinkClient().extractEnglishItemNamesFromHtml(enArmoryHtml)
+            assertEquals(mapOf(1447 to "Ring of Saviors"), extracted)
+        } finally {
+            ItemDisplayResolver.clearDynamicCachesForTest()
+        }
+    }
+
+    @Test
+    fun sqliteScan_and_itemSheet_preserveMonkeyStrengthAndTigerAffixes() = runBlocking {
+        ItemDisplayResolver.clearDynamicCachesForTest()
+        try {
+            val context = ApplicationProvider.getApplicationContext<Context>()
+            val dbFile = File(context.filesDir, "forever-upgrade-items.db")
+            dbFile.delete()
+            SQLiteDatabase.openOrCreateDatabase(dbFile, null).use { db ->
+                db.execSQL("CREATE TABLE proficiency (class TEXT, subclass TEXT)")
+                db.execSQL("CREATE TABLE armor_proficiency (class TEXT, armor TEXT, from_level INTEGER)")
+                db.execSQL(
+                    """
+                    CREATE TABLE items (
+                        id INTEGER PRIMARY KEY, name TEXT, suffix TEXT DEFAULT '', random_suffix TEXT DEFAULT '',
+                        quality INTEGER, quality_name TEXT DEFAULT 'Uncommon',
+                        item_level INTEGER, required_level INTEGER,
+                        item_class TEXT, subclass TEXT, inventory_type INTEGER, class_mask INTEGER,
+                        slot TEXT DEFAULT '', is_unique INTEGER DEFAULT 0, required_reputation TEXT DEFAULT '',
+                        strength REAL DEFAULT 0, agility REAL DEFAULT 0, stamina REAL DEFAULT 0,
+                        intellect REAL DEFAULT 0, spirit REAL DEFAULT 0, attack_power REAL DEFAULT 0,
+                        ranged_attack_power REAL DEFAULT 0, spell_damage REAL DEFAULT 0, spell_power REAL DEFAULT 0,
+                        healing REAL DEFAULT 0, mp5 REAL DEFAULT 0, armor REAL DEFAULT 0, bonus_armor REAL DEFAULT 0,
+                        hit REAL DEFAULT 0, crit REAL DEFAULT 0, haste REAL DEFAULT 0, dps REAL DEFAULT 0,
+                        dps_approx REAL DEFAULT 0, speed REAL DEFAULT 0, estimated REAL DEFAULT 0,
+                        hidden REAL DEFAULT 0, junk REAL DEFAULT 0, effects TEXT DEFAULT '',
+                        other_stats TEXT DEFAULT '', item_set TEXT DEFAULT '',
+                        defense REAL DEFAULT 0, dodge REAL DEFAULT 0, parry REAL DEFAULT 0,
+                        block REAL DEFAULT 0, block_value REAL DEFAULT 0, expertise REAL DEFAULT 0,
+                        fire_res REAL DEFAULT 0, frost_res REAL DEFAULT 0, nature_res REAL DEFAULT 0,
+                        shadow_res REAL DEFAULT 0, arcane_res REAL DEFAULT 0
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("INSERT INTO armor_proficiency VALUES ('Shaman', 'Cloth', 1)")
+                db.execSQL("INSERT INTO armor_proficiency VALUES ('Shaman', 'Leather', 1)")
+                db.execSQL("INSERT INTO armor_proficiency VALUES ('Shaman', 'Mail', 40)")
+
+                db.execSQL("INSERT INTO items (id, name, quality, quality_name, item_level, required_level, item_class, subclass, inventory_type, slot, stamina, spirit, armor) VALUES (61920, 'Southsea Mojo Boots', 2, 'Uncommon', 47, 42, 'Armor', 'Leather', 8, 'Feet', 5, 10, 85)")
+                // 1) Base name + explicit suffix column with 0 base secondary stats
+                db.execSQL("INSERT INTO items (id, name, suffix, quality, quality_name, item_level, required_level, item_class, subclass, inventory_type, slot, armor, estimated) VALUES (102221, 'Nightshade Boots', 'of the Monkey', 2, 'Uncommon', 59, 54, 'Armor', 'Leather', 8, 'Feet', 105, 1)")
+                // 2) Base name + random_suffix column when item also has pre-populated stats
+                db.execSQL("INSERT INTO items (id, name, random_suffix, quality, quality_name, item_level, required_level, item_class, subclass, inventory_type, slot, strength, armor) VALUES (102222, 'Brigandine Boots', 'of Strength', 2, 'Uncommon', 58, 53, 'Armor', 'Mail', 8, 'Feet', 19, 190)")
+                // 3) Full suffixed item name directly in name column
+                db.execSQL("INSERT INTO items (id, name, quality, quality_name, item_level, required_level, item_class, subclass, inventory_type, slot, armor, estimated) VALUES (102223, 'Copper Band of the Tiger', 2, 'Uncommon', 56, 51, 'Armor', 'Miscellaneous', 11, 'Finger', 0, 1)")
+            }
+
+            val pool = "forever.normal.horde.eu"
+            val nowMs = System.currentTimeMillis()
+            val observedSec = (nowMs - 300_000L) / 1000L
+            LedgerScanStore(context.filesDir).save(
+                pool,
+                buildString {
+                    appendLine("AHL1|forever/normal/horde/eu|$observedSec|3")
+                    appendLine("102221:16500:16500:2:::::")
+                    appendLine("102222:18000:18000:1:::::")
+                    appendLine("102223:14000:14000:2:::::")
+                },
+                nowMs
+            )
+
+            val hero = enhancementShaman(level = 54)
+            val config = SimConfig(leveling = true, bossLevelDelta = 0)
+            val scan = AuctionUpgradeScan(context).run(
+                character = hero,
+                config = config,
+                refresh = false,
+                intent = CharacterPlayIntent.AUTO
+            )!!
+
+            val monkeyBoots = scan.offers.firstOrNull { it.item.itemId == 102221 }
+            val strengthBoots = scan.offers.firstOrNull { it.item.itemId == 102222 }
+            val tigerRing = scan.offers.firstOrNull { it.item.itemId == 102223 }
+
+            assertEquals("Nightshade Boots of the Monkey", monkeyBoots?.item?.name)
+            assertEquals("Brigandine Boots of Strength", strengthBoots?.item?.name)
+            assertEquals("Copper Band of the Tiger", tigerRing?.item?.name)
+
+            // Item sheet & BaseItemFacts retain affixes even when market snapshot carries a conflicting suffix
+            val sheet = buildUpgradeOfferSheetData(
+                offer = tigerRing!!,
+                character = hero,
+                marketPoolLabel = "EU Normal · Horde",
+                observedAtEpochMs = nowMs,
+                profileLabel = "Enhancement",
+                marketItem = MarketItemSnapshot(
+                    itemId = 102223, name = "Copper Band of the Bear", category = "Armor", rarity = ItemRarity.UNCOMMON,
+                    minBuyoutCopper = 14_000L, marketAvg7dCopper = 14_000L, quantity = 2,
+                    volatilityPct = 0.0, pctVsAvg = 0.0, dealScore = null,
+                    provenance = QuoteProvenance.VERIFIED_UNIT_BUYOUT,
+                    observedRegion = WowRegion.EU, observedRuleset = WowRuleset.Normal,
+                    observedAtEpochMs = nowMs, sourceLabel = "AHledger"
+                ),
+                nowMs = nowMs
+            )
+            assertEquals("Copper Band of the Tiger", sheet.baseItem.name)
+            assertEquals("Copper Band of the Tiger", sheet.swapComparison?.candidateName)
+            assertEquals(
+                "Nightshade Boots of the Monkey",
+                HearthItemCatalogIndex.resolveBaseItemFacts(
+                    itemId = 102221,
+                    fallbackName = monkeyBoots!!.item.name
+                ).name
+            )
+        } finally {
+            ItemDisplayResolver.clearDynamicCachesForTest()
+        }
+    }
+
+    @Test
+    fun simScreen_gearUpgradeCards_preserveAndDisplayItemAffixes() {
+        ItemDisplayResolver.clearDynamicCachesForTest()
+        try {
+            val shaman54 = enhancementShaman(level = 54)
+            val nowMs = 1_796_560_000_000L
+
+            // Even if a base ID had another suffix registered, Gear upgrade cards keep the item's own affix
+            ItemDisplayResolver.registerEnglishNames(mapOf(20201 to "Nightshade Boots of the Gorilla"))
+
+            val monkeyBoots = UpgradeCandidateResult(
+                item = sampleCatalogItem(
+                    itemId = 20201,
+                    name = "Nightshade Boots of the Monkey",
+                    slot = GearSlot.FEET,
+                    stats = CharacterStats(armor = 105.0, agility = 13.0, stamina = 13.0),
+                    requiredLevel = 54,
+                    itemLevel = 59,
+                    rarity = ItemRarity.UNCOMMON
+                ).copy(armorType = ArmorType.LEATHER),
+                currentItemName = "Southsea Mojo Boots",
+                metricDelta = 15.0,
+                pctGain = 20.0,
+                metricUnit = "pts",
+                longevityLabel = "Agility +13.00 pts",
+                ahPriceCopper = 15_000L,
+                copperPerDps = null,
+                equippedScore = 5.0,
+                candidateScore = 20.0
+            )
+            val strengthHands = UpgradeCandidateResult(
+                item = sampleCatalogItem(
+                    itemId = 20202,
+                    name = "Brigandine Gloves of Strength",
+                    slot = GearSlot.HANDS,
+                    stats = CharacterStats(armor = 160.0, strength = 19.0),
+                    requiredLevel = 53,
+                    itemLevel = 58,
+                    rarity = ItemRarity.UNCOMMON
+                ).copy(armorType = ArmorType.MAIL),
+                currentItemName = "Empty slot",
+                metricDelta = 24.0,
+                pctGain = 100.0,
+                metricUnit = "pts",
+                longevityLabel = "Strength +24.00 pts",
+                ahPriceCopper = 30_000L,
+                copperPerDps = null,
+                equippedScore = 0.0,
+                candidateScore = 24.0
+            )
+            val tigerRing = UpgradeCandidateResult(
+                item = sampleCatalogItem(
+                    itemId = 20203,
+                    name = "Copper Band of the Tiger",
+                    slot = GearSlot.FINGER1,
+                    stats = CharacterStats(strength = 10.0, agility = 10.0),
+                    requiredLevel = 51,
+                    itemLevel = 56,
+                    rarity = ItemRarity.UNCOMMON
+                ),
+                currentItemName = "Empty slot",
+                metricDelta = 28.0,
+                pctGain = 100.0,
+                metricUnit = "pts",
+                longevityLabel = "Strength +14.00 pts",
+                ahPriceCopper = 45_000L,
+                copperPerDps = null,
+                equippedScore = 0.0,
+                candidateScore = 28.0
+            )
+
+            fun quote(id: Int, name: String, buyout: Long) = MarketItemSnapshot(
+                itemId = id, name = name, category = "Armor", rarity = ItemRarity.UNCOMMON,
+                minBuyoutCopper = buyout, marketAvg7dCopper = buyout, quantity = 2,
+                volatilityPct = 0.0, pctVsAvg = 0.0, dealScore = null,
+                provenance = QuoteProvenance.VERIFIED_UNIT_BUYOUT,
+                observedRegion = WowRegion.EU, observedRuleset = WowRuleset.Normal,
+                observedAtEpochMs = nowMs, sourceLabel = "AHledger"
+            )
+
+            val market = mapOf(
+                20201 to quote(20201, "Nightshade Boots", 15_000L),
+                20202 to quote(20202, "Brigandine Gloves of Strength", 30_000L),
+                20203 to quote(20203, "Copper Band of the Tiger", 45_000L)
+            )
+            val scan = UpgradeScanResult(
+                observed = nowMs,
+                scored = 3,
+                positive = 3,
+                skipReasons = emptyMap(),
+                offers = listOf(monkeyBoots, strengthHands, tigerRing),
+                refreshFailed = false,
+                allRankedOffers = listOf(monkeyBoots, strengthHands, tigerRing),
+                profileLabel = "Enhancement"
+            )
+            val config = SimConfig(FightStyle.PATCHWERK, levelingMode = true, leveling = true, bossLevelDelta = 0)
+            val simResult = SimEngine.simulate(shaman54, config, market)
+
+            composeRule.setContent {
+                MaruTheme(darkTheme = true, activeClass = WowClass.SHAMAN, useClassColor = false) {
+                    CompositionLocalProvider(LocalMaruMascot provides MaruMascotContext(WowClass.SHAMAN, true)) {
+                        Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+                            SimScreen(
+                                uiState = MaruUiState(
+                                    activeCharacter = shaman54,
+                                    characters = listOf(shaman54),
+                                    simConfig = config,
+                                    simResult = simResult,
+                                    ahUpgradeScan = scan,
+                                    marketItems = market
+                                ),
+                                listState = LazyListState(),
+                                onOpenArmory = {},
+                                onScanAhUpgrades = {},
+                                currentEpochDay = 20_500L
+                            )
+                        }
+                    }
+                }
+            }
+            composeRule.waitForIdle()
+
+            composeRule.onNodeWithTag("sim_lazy_column").performScrollToNode(hasTestTag("gear_upgrade_card_20201"))
+            composeRule.onNode(
+                hasAnyAncestor(hasTestTag("gear_upgrade_card_20201")) and hasText("Nightshade Boots of the Monkey"),
+                useUnmergedTree = true
+            ).assertIsDisplayed()
+
+            composeRule.onNodeWithTag("sim_lazy_column").performScrollToNode(hasTestTag("gear_upgrade_card_20202"))
+            composeRule.onNode(
+                hasAnyAncestor(hasTestTag("gear_upgrade_card_20202")) and hasText("Brigandine Gloves of Strength"),
+                useUnmergedTree = true
+            ).assertIsDisplayed()
+
+            composeRule.onNodeWithTag("sim_lazy_column").performScrollToNode(hasTestTag("gear_upgrade_card_20203"))
+            composeRule.onNode(
+                hasAnyAncestor(hasTestTag("gear_upgrade_card_20203")) and hasText("Copper Band of the Tiger"),
+                useUnmergedTree = true
+            ).assertIsDisplayed()
+        } finally {
+            ItemDisplayResolver.clearDynamicCachesForTest()
+        }
     }
 }
 
