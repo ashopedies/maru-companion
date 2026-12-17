@@ -73,7 +73,6 @@ import com.example.data.CloudBackupMetadata
 import com.example.data.FollowedGuildRecord
 import com.example.data.GuildLedger
 import com.example.data.LinkedLuaFile
-import com.example.data.MaruBridgeLinkMetadata
 import com.example.domain.AppearanceSettings
 import com.example.domain.CharacterPlayIntent
 import com.example.domain.ForeverCharacter
@@ -146,10 +145,6 @@ fun SettingsBottomSheet(
     guildSearchError: String? = null,
     guildSearchHasRun: Boolean = false,
     syncingGuildKey: String? = null,
-    maruBridgeLink: MaruBridgeLinkMetadata? = null,
-    isSyncingMaruBridge: Boolean = false,
-    onSyncLinkedMaruBridgeNow: (() -> Unit)? = null,
-    onSelectMaruBridgeFile: (() -> Unit)? = null,
     linkedLuaFiles: List<LinkedLuaFile> = emptyList(),
     isSyncingLinkedLuaFiles: Boolean = false,
     linkedLuaSyncSummary: String? = null,
@@ -1142,62 +1137,6 @@ fun SettingsBottomSheet(
                     onRemoveFile = { uri -> onRemoveLinkedLuaFile?.invoke(uri) },
                     testTagPrefix = "settings_linked_lua"
                 )
-                HorizontalDivider(color = MaterialTheme.maruColors.cardBorder)
-            }
-
-            // --- LEGACY SINGLE-FILE MARUBRIDGE AUTO-SYNC ---
-            if (maruBridgeLink != null || (onPickLinkedLuaFiles == null && onSelectMaruBridgeFile != null)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.CloudDone,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary
-                    )
-                    Text(
-                        text = "MaruBridge.lua Auto-Sync",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-                if (maruBridgeLink != null) {
-                    MaruBridgeSyncStatusCard(
-                        link = maruBridgeLink,
-                        isSyncing = isSyncingMaruBridge,
-                        onSyncNow = { onSyncLinkedMaruBridgeNow?.invoke() },
-                        onChangeFile = { onSelectMaruBridgeFile?.invoke() },
-                        testTagPrefix = "settings_marubridge"
-                    )
-                } else if (onSelectMaruBridgeFile != null) {
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant,
-                        border = BorderStroke(1.dp, MaterialTheme.maruColors.cardBorder),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Text(
-                                text = "Select MaruBridge.lua from Google Drive or local storage once. Maru will automatically check for updates on launch and resume.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            OutlinedButton(
-                                onClick = onSelectMaruBridgeFile,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(min = 48.dp)
-                                    .testTag("settings_marubridge_link_button")
-                            ) {
-                                Text("Link MaruBridge.lua")
-                            }
-                        }
-                    }
-                }
                 HorizontalDivider(color = MaterialTheme.maruColors.cardBorder)
             }
 

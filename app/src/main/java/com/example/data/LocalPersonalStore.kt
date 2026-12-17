@@ -113,8 +113,9 @@ data class PersonalLocalState(
     val lastAppOpenEpochMs: Long? = null,
     val maruGreetingHistory: MaruGreetingMemory = MaruGreetingMemory(),
     val cloudBackup: CloudBackupMetadata = CloudBackupMetadata(),
-    val maruBridgeLink: MaruBridgeLinkMetadata? = null,
     val linkedLuaFiles: List<LinkedLuaFile> = emptyList(),
+    val syndicatorSnapshots: Map<String, SyndicatorCharacterSnapshot> = emptyMap(),
+    val poiseSnapshots: Map<String, PoiseProfileSnapshot> = emptyMap(),
     val marketRadar: MarketRadarPreferences = MarketRadarPreferences(),
     val watchedItems: List<WatchedItemRecord> = emptyList()
 ) {
@@ -234,11 +235,12 @@ interface PersonalStore {
     ) {}
     fun mergeTransferPersonalState(incoming: PersonalLocalState) {}
     fun updateCloudBackupMetadata(transform: (CloudBackupMetadata) -> CloudBackupMetadata)
-    fun saveMaruBridgeLink(metadata: MaruBridgeLinkMetadata?) {}
     fun saveLinkedLuaFiles(files: List<LinkedLuaFile>) {}
     fun upsertLinkedLuaFiles(incoming: List<LinkedLuaFile>) {}
     fun updateLinkedLuaFile(uriString: String, transform: (LinkedLuaFile) -> LinkedLuaFile) {}
     fun removeLinkedLuaFile(uriString: String) {}
+    fun saveSyndicatorSnapshot(snapshot: SyndicatorCharacterSnapshot) {}
+    fun savePoiseProfileSnapshot(snapshot: PoiseProfileSnapshot) {}
     fun updateMarketRadar(transform: (MarketRadarPreferences) -> MarketRadarPreferences) {}
     fun saveWatchedItem(record: WatchedItemRecord) {}
     fun removeWatchedItem(itemId: Int) {}
@@ -642,10 +644,6 @@ class InMemoryPersonalStore(
         _state.update { cur -> cur.copy(cloudBackup = transform(cur.cloudBackup)) }
     }
 
-    override fun saveMaruBridgeLink(metadata: MaruBridgeLinkMetadata?) {
-        _state.update { cur -> cur.copy(maruBridgeLink = metadata) }
-    }
-
     override fun saveLinkedLuaFiles(files: List<LinkedLuaFile>) {
         val cleaned = normalizeLinkedLuaFiles(files)
         _state.update { cur -> cur.copy(linkedLuaFiles = cleaned) }
@@ -671,6 +669,20 @@ class InMemoryPersonalStore(
         if (uriString.isBlank()) return
         _state.update { cur ->
             cur.copy(linkedLuaFiles = cur.linkedLuaFiles.filterNot { it.uriString == uriString })
+        }
+    }
+
+    override fun saveSyndicatorSnapshot(snapshot: SyndicatorCharacterSnapshot) {
+        if (snapshot.characterId.isBlank()) return
+        _state.update { cur ->
+            cur.copy(syndicatorSnapshots = cur.syndicatorSnapshots + (snapshot.characterId to snapshot))
+        }
+    }
+
+    override fun savePoiseProfileSnapshot(snapshot: PoiseProfileSnapshot) {
+        if (snapshot.characterId.isBlank()) return
+        _state.update { cur ->
+            cur.copy(poiseSnapshots = cur.poiseSnapshots + (snapshot.characterId to snapshot))
         }
     }
 
@@ -1211,17 +1223,6 @@ class SharedPreferencesPersonalStore(
             .apply()
     }
 
-    override fun saveMaruBridgeLink(metadata: MaruBridgeLinkMetadata?) {
-        _state.update { cur -> cur.copy(maruBridgeLink = metadata) }
-        val editor = prefs.edit()
-        if (metadata == null) {
-            editor.remove(KEY_MARUBRIDGE_LINK_META)
-        } else {
-            editor.putString(KEY_MARUBRIDGE_LINK_META, encodeMaruBridgeLinkMetadata(metadata))
-        }
-        editor.apply()
-    }
-
     override fun saveLinkedLuaFiles(files: List<LinkedLuaFile>) {
         val cleaned = normalizeLinkedLuaFiles(files)
         _state.update { cur -> cur.copy(linkedLuaFiles = cleaned) }
@@ -1260,6 +1261,24 @@ class SharedPreferencesPersonalStore(
             editor.putString(KEY_LINKED_LUA_FILES, encodeLinkedLuaFilesJson(files))
         }
         editor.apply()
+    }
+
+    override fun saveSyndicatorSnapshot(snapshot: SyndicatorCharacterSnapshot) {
+        if (snapshot.characterId.isBlank()) return
+        val updated = _state.value.syndicatorSnapshots + (snapshot.characterId to snapshot)
+        _state.update { cur -> cur.copy(syndicatorSnapshots = updated) }
+        prefs.edit()
+            .putString(KEY_SYNDICATOR_SNAPSHOTS, encodeSyndicatorSnapshotsJson(updated))
+            .apply()
+    }
+
+    override fun savePoiseProfileSnapshot(snapshot: PoiseProfileSnapshot) {
+        if (snapshot.characterId.isBlank()) return
+        val updated = _state.value.poiseSnapshots + (snapshot.characterId to snapshot)
+        _state.update { cur -> cur.copy(poiseSnapshots = updated) }
+        prefs.edit()
+            .putString(KEY_POISE_SNAPSHOTS, encodePoiseSnapshotsJson(updated))
+            .apply()
     }
 
     override fun updateMarketRadar(transform: (MarketRadarPreferences) -> MarketRadarPreferences) {
@@ -1582,8 +1601,9 @@ class SharedPreferencesPersonalStore(
             mainCharacterId = savedMainId,
             characterOrder = savedOrder,
             cloudBackup = decodeCloudBackupMetadata(prefs.getString(KEY_CLOUD_BACKUP_META, null)),
-            maruBridgeLink = decodeMaruBridgeLinkMetadata(prefs.getString(KEY_MARUBRIDGE_LINK_META, null)),
             linkedLuaFiles = decodeLinkedLuaFilesJson(prefs.getString(KEY_LINKED_LUA_FILES, null)),
+            syndicatorSnapshots = decodeSyndicatorSnapshotsJson(prefs.getString(KEY_SYNDICATOR_SNAPSHOTS, null)),
+            poiseSnapshots = decodePoiseSnapshotsJson(prefs.getString(KEY_POISE_SNAPSHOTS, null)),
             marketRadar = resolvedRadar,
             watchedItems = resolvedWatched
         )
@@ -2103,45 +2123,6 @@ class SharedPreferencesPersonalStore(
         }.getOrDefault(CloudBackupMetadata())
     }
 
-    private fun encodeMaruBridgeLinkMetadata(meta: MaruBridgeLinkMetadata): String = JSONObject()
-        .put("uriString", meta.uriString)
-        .put("displayName", meta.displayName)
-        .put("lastModifiedEpochMs", meta.lastModifiedEpochMs ?: JSONObject.NULL)
-        .put("lastContentSha256", meta.lastContentSha256 ?: JSONObject.NULL)
-        .put("lastSyncedAtEpochMs", meta.lastSyncedAtEpochMs ?: JSONObject.NULL)
-        .put("persistableGrantHeld", meta.persistableGrantHeld)
-        .put("consecutiveFailures", meta.consecutiveFailures)
-        .put("needsReselection", meta.needsReselection)
-        .put("lastRadarAlertCount", meta.lastRadarAlertCount)
-        .put("lastRadarSummary", meta.lastRadarSummary ?: JSONObject.NULL)
-        .toString()
-
-    private fun decodeMaruBridgeLinkMetadata(raw: String?): MaruBridgeLinkMetadata? {
-        if (raw.isNullOrBlank()) return null
-        return runCatching {
-            val obj = JSONObject(raw)
-            val uri = obj.optString("uriString").takeIf { it.isNotBlank() && it != "null" } ?: return null
-            MaruBridgeLinkMetadata(
-                uriString = uri,
-                displayName = obj.optString("displayName")
-                    .takeIf { it.isNotBlank() && it != "null" }
-                    ?: MaruBridgeLinkMetadata.DEFAULT_DISPLAY_NAME,
-                lastModifiedEpochMs = if (obj.isNull("lastModifiedEpochMs")) null
-                else obj.optLong("lastModifiedEpochMs", 0L).takeIf { it > 0L },
-                lastContentSha256 = if (obj.isNull("lastContentSha256")) null
-                else obj.optString("lastContentSha256").takeIf { it.isNotBlank() && it != "null" },
-                lastSyncedAtEpochMs = if (obj.isNull("lastSyncedAtEpochMs")) null
-                else obj.optLong("lastSyncedAtEpochMs", 0L).takeIf { it > 0L },
-                persistableGrantHeld = obj.optBoolean("persistableGrantHeld", true),
-                consecutiveFailures = obj.optInt("consecutiveFailures", 0).coerceAtLeast(0),
-                needsReselection = obj.optBoolean("needsReselection", false),
-                lastRadarAlertCount = obj.optInt("lastRadarAlertCount", 0).coerceAtLeast(0),
-                lastRadarSummary = if (obj.isNull("lastRadarSummary")) null
-                else obj.optString("lastRadarSummary").takeIf { it.isNotBlank() && it != "null" }
-            )
-        }.getOrNull()
-    }
-
     private fun encodeLinkedLuaFilesJson(files: List<LinkedLuaFile>): String {
         val arr = JSONArray()
         files.forEach { file ->
@@ -2185,6 +2166,114 @@ class SharedPreferencesPersonalStore(
             }
             normalizeLinkedLuaFiles(list)
         }.getOrDefault(emptyList())
+    }
+
+    private fun encodeSyndicatorSnapshotsJson(map: Map<String, SyndicatorCharacterSnapshot>): String {
+        val root = JSONObject()
+        map.values.forEach { snap ->
+            if (snap.characterId.isBlank()) return@forEach
+            fun Map<Int, Int>.toJson(): JSONObject = JSONObject().apply {
+                forEach { (id, qty) -> if (id > 0 && qty > 0) put(id.toString(), qty) }
+            }
+            root.put(
+                snap.characterId,
+                JSONObject()
+                    .put("characterId", snap.characterId)
+                    .put("bags", snap.bagsByItemId.toJson())
+                    .put("bank", snap.bankByItemId.toJson())
+                    .put("mail", snap.mailByItemId.toJson())
+                    .put("moneyCopper", snap.moneyCopper)
+                    .put("syncedAtMs", snap.syncedAtMs)
+            )
+        }
+        return root.toString()
+    }
+
+    private fun decodeSyndicatorSnapshotsJson(raw: String?): Map<String, SyndicatorCharacterSnapshot> {
+        if (raw.isNullOrBlank()) return emptyMap()
+        return runCatching {
+            val root = JSONObject(raw)
+            val out = LinkedHashMap<String, SyndicatorCharacterSnapshot>()
+            fun JSONObject?.toIntMap(): Map<Int, Int> {
+                if (this == null) return emptyMap()
+                val res = LinkedHashMap<Int, Int>()
+                keys().forEach { k ->
+                    val id = k.toIntOrNull()
+                    val qty = optInt(k, 0)
+                    if (id != null && id > 0 && qty > 0) res[id] = qty
+                }
+                return res
+            }
+            root.keys().forEach { key ->
+                val obj = root.optJSONObject(key) ?: return@forEach
+                val charId = obj.optString("characterId").ifBlank { key }.takeIf { it.isNotBlank() } ?: return@forEach
+                out[charId] = SyndicatorCharacterSnapshot(
+                    characterId = charId,
+                    bagsByItemId = obj.optJSONObject("bags").toIntMap(),
+                    bankByItemId = obj.optJSONObject("bank").toIntMap(),
+                    mailByItemId = obj.optJSONObject("mail").toIntMap(),
+                    moneyCopper = obj.optLong("moneyCopper", 0L).coerceAtLeast(0L),
+                    syncedAtMs = obj.optLong("syncedAtMs", 0L).coerceAtLeast(0L)
+                )
+            }
+            out
+        }.getOrDefault(emptyMap())
+    }
+
+    private fun encodePoiseSnapshotsJson(map: Map<String, PoiseProfileSnapshot>): String {
+        val root = JSONObject()
+        map.values.forEach { snap ->
+            if (snap.characterId.isBlank()) return@forEach
+            val weightsObj = JSONObject()
+            snap.weightsByScale.forEach { (scaleName, stats) ->
+                val statObj = JSONObject()
+                stats.forEach { (k, v) -> statObj.put(k, v) }
+                weightsObj.put(scaleName, statObj)
+            }
+            root.put(
+                snap.characterId,
+                JSONObject()
+                    .put("characterId", snap.characterId)
+                    .put("scale", snap.scale ?: JSONObject.NULL)
+                    .put("second", snap.second ?: JSONObject.NULL)
+                    .put("weightsByScale", weightsObj)
+                    .put("weightsFromExportFallback", snap.weightsFromExportFallback)
+                    .put("syncedAtMs", snap.syncedAtMs)
+            )
+        }
+        return root.toString()
+    }
+
+    private fun decodePoiseSnapshotsJson(raw: String?): Map<String, PoiseProfileSnapshot> {
+        if (raw.isNullOrBlank()) return emptyMap()
+        return runCatching {
+            val root = JSONObject(raw)
+            val out = LinkedHashMap<String, PoiseProfileSnapshot>()
+            root.keys().forEach { key ->
+                val obj = root.optJSONObject(key) ?: return@forEach
+                val charId = obj.optString("characterId").ifBlank { key }.takeIf { it.isNotBlank() } ?: return@forEach
+                val weightsObj = obj.optJSONObject("weightsByScale")
+                val weightsMap = LinkedHashMap<String, Map<String, Double>>()
+                weightsObj?.keys()?.forEach { scaleName ->
+                    val statObj = weightsObj.optJSONObject(scaleName) ?: return@forEach
+                    val statMap = LinkedHashMap<String, Double>()
+                    statObj.keys().forEach { statKey ->
+                        val v = statObj.optDouble(statKey, Double.NaN)
+                        if (!v.isNaN()) statMap[statKey] = v
+                    }
+                    if (statMap.isNotEmpty()) weightsMap[scaleName] = statMap
+                }
+                out[charId] = PoiseProfileSnapshot(
+                    characterId = charId,
+                    scale = if (obj.isNull("scale")) null else obj.optString("scale").trim().takeIf { it.isNotBlank() && it != "null" },
+                    second = if (obj.isNull("second")) null else obj.optString("second").trim().takeIf { it.isNotBlank() && it != "null" },
+                    weightsByScale = weightsMap,
+                    weightsFromExportFallback = obj.optBoolean("weightsFromExportFallback", false),
+                    syncedAtMs = obj.optLong("syncedAtMs", 0L).coerceAtLeast(0L)
+                )
+            }
+            out
+        }.getOrDefault(emptyMap())
     }
 
     private fun encodeMarketRadarPreferences(prefsModel: MarketRadarPreferences): String {
@@ -2307,8 +2396,9 @@ class SharedPreferencesPersonalStore(
         private const val KEY_WATCH_MIGRATION_DONE = "watched_items_migrated_v1"
         private const val KEY_SAVED_ARMORY_PROFILE = "saved_armory_profile_json"
         private const val KEY_CLOUD_BACKUP_META = "cloud_backup_metadata_json"
-        private const val KEY_MARUBRIDGE_LINK_META = "marubridge_link_metadata_json"
         private const val KEY_LINKED_LUA_FILES = "linked_lua_files_json"
+        private const val KEY_SYNDICATOR_SNAPSHOTS = "syndicator_snapshots_json"
+        private const val KEY_POISE_SNAPSHOTS = "poise_snapshots_json"
         private const val KEY_MARKET_RADAR_PREFS = "market_radar_prefs_json"
         private const val KEY_MAIN_CHARACTER_ID = "roster_main_character_id"
         private const val KEY_CHARACTER_ORDER = "roster_character_order_json"

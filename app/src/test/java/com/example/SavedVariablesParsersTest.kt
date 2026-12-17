@@ -509,14 +509,40 @@ class SavedVariablesParsersTest {
         assertEquals(SavedVariablesFormat.SYNDICATOR, SavedVariablesImportRouter.detectFormat(syndicatorLua))
         assertEquals(SavedVariablesFormat.TRAINER_SPELLS, SavedVariablesImportRouter.detectFormat(trainerLua))
         assertEquals(SavedVariablesFormat.POISE, SavedVariablesImportRouter.detectFormat(poiseLua))
-        assertEquals(SavedVariablesFormat.MARU_BRIDGE, SavedVariablesImportRouter.detectFormat(maruBridgeLua))
+        assertEquals(SavedVariablesFormat.UNKNOWN, SavedVariablesImportRouter.detectFormat(maruBridgeLua))
         assertEquals(SavedVariablesFormat.UNKNOWN, SavedVariablesImportRouter.detectFormat("OtherAddonDB = { foo = 1 }"))
 
         assertTrue(SavedVariablesImportRouter.parse(syndicatorLua) is SavedVariablesImportResult.Syndicator)
         assertTrue(SavedVariablesImportRouter.parse(trainerLua) is SavedVariablesImportResult.TrainerSpells)
         assertTrue(SavedVariablesImportRouter.parse(poiseLua) is SavedVariablesImportResult.Poise)
-        assertTrue(SavedVariablesImportRouter.parse(maruBridgeLua) is SavedVariablesImportResult.MaruBridge)
-        assertTrue(SavedVariablesImportRouter.parse("OtherAddonDB = { foo = 1 }") is SavedVariablesImportResult.Unsupported)
+
+        val legacyResult = SavedVariablesImportRouter.parse(maruBridgeLua)
+        assertTrue(legacyResult is SavedVariablesImportResult.Unsupported)
+        assertTrue((legacyResult as SavedVariablesImportResult.Unsupported).isLegacyMaruBridge)
+
+        val otherResult = SavedVariablesImportRouter.parse("OtherAddonDB = { foo = 1 }")
+        assertTrue(otherResult is SavedVariablesImportResult.Unsupported)
+        assertFalse((otherResult as SavedVariablesImportResult.Unsupported).isLegacyMaruBridge)
+
+        // PoiseDB.export fallback parsing when weights = {}
+        val poisePawnExport = PoiseLuaParser.parse(
+            """
+            PoiseDB = {
+                ["chars"] = {
+                    ["Wita Pargur-Freeyth"] = {
+                        ["name"] = "Wita Pargur",
+                        ["class"] = "PRIEST",
+                        ["scale"] = "Holy",
+                    },
+                },
+                ["weights"] = {},
+                ["export"] = '( Pawn: v1: "Holy": Intellect=1.4, Spirit=1.1, Healing=2.0 )',
+            }
+            """.trimIndent()
+        )
+        assertTrue(poisePawnExport.weightsByScale.isEmpty())
+        assertTrue(poisePawnExport.weightsFromExportFallback)
+        assertEquals(2.0, poisePawnExport.resolvedWeightsByScale()["Holy"]?.get("Healing") ?: 0.0, 0.001)
 
         // Exact identity check directly on SavedVariablesIdentity
         assertFalse(SavedVariablesIdentity.matchesExactCharacter("Drug", "Drug Freeyth"))

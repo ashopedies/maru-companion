@@ -5,7 +5,6 @@ import androidx.test.core.app.ApplicationProvider
 import com.example.data.*
 import com.example.domain.*
 import com.example.ui.MaruViewModel
-import com.example.ui.screens.parseBankPage
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -28,7 +27,7 @@ import java.io.IOException
 /**
  * End-to-end verification of multi-class Campfire memory, per-character Armory storage migration,
  * observation-vs-interpretation safeguards, synthetic Priest multi-role handling, concurrent
- * character switching, monotonicity, offline restart, and /marubank MB2 payload compatibility.
+ * character switching, monotonicity, and offline restart.
  *
  * NOTE: The Priest character ("Testpriest Fixture") used in these unit tests is a SYNTHETIC
  * test fixture — not a live Armory capture.
@@ -693,37 +692,6 @@ class CampfireMemoryAndMultiClassTest {
         } finally {
             Dispatchers.resetMain()
         }
-    }
-
-    // =========================================================================
-    // 7. /marubank MB2 payload compatibility with wow/MaruBridge/Bridge.lua
-    // =========================================================================
-
-    @Test
-    fun maruBridgeMb2DeltaEncodedPayloadDecodesIdenticallyInAndroidBankScanner() {
-        // Matches wow/MaruBridge/Bridge.lua:
-        //   MB2|<EU|US>|<name>|<Alliance|Horde>|<page>/<total>|<dot-separated base36 deltas from 0>
-        val sortedItemIds = listOf(13445, 13463, 13464, 17730)
-        var prev = 0
-        val encoded = sortedItemIds.joinToString(".") { id ->
-            val delta = id - prev
-            prev = id
-            delta.toString(36).uppercase()
-        }
-        val payload = "MB2|EU|Drug Freeyth|Horde|1/1|$encoded"
-
-        val parsed = parseBankPage(payload)
-        assertNotNull(parsed)
-        assertEquals("EU", parsed!!.region)
-        assertEquals("Drug Freeyth", parsed.name)
-        assertEquals("Horde", parsed.faction)
-        assertEquals(1, parsed.number)
-        assertEquals(1, parsed.total)
-        assertEquals(sortedItemIds.toSet(), parsed.ids)
-
-        // Enforce QR.lua bridge.capacity = 858 byte cap
-        val oversized = "MB2|EU|Drug Freeyth|Horde|1/1|" + "1.".repeat(500) + "1"
-        assertNull(parseBankPage(oversized))
     }
 
     private fun buildArmoryHtml(

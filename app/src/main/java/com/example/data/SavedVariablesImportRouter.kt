@@ -1,7 +1,6 @@
 package com.example.data
 
 enum class SavedVariablesFormat(val displayName: String) {
-    MARU_BRIDGE("MaruBridge"),
     SYNDICATOR("Syndicator"),
     TRAINER_SPELLS("TrainerSpells"),
     POISE("Poise"),
@@ -10,10 +9,6 @@ enum class SavedVariablesFormat(val displayName: String) {
 
 sealed interface SavedVariablesImportResult {
     val format: SavedVariablesFormat
-
-    data class MaruBridge(val data: MaruBridgeParseResult) : SavedVariablesImportResult {
-        override val format: SavedVariablesFormat = SavedVariablesFormat.MARU_BRIDGE
-    }
 
     data class Syndicator(val data: SyndicatorParseResult) : SavedVariablesImportResult {
         override val format: SavedVariablesFormat = SavedVariablesFormat.SYNDICATOR
@@ -27,15 +22,18 @@ sealed interface SavedVariablesImportResult {
         override val format: SavedVariablesFormat = SavedVariablesFormat.POISE
     }
 
-    data class Unsupported(val detectedTopLevelKeys: Set<String>) : SavedVariablesImportResult {
+    data class Unsupported(
+        val detectedTopLevelKeys: Set<String>,
+        val isLegacyMaruBridge: Boolean = false
+    ) : SavedVariablesImportResult {
         override val format: SavedVariablesFormat = SavedVariablesFormat.UNKNOWN
     }
 }
 
 /**
- * Auto-detects WoW: Forever SavedVariables `.lua` files (`MaruBridgeDB`, `SYNDICATOR_DATA` /
- * `SYNDICATOR_SUMMARIES`, `TrainerSpells_Global` / `TrainerSpells_Data` /
- * `TrainerSpells_ProfessionData`, and `PoiseDB`) and routes them to the matching parser.
+ * Auto-detects WoW: Forever SavedVariables `.lua` files (`SYNDICATOR_DATA` / `SYNDICATOR_SUMMARIES`,
+ * `TrainerSpells_Global` / `TrainerSpells_Data` / `TrainerSpells_ProfessionData`, and `PoiseDB`)
+ * and routes them to the matching parser. Legacy `MaruBridgeDB` files are flagged as unsupported.
  */
 object SavedVariablesImportRouter {
 
@@ -64,15 +62,14 @@ object SavedVariablesImportRouter {
                 SavedVariablesImportResult.TrainerSpells(TrainerSpellsLuaParser.parseAssignments(assignments))
             SavedVariablesFormat.POISE ->
                 SavedVariablesImportResult.Poise(PoiseLuaParser.parseAssignments(assignments))
-            SavedVariablesFormat.MARU_BRIDGE ->
-                SavedVariablesImportResult.MaruBridge(MaruBridgeLuaParser.parse(rawLua))
             SavedVariablesFormat.UNKNOWN -> {
-                val fallback = MaruBridgeLuaParser.parse(rawLua)
-                if (fallback.characters.isNotEmpty()) {
-                    SavedVariablesImportResult.MaruBridge(fallback)
-                } else {
-                    SavedVariablesImportResult.Unsupported(assignments.keys)
+                val isLegacy = assignments.keys.any {
+                    it == "MaruBridgeDB" || it.contains("MaruBridge", ignoreCase = true)
                 }
+                SavedVariablesImportResult.Unsupported(
+                    detectedTopLevelKeys = assignments.keys,
+                    isLegacyMaruBridge = isLegacy
+                )
             }
         }
     }
@@ -81,8 +78,6 @@ object SavedVariablesImportRouter {
         keys.any { it in SYNDICATOR_KEYS } -> SavedVariablesFormat.SYNDICATOR
         keys.any { it in TRAINER_SPELLS_KEYS } -> SavedVariablesFormat.TRAINER_SPELLS
         keys.any { it in POISE_KEYS } -> SavedVariablesFormat.POISE
-        keys.any { it == "MaruBridgeDB" || it.contains("MaruBridge", ignoreCase = true) } ->
-            SavedVariablesFormat.MARU_BRIDGE
         else -> SavedVariablesFormat.UNKNOWN
     }
 }

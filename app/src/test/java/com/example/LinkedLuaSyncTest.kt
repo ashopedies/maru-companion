@@ -12,11 +12,11 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.InMemoryPersonalStore
 import com.example.data.LinkedLuaFile
-import com.example.data.MaruBridgeDocumentReader
-import com.example.data.MaruBridgeDocumentSnapshot
-import com.example.data.MaruBridgeReadResult
 import com.example.data.MaruRepository
 import com.example.data.PersonalLocalState
+import com.example.data.SavedVariablesDocumentReader
+import com.example.data.SavedVariablesDocumentSnapshot
+import com.example.data.SavedVariablesReadResult
 import com.example.data.SaddlebagAndNewsClient
 import com.example.data.SavedArmoryProfileRecord
 import com.example.data.SharedPreferencesPersonalStore
@@ -93,8 +93,8 @@ class LinkedLuaSyncTest {
 
     private class MultiFileFakeReader(
         private val displayNamesByUri: Map<String, String>,
-        private val resultsByUri: MutableMap<String, MaruBridgeReadResult>
-    ) : MaruBridgeDocumentReader {
+        private val resultsByUri: MutableMap<String, SavedVariablesReadResult>
+    ) : SavedVariablesDocumentReader {
         val takenUris = mutableListOf<String>()
         val releasedUris = mutableListOf<String>()
 
@@ -109,8 +109,8 @@ class LinkedLuaSyncTest {
 
         override fun resolveDisplayName(uriString: String): String? = displayNamesByUri[uriString]
 
-        override suspend fun readDocument(uriString: String): MaruBridgeReadResult =
-            resultsByUri[uriString] ?: MaruBridgeReadResult.Unavailable("Linked file could not be opened.")
+        override suspend fun readDocument(uriString: String): SavedVariablesReadResult =
+            resultsByUri[uriString] ?: SavedVariablesReadResult.Unavailable("Linked file could not be opened.")
     }
 
     private fun drugHero() = ForeverCharacter(
@@ -145,6 +145,7 @@ class LinkedLuaSyncTest {
                                 ["itemCount"] = 12,
                                 ["itemLink"] = "|cff1eff00|Hitem:13463:0:0:0:0:0:0:0:60|h[Dreamfoil]|h|r",
                             },
+                            {},
                         },
                     },
                     ["characterBank"] = {
@@ -156,8 +157,42 @@ class LinkedLuaSyncTest {
                             },
                         },
                     },
-                    ["mail"] = {},
+                    ["bankTabs"] = {
+                        {
+                            ["slots"] = {
+                                {
+                                    ["itemID"] = 13463,
+                                    ["itemCount"] = 3,
+                                },
+                                {},
+                            },
+                        },
+                    },
+                    ["mail"] = {
+                        {
+                            {
+                                ["itemID"] = 13463,
+                                ["itemCount"] = 5,
+                            },
+                        },
+                    },
                     ["equipped"] = {},
+                },
+                ["Drug-Freeyth"] = {
+                    ["details"] = {
+                        ["character"] = "Drug",
+                        ["realm"] = "Freeyth",
+                        ["className"] = "WARRIOR",
+                    },
+                    ["money"] = 999999,
+                    ["bags"] = {
+                        {
+                            {
+                                ["itemID"] = 13463,
+                                ["itemCount"] = 99,
+                            },
+                        },
+                    },
                 },
             },
         }
@@ -286,14 +321,14 @@ class LinkedLuaSyncTest {
                 uriPoi to "Poise.lua"
             ),
             resultsByUri = mutableMapOf(
-                uriSyn to MaruBridgeReadResult.Success(
-                    MaruBridgeDocumentSnapshot("Syndicator.lua", 10_000L, syndicatorLua(), sha256Hex(syndicatorLua()))
+                uriSyn to SavedVariablesReadResult.Success(
+                    SavedVariablesDocumentSnapshot("Syndicator.lua", 10_000L, syndicatorLua(), sha256Hex(syndicatorLua()))
                 ),
-                uriTrn to MaruBridgeReadResult.Success(
-                    MaruBridgeDocumentSnapshot("TrainerSpells.lua", 20_000L, trainerSpellsLua(), sha256Hex(trainerSpellsLua()))
+                uriTrn to SavedVariablesReadResult.Success(
+                    SavedVariablesDocumentSnapshot("TrainerSpells.lua", 20_000L, trainerSpellsLua(), sha256Hex(trainerSpellsLua()))
                 ),
-                uriPoi to MaruBridgeReadResult.Success(
-                    MaruBridgeDocumentSnapshot("Poise.lua", 30_000L, poiseLua(), sha256Hex(poiseLua()))
+                uriPoi to SavedVariablesReadResult.Success(
+                    SavedVariablesDocumentSnapshot("Poise.lua", 30_000L, poiseLua(), sha256Hex(poiseLua()))
                 )
             )
         )
@@ -306,7 +341,7 @@ class LinkedLuaSyncTest {
             clockMillis = { nowMs },
             tickIntervalMs = 0L,
             autoFetchOnInit = false,
-            maruBridgeReader = reader
+            savedVariablesReader = reader
         )
 
         val initialResult = vm.linkAndSyncLuaUrisSuspend(listOf(uriSyn, uriTrn, uriPoi))
@@ -327,11 +362,26 @@ class LinkedLuaSyncTest {
 
         val profile = store.state.value.professionProfiles[hero.id]
         assertNotNull(profile)
-        assertEquals(12, profile!!.ownedMaterials[13463])
+        // Strict per-character stock: 12 bags + 3 bankTabs + 5 mail = 20 (never picks up alt "Drug"'s 99)
+        assertEquals(20, profile!!.ownedMaterials[13463])
         assertEquals(4, profile.ownedMaterials[13468])
         assertEquals(7, profile.ownedMaterials[13465])
         assertTrue(13452 in profile.knownRecipeIds)
         assertEquals(300, profile.skillFor("Alchemy"))
+
+        val syndicatorSnapshot = store.state.value.syndicatorSnapshots[hero.id]
+        assertNotNull(syndicatorSnapshot)
+        assertEquals(123456L, syndicatorSnapshot!!.moneyCopper)
+        val dreamfoilStock = syndicatorSnapshot.stockFor(13463)!!
+        assertEquals(12, dreamfoilStock.bags)
+        assertEquals(3, dreamfoilStock.bank)
+        assertEquals(5, dreamfoilStock.mail)
+        assertEquals(20, dreamfoilStock.total)
+
+        val poiseSnapshot = store.state.value.poiseSnapshots[hero.id]
+        assertNotNull(poiseSnapshot)
+        assertEquals("ShamanResto", poiseSnapshot!!.scale)
+        assertEquals("ShamanElem", poiseSnapshot.second)
 
         // Simulate one unreadable file while the other two remain readable
         nowMs += 60_000L
@@ -348,18 +398,20 @@ class LinkedLuaSyncTest {
         assertEquals(nowMs, afterPartial[2].lastSyncedAtMs)
         assertNull(afterPartial[2].lastError)
 
-        // Removing a file releases persistable URI permission and deletes only that row
+        // Removing a file releases persistable URI permission, deletes only that row, and refreshes summary
         vm.removeLinkedLuaFile(uriPoi)
         assertEquals(listOf(uriPoi), reader.releasedUris)
         assertEquals(listOf(uriSyn, uriTrn), store.state.value.linkedLuaFiles.map { it.uriString })
+        vm.removeLinkedLuaFile(uriTrn)
+        assertEquals("Synced 1/1 Lua file", vm.uiState.value.linkedLuaSyncSummary)
     }
 
     private fun readerResultsRevoke(reader: MultiFileFakeReader, uri: String) {
         val field = MultiFileFakeReader::class.java.getDeclaredField("resultsByUri")
         field.isAccessible = true
         @Suppress("UNCHECKED_CAST")
-        val map = field.get(reader) as MutableMap<String, MaruBridgeReadResult>
-        map[uri] = MaruBridgeReadResult.PermissionRevoked("SecurityException: Permission Denial")
+        val map = field.get(reader) as MutableMap<String, SavedVariablesReadResult>
+        map[uri] = SavedVariablesReadResult.PermissionRevoked("SecurityException: Permission Denial")
     }
 
     @Test

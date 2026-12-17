@@ -44,7 +44,6 @@ internal data class LocalWorkspaceState(
     val armoryPreviewErrorUrl: String? = null,
     val isRefreshingSavedArmory: Boolean = false,
     val armoryRefreshError: String? = null,
-    val isSyncingMaruBridge: Boolean = false,
     val isSyncingLinkedLuaFiles: Boolean = false,
     val linkedLuaSyncSummary: String? = null,
     val statusMessage: String? = null,

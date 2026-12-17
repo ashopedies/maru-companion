@@ -48,7 +48,6 @@ import com.example.ui.components.buildUnifiedItemSheetData
 import com.example.ui.screens.AuctionsScreen
 import com.example.ui.screens.MaterialVerdict
 import com.example.ui.screens.materialStatusLabel
-import com.example.ui.screens.parseBankPage
 import com.example.ui.screens.rankMaterials
 import com.example.ui.theme.MaruTheme
 import kotlinx.coroutines.Dispatchers
@@ -125,21 +124,6 @@ class AhQuoteFallbackAndRecipesTest {
         isCarriedForward = false,
         sourceLabel = sourceLabel
     )
-
-    @Test
-    fun marubank_acceptsCleanMb2_andRejectsMb3Payloads() {
-        val validMb2 = "MB2|EU|Drug|Horde|1/1|9u.1c"
-        val parsed = parseBankPage(validMb2)
-        assertNotNull(parsed)
-        assertEquals("EU", parsed!!.region)
-        assertEquals("Drug", parsed.name)
-        assertEquals("Horde", parsed.faction)
-        assertEquals(setOf(354, 402), parsed.ids)
-
-        // Reverted MB3 format with embedded prices must be rejected
-        val mb3 = "MB3|EU|Drug|Horde|1/1|13422:5,10286:2|P:13422:19000,10286:85000"
-        assertNull(parseBankPage(mb3))
-    }
 
     @Test
     fun ledgerTableAndAhLedgerMarket_acceptBidOnlyListingsAndAllEuNormalHordeItems() = runTest {

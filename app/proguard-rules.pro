@@ -1,6 +1,6 @@
 # Maru Release ProGuard / R8 Rules
 # Preserves reflection-driven Firestore POJOs, Room entities/DAOs, Moshi/Retrofit models,
-# ZXing scanner activity, and readable stack traces while enabling full R8 shrinking.
+# and readable stack traces while enabling full R8 shrinking.
 
 # Preserve stack trace metadata (usable with mapping.txt)
 -keepattributes SourceFile,LineNumberTable
@@ -48,10 +48,6 @@
 -keepclassmembers,allowshrinking,allowobfuscation interface * {
     @retrofit2.http.* <methods>;
 }
-
-# ZXing barcode capture activity referenced via ScanOptions.setCaptureActivity(...)
--keep class com.example.ui.screens.BankCaptureActivity { *; }
--keep class com.journeyapps.barcodescanner.** { *; }
 
 # Keep Kotlin Metadata only on classes that require reflective deserialization
 -keep class kotlin.Metadata { *; }

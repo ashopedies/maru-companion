@@ -591,7 +591,7 @@ fun CampfireScreen(
     // State-specific Maru tap, petting, sync-flare & prop reactions stored in @Stable holder
     // outside CampfireScreen so K2 FIR DFA stays fast and clean across recompositions.
     val latestSyncTimestampMs = maxOf(
-        uiState.maruBridgeLink?.lastSyncedAtEpochMs ?: 0L,
+        uiState.linkedLuaFiles.mapNotNull { it.lastSyncedAtMs }.maxOrNull() ?: 0L,
         summary?.checked ?: 0L,
         characterSyncObservedMs ?: 0L,
         guildSyncObservedMs ?: 0L,

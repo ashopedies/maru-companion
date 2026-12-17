@@ -36,11 +36,37 @@ data class PoiseCharacterRecord(
     val bankItems: Map<Int, Int> = emptyMap()
 )
 
+data class PoiseProfileSnapshot(
+    val characterId: String,
+    val scale: String? = null,
+    val second: String? = null,
+    val weightsByScale: Map<String, Map<String, Double>> = emptyMap(),
+    val weightsFromExportFallback: Boolean = false,
+    val syncedAtMs: Long = 0L
+) {
+    fun primaryWeights(): Map<String, Double>? {
+        val name = scale?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        return weightsByScale[name]
+            ?: weightsByScale.entries.firstOrNull { it.key.equals(name, ignoreCase = true) }?.value
+    }
+
+    fun secondaryWeights(): Map<String, Double>? {
+        val name = second?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        return weightsByScale[name]
+            ?: weightsByScale.entries.firstOrNull { it.key.equals(name, ignoreCase = true) }?.value
+    }
+}
+
 data class PoiseParseResult(
     val characters: List<PoiseCharacterRecord> = emptyList(),
     val weightsByScale: Map<String, Map<String, Double>> = emptyMap(),
-    val exportText: String? = null
+    val exportText: String? = null,
+    val exportWeightsByScale: Map<String, Map<String, Double>> = emptyMap(),
+    val weightsFromExportFallback: Boolean = false
 ) {
+    fun resolvedWeightsByScale(): Map<String, Map<String, Double>> =
+        if (weightsByScale.isNotEmpty()) weightsByScale else exportWeightsByScale
+
     /**
      * Exact normalized character lookup (never substring/prefix matching).
      * `"Drug"` never matches `"Drug Freeyth"`; `"Wita"` never matches `"Wita Pargur"`.
@@ -75,14 +101,14 @@ data class PoiseParseResult(
         } ?: matches.firstOrNull()
     }
 
-    /** Returns populated stat weights for [character]'s primary [PoiseCharacterRecord.scale], or null when empty. */
+    /** Returns populated stat weights from `PoiseDB.weights` for [character]'s primary scale, or null when empty. */
     fun primaryWeightsFor(character: PoiseCharacterRecord): Map<String, Double>? {
         val scaleName = character.scale?.takeIf { it.isNotBlank() } ?: return null
         return weightsByScale[scaleName]
             ?: weightsByScale.entries.firstOrNull { it.key.equals(scaleName, ignoreCase = true) }?.value
     }
 
-    /** Returns populated stat weights for [character]'s secondary [PoiseCharacterRecord.second], or null when empty. */
+    /** Returns populated stat weights from `PoiseDB.weights` for [character]'s secondary scale, or null when empty. */
     fun secondaryWeightsFor(character: PoiseCharacterRecord): Map<String, Double>? {
         val scaleName = character.second?.takeIf { it.isNotBlank() } ?: return null
         return weightsByScale[scaleName]
@@ -140,13 +166,21 @@ object PoiseLuaParser {
             }
         }
 
-        val weightsByScale = parseWeights(root.table("weights"))
+        val parsedWeights = parseWeights(root.table("weights"))
         val exportText = parseExport(root.get("export"))
+        val fallbackScale = mergedChars.values.firstNotNullOfOrNull { it.scale }
+        val exportFallbackWeights = if (parsedWeights.isEmpty() && !exportText.isNullOrBlank()) {
+            parseWeightsFromExportText(exportText, fallbackScale)
+        } else {
+            emptyMap()
+        }
 
         return PoiseParseResult(
             characters = mergedChars.values.toList(),
-            weightsByScale = weightsByScale,
-            exportText = exportText
+            weightsByScale = parsedWeights,
+            exportText = exportText,
+            exportWeightsByScale = exportFallbackWeights,
+            weightsFromExportFallback = parsedWeights.isEmpty() && exportFallbackWeights.isNotEmpty()
         )
     }
 
@@ -246,6 +280,53 @@ object PoiseLuaParser {
             lines.takeIf { it.isNotEmpty() }?.joinToString("\n")
         }
         else -> null
+    }
+
+    private val PAWN_EXPORT_REGEX = Regex("""\(\s*Pawn\s*:\s*v\d+\s*:\s*"([^"]+)"\s*:\s*([^)]+)\)""", RegexOption.IGNORE_CASE)
+    private val STAT_WEIGHT_TOKEN_REGEX = Regex("""([A-Za-z][A-Za-z0-9_+ ]*?)\s*[:=]\s*(-?\d+(?:\.\d+)?)""")
+
+    private fun parseWeightsFromExportText(
+        exportText: String,
+        fallbackScaleName: String?
+    ): Map<String, Map<String, Double>> {
+        val out = linkedMapOf<String, Map<String, Double>>()
+        val pawnMatches = PAWN_EXPORT_REGEX.findAll(exportText).toList()
+        if (pawnMatches.isNotEmpty()) {
+            for (match in pawnMatches) {
+                val scaleName = match.groupValues[1].trim()
+                val body = match.groupValues[2]
+                val stats = parseStatTokens(body)
+                if (scaleName.isNotEmpty() && stats.isNotEmpty()) {
+                    out[scaleName] = stats
+                }
+            }
+            if (out.isNotEmpty()) return out
+        }
+
+        val scaleName = fallbackScaleName?.trim()?.takeIf { it.isNotEmpty() } ?: return emptyMap()
+        val stats = parseStatTokens(exportText)
+        if (stats.isNotEmpty()) {
+            out[scaleName] = stats
+        }
+        return out
+    }
+
+    private fun parseStatTokens(raw: String): Map<String, Double> {
+        val statMap = linkedMapOf<String, Double>()
+        raw.split(',', ';', '\n').forEach { segment ->
+            val pieces = if (segment.contains('=')) segment.split(':') else listOf(segment)
+            pieces.forEach { piece ->
+                val trimmed = piece.trim()
+                if (trimmed.isEmpty()) return@forEach
+                val m = STAT_WEIGHT_TOKEN_REGEX.find(trimmed) ?: return@forEach
+                val key = m.groupValues[1].trim()
+                val value = m.groupValues[2].toDoubleOrNull() ?: return@forEach
+                if (key.isNotEmpty() && !key.equals("Class", ignoreCase = true) && !key.equals("Spec", ignoreCase = true)) {
+                    statMap[key] = value
+                }
+            }
+        }
+        return statMap
     }
 
     private fun buildKey(name: String, realm: String?, classToken: String?): String {

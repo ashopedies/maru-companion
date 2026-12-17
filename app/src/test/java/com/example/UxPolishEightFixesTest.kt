@@ -65,8 +65,8 @@ import com.example.domain.WowRuleset
 import com.example.ui.MaruTab
 import com.example.ui.MaruUiState
 import com.example.ui.components.LocalMaruMascot
+import com.example.ui.components.LinkedLuaFilesCard
 import com.example.ui.components.MaruMascotContext
-import com.example.ui.screens.BankImport
 import com.example.ui.screens.CampfireScreen
 import com.example.ui.screens.GuildScreen
 import com.example.ui.screens.MakeGoldScreen
@@ -74,7 +74,6 @@ import com.example.ui.screens.MaterialDecision
 import com.example.ui.screens.MaterialVerdict
 import com.example.ui.screens.SimScreen
 import com.example.ui.screens.craftDecisionVerdict
-import com.example.ui.screens.formatBankUpdatedLabel
 import com.example.ui.screens.gearOfferVerdictLabel
 import com.example.ui.screens.materialDecisionSummary
 import com.example.ui.screens.resolveCampfireHeroAlignment
@@ -312,74 +311,39 @@ class UxPolishEightFixesTest {
     }
 
     @Test
-    fun fix3_bankImport_firstVisitFull_andMultiPageScanNextPageProminent() {
+    fun fix3_linkedLuaFilesCard_rendersHelperNoteAndManualSyncAllControl() {
         val nowMs = 1_800_000_000_000L
-        assertEquals("Bank updated 2 days ago", formatBankUpdatedLabel(nowMs - 2L * 86_400_000L, nowMs))
-        assertEquals("Bank updated just now", formatBankUpdatedLabel(nowMs - 15_000L, nowMs))
-
-        val hero = testHero()
-        val page1 = "MB2|EU|Drug Freeyth|Horde|1/2|2S.1"
-        var pendingScanCallback: ((String?) -> Unit)? = null
+        var syncClicks = 0
+        var pickClicks = 0
 
         composeRule.setContent {
             MaruTheme(darkTheme = true, activeClass = WowClass.SHAMAN, useClassColor = false) {
-                BankImport(
-                    character = hero,
-                    marked = emptySet(),
-                    reagentIdsOverride = setOf(100, 101),
-                    qrScannerOverride = { cb -> pendingScanCallback = cb },
-                    nowMs = nowMs,
-                    onAdd = {}
+                LinkedLuaFilesCard(
+                    linkedFiles = listOf(
+                        com.example.data.LinkedLuaFile(
+                            uriString = "content://doc/syndicator",
+                            displayName = "Syndicator.lua",
+                            detectedKind = "Syndicator",
+                            lastSyncedAtMs = nowMs - 120_000L
+                        )
+                    ),
+                    isSyncing = false,
+                    lastSyncSummary = "Synced 1/1 Lua file",
+                    onLinkFiles = { pickClicks += 1 },
+                    onSyncAllNow = { syncClicks += 1 },
+                    onRemoveFile = {},
+                    nowMs = nowMs
                 )
             }
         }
 
-        composeRule.onNodeWithTag("bank_import_full_card").assertIsDisplayed()
-        composeRule.onNodeWithText("Export bags & bank with /marubank").assertIsDisplayed()
-        composeRule.onNodeWithTag("bank_import_open_button").assertTextContains("Import bank")
-
-        composeRule.onNodeWithTag("bank_import_open_button").performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("bank_import_scan_qr_button").performClick()
-        composeRule.waitForIdle()
-        composeRule.runOnIdle { pendingScanCallback?.invoke(page1) }
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("bank_import_dialog_progress")
-            .assertIsDisplayed()
-            .assertTextContains("1 of 2 pages scanned", substring = true)
-        composeRule.onNodeWithTag("bank_import_scan_qr_button")
-            .assertIsDisplayed()
-            .assertTextContains("Scan next page")
-    }
-
-    @Test
-    fun fix3_bankImport_repeatVisitShowsCompactUpdatedRow() {
-        val nowMs = 1_800_000_000_000L
-        val hero = testHero()
-        val context = ApplicationProvider.getApplicationContext<Context>()
-        context.getSharedPreferences("bank_scan_history", Context.MODE_PRIVATE)
-            .edit()
-            .putLong(hero.id, nowMs - 2L * 86_400_000L)
-            .commit()
-
-        composeRule.setContent {
-            MaruTheme(darkTheme = true, activeClass = WowClass.SHAMAN, useClassColor = false) {
-                BankImport(
-                    character = hero,
-                    marked = setOf(13463),
-                    nowMs = nowMs,
-                    onAdd = {}
-                )
-            }
-        }
-
-        composeRule.onNodeWithTag("bank_import_compact_card").assertIsDisplayed()
-        composeRule.onNodeWithTag("bank_import_last_imported")
-            .assertIsDisplayed()
-            .assertTextEquals("Bank updated 2 days ago")
-        composeRule.onNodeWithTag("bank_import_open_button")
-            .assertIsDisplayed()
-            .assertTextEquals("Import")
+        composeRule.onNodeWithTag("linked_lua_card").assertIsDisplayed()
+        composeRule.onNodeWithTag("linked_lua_helper_note").assertIsDisplayed()
+        composeRule.onNodeWithTag("linked_lua_row_0").assertIsDisplayed()
+        composeRule.onNodeWithTag("linked_lua_pick_button").performClick()
+        composeRule.onNodeWithTag("linked_lua_sync_all_button").performClick()
+        assertEquals(1, pickClicks)
+        assertEquals(1, syncClicks)
     }
 
     // -------------------------------------------------------------------------

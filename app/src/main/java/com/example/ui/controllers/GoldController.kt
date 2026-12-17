@@ -2,25 +2,25 @@ package com.example.ui.controllers
 
 import android.net.Uri
 import com.example.data.AhLedgerMarket
-import com.example.data.DEFAULT_MARUBRIDGE_AUTO_SYNC_THROTTLE_MS
 import com.example.data.LinkedLuaFile
 import com.example.data.MarketFetchBundle
 import com.example.data.MarketRefreshOutcome
-import com.example.data.MaruBridgeAutoSyncOutcome
-import com.example.data.MaruBridgeDocumentReader
-import com.example.data.MaruBridgeLinkMetadata
-import com.example.data.MaruBridgeLuaParser
-import com.example.data.MaruBridgeParseResult
-import com.example.data.MaruBridgeReadResult
 import com.example.data.MaterialVerdictObservation
 import com.example.data.PersonalStore
 import com.example.data.PoiseLuaParser
+import com.example.data.PoiseParseResult
+import com.example.data.PoiseProfileSnapshot
 import com.example.data.SaddlebagAndNewsClient
+import com.example.data.SavedVariablesDocumentReader
 import com.example.data.SavedVariablesFormat
+import com.example.data.SavedVariablesImportResult
 import com.example.data.SavedVariablesImportRouter
+import com.example.data.SavedVariablesReadResult
+import com.example.data.SyndicatorCharacterSnapshot
 import com.example.data.SyndicatorLuaParser
+import com.example.data.SyndicatorParseResult
 import com.example.data.TrainerSpellsLuaParser
-import com.example.data.hasMaruBridgeDocumentChanged
+import com.example.data.TrainerSpellsParseResult
 import com.example.data.WowheadReagentLookupClient
 import com.example.data.local.MarketHistoryStore
 import com.example.data.local.MarketPriceObservationInput
@@ -85,9 +85,7 @@ internal class GoldController(
     private val preferencesFlow: StateFlow<UserPreferences?>,
     private val uiStateProvider: () -> MaruUiState,
     private val onObserveHeroProfessionsAndBank: (ForeverCharacter, List<CharacterProfessionEntry>, Map<Int, Int>, Long) -> Unit,
-    private val maruBridgeReader: MaruBridgeDocumentReader? = null,
-    private val maruBridgeLuaParser: (String) -> MaruBridgeParseResult = MaruBridgeLuaParser::parse,
-    private val maruBridgeAutoSyncThrottleMs: Long = DEFAULT_MARUBRIDGE_AUTO_SYNC_THROTTLE_MS
+    private val savedVariablesReader: SavedVariablesDocumentReader? = null
 ) {
     val marketAndNews = MutableStateFlow(MarketAndNewsState())
     val makeGoldFilterFlow = MutableStateFlow<Pair<Pair<String?, Set<String>>, MakeGoldFilterState>?>(null)
@@ -100,7 +98,6 @@ internal class GoldController(
         mutableMapOf<Triple<WowRegion, WowRuleset, WowFaction>, Map<Int, MarketItemSnapshot>>()
     private val inFlightWowheadLookups = Collections.synchronizedSet(mutableSetOf<Int>())
     private var marketRequestId = 0L
-    private var lastMaruBridgeSyncCheckMs: Long = 0L
     private val inspectedHistoryRequestId = AtomicLong(0L)
     @Volatile
     private var inspectedHistoryJob: Job? = null
@@ -567,113 +564,23 @@ internal class GoldController(
         localState.update { it.copy(statusMessage = "Saved professions privately on device.") }
     }
 
-    fun importMaruBridgeLua(rawLua: String, silent: Boolean = false): Result<String> {
-        when (SavedVariablesImportRouter.detectFormat(rawLua)) {
-            SavedVariablesFormat.SYNDICATOR -> return importSyndicatorLua(rawLua, silent)
-            SavedVariablesFormat.TRAINER_SPELLS -> return importTrainerSpellsLua(rawLua, silent)
-            SavedVariablesFormat.POISE -> return importPoiseLua(rawLua, silent)
-            SavedVariablesFormat.MARU_BRIDGE, SavedVariablesFormat.UNKNOWN -> Unit
-        }
-        val parsed = maruBridgeLuaParser(rawLua)
-        if (parsed.characters.isEmpty()) {
-            val msg = "No supported SavedVariables character data found in that .lua file."
-            if (!silent) {
-                localState.update { it.copy(errorBanner = msg) }
-            }
-            return Result.failure(IllegalArgumentException(msg))
-        }
-        val state = uiStateProvider()
-        val cachedFallbackChars = (personalStore.state.value.savedArmoryProfiles.values +
-            listOfNotNull(personalStore.state.value.savedArmoryProfile))
-            .mapNotNull { it.cachedCharacter }
-            .distinctBy { it.id }
-        val knownCharacters = if (state.characters.isNotEmpty()) state.characters else cachedFallbackChars
-        val activeHero = state.activeCharacter ?: knownCharacters.firstOrNull()
-        val scan = parsed.bestMatchFor(activeHero) ?: parsed.characters.first()
-        val targetHero = activeHero ?: knownCharacters.firstOrNull {
-            it.name.substringBefore('-').equals(scan.name, ignoreCase = true)
-        }
-        if (targetHero == null) {
-            val msg = "Choose or add a character in Armory before importing MaruBridge.lua."
-            if (!silent) {
-                localState.update { it.copy(errorBanner = msg) }
-            }
-            return Result.failure(IllegalStateException(msg))
-        }
-
-        val existing = personalStore.state.value.professionProfiles[targetHero.id]
-        val existingProfByKey = existing?.professions.orEmpty()
-            .associateBy { professionKey(it.name) }
-            .toMutableMap()
-        scan.professions.forEach { scannedProf ->
-            val pKey = professionKey(scannedProf.name)
-            val prev = existingProfByKey[pKey]
-            val skill = if (scannedProf.skillLevel > 1 || prev == null) scannedProf.skillLevel else prev.skillLevel
-            existingProfByKey[pKey] = CharacterProfessionEntry(scannedProf.name, skill.coerceIn(1, 300))
-        }
-        val mergedProfs = existingProfByKey.values.toList()
-        val mergedScans = mergeScannedRecipes(existing?.scannedRecipes.orEmpty(), scan.recipesByProfession)
-
-        val scannedUnlearnedIds = scan.recipesByProfession.values
-            .flatMap { it.entries }
-            .filter { !it.learned && it.craftedItemId > 0 }
-            .map { it.craftedItemId }
-            .toSet()
-        val scannedLearnedIds = scan.knownRecipeIds
-        val nextKnownIds = (existing?.knownRecipeIds.orEmpty() - scannedUnlearnedIds) + scannedLearnedIds
-        val nextMaterials = if (scan.ownedMaterials.isEmpty()) {
-            existing?.ownedMaterials.orEmpty()
-        } else {
-            existing?.ownedMaterials.orEmpty() + scan.ownedMaterials
-        }
-        val nextPresentMaterials = (existing?.presentMaterialIds.orEmpty() + scan.presentMaterialIds) - nextMaterials.keys
-
-        val scannedNames = buildMap<Int, String> {
-            scan.recipesByProfession.values.forEach { prof ->
-                prof.entries.forEach { entry ->
-                    if (entry.craftedItemId > 0 && entry.name.isNotBlank()) {
-                        putIfAbsent(entry.craftedItemId, entry.name)
-                    }
-                    entry.reagents.forEach { reagent ->
-                        if (reagent.id > 0 && reagent.name.isNotBlank()) {
-                            putIfAbsent(reagent.id, reagent.name)
-                        }
-                    }
+    fun importSavedVariablesLua(rawLua: String, silent: Boolean = false): Result<String> {
+        return when (val routed = SavedVariablesImportRouter.parse(rawLua)) {
+            is SavedVariablesImportResult.Syndicator -> importSyndicatorLua(routed.data, silent)
+            is SavedVariablesImportResult.TrainerSpells -> importTrainerSpellsLua(routed.data, silent)
+            is SavedVariablesImportResult.Poise -> importPoiseLua(routed.data, silent)
+            is SavedVariablesImportResult.Unsupported -> {
+                val msg = if (routed.isLegacyMaruBridge) {
+                    "MaruBridge.lua is retired. Please link Syndicator.lua, TrainerSpells.lua, or Poise.lua instead."
+                } else {
+                    "No supported SavedVariables data (Syndicator, TrainerSpells, or Poise) found in that .lua file."
                 }
+                if (!silent) {
+                    localState.update { it.copy(errorBanner = msg) }
+                }
+                Result.failure(IllegalArgumentException(msg))
             }
         }
-        if (scannedNames.isNotEmpty()) {
-            personalStore.saveVerifiedEnglishItemNames(scannedNames)
-        }
-
-        personalStore.saveProfessionProfile(
-            CharacterProfessionProfile(
-                characterId = targetHero.id,
-                professions = mergedProfs,
-                knownRecipeIds = nextKnownIds,
-                ownedMaterials = nextMaterials,
-                scannedRecipes = mergedScans,
-                presentMaterialIds = nextPresentMaterials
-            )
-        )
-        onObserveHeroProfessionsAndBank(targetHero, mergedProfs, nextMaterials, clockMillis())
-        resolveUnknownScannedMaterials(nextMaterials, nextPresentMaterials)
-
-        val totalEntries = scan.totalRecipes
-        val baseSummary = if (scan.recipesByProfession.isEmpty()) {
-            "Read MaruBridge.lua for ${scan.name} (no trade-skill recipes recorded yet)."
-        } else {
-            val learnedTotal = scan.recipesByProfession.values.sumOf { it.learnedCount }
-            val unlearnedTotal = scan.recipesByProfession.values.sumOf { it.unlearnedCount }
-            val profLabels = scan.recipesByProfession.keys.joinToString(", ")
-            "Imported $totalEntries $profLabels recipes ($learnedTotal learned, $unlearnedTotal unlearned) for ${targetHero.name}."
-        }
-        val radarSuffix = MarketAlertEngine.formatSyncAlertSummary(currentMarketRadarSummary())
-        val summary = if (radarSuffix != null) "$baseSummary $radarSuffix." else baseSummary
-        if (!silent) {
-            localState.update { it.copy(statusMessage = summary, errorBanner = null) }
-        }
-        return Result.success(summary)
     }
 
     private fun resolveKnownImportCharacters(): List<ForeverCharacter> {
@@ -685,8 +592,7 @@ internal class GoldController(
         return if (state.characters.isNotEmpty()) state.characters else cachedFallbackChars
     }
 
-    private fun importSyndicatorLua(rawLua: String, silent: Boolean): Result<String> {
-        val parsed = SyndicatorLuaParser.parse(rawLua)
+    private fun importSyndicatorLua(parsed: SyndicatorParseResult, silent: Boolean): Result<String> {
         if (parsed.characters.isEmpty()) {
             val msg = "No Syndicator character inventory found in that .lua file."
             if (!silent) localState.update { it.copy(errorBanner = msg) }
@@ -713,15 +619,29 @@ internal class GoldController(
         if (observedNames.isNotEmpty()) {
             personalStore.saveVerifiedEnglishItemNames(observedNames)
         }
+        val syncedAtMs = clockMillis()
         matched.forEach { (hero, inv) ->
             val existing = personalStore.state.value.professionProfiles[hero.id]
             val existingProfs = existing?.professions.orEmpty()
+            val bags = inv.bagCounts
+            val bank = inv.bankCounts
+            val mail = inv.mailCounts
             val nextMaterials = if (inv.ownedMaterialCounts.isEmpty()) {
                 existing?.ownedMaterials.orEmpty()
             } else {
                 inv.ownedMaterialCounts
             }
             val nextPresent = existing?.presentMaterialIds.orEmpty() - nextMaterials.keys
+            personalStore.saveSyndicatorSnapshot(
+                SyndicatorCharacterSnapshot(
+                    characterId = hero.id,
+                    bagsByItemId = bags,
+                    bankByItemId = bank,
+                    mailByItemId = mail,
+                    moneyCopper = inv.moneyCopper,
+                    syncedAtMs = syncedAtMs
+                )
+            )
             personalStore.saveProfessionProfile(
                 CharacterProfessionProfile(
                     characterId = hero.id,
@@ -732,7 +652,7 @@ internal class GoldController(
                     presentMaterialIds = nextPresent
                 )
             )
-            onObserveHeroProfessionsAndBank(hero, existingProfs, nextMaterials, clockMillis())
+            onObserveHeroProfessionsAndBank(hero, existingProfs, nextMaterials, syncedAtMs)
             resolveUnknownScannedMaterials(nextMaterials, nextPresent)
         }
         val activeHero = uiStateProvider().activeCharacter
@@ -749,8 +669,7 @@ internal class GoldController(
         return Result.success(summary)
     }
 
-    private fun importTrainerSpellsLua(rawLua: String, silent: Boolean): Result<String> {
-        val parsed = TrainerSpellsLuaParser.parse(rawLua)
+    private fun importTrainerSpellsLua(parsed: TrainerSpellsParseResult, silent: Boolean): Result<String> {
         if (parsed.characters.isEmpty()) {
             val msg = "No TrainerSpells character data found in that .lua file."
             if (!silent) localState.update { it.copy(errorBanner = msg) }
@@ -823,8 +742,7 @@ internal class GoldController(
         return Result.success(summary)
     }
 
-    private fun importPoiseLua(rawLua: String, silent: Boolean): Result<String> {
-        val parsed = PoiseLuaParser.parse(rawLua)
+    private fun importPoiseLua(parsed: PoiseParseResult, silent: Boolean): Result<String> {
         if (parsed.characters.isEmpty() && parsed.weightsByScale.isEmpty() && parsed.exportText == null) {
             val msg = "No Poise data found in that .lua file."
             if (!silent) localState.update { it.copy(errorBanner = msg) }
@@ -834,7 +752,18 @@ internal class GoldController(
         val matched = knownCharacters.mapNotNull { hero ->
             parsed.characterFor(hero)?.let { hero to it }
         }
+        val syncedAtMs = clockMillis()
         matched.forEach { (hero, rec) ->
+            personalStore.savePoiseProfileSnapshot(
+                PoiseProfileSnapshot(
+                    characterId = hero.id,
+                    scale = rec.scale,
+                    second = rec.second,
+                    weightsByScale = parsed.resolvedWeightsByScale(),
+                    weightsFromExportFallback = parsed.weightsFromExportFallback,
+                    syncedAtMs = syncedAtMs
+                )
+            )
             if (rec.bankItems.isEmpty()) return@forEach
             val existing = personalStore.state.value.professionProfiles[hero.id]
             val nextMaterials = existing?.ownedMaterials.orEmpty() + rec.bankItems
@@ -849,7 +778,7 @@ internal class GoldController(
                     presentMaterialIds = nextPresent
                 )
             )
-            onObserveHeroProfessionsAndBank(hero, existing?.professions.orEmpty(), nextMaterials, clockMillis())
+            onObserveHeroProfessionsAndBank(hero, existing?.professions.orEmpty(), nextMaterials, syncedAtMs)
         }
         val activeHero = uiStateProvider().activeCharacter
         val focusPair = matched.firstOrNull { it.first.id == activeHero?.id } ?: matched.firstOrNull()
@@ -867,187 +796,6 @@ internal class GoldController(
         return Result.success(summary)
     }
 
-    fun linkAndImportMaruBridgeUri(uriString: String) {
-        scope.launch {
-            linkAndImportMaruBridgeUriSuspend(uriString)
-        }
-    }
-
-    suspend fun linkAndImportMaruBridgeUriSuspend(uriString: String): Result<String> {
-        val reader = maruBridgeReader
-            ?: return Result.failure(IllegalStateException("File sync reader is unavailable."))
-        if (uriString.isBlank()) {
-            return Result.failure(IllegalArgumentException("No file selected."))
-        }
-        localState.update { it.copy(isSyncingMaruBridge = true) }
-        return try {
-            val grantHeld = reader.takePersistableReadPermission(uriString)
-            when (val read = reader.readDocument(uriString)) {
-                is MaruBridgeReadResult.Success -> {
-                    val snap = read.snapshot
-                    val state = uiStateProvider()
-                    if (marketHistoryWindowFlow.value.first != marketHistoryKey(state.region, state.ruleset, state.faction)) {
-                        refreshMarketHistoryWindow(state.region, state.ruleset, state.faction)
-                    }
-                    val imported = importMaruBridgeLua(snap.content, silent = false)
-                    if (imported.isSuccess) {
-                        val nowMs = clockMillis()
-                        lastMaruBridgeSyncCheckMs = nowMs
-                        val radarSummary = currentMarketRadarSummary()
-                        personalStore.saveMaruBridgeLink(
-                            MaruBridgeLinkMetadata(
-                                uriString = uriString,
-                                displayName = snap.displayName,
-                                lastModifiedEpochMs = snap.lastModifiedEpochMs,
-                                lastContentSha256 = snap.contentSha256,
-                                lastSyncedAtEpochMs = nowMs,
-                                persistableGrantHeld = grantHeld,
-                                consecutiveFailures = 0,
-                                needsReselection = false,
-                                lastRadarAlertCount = radarSummary.totalCount,
-                                lastRadarSummary = MarketAlertEngine.formatSyncAlertSummary(radarSummary)
-                            )
-                        )
-                    }
-                    imported
-                }
-                is MaruBridgeReadResult.PermissionRevoked -> {
-                    localState.update { it.copy(errorBanner = read.reason) }
-                    Result.failure(SecurityException(read.reason))
-                }
-                is MaruBridgeReadResult.Unavailable -> {
-                    localState.update { it.copy(errorBanner = read.reason) }
-                    Result.failure(IllegalStateException(read.reason))
-                }
-            }
-        } finally {
-            localState.update { it.copy(isSyncingMaruBridge = false) }
-        }
-    }
-
-    fun checkLinkedMaruBridgeAutoSync(force: Boolean = false) {
-        scope.launch {
-            checkLinkedMaruBridgeAutoSyncSuspend(force = force, silent = !force)
-        }
-    }
-
-    suspend fun checkLinkedMaruBridgeAutoSyncSuspend(
-        force: Boolean = false,
-        silent: Boolean = !force
-    ): MaruBridgeAutoSyncOutcome {
-        val link = personalStore.state.value.maruBridgeLink ?: return MaruBridgeAutoSyncOutcome.NOT_LINKED
-        val reader = maruBridgeReader ?: return MaruBridgeAutoSyncOutcome.NOT_LINKED
-        if (localState.value.isSyncingMaruBridge) return MaruBridgeAutoSyncOutcome.IN_FLIGHT
-
-        val nowMs = clockMillis()
-        if (!force && lastMaruBridgeSyncCheckMs > 0L &&
-            (nowMs - lastMaruBridgeSyncCheckMs) < maruBridgeAutoSyncThrottleMs
-        ) {
-            return MaruBridgeAutoSyncOutcome.THROTTLED
-        }
-        lastMaruBridgeSyncCheckMs = nowMs
-        localState.update { it.copy(isSyncingMaruBridge = true) }
-
-        return try {
-            when (val read = reader.readDocument(link.uriString)) {
-                is MaruBridgeReadResult.Success -> {
-                    val snap = read.snapshot
-                    val state = uiStateProvider()
-                    if (marketHistoryWindowFlow.value.first != marketHistoryKey(state.region, state.ruleset, state.faction)) {
-                        refreshMarketHistoryWindow(state.region, state.ruleset, state.faction)
-                    }
-                    val radarSummary = currentMarketRadarSummary()
-                    val radarLabel = MarketAlertEngine.formatSyncAlertSummary(radarSummary)
-                    if (!hasMaruBridgeDocumentChanged(link, snap)) {
-                        if (link.consecutiveFailures > 0 ||
-                            link.needsReselection ||
-                            link.displayName != snap.displayName ||
-                            (link.lastModifiedEpochMs == null && snap.lastModifiedEpochMs != null) ||
-                            link.lastRadarAlertCount != radarSummary.totalCount ||
-                            link.lastRadarSummary != radarLabel
-                        ) {
-                            personalStore.saveMaruBridgeLink(
-                                link.copy(
-                                    displayName = snap.displayName,
-                                    lastModifiedEpochMs = snap.lastModifiedEpochMs ?: link.lastModifiedEpochMs,
-                                    consecutiveFailures = 0,
-                                    needsReselection = false,
-                                    lastRadarAlertCount = radarSummary.totalCount,
-                                    lastRadarSummary = radarLabel
-                                )
-                            )
-                        }
-                        if (!silent) {
-                            val statusMsg = if (radarLabel != null) {
-                                "${snap.displayName} is already up to date. $radarLabel."
-                            } else {
-                                "${snap.displayName} is already up to date."
-                            }
-                            localState.update {
-                                it.copy(
-                                    statusMessage = statusMsg,
-                                    errorBanner = null
-                                )
-                            }
-                        }
-                        MaruBridgeAutoSyncOutcome.UNCHANGED
-                    } else {
-                        val imported = importMaruBridgeLua(snap.content, silent = silent)
-                        if (imported.isSuccess) {
-                            val updatedRadar = currentMarketRadarSummary()
-                            personalStore.saveMaruBridgeLink(
-                                link.copy(
-                                    displayName = snap.displayName,
-                                    lastModifiedEpochMs = snap.lastModifiedEpochMs,
-                                    lastContentSha256 = snap.contentSha256,
-                                    lastSyncedAtEpochMs = clockMillis(),
-                                    consecutiveFailures = 0,
-                                    needsReselection = false,
-                                    lastRadarAlertCount = updatedRadar.totalCount,
-                                    lastRadarSummary = MarketAlertEngine.formatSyncAlertSummary(updatedRadar)
-                                )
-                            )
-                            MaruBridgeAutoSyncOutcome.UPDATED
-                        } else {
-                            MaruBridgeAutoSyncOutcome.FAILED
-                        }
-                    }
-                }
-                is MaruBridgeReadResult.PermissionRevoked -> {
-                    personalStore.saveMaruBridgeLink(
-                        link.copy(
-                            consecutiveFailures = link.consecutiveFailures + 1,
-                            needsReselection = true
-                        )
-                    )
-                    if (!silent) {
-                        localState.update {
-                            it.copy(errorBanner = "Reconnect ${link.displayName} to resume auto-sync.")
-                        }
-                    }
-                    MaruBridgeAutoSyncOutcome.FAILED
-                }
-                is MaruBridgeReadResult.Unavailable -> {
-                    val nextFailures = link.consecutiveFailures + 1
-                    val shouldReselect = link.needsReselection ||
-                        nextFailures >= MaruBridgeLinkMetadata.FAILURE_THRESHOLD_FOR_RESELECTION
-                    personalStore.saveMaruBridgeLink(
-                        link.copy(
-                            consecutiveFailures = nextFailures,
-                            needsReselection = shouldReselect
-                        )
-                    )
-                    if (!silent) {
-                        localState.update { it.copy(errorBanner = read.reason) }
-                    }
-                    MaruBridgeAutoSyncOutcome.FAILED
-                }
-            }
-        } finally {
-            localState.update { it.copy(isSyncingMaruBridge = false) }
-        }
-    }
-
     fun linkAndSyncLuaUris(uriStrings: List<String>) {
         scope.launch {
             linkAndSyncLuaUrisSuspend(uriStrings)
@@ -1055,7 +803,7 @@ internal class GoldController(
     }
 
     suspend fun linkAndSyncLuaUrisSuspend(uriStrings: List<String>): Result<String> {
-        val reader = maruBridgeReader
+        val reader = savedVariablesReader
             ?: return Result.failure(IllegalStateException("File sync reader is unavailable."))
         val distinctUris = uriStrings.map { it.trim() }.filter { it.isNotBlank() }.distinct()
         if (distinctUris.isEmpty()) {
@@ -1093,7 +841,7 @@ internal class GoldController(
         targetUris: Set<String>?,
         silent: Boolean
     ): Result<String> {
-        val reader = maruBridgeReader
+        val reader = savedVariablesReader
             ?: return Result.failure(IllegalStateException("File sync reader is unavailable."))
         val linked = personalStore.state.value.linkedLuaFiles
         val targets = if (targetUris == null) {
@@ -1120,23 +868,23 @@ internal class GoldController(
                 val readOutcome = runCatching { reader.readDocument(file.uriString) }
                 val read = readOutcome.getOrElse { err ->
                     if (err is SecurityException) {
-                        MaruBridgeReadResult.PermissionRevoked("Access expired — re-select file")
+                        SavedVariablesReadResult.PermissionRevoked("Access expired — re-select file")
                     } else {
-                        MaruBridgeReadResult.Unavailable(
+                        SavedVariablesReadResult.Unavailable(
                             err.localizedMessage ?: "Access expired — re-select file"
                         )
                     }
                 }
                 when (read) {
-                    is MaruBridgeReadResult.Success -> {
+                    is SavedVariablesReadResult.Success -> {
                         val snap = read.snapshot
                         val name = snap.displayName.takeIf { it.isNotBlank() } ?: file.displayName
                         val detectedFormat = SavedVariablesImportRouter.detectFormat(snap.content)
-                        val imported = importMaruBridgeLua(snap.content, silent = true)
-                        val resolvedKind = when {
-                            detectedFormat != SavedVariablesFormat.UNKNOWN -> detectedFormat.displayName
-                            imported.isSuccess -> SavedVariablesFormat.MARU_BRIDGE.displayName
-                            else -> file.detectedKind
+                        val imported = importSavedVariablesLua(snap.content, silent = true)
+                        val resolvedKind = if (detectedFormat != SavedVariablesFormat.UNKNOWN) {
+                            detectedFormat.displayName
+                        } else {
+                            null
                         }
                         if (imported.isSuccess) {
                             val syncedAt = clockMillis()
@@ -1166,14 +914,14 @@ internal class GoldController(
                             failureMessages += "$name: $errMsg"
                         }
                     }
-                    is MaruBridgeReadResult.PermissionRevoked -> {
+                    is SavedVariablesReadResult.PermissionRevoked -> {
                         val errMsg = "Access expired — re-select file"
                         personalStore.updateLinkedLuaFile(file.uriString) { cur ->
                             cur.copy(lastError = errMsg)
                         }
                         failureMessages += "${file.displayName}: $errMsg"
                     }
-                    is MaruBridgeReadResult.Unavailable -> {
+                    is SavedVariablesReadResult.Unavailable -> {
                         val normalizedErr = if (
                             read.reason.contains("could not be opened", ignoreCase = true) ||
                             read.reason.contains("revoked", ignoreCase = true) ||
@@ -1193,7 +941,12 @@ internal class GoldController(
 
             val total = targets.size
             val noun = if (total == 1) "Lua file" else "Lua files"
-            val summary = if (failureMessages.isEmpty()) {
+            val radarSuffix = if (successCount > 0) {
+                MarketAlertEngine.formatSyncAlertSummary(currentMarketRadarSummary())
+            } else {
+                null
+            }
+            val baseSummary = if (failureMessages.isEmpty()) {
                 val kindsSuffix = detectedKinds.distinct().takeIf { it.isNotEmpty() }
                     ?.joinToString(", ")
                     ?.let { " ($it)" }
@@ -1202,6 +955,11 @@ internal class GoldController(
             } else {
                 val failCount = failureMessages.size
                 "Synced $successCount/$total $noun · $failCount need${if (failCount == 1) "s" else ""} attention"
+            }
+            val summary = if (radarSuffix != null && failureMessages.isEmpty()) {
+                "$baseSummary · $radarSuffix"
+            } else {
+                baseSummary
             }
 
             localState.update { cur ->
@@ -1224,8 +982,34 @@ internal class GoldController(
 
     fun removeLinkedLuaFile(uriString: String) {
         if (uriString.isBlank()) return
-        maruBridgeReader?.releasePersistableReadPermission(uriString)
+        savedVariablesReader?.releasePersistableReadPermission(uriString)
         personalStore.removeLinkedLuaFile(uriString)
+        val remaining = personalStore.state.value.linkedLuaFiles
+        val updatedSummary = recomputeLinkedLuaSummary(remaining)
+        localState.update { cur ->
+            cur.copy(
+                linkedLuaSyncSummary = updatedSummary,
+                errorBanner = if (remaining.none { !it.lastError.isNullOrBlank() }) null else cur.errorBanner
+            )
+        }
+    }
+
+    private fun recomputeLinkedLuaSummary(files: List<LinkedLuaFile>): String? {
+        if (files.isEmpty()) return null
+        val failCount = files.count { !it.lastError.isNullOrBlank() }
+        if (failCount > 0) {
+            return "$failCount Lua file${if (failCount == 1) "" else "s"} need${if (failCount == 1) "s" else ""} attention"
+        }
+        val syncedFiles = files.filter { it.lastSyncedAtMs != null }
+        if (syncedFiles.isEmpty()) return null
+        val noun = if (files.size == 1) "Lua file" else "Lua files"
+        val kindsSuffix = files.mapNotNull { it.detectedKind?.takeIf { k -> k.isNotBlank() } }
+            .distinct()
+            .takeIf { it.isNotEmpty() }
+            ?.joinToString(", ")
+            ?.let { " ($it)" }
+            .orEmpty()
+        return "Synced ${syncedFiles.size}/${files.size} $noun$kindsSuffix"
     }
 
     fun resolveUnknownScannedMaterials(

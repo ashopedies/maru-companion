@@ -104,6 +104,42 @@ data class SyndicatorCharacterInventory(
     }
 }
 
+data class SyndicatorItemStock(
+    val bags: Int = 0,
+    val bank: Int = 0,
+    val mail: Int = 0
+) {
+    val total: Int get() = bags + bank + mail
+}
+
+/**
+ * Device-local per-character Syndicator snapshot preserving container stock counts (`bags`,
+ * `bank` = characterBank + bankTabs, `mail`) and character gold (`moneyCopper`).
+ * Always scoped strictly to a single active character — never cross-alt aggregated.
+ */
+data class SyndicatorCharacterSnapshot(
+    val characterId: String,
+    val bagsByItemId: Map<Int, Int> = emptyMap(),
+    val bankByItemId: Map<Int, Int> = emptyMap(),
+    val mailByItemId: Map<Int, Int> = emptyMap(),
+    val moneyCopper: Long = 0L,
+    val syncedAtMs: Long = 0L
+) {
+    fun stockFor(itemId: Int): SyndicatorItemStock? {
+        if (itemId <= 0) return null
+        val bags = (bagsByItemId[itemId] ?: 0).coerceAtLeast(0)
+        val bank = (bankByItemId[itemId] ?: 0).coerceAtLeast(0)
+        val mail = (mailByItemId[itemId] ?: 0).coerceAtLeast(0)
+        val total = bags + bank + mail
+        if (total <= 0) return null
+        return SyndicatorItemStock(bags = bags, bank = bank, mail = mail)
+    }
+
+    val distinctMaterialCount: Int
+        get() = (bagsByItemId.keys + bankByItemId.keys + mailByItemId.keys)
+            .count { id -> (stockFor(id)?.total ?: 0) > 0 }
+}
+
 data class SyndicatorParseResult(
     val dataVersion: Int? = null,
     val summariesVersion: Int? = null,

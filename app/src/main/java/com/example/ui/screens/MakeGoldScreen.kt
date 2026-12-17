@@ -3,8 +3,6 @@ package com.example.ui.screens
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -107,6 +105,7 @@ import com.example.domain.WatchBaselineSource
 import com.example.domain.WatchSourceKind
 import com.example.domain.WatchedItemStatus
 import com.example.domain.formatGoldCompact
+import com.example.domain.formatRelativeAge
 import com.example.domain.isAllowedDropReferenceUrl
 import com.example.domain.professionKey
 import com.example.ui.MaruUiState
@@ -160,9 +159,6 @@ fun MakeGoldScreen(
     onRecordMaterialVerdicts: (Map<String, com.example.data.MaterialVerdictObservation>) -> Unit = {},
     onToggleKnownRecipe: (String, Int, Boolean) -> Unit = { _, _, _ -> },
     onLoadItemPriceHistory: (suspend (Int) -> com.example.domain.ItemPriceHistoryRecord?)? = null,
-    onImportMaruBridgeLua: ((String) -> Unit)? = null,
-    onLinkMaruBridgeUri: ((String) -> Unit)? = null,
-    onSyncLinkedMaruBridgeNow: (() -> Unit)? = null,
     onPickLinkedLuaFiles: (() -> Unit)? = null,
     onSyncAllLinkedLuaFiles: (() -> Unit)? = null,
     onSelectRadarSensitivity: (MarketAlertSensitivity) -> Unit = {},
@@ -175,22 +171,6 @@ fun MakeGoldScreen(
     onSaveMaterialPresence: ((String, Map<Int, Int>, Set<Int>) -> Unit)? = null
 ) {
     val context = LocalContext.current
-    val luaFileLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument()
-    ) { uri ->
-        if (uri != null) {
-            if (onLinkMaruBridgeUri != null) {
-                onLinkMaruBridgeUri(uri.toString())
-            } else if (onImportMaruBridgeLua != null) {
-                val content = runCatching {
-                    context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
-                }.getOrNull()
-                if (!content.isNullOrBlank()) {
-                    onImportMaruBridgeLua(content)
-                }
-            }
-        }
-    }
     val filter = uiState.makeGoldFilter
     val activeChar = uiState.activeCharacter
     val activeProfile = uiState.activeProfessionProfile
@@ -198,15 +178,9 @@ fun MakeGoldScreen(
     val watchedIds = remember(uiState.watchedItemIds, uiState.marketRadarPrefs.pinnedItemIds) {
         uiState.watchedItemIds + uiState.marketRadarPrefs.pinnedItemIds
     }
-    val nowMs = remember(uiState.marketLastSyncedMs) { System.currentTimeMillis() }
-    var bankLastImportedMs by remember(activeChar?.id) {
-        mutableLongStateOf(
-            activeChar?.id?.let { id ->
-                context.getSharedPreferences("bank_scan_history", Context.MODE_PRIVATE).getLong(id, 0L)
-            } ?: 0L
-        )
+    val nowMs = remember(uiState.marketLastSyncedMs, uiState.activeSyndicatorSnapshot?.syncedAtMs) {
+        System.currentTimeMillis()
     }
-    val hasSavedBankSnapshot = bankLastImportedMs > 0L
 
     var craftView by remember(activeChar?.id, activeProfile?.professions) { mutableStateOf(CraftView.BUY) }
     var craftOrder by remember(activeChar?.id, craftView) { mutableStateOf(CraftOrder.GAIN) }
@@ -611,118 +585,42 @@ fun MakeGoldScreen(
                 }
             }
             if (materialView) {
-                val linkedBridge = uiState.maruBridgeLink
-                val canPickMaruBridge = onLinkMaruBridgeUri != null || onImportMaruBridgeLua != null || onPickLinkedLuaFiles != null
                 if (activeChar != null) {
-                    item("bank_import_scrolling_row") {
-                        BankImport(
-                            character = activeChar,
-                            marked = markedIds,
+                    item("active_hero_inventory_card") {
+                        ActiveHeroInventorySyncCard(
+                            characterName = activeChar.name,
+                            syndicatorSnapshot = uiState.activeSyndicatorSnapshot,
+                            linkedFileCount = uiState.linkedLuaFiles.size,
+                            isSyncing = uiState.isSyncingLinkedLuaFiles,
+                            lastSyncSummary = uiState.linkedLuaSyncSummary,
                             nowMs = nowMs,
-                            onLastImportedChanged = { bankLastImportedMs = it }
-                        ) { additions ->
-                            val existingOwned = activeProfile?.ownedMaterials.orEmpty().filterValues { it > 0 }
-                            val nextPresent = (activeProfile?.presentMaterialIds.orEmpty() + additions) - existingOwned.keys
-                            if (onSaveMaterialPresence != null) {
-                                onSaveMaterialPresence(activeChar.id, existingOwned, nextPresent)
-                            } else {
-                                onSaveProfessions(
-                                    activeChar.id,
-                                    activeProfile?.professions.orEmpty(),
-                                    activeProfile?.knownRecipeIds.orEmpty(),
-                                    existingOwned
-                                )
-                            }
-                        }
+                            onPickLinkedLuaFiles = onPickLinkedLuaFiles,
+                            onSyncAllLinkedLuaFiles = onSyncAllLinkedLuaFiles,
+                            onEditMaterials = { editMaterials = true }
+                        )
                     }
-                    if (hasSavedBankSnapshot) {
-                        item("material_recipe_filter_compact") {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .horizontalScroll(rememberScrollState())
-                                    .testTag("material_recipe_filter_row"),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                MaterialRecipeFilter.entries.forEach { chipFilter ->
-                                    FilterChip(
-                                        selected = materialRecipeFilter == chipFilter,
-                                        onClick = { materialRecipeFilter = chipFilter },
-                                        label = { Text(chipFilter.label) },
-                                        modifier = Modifier.testTag("material_filter_${chipFilter.name.lowercase()}")
-                                    )
-                                }
-                            }
-                        }
-                    } else {
-                        item("material_actions") {
-                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .horizontalScroll(rememberScrollState()),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    TextButton({ editMaterials = true }) { Text("Edit materials") }
-                                    if (canPickMaruBridge && linkedBridge == null) {
-                                        TextButton(
-                                            onClick = {
-                                                if (onPickLinkedLuaFiles != null) {
-                                                    onPickLinkedLuaFiles()
-                                                } else {
-                                                    luaFileLauncher.launch(arrayOf("*/*"))
-                                                }
-                                            },
-                                            modifier = Modifier.testTag("import_recipes_lua_button")
-                                        ) {
-                                            Text(if (onPickLinkedLuaFiles != null) "+ Link .lua files" else "Import recipes (.lua)")
-                                        }
-                                    }
-                                    if (uiState.linkedLuaFiles.isNotEmpty() && onSyncAllLinkedLuaFiles != null) {
-                                        TextButton(
-                                            onClick = onSyncAllLinkedLuaFiles,
-                                            enabled = !uiState.isSyncingLinkedLuaFiles,
-                                            modifier = Modifier.testTag("gold_sync_all_lua_button")
-                                        ) {
-                                            Text(
-                                                if (uiState.isSyncingLinkedLuaFiles) "Syncing Lua…"
-                                                else "Sync all (${uiState.linkedLuaFiles.size})"
-                                            )
-                                        }
-                                    }
-                                }
-                                if (canPickMaruBridge && linkedBridge != null) {
-                                    com.example.ui.components.MaruBridgeSyncStatusCard(
-                                        link = linkedBridge,
-                                        isSyncing = uiState.isSyncingMaruBridge,
-                                        onSyncNow = { onSyncLinkedMaruBridgeNow?.invoke() },
-                                        onChangeFile = { luaFileLauncher.launch(arrayOf("*/*")) },
-                                        testTagPrefix = "marubridge"
-                                    )
-                                }
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .horizontalScroll(rememberScrollState())
-                                        .testTag("material_recipe_filter_row"),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    MaterialRecipeFilter.entries.forEach { chipFilter ->
-                                        FilterChip(
-                                            selected = materialRecipeFilter == chipFilter,
-                                            onClick = { materialRecipeFilter = chipFilter },
-                                            label = { Text(chipFilter.label) },
-                                            modifier = Modifier.testTag("material_filter_${chipFilter.name.lowercase()}")
-                                        )
-                                    }
-                                }
+                    item("material_recipe_filter_compact") {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState())
+                                .testTag("material_recipe_filter_row"),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            MaterialRecipeFilter.entries.forEach { chipFilter ->
+                                FilterChip(
+                                    selected = materialRecipeFilter == chipFilter,
+                                    onClick = { materialRecipeFilter = chipFilter },
+                                    label = { Text(chipFilter.label) },
+                                    modifier = Modifier.testTag("material_filter_${chipFilter.name.lowercase()}")
+                                )
                             }
                         }
                     }
                 } else {
                     item("bank_import_choose_character") {
                         Button(onClick = onOpenArmory, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                            Text("Choose character to scan bank")
+                            Text("Choose character to track inventory")
                         }
                     }
                 }
@@ -747,57 +645,9 @@ fun MakeGoldScreen(
                             materialDecisions.firstOrNull { it.id == id }?.let(openMaterialSheet)
                         }
                     },
-                    recipeFilter = materialRecipeFilter
+                    recipeFilter = materialRecipeFilter,
+                    activeSyndicatorSnapshot = uiState.activeSyndicatorSnapshot
                 )
-                if (activeChar != null && hasSavedBankSnapshot) {
-                    item("material_actions") {
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                TextButton({ editMaterials = true }) { Text("Edit materials") }
-                                if (canPickMaruBridge && linkedBridge == null) {
-                                    TextButton(
-                                        onClick = {
-                                            if (onPickLinkedLuaFiles != null) {
-                                                onPickLinkedLuaFiles()
-                                            } else {
-                                                luaFileLauncher.launch(arrayOf("*/*"))
-                                            }
-                                        },
-                                        modifier = Modifier.testTag("import_recipes_lua_button")
-                                    ) {
-                                        Text(if (onPickLinkedLuaFiles != null) "+ Link .lua files" else "Import recipes (.lua)")
-                                    }
-                                }
-                                if (uiState.linkedLuaFiles.isNotEmpty() && onSyncAllLinkedLuaFiles != null) {
-                                    TextButton(
-                                        onClick = onSyncAllLinkedLuaFiles,
-                                        enabled = !uiState.isSyncingLinkedLuaFiles,
-                                        modifier = Modifier.testTag("gold_sync_all_lua_button")
-                                    ) {
-                                        Text(
-                                            if (uiState.isSyncingLinkedLuaFiles) "Syncing Lua…"
-                                            else "Sync all (${uiState.linkedLuaFiles.size})"
-                                        )
-                                    }
-                                }
-                            }
-                            if (canPickMaruBridge && linkedBridge != null) {
-                                com.example.ui.components.MaruBridgeSyncStatusCard(
-                                    link = linkedBridge,
-                                    isSyncing = uiState.isSyncingMaruBridge,
-                                    onSyncNow = { onSyncLinkedMaruBridgeNow?.invoke() },
-                                    onChangeFile = { luaFileLauncher.launch(arrayOf("*/*")) },
-                                    testTagPrefix = "marubridge"
-                                )
-                            }
-                        }
-                    }
-                }
             }
             // 4. Filter, Search, and Sort Controls (Craft view)
             if (filter.segment == MakeGoldSegment.CRAFT) {
@@ -2188,6 +2038,128 @@ private fun GoldTrendStrip(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
+    }
+}
+
+@Composable
+private fun ActiveHeroInventorySyncCard(
+    characterName: String,
+    syndicatorSnapshot: com.example.data.SyndicatorCharacterSnapshot?,
+    linkedFileCount: Int,
+    isSyncing: Boolean,
+    lastSyncSummary: String?,
+    nowMs: Long,
+    onPickLinkedLuaFiles: (() -> Unit)?,
+    onSyncAllLinkedLuaFiles: (() -> Unit)?,
+    onEditMaterials: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        border = BorderStroke(1.dp, MaterialTheme.maruColors.cardBorder),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("active_hero_inventory_card")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "$characterName's Inventory & Gold",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                if (syndicatorSnapshot?.moneyCopper != null) {
+                    Text(
+                        text = formatGoldCompact(syndicatorSnapshot.moneyCopper),
+                        style = MaterialTheme.typography.titleSmall.copy(fontFamily = maruTabularFontFamily()),
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.maruColors.coinGold,
+                        modifier = Modifier.testTag("active_hero_syndicator_gold")
+                    )
+                } else {
+                    Text(
+                        text = "No Syndicator sync",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+            val subtitle = when {
+                syndicatorSnapshot != null -> {
+                    val age = formatRelativeAge(syndicatorSnapshot.syncedAtMs, nowMs)
+                    "${syndicatorSnapshot.distinctItemCount} tracked items (bags · bank · mail) · Synced $age"
+                }
+                linkedFileCount > 0 ->
+                    "$linkedFileCount linked .lua file(s) · Tap Sync all to load $characterName's bags, bank & mail"
+                else ->
+                    "Link Syndicator.lua once to track $characterName's gold and bags, bank & mail material stock."
+            }
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            if (!lastSyncSummary.isNullOrBlank()) {
+                Text(
+                    text = lastSyncSummary,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.testTag("gold_linked_lua_summary")
+                )
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (onPickLinkedLuaFiles != null) {
+                    OutlinedButton(
+                        onClick = onPickLinkedLuaFiles,
+                        enabled = !isSyncing,
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("import_recipes_lua_button")
+                    ) {
+                        Text("+ Link .lua files")
+                    }
+                }
+                if (linkedFileCount > 0 && onSyncAllLinkedLuaFiles != null) {
+                    Button(
+                        onClick = onSyncAllLinkedLuaFiles,
+                        enabled = !isSyncing,
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("gold_sync_all_lua_button")
+                    ) {
+                        Text(if (isSyncing) "Syncing Lua…" else "Sync all ($linkedFileCount)")
+                    }
+                }
+                TextButton(
+                    onClick = onEditMaterials,
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("edit_materials_button")
+                ) {
+                    Text("Edit materials")
+                }
+            }
+        }
     }
 }
 

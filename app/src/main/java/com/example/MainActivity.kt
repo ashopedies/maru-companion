@@ -91,9 +91,6 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
@@ -183,7 +180,7 @@ private fun MaruRootApp() {
                     initialSignedInUid = existingUid,
                     upgradeScanner = com.example.data.AuctionUpgradeScan(appContext, sharedAhLedger),
                     marketHistoryStore = com.example.data.local.RoomMarketHistoryStore(localDb.maruLocalDao()),
-                    maruBridgeReader = com.example.data.ContentResolverMaruBridgeReader(appContext)
+                    savedVariablesReader = com.example.data.ContentResolverSavedVariablesReader(appContext)
                 )
             }
         }
@@ -279,34 +276,11 @@ internal fun MaruAuthGate(
 @Composable
 internal fun MaruCompanionShell(viewModel: MaruViewModel) {
     val context = LocalContext.current
-    val lifecycleOwner = LocalLifecycleOwner.current
     val coroutineScope = androidx.compose.runtime.rememberCoroutineScope()
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     var returnTab by rememberSaveable { mutableStateOf(MaruTab.CAMPFIRE) }
     var addAltRequestNonce by rememberSaveable { mutableIntStateOf(0) }
-
-    // Automatically check the linked MaruBridge.lua on launch and every foreground resume (throttled in ViewModel).
-    DisposableEffect(lifecycleOwner, viewModel) {
-        val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
-                viewModel.checkLinkedMaruBridgeAutoSync(force = false)
-            }
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose {
-            lifecycleOwner.lifecycle.removeObserver(observer)
-        }
-    }
-
-    val maruBridgeFileLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument()
-    ) { uri ->
-        if (uri != null) {
-            viewModel.linkAndImportMaruBridgeUri(uri.toString())
-        }
-    }
-
     val linkedLuaFilesLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenMultipleDocuments()
     ) { uris ->
@@ -574,9 +548,6 @@ internal fun MaruCompanionShell(viewModel: MaruViewModel) {
                                             onRecordMaterialVerdicts = viewModel::recordMaterialVerdicts,
                                             onToggleKnownRecipe = viewModel::setRecipeKnown,
                                             onLoadItemPriceHistory = viewModel::loadItemPriceHistory,
-                                            onImportMaruBridgeLua = { viewModel.importMaruBridgeLua(it) },
-                                            onLinkMaruBridgeUri = { viewModel.linkAndImportMaruBridgeUri(it) },
-                                            onSyncLinkedMaruBridgeNow = { viewModel.checkLinkedMaruBridgeAutoSync(force = true) },
                                             onPickLinkedLuaFiles = { linkedLuaFilesLauncher.launch(arrayOf("*/*")) },
                                             onSyncAllLinkedLuaFiles = { viewModel.syncAllLinkedLuaFiles() },
                                             onSelectRadarSensitivity = viewModel::setMarketAlertSensitivity,
@@ -930,10 +901,6 @@ internal fun MaruCompanionShell(viewModel: MaruViewModel) {
                     guildSearchError = uiState.guildSearchError,
                     guildSearchHasRun = uiState.guildSearchHasRun,
                     syncingGuildKey = uiState.syncingGuildKey,
-                    maruBridgeLink = uiState.maruBridgeLink,
-                    isSyncingMaruBridge = uiState.isSyncingMaruBridge,
-                    onSyncLinkedMaruBridgeNow = { viewModel.checkLinkedMaruBridgeAutoSync(force = true) },
-                    onSelectMaruBridgeFile = { maruBridgeFileLauncher.launch(arrayOf("*/*")) },
                     linkedLuaFiles = uiState.linkedLuaFiles,
                     isSyncingLinkedLuaFiles = uiState.isSyncingLinkedLuaFiles,
                     linkedLuaSyncSummary = uiState.linkedLuaSyncSummary,

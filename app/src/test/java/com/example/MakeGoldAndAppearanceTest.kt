@@ -14,11 +14,15 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.FollowedGuildRecord
-import com.example.data.MaruBridgeLuaParser
+import com.example.data.LinkedLuaFile
 import com.example.data.MaruTransferBundle
 import com.example.data.PersonalLocalState
 import com.example.data.PhoneTransferCodec
+import com.example.data.PoiseProfileSnapshot
 import com.example.data.SharedPreferencesPersonalStore
+import com.example.data.SyndicatorCharacterSnapshot
+import com.example.data.SyndicatorItemStock
+import com.example.data.SyndicatorLuaParser
 import com.example.data.TransferPreferences
 import com.example.ui.components.SettingsBottomSheet
 import com.example.ui.components.isCraftRecipeMaterialsReady
@@ -400,24 +404,26 @@ class MakeGoldAndAppearanceTest {
         assertEquals(setOf(99011), transferredMage?.presentMaterialIds)
         assertEquals(setOf(7067), transferredWar?.presentMaterialIds)
 
-        // Lua scanner keeps exact numeric counts separate from boolean/list presence markers.
-        val luaScan = MaruBridgeLuaParser.parse(
+        // Syndicator parser computes exact active-character bags + bank + mail stock totals cleanly.
+        val syndicatorScan = SyndicatorLuaParser.parse(
             """
-            MaruBridgeDB = {
-              ["Marufrost-Nighthaven"] = {
-                region = "EU",
-                name = "Marufrost",
-                faction = "Horde",
-                updatedAt = 1700000000,
-                professions = { ["Alchemy"] = 300 },
-                materials = { [99011] = 2, [99012] = true },
-                presentMaterials = { 99013 }
+            SYNDICATOR_DATA = {
+              ["Characters"] = {
+                ["Marufrost-Nighthaven"] = {
+                  details = { character = "Marufrost", realm = "Nighthaven", className = "MAGE", faction = "Horde" },
+                  money = 45000,
+                  bags = { { { itemID = 99011, itemCount = 2 } } },
+                  characterBank = { { { itemID = 99011, itemCount = 3 } } },
+                  mail = { { { itemID = 99011, itemCount = 1 } } }
+                }
               }
             }
             """.trimIndent()
         ).characters.single()
-        assertEquals(mapOf(99011 to 2), luaScan.ownedMaterials)
-        assertEquals(setOf(99012, 99013), luaScan.presentMaterialIds)
+        assertEquals(mapOf(99011 to 6), syndicatorScan.ownedMaterialCounts)
+        assertEquals(2, syndicatorScan.bagCounts[99011])
+        assertEquals(3, syndicatorScan.bankCounts[99011])
+        assertEquals(1, syndicatorScan.mailCounts[99011])
     }
 
     @Test
@@ -1046,13 +1052,34 @@ class MakeGoldAndAppearanceTest {
     }
 
     @Test
-    fun myMaterials_compactImportBankAction_opensDialogWithBothImportOptions() {
+    fun myMaterials_activeHeroInventoryCard_showsSyndicatorGoldStockAndLinkActions() {
+        val hero = warriorHero()
+        val profile = CharacterProfessionProfile(
+            characterId = hero.id,
+            professions = listOf(CharacterProfessionEntry("Alchemy", 300)),
+            ownedMaterials = mapOf(13463 to 20)
+        )
+        val snap = SyndicatorCharacterSnapshot(
+            characterId = hero.id,
+            bagsByItemId = mapOf(13463 to 12),
+            bankByItemId = mapOf(13463 to 3),
+            mailByItemId = mapOf(13463 to 5),
+            moneyCopper = 245_678L,
+            syncedAtMs = System.currentTimeMillis() - 60_000L
+        )
         val state = MaruUiState(
             region = WowRegion.EU,
             ruleset = WowRuleset.Normal,
-            activeCharacter = warriorHero(),
+            activeCharacter = hero,
+            activeProfessionProfile = profile,
+            activeSyndicatorSnapshot = snap,
+            linkedLuaFiles = listOf(
+                LinkedLuaFile(uriString = "content://doc/syn", displayName = "Syndicator.lua", detectedKind = "Syndicator")
+            ),
             makeGoldFilter = MakeGoldFilterState(segment = MakeGoldSegment.PROFESSIONS)
         )
+        var pickClicks = 0
+        var syncClicks = 0
         composeRule.setContent {
             MaruTheme {
                 MakeGoldScreen(
@@ -1063,23 +1090,73 @@ class MakeGoldAndAppearanceTest {
                     onPinFarm = {},
                     onPinCraft = {},
                     onUnpinPlan = {},
+                    onOpenArmory = {},
+                    onPickLinkedLuaFiles = { pickClicks += 1 },
+                    onSyncAllLinkedLuaFiles = { syncClicks += 1 }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("active_hero_inventory_card").assertIsDisplayed()
+        composeRule.onNodeWithTag("active_hero_syndicator_gold").assertIsDisplayed()
+        composeRule.onNodeWithTag("import_recipes_lua_button").performClick()
+        composeRule.onNodeWithTag("gold_sync_all_lua_button").performClick()
+        assertEquals(1, pickClicks)
+        assertEquals(1, syncClicks)
+
+        composeRule.onNodeWithTag("make_gold_list").performScrollToKey("material_13463")
+        composeRule.onNodeWithTag("material_stock_13463", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("20 owned · 12 bags · 3 bank · 5 mail", useUnmergedTree = true).assertIsDisplayed()
+    }
+
+    @Test
+    fun simScreen_displaysPoiseScaleBadgeAndComparisonOrEmptyWeightsNote() {
+        val hero = warriorHero()
+        val simResult = com.example.domain.SimEngine.simulate(hero, com.example.domain.SimConfig())
+        var useEmptyWeights by mutableStateOf(false)
+
+        val populatedPoise = PoiseProfileSnapshot(
+            characterId = hero.id,
+            scale = "Fury",
+            second = "Protection",
+            weightsByScale = mapOf(
+                "Fury" to mapOf("Strength" to 2.2, "Agility" to 1.4)
+            )
+        )
+        val emptyWeightsPoise = PoiseProfileSnapshot(
+            characterId = hero.id,
+            scale = "Fury",
+            second = "Protection",
+            weightsByScale = emptyMap()
+        )
+
+        composeRule.setContent {
+            MaruTheme {
+                com.example.ui.screens.SimScreen(
+                    uiState = MaruUiState(
+                        activeCharacter = hero,
+                        simResult = simResult,
+                        activePoiseSnapshot = if (useEmptyWeights) emptyWeightsPoise else populatedPoise
+                    ),
                     onOpenArmory = {}
                 )
             }
         }
         composeRule.waitForIdle()
 
-        // Verify compact action row and empty state line exist
-        composeRule.onNodeWithText("Import bank").assertIsDisplayed()
-        composeRule.onNodeWithText("Export bags & bank with /marubank").assertIsDisplayed()
-
-        // Tap Import bank to open dialog
-        composeRule.onNodeWithText("Import bank").performClick()
+        composeRule.onNodeWithTag("sim_lazy_column").performScrollToKey("gear_score_weights")
+        composeRule.onNodeWithTag("gear_poise_scale_badge", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("gear_poise_compare_toggle", useUnmergedTree = true).performClick()
         composeRule.waitForIdle()
 
-        // Verify dialog offers both actions
-        composeRule.onNodeWithText("Scan bank QR").assertIsDisplayed()
-        composeRule.onNodeWithText("Read QR from photo").assertIsDisplayed()
+        composeRule.onNodeWithTag("gear_poise_comparison_panel", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("gear_poise_weight_row_Strength", useUnmergedTree = true).assertIsDisplayed()
+
+        // Switch to empty Poise weights table and confirm explicit informational note
+        useEmptyWeights = true
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("gear_poise_empty_weights_note", useUnmergedTree = true).assertIsDisplayed()
     }
 
     @Test

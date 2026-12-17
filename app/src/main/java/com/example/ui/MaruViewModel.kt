@@ -19,13 +19,9 @@ import com.example.data.GuildMemberOwner
 import com.example.data.GuildPlanningRole
 import com.example.data.GuildRosterMemberSnapshot
 import com.example.data.InMemoryPersonalStore
-import com.example.data.DEFAULT_MARUBRIDGE_AUTO_SYNC_THROTTLE_MS
 import com.example.data.MarketFetchBundle
 import com.example.data.MarketRefreshOutcome
-import com.example.data.MaruBridgeAutoSyncOutcome
-import com.example.data.MaruBridgeDocumentReader
-import com.example.data.MaruBridgeLuaParser
-import com.example.data.MaruBridgeParseResult
+import com.example.data.SavedVariablesDocumentReader
 import com.example.data.MaruRepository
 import com.example.data.MaterialVerdictObservation
 import com.example.data.PersonalLocalState
@@ -136,9 +132,7 @@ class MaruViewModel(
     private val guildProfileFetcher: (suspend (String) -> ArmoryFetchResult)? = null,
     private val marketHistoryStore: MarketHistoryStore = InMemoryMarketHistoryStore(),
     private val wowheadReagentLookupClient: WowheadReagentLookupClient = WowheadReagentLookupClient(),
-    private val maruBridgeReader: MaruBridgeDocumentReader? = null,
-    private val maruBridgeLuaParser: (String) -> MaruBridgeParseResult = MaruBridgeLuaParser::parse,
-    private val maruBridgeAutoSyncThrottleMs: Long = DEFAULT_MARUBRIDGE_AUTO_SYNC_THROTTLE_MS
+    private val savedVariablesReader: SavedVariablesDocumentReader? = null
 ) : ViewModel() {
 
     internal fun currentClockMillis(): Long = clockMillis()
@@ -184,9 +178,7 @@ class MaruViewModel(
         onObserveHeroProfessionsAndBank = { hero, entries, ownedMaterials, nowMs ->
             observeHeroProfessionsAndBankInternal(hero, entries, ownedMaterials, nowMs)
         },
-        maruBridgeReader = maruBridgeReader,
-        maruBridgeLuaParser = maruBridgeLuaParser,
-        maruBridgeAutoSyncThrottleMs = maruBridgeAutoSyncThrottleMs
+        savedVariablesReader = savedVariablesReader
     )
 
     private val gearSimController: GearSimController = GearSimController(
@@ -442,7 +434,6 @@ class MaruViewModel(
             quickPriceSheetOpen = local.quickPriceSheetOpen,
             inspectingMarketItemId = local.inspectingMarketItemId,
             pendingCraftJump = local.pendingCraftJump,
-            isSyncingMaruBridge = local.isSyncingMaruBridge,
             isSyncingLinkedLuaFiles = local.isSyncingLinkedLuaFiles,
             linkedLuaSyncSummary = local.linkedLuaSyncSummary,
             statusMessage = local.statusMessage,
@@ -652,8 +643,9 @@ class MaruViewModel(
             isPhoneTransferBusy = backupUi.isTransferBusy,
             phoneTransferStatus = backupUi.transferStatus,
             phoneTransferError = backupUi.transferError,
-            maruBridgeLink = personal.maruBridgeLink,
             linkedLuaFiles = personal.linkedLuaFiles,
+            activeSyndicatorSnapshot = activeChar?.id?.let { personal.syndicatorSnapshots[it] },
+            activePoiseSnapshot = activeChar?.id?.let { personal.poiseSnapshots[it] },
             marketRadarPrefs = personal.marketRadar,
             watchedItems = personal.watchedItems
         )
@@ -794,7 +786,6 @@ class MaruViewModel(
                 maruGreetingHistory = personalStore.state.value.maruGreetingHistory,
                 signedInGoogleUid = initialSignedInUid?.takeIf { it.isNotBlank() },
                 cloudBackupMetadata = personalStore.state.value.cloudBackup,
-                maruBridgeLink = personalStore.state.value.maruBridgeLink,
                 linkedLuaFiles = personalStore.state.value.linkedLuaFiles,
                 marketRadarPrefs = personalStore.state.value.marketRadar,
                 watchedItems = personalStore.state.value.watchedItems
@@ -864,7 +855,6 @@ class MaruViewModel(
 
     fun syncAndCompare() {
         campfireController.syncAndCompare()
-        goldController.checkLinkedMaruBridgeAutoSync(force = false)
     }
 
     // -------------------------------------------------------------------------
@@ -918,23 +908,8 @@ class MaruViewModel(
         presentMaterialIds: Set<Int>
     ) = goldController.saveCharacterMaterials(characterId, ownedMaterials, presentMaterialIds)
 
-    fun importMaruBridgeLua(rawLua: String): Result<String> =
-        goldController.importMaruBridgeLua(rawLua)
-
-    fun linkAndImportMaruBridgeUri(uriString: String) =
-        goldController.linkAndImportMaruBridgeUri(uriString)
-
-    suspend fun linkAndImportMaruBridgeUriSuspend(uriString: String): Result<String> =
-        goldController.linkAndImportMaruBridgeUriSuspend(uriString)
-
-    fun checkLinkedMaruBridgeAutoSync(force: Boolean = false) =
-        goldController.checkLinkedMaruBridgeAutoSync(force = force)
-
-    suspend fun checkLinkedMaruBridgeAutoSyncSuspend(
-        force: Boolean = false,
-        silent: Boolean = !force
-    ): MaruBridgeAutoSyncOutcome =
-        goldController.checkLinkedMaruBridgeAutoSyncSuspend(force = force, silent = silent)
+    fun importSavedVariablesLua(rawLua: String): Result<String> =
+        goldController.importSavedVariablesLua(rawLua)
 
     fun linkAndSyncLuaUris(uriStrings: List<String>) =
         goldController.linkAndSyncLuaUris(uriStrings)
@@ -984,7 +959,6 @@ class MaruViewModel(
         faction: WowFaction = uiState.value.faction
     ) {
         goldController.refreshMarketAndNews(region, ruleset, faction)
-        goldController.checkLinkedMaruBridgeAutoSync(force = false)
     }
 
     fun setLevelingProfession(characterId: String, name: String, enabled: Boolean) =

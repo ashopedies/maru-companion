@@ -9,15 +9,15 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.InMemoryPersonalStore
+import com.example.data.LinkedLuaFile
 import com.example.data.MarketFetchBundle
 import com.example.data.MarketRefreshDiagnostics
 import com.example.data.MarketRefreshOutcome
-import com.example.data.MaruBridgeDocumentReader
-import com.example.data.MaruBridgeDocumentSnapshot
-import com.example.data.MaruBridgeLinkMetadata
-import com.example.data.MaruBridgeReadResult
 import com.example.data.MaruRepository
 import com.example.data.SaddlebagAndNewsClient
+import com.example.data.SavedVariablesDocumentReader
+import com.example.data.SavedVariablesDocumentSnapshot
+import com.example.data.SavedVariablesReadResult
 import com.example.data.SharedPreferencesPersonalStore
 import com.example.data.local.InMemoryMarketHistoryStore
 import com.example.data.local.MarketPriceObservationInput
@@ -46,8 +46,8 @@ import com.example.domain.WowRegion
 import com.example.domain.WowRuleset
 import com.example.domain.marketHistoryKey
 import com.example.ui.MaruViewModel
+import com.example.ui.components.LinkedLuaFilesCard
 import com.example.ui.components.MarketRadarCard
-import com.example.ui.components.MaruBridgeSyncStatusCard
 import com.example.ui.theme.MaruTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -332,13 +332,14 @@ class MarketAlertRadarTest {
                 snoozedUntilByItemId = mapOf(13468 to baseNowMs + 3_600_000L)
             )
         }
-        store1.saveMaruBridgeLink(
-            MaruBridgeLinkMetadata(
-                uriString = "content://drive/doc/marubridge",
-                displayName = "MaruBridge.lua",
-                lastSyncedAtEpochMs = baseNowMs,
-                lastRadarAlertCount = 2,
-                lastRadarSummary = "Radar: 1 snipe · 1 spike"
+        store1.saveLinkedLuaFiles(
+            listOf(
+                LinkedLuaFile(
+                    uriString = "content://drive/doc/syndicator",
+                    displayName = "Syndicator.lua",
+                    detectedKind = "Syndicator",
+                    lastSyncedAtMs = baseNowMs
+                )
             )
         )
 
@@ -348,10 +349,10 @@ class MarketAlertRadarTest {
         assertEquals(setOf(13468, 12811), restoredRadar.pinnedItemIds)
         assertEquals(baseNowMs + 3_600_000L, restoredRadar.snoozedUntilByItemId[13468])
 
-        val restoredLink = store2.state.value.maruBridgeLink
-        assertNotNull(restoredLink)
-        assertEquals(2, restoredLink!!.lastRadarAlertCount)
-        assertEquals("Radar: 1 snipe · 1 spike", restoredLink.lastRadarSummary)
+        val restoredFiles = store2.state.value.linkedLuaFiles
+        assertEquals(1, restoredFiles.size)
+        assertEquals("Syndicator.lua", restoredFiles.single().displayName)
+        assertEquals(baseNowMs, restoredFiles.single().lastSyncedAtMs)
     }
 
     @Test
@@ -422,46 +423,33 @@ class MarketAlertRadarTest {
         }
 
         val luaText = """
-            MaruBridgeDB = {
-                ["Vaelis-Everlook"] = {
-                    ["name"] = "Vaelis",
-                    ["realm"] = "Everlook",
-                    ["region"] = "EU",
-                    ["faction"] = "Horde",
-                    ["updatedAt"] = 1796570000,
-                    ["items"] = { [13468] = 2 },
-                    ["recipes"] = {
-                        ["Alchemy"] = {
-                            ["skill"] = 300,
-                            ["maxSkill"] = 300,
-                            ["scannedAt"] = 1796569950,
-                            ["learnedCount"] = 1,
-                            ["unlearnedCount"] = 0,
-                            ["entries"] = {
-                                {
-                                    ["name"] = "Flask of the Titans",
-                                    ["learned"] = true,
-                                    ["difficulty"] = "trivial",
-                                    ["craftedItemId"] = 13510,
-                                    ["minMade"] = 1,
-                                    ["maxMade"] = 1,
-                                    ["reagents"] = {
-                                        { ["id"] = 13468, ["name"] = "Black Lotus", ["count"] = 1 }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+            SYNDICATOR_DATA = {
+                ["Characters"] = {
+                    ["Vaelis-Everlook"] = {
+                        ["details"] = {
+                            ["character"] = "Vaelis",
+                            ["realm"] = "Everlook",
+                            ["className"] = "MAGE",
+                            ["faction"] = "Horde",
+                        },
+                        ["money"] = 250000,
+                        ["bags"] = {
+                            {
+                                { ["itemID"] = 13468, ["itemCount"] = 2 },
+                            },
+                        },
+                    },
+                },
             }
         """.trimIndent()
 
-        val reader = object : MaruBridgeDocumentReader {
+        val reader = object : SavedVariablesDocumentReader {
             override fun takePersistableReadPermission(uriString: String): Boolean = true
-            override suspend fun readDocument(uriString: String): MaruBridgeReadResult =
-                MaruBridgeReadResult.Success(
-                    MaruBridgeDocumentSnapshot(
-                        displayName = "MaruBridge.lua",
+            override fun resolveDisplayName(uriString: String): String = "Syndicator.lua"
+            override suspend fun readDocument(uriString: String): SavedVariablesReadResult =
+                SavedVariablesReadResult.Success(
+                    SavedVariablesDocumentSnapshot(
+                        displayName = "Syndicator.lua",
                         lastModifiedEpochMs = baseNowMs,
                         content = luaText,
                         contentSha256 = sha256Hex(luaText)
@@ -479,7 +467,7 @@ class MarketAlertRadarTest {
             tickIntervalMs = 0L,
             autoFetchOnInit = false,
             marketHistoryStore = historyStore,
-            maruBridgeReader = reader,
+            savedVariablesReader = reader,
             marketLoader = { region, ruleset, faction, _ ->
                 MarketFetchBundle(
                     items = mapOf(13468 to liveQuote(13468, "Black Lotus", 650_000L)),
@@ -542,14 +530,13 @@ class MarketAlertRadarTest {
             assertEquals(1, initialRadar.snipeCount)
             assertEquals(13468, initialRadar.alerts.first().itemId)
 
-            // Link & import MaruBridge.lua and verify Watch summary is surfaced
-            val syncResult = vm.linkAndImportMaruBridgeUriSuspend("content://drive/marubridge")
+            // Link & sync Syndicator.lua and verify Watch summary is surfaced
+            val syncResult = vm.linkAndSyncLuaUrisSuspend(listOf("content://drive/syndicator"))
             advanceUntilIdle()
             Shadows.shadowOf(Looper.getMainLooper()).idle()
             assertTrue(syncResult.isSuccess)
             assertTrue(syncResult.getOrThrow().contains("Watch: 1 snipe"))
-            assertEquals(1, personalStore.state.value.maruBridgeLink?.lastRadarAlertCount)
-            assertEquals("Watch: 1 snipe", personalStore.state.value.maruBridgeLink?.lastRadarSummary)
+            assertEquals("Synced 1/1 Lua file · Watch: 1 snipe", vm.uiState.value.linkedLuaSyncSummary)
 
             // Snooze, then restore via ViewModel actions
             assertTrue(vm.uiState.value.marketRadarPrefs.isPinned(13468))
@@ -605,17 +592,20 @@ class MarketAlertRadarTest {
                         onSnoozeItem = { snoozedId = it },
                         onClearSnoozes = { clearedSnoozes = true }
                     )
-                    MaruBridgeSyncStatusCard(
-                        link = MaruBridgeLinkMetadata(
-                            uriString = "content://drive/doc/1",
-                            displayName = "MaruBridge.lua",
-                            lastSyncedAtEpochMs = baseNowMs,
-                            lastRadarAlertCount = 2,
-                            lastRadarSummary = "Radar: 1 snipe · 1 spike"
+                    LinkedLuaFilesCard(
+                        linkedFiles = listOf(
+                            LinkedLuaFile(
+                                uriString = "content://drive/doc/1",
+                                displayName = "Syndicator.lua",
+                                detectedKind = "Syndicator",
+                                lastSyncedAtMs = baseNowMs
+                            )
                         ),
                         isSyncing = false,
-                        onSyncNow = {},
-                        onChangeFile = {},
+                        lastSyncSummary = "Synced 1/1 Lua file · Watch: 1 snipe · 1 spike",
+                        onLinkFiles = {},
+                        onSyncAllNow = {},
+                        onRemoveFile = {},
                         nowMs = baseNowMs + 60_000L
                     )
                 }
@@ -625,7 +615,7 @@ class MarketAlertRadarTest {
         composeRule.onNodeWithTag("market_radar_card").assertIsDisplayed()
         composeRule.onNodeWithText("Black Lotus").assertIsDisplayed()
         composeRule.onNodeWithText("Righteous Orb").assertIsDisplayed()
-        composeRule.onNodeWithTag("marubridge_radar_summary_text").assertIsDisplayed()
+        composeRule.onNodeWithTag("linked_lua_summary_text").assertIsDisplayed()
 
         composeRule.onNodeWithTag("radar_alert_row_13468").performClick()
         assertEquals(13468, inspectedId)

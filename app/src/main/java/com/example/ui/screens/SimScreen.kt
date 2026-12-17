@@ -1089,14 +1089,31 @@ fun SimScreen(
             }
         }
 
-        // 4. How gear is scored (Poise reference weights)
+        // 4. How gear is scored (Forever stat weight model + optional Poise comparison)
         item(key = "gear_score_weights") {
+            val poise = uiState.activePoiseSnapshot
+            val hasPoiseBadge = poise != null && (!poise.scale.isNullOrBlank() || !poise.second.isNullOrBlank())
+            var showPoiseCompare by rememberSaveable(activeChar.id) { mutableStateOf(false) }
+
             MaruCard(modifier = Modifier.testTag("gear_weights_card")) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     SectionHeader(
                         title = "How gear is scored",
                         subtitle = "${if (isLeveling) "Leveling" else "Endgame"} · Lv ${activeChar.level}"
                     )
+                    if (hasPoiseBadge && poise != null) {
+                        val badgeLine = listOfNotNull(
+                            poise.scale?.let { "Poise scale: $it" },
+                            poise.second?.let { "Alt: $it" }
+                        ).joinToString(" · ")
+                        Text(
+                            text = badgeLine,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.testTag("gear_poise_scale_badge")
+                        )
+                    }
                     Text(
                         text = activeScorer.profile.assumptionsNote,
                         style = MaterialTheme.typography.bodySmall,
@@ -1132,6 +1149,108 @@ fun SimScreen(
                                     fontWeight = FontWeight.SemiBold,
                                     color = MaterialTheme.colorScheme.primary
                                 )
+                            }
+                        }
+                    }
+                    if (hasPoiseBadge && poise != null) {
+                        HorizontalDivider(color = MaterialTheme.maruColors.cardBorder)
+                        TextButton(
+                            onClick = { showPoiseCompare = !showPoiseCompare },
+                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 4.dp),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("gear_poise_compare_toggle")
+                        ) {
+                            Text(
+                                text = if (showPoiseCompare) "Hide Poise comparison ▴" else "Compare Poise weights ▾",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                        if (showPoiseCompare) {
+                            val poiseWeights = poise.primaryWeights()
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                                border = BorderStroke(1.dp, MaterialTheme.maruColors.cardBorder),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("gear_poise_comparison_panel")
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    if (poiseWeights != null && poiseWeights.isNotEmpty()) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Text(
+                                                text = "Stat",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            Text(
+                                                text = "Maru",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.width(68.dp)
+                                            )
+                                            Text(
+                                                text = "Poise",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.width(68.dp)
+                                            )
+                                        }
+                                        poiseWeights.entries.forEach { (poiseStat, poiseValue) ->
+                                            val matchedMaru = findMatchingMaruWeight(poiseStat, weights)
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .testTag("gear_poise_weight_row_$poiseStat"),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Text(
+                                                    text = poiseStat,
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurface,
+                                                    modifier = Modifier.weight(1f)
+                                                )
+                                                Text(
+                                                    text = matchedMaru?.let { "%.2f".format(it) } ?: "—",
+                                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = maruTabularFontFamily()),
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    modifier = Modifier.width(68.dp)
+                                                )
+                                                Text(
+                                                    text = "%.2f".format(poiseValue),
+                                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = maruTabularFontFamily()),
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier.width(68.dp)
+                                                )
+                                            }
+                                        }
+                                        if (poise.weightsFromExportFallback) {
+                                            Text(
+                                                text = "Parsed from PoiseDB.export · Maru Forever model remains primary.",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    } else {
+                                        Text(
+                                            text = "Poise weights table is empty — showing scale tag only. Maru's WoW: Forever stat weight model remains authoritative.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.testTag("gear_poise_empty_weights_note")
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -1668,3 +1787,37 @@ internal fun gearOfferVerdictLabel(
 
 internal fun simCapSummaryTitle(statCaps: List<com.example.domain.StatCapStatus>): String =
     GearUpgradeBrowser.simCapSummaryTitle(statCaps)
+
+internal fun findMatchingMaruWeight(
+    poiseStat: String,
+    maruWeights: List<Pair<String, Double>>
+): Double? {
+    val norm = poiseStat.trim().lowercase().replace("_", "").replace(" ", "")
+    val targetPrefix = when {
+        norm in setOf("int", "intellect") -> "intellect"
+        norm in setOf("sta", "stamina") -> "stamina"
+        norm in setOf("spi", "spirit") -> "spirit"
+        norm in setOf("str", "strength") -> "strength"
+        norm in setOf("agi", "agility") -> "agility"
+        norm in setOf("ap", "attackpower") -> "attack power"
+        norm in setOf("sp", "spellpower", "spelldamage", "dmg", "damage") -> "spell damage"
+        norm in setOf("heal", "healing", "healingpower", "plusheal") -> "healing"
+        norm in setOf("mp5", "manaregen") -> "mp5"
+        norm in setOf("hit", "hitrating", "spellhit", "meleehit") -> "hit"
+        norm in setOf("crit", "critrating", "spellcrit", "meleecrit") -> "crit"
+        norm in setOf("haste", "hasterating", "spellhaste") -> "haste"
+        norm == "armor" -> "armor"
+        norm in setOf("def", "defense") -> "defense"
+        norm in setOf("dodge", "dodgerating") -> "dodge"
+        norm in setOf("parry", "parryrating") -> "parry"
+        norm in setOf("block", "blockrating") -> "block"
+        norm in setOf("blockvalue") -> "block value"
+        norm in setOf("dps", "weapondps") -> "weapon dps"
+        else -> return maruWeights.firstOrNull { (label, _) ->
+            label.lowercase().replace(" ", "") == norm
+        }?.second
+    }
+    return maruWeights.firstOrNull { (label, _) ->
+        label.lowercase() == targetPrefix || label.lowercase().startsWith("$targetPrefix ")
+    }?.second
+}

@@ -275,7 +275,8 @@ internal fun LazyListScope.materialRows(
     onInspectMaterial: ((MaterialDecision) -> Unit)? = null,
     observation: com.example.ui.components.MaruSingleObservation? = null,
     onClickObservation: ((com.example.ui.components.MaruSingleObservation) -> Unit)? = null,
-    recipeFilter: MaterialRecipeFilter = MaterialRecipeFilter.ALL
+    recipeFilter: MaterialRecipeFilter = MaterialRecipeFilter.ALL,
+    activeSyndicatorSnapshot: com.example.data.SyndicatorCharacterSnapshot? = null
 ) {
     val visibleRows = rows.filterNot {
         it.isKnownVendorOrCoal || com.example.domain.MakeGoldEngine.isVendorSourcedItem(it.id)
@@ -283,7 +284,7 @@ internal fun LazyListScope.materialRows(
     if (visibleRows.isEmpty()) {
         item("empty_materials") {
             Text(
-                text = "Scan your bank or choose Edit materials to compare selling ingredients with crafting.",
+                text = "Link Syndicator.lua or choose Edit materials to compare selling ingredients with crafting.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.testTag("gold_materials_empty")
@@ -332,7 +333,7 @@ internal fun LazyListScope.materialRows(
             val groupRows = known.filter { it.verdict == group }.sortedWith(effectiveByGain)
             if (groupRows.isNotEmpty()) {
                 item("heading_$group") { Text(group.label, style = MaterialTheme.typography.titleMedium) }
-                items(groupRows, key = { "material_${it.id}" }) { MaterialRow(it, false, false, onFarm, onInspectMaterial) }
+                items(groupRows, key = { "material_${it.id}" }) { MaterialRow(it, false, false, onFarm, onInspectMaterial, activeSyndicatorSnapshot) }
             }
         }
     } else {
@@ -342,7 +343,7 @@ internal fun LazyListScope.materialRows(
             else -> byGain
         }
         val comparator = if (recipeFilter == MaterialRecipeFilter.ALL) learnedFirst.then(baseComparator) else baseComparator
-        items(known.sortedWith(comparator), key = { "material_${it.id}" }) { MaterialRow(it, true, order == MaterialOrder.MARGIN, onFarm, onInspectMaterial) }
+        items(known.sortedWith(comparator), key = { "material_${it.id}" }) { MaterialRow(it, true, order == MaterialOrder.MARGIN, onFarm, onInspectMaterial, activeSyndicatorSnapshot) }
     }
     val unknown = filteredRows.filter { it.verdict == MaterialVerdict.UNKNOWN }.sortedWith(alpha)
     val needsQuote = unknown.filter { it.totalCount > 0 && !it.isSkillGatedOnly }
@@ -350,7 +351,7 @@ internal fun LazyListScope.materialRows(
         var open by rememberSaveable { mutableStateOf(false) }
         Column {
             TextButton({ open = !open }) { Text("Needs AH quote (${needsQuote.size}) " + if (open) "▴" else "▾") }
-            if (open) needsQuote.forEach { row -> key(row.id) { MaterialRow(row, false, false, onFarm, onInspectMaterial) } }
+            if (open) needsQuote.forEach { row -> key(row.id) { MaterialRow(row, false, false, onFarm, onInspectMaterial, activeSyndicatorSnapshot) } }
         }
     }
     val skillGated = unknown.filter { it.isSkillGatedOnly }
@@ -358,7 +359,7 @@ internal fun LazyListScope.materialRows(
         var open by rememberSaveable { mutableStateOf(false) }
         Column {
             TextButton({ open = !open }) { Text("Higher skill needed (${skillGated.size}) " + if (open) "▴" else "▾") }
-            if (open) skillGated.forEach { row -> key(row.id) { MaterialRow(row, false, false, onFarm, onInspectMaterial) } }
+            if (open) skillGated.forEach { row -> key(row.id) { MaterialRow(row, false, false, onFarm, onInspectMaterial, activeSyndicatorSnapshot) } }
         }
     }
     val otherOrVendor = unknown.filter { it.isOtherProfessionOrVendorOnly }
@@ -366,7 +367,7 @@ internal fun LazyListScope.materialRows(
         var open by rememberSaveable { mutableStateOf(false) }
         Column {
             TextButton({ open = !open }) { Text("Other professions (${otherOrVendor.size}) " + if (open) "▴" else "▾") }
-            if (open) otherOrVendor.forEach { row -> key(row.id) { MaterialRow(row, false, false, onFarm, onInspectMaterial) } }
+            if (open) otherOrVendor.forEach { row -> key(row.id) { MaterialRow(row, false, false, onFarm, onInspectMaterial, activeSyndicatorSnapshot) } }
         }
     }
     val noRecipe = unknown.filter { it.totalCount == 0 && !it.isOtherProfessionOrVendorOnly }
@@ -374,7 +375,7 @@ internal fun LazyListScope.materialRows(
         var open by rememberSaveable { mutableStateOf(false) }
         Column {
             TextButton({ open = !open }) { Text("No crafting recipe (${noRecipe.size}) " + if (open) "▴" else "▾") }
-            if (open) noRecipe.forEach { row -> key(row.id) { MaterialRow(row, false, false, onFarm, onInspectMaterial) } }
+            if (open) noRecipe.forEach { row -> key(row.id) { MaterialRow(row, false, false, onFarm, onInspectMaterial, activeSyndicatorSnapshot) } }
         }
     }
 }
@@ -386,7 +387,8 @@ private fun MaterialRow(
     showVerdict: Boolean,
     showMargin: Boolean,
     onFarm: (String) -> Unit,
-    onInspectMaterial: ((MaterialDecision) -> Unit)? = null
+    onInspectMaterial: ((MaterialDecision) -> Unit)? = null,
+    activeSyndicatorSnapshot: com.example.data.SyndicatorCharacterSnapshot? = null
 ) {
     var details by rememberSaveable(row.id) { mutableStateOf(false) }
     val best = row.best
@@ -430,50 +432,71 @@ private fun MaterialRow(
             },
             supportingContent = {
                 val decisionLine = materialDecisionSummary(row)
+                val syndicatorStock = activeSyndicatorSnapshot?.stockFor(row.id)
+                val stockSummary = syndicatorStock?.let { stock ->
+                    val parts = buildList {
+                        if (stock.bags > 0) add("${stock.bags} bags")
+                        if (stock.bank > 0) add("${stock.bank} bank")
+                        if (stock.mail > 0) add("${stock.mail} mail")
+                    }
+                    "${stock.total} owned · ${parts.joinToString(" · ")}"
+                }
                 val decisionColor = when (row.verdict) {
                     MaterialVerdict.KEEP -> MaterialTheme.maruColors.dealGreen
                     MaterialVerdict.SELL -> MaterialTheme.colorScheme.onSurface
                     MaterialVerdict.CLOSE -> MaterialTheme.colorScheme.onSurfaceVariant
                     MaterialVerdict.UNKNOWN -> MaterialTheme.colorScheme.onSurfaceVariant
                 }
-                if (best != null) {
-                    val recipeStatus = if (best.shouldShowUnlearnedBadge) {
-                        RecipeStatus.Unlearned
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    if (best != null) {
+                        val recipeStatus = if (best.shouldShowUnlearnedBadge) {
+                            RecipeStatus.Unlearned
+                        } else {
+                            RecipeStatus.Learned
+                        }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            RecipeStatusIcon(
+                                status = recipeStatus,
+                                iconSize = 14.dp,
+                                modifier = if (best.shouldShowUnlearnedBadge) {
+                                    Modifier.testTag("material_unlearned_badge_${row.id}")
+                                } else {
+                                    Modifier.testTag("material_learned_badge_${row.id}")
+                                }
+                            )
+                            Text(
+                                text = decisionLine,
+                                style = MaterialTheme.typography.bodySmall.copy(fontFamily = maruTabularFontFamily()),
+                                fontWeight = if (row.verdict == MaterialVerdict.KEEP || row.verdict == MaterialVerdict.SELL) FontWeight.Medium else FontWeight.Normal,
+                                color = decisionColor,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.testTag("material_decision_${row.id}")
+                            )
+                        }
                     } else {
-                        RecipeStatus.Learned
-                    }
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
-                    ) {
-                        RecipeStatusIcon(
-                            status = recipeStatus,
-                            iconSize = 14.dp,
-                            modifier = if (best.shouldShowUnlearnedBadge) {
-                                Modifier.testTag("material_unlearned_badge_${row.id}")
-                            } else {
-                                Modifier.testTag("material_learned_badge_${row.id}")
-                            }
-                        )
                         Text(
                             text = decisionLine,
-                            style = MaterialTheme.typography.bodySmall.copy(fontFamily = maruTabularFontFamily()),
-                            fontWeight = if (row.verdict == MaterialVerdict.KEEP || row.verdict == MaterialVerdict.SELL) FontWeight.Medium else FontWeight.Normal,
+                            style = MaterialTheme.typography.bodySmall,
                             color = decisionColor,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.testTag("material_decision_${row.id}")
                         )
                     }
-                } else {
-                    Text(
-                        text = decisionLine,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = decisionColor,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.testTag("material_decision_${row.id}")
-                    )
+                    if (stockSummary != null) {
+                        Text(
+                            text = stockSummary,
+                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = maruTabularFontFamily()),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.testTag("material_stock_${row.id}")
+                        )
+                    }
                 }
             },
             trailingContent = {
@@ -499,6 +522,19 @@ private fun MaterialRow(
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(row.name, style = MaterialTheme.typography.titleLarge)
+            activeSyndicatorSnapshot?.stockFor(row.id)?.let { stock ->
+                val parts = buildList {
+                    if (stock.bags > 0) add("${stock.bags} bags")
+                    if (stock.bank > 0) add("${stock.bank} bank")
+                    if (stock.mail > 0) add("${stock.mail} mail")
+                }
+                Text(
+                    text = "${stock.total} owned · ${parts.joinToString(" · ")}",
+                    style = MaterialTheme.typography.labelMedium.copy(fontFamily = maruTabularFontFamily()),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.testTag("material_sheet_stock_${row.id}")
+                )
+            }
             Text(
                 when {
                     row.isOtherProfessionOrVendorOnly -> materialStatusLabel(row, showVerdict = false)

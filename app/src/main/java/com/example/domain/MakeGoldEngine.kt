@@ -1095,7 +1095,7 @@ object MakeGoldEngine {
                         ?: scannedProf.skill.takeIf { it > 0 }
                         ?: 1,
                     requiresLearnedRecipe = !entry.learned,
-                    recipeSourceHint = "Scanned via MaruBridge",
+                    recipeSourceHint = "Scanned via SavedVariables",
                     reagents = liveReagents,
                     confirmedOutputQuantity = entry.minMade.coerceAtLeast(1)
                 )
