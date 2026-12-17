@@ -525,6 +525,7 @@ internal fun MaruCompanionShell(viewModel: MaruViewModel) {
                                                 onPinCampfireGreeting = viewModel::pinCampfireGreeting,
                                                 onRecordMaruGreeting = viewModel::recordMaruGreetingVisible,
                                                 onLoadItemPriceHistory = viewModel::loadItemPriceHistory,
+                                                onLinkLuaFiles = { linkedLuaFilesLauncher.launch(arrayOf("*/*")) },
                                                 nowMs = campfireNowMs,
                                                 listState = campfireListState
                                             )

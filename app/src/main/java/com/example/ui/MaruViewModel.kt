@@ -646,6 +646,7 @@ class MaruViewModel(
             linkedLuaFiles = personal.linkedLuaFiles,
             activeSyndicatorSnapshot = activeChar?.id?.let { personal.syndicatorSnapshots[it] },
             activePoiseSnapshot = activeChar?.id?.let { personal.poiseSnapshots[it] },
+            journalatorStatsSnapshot = personal.journalatorStatsSnapshot,
             marketRadarPrefs = personal.marketRadar,
             watchedItems = personal.watchedItems
         )
@@ -787,6 +788,7 @@ class MaruViewModel(
                 signedInGoogleUid = initialSignedInUid?.takeIf { it.isNotBlank() },
                 cloudBackupMetadata = personalStore.state.value.cloudBackup,
                 linkedLuaFiles = personalStore.state.value.linkedLuaFiles,
+                journalatorStatsSnapshot = personalStore.state.value.journalatorStatsSnapshot,
                 marketRadarPrefs = personalStore.state.value.marketRadar,
                 watchedItems = personalStore.state.value.watchedItems
             )

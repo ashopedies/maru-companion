@@ -228,9 +228,11 @@ internal class CampfireController(
                 val preSyndicator = startPersonal.syndicatorSnapshots[hero.id]
                 val preProf = startPersonal.professionProfiles[hero.id]
                 val prePoise = startPersonal.poiseSnapshots[hero.id]
+                val preJournalator = startPersonal.journalatorStatsSnapshot
                 val preHadSyncedLuaBefore = startPersonal.linkedLuaFiles.any { it.lastSyncedAtMs != null } ||
                     preSyndicator != null ||
-                    prePoise != null
+                    prePoise != null ||
+                    preJournalator != null
                 val priorGearBaseline = previous.gear ?: startPersonal.campfire[key]?.latest
                 val priorGearObserved = maxOf(
                     previous.gearObserved,
@@ -493,6 +495,7 @@ internal class CampfireController(
                     val postSyndicator = postPersonal.syndicatorSnapshots[hero.id]
                     val postProf = postPersonal.professionProfiles[hero.id]
                     val postPoise = postPersonal.poiseSnapshots[hero.id]
+                    val postJournalator = postPersonal.journalatorStatsSnapshot
                     val marketMap = goldController.marketAndNews.value.items
 
                     // Grounded Lua deltas strictly against pre-sync baselines
@@ -553,6 +556,16 @@ internal class CampfireController(
                     } else 0L
                     val notableGoldChange = abs(goldDeltaCopper) >= 10_000L // >= 1g
 
+                    val journalatorNewRecord = preJournalator != null &&
+                        postJournalator?.biggestSingleSale != null &&
+                        postJournalator.biggestSingleSale.copperValue > (preJournalator.biggestSingleSale?.copperValue ?: 0L)
+                    val journalatorSoldDeltaCopper = if (preJournalator != null && postJournalator != null) {
+                        (postJournalator.totalGrossSoldCopper - preJournalator.totalGrossSoldCopper).coerceAtLeast(0L)
+                    } else 0L
+                    val journalatorUnitsDelta = if (preJournalator != null && postJournalator != null) {
+                        (postJournalator.totalUnitsSold - preJournalator.totalUnitsSold).coerceAtLeast(0L)
+                    } else 0L
+
                     when {
                         poiseScaleSwitched -> {
                             luaHeadline = "Poise scale: $preScale → $postScale"
@@ -596,11 +609,29 @@ internal class CampfireController(
                             }
                             luaDestKind = CampfireDestinationKind.VIEW_GOLD
                         }
+                        journalatorNewRecord && postJournalator?.biggestSingleSale != null -> {
+                            val topSale = postJournalator.biggestSingleSale
+                            luaHeadline = "New top sale: ${topSale.itemName} (${formatGoldCompact(topSale.copperValue)})"
+                            luaReaction = "A new high-water mark in the ledger."
+                            luaDestKind = CampfireDestinationKind.VIEW_GOLD
+                        }
+                        journalatorSoldDeltaCopper >= 10_000L || journalatorUnitsDelta > 0L -> {
+                            luaHeadline = if (journalatorSoldDeltaCopper > 0L && journalatorUnitsDelta > 0L) {
+                                "Ledger +${formatGoldCompact(journalatorSoldDeltaCopper)} (+$journalatorUnitsDelta sold)"
+                            } else if (journalatorSoldDeltaCopper > 0L) {
+                                "Ledger +${formatGoldCompact(journalatorSoldDeltaCopper)} gross sold"
+                            } else {
+                                "Ledger +$journalatorUnitsDelta unit${if (journalatorUnitsDelta == 1L) "" else "s"} sold"
+                            }
+                            luaReaction = "The auction ledger keeps climbing."
+                            luaDestKind = CampfireDestinationKind.VIEW_GOLD
+                        }
                     }
 
                     luaBaselineSaved = luaHeadline == null && !luaFailed && (
                         (preSyndicator == null && postSyndicator != null) ||
                             (prePoise == null && postPoise != null) ||
+                            (preJournalator == null && postJournalator != null) ||
                             (preProf == null && postProf != null && !preHadSyncedLuaBefore)
                         )
                 }

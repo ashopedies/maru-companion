@@ -70,7 +70,7 @@ fun LinkedLuaFilesCard(
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Text(
-                text = "Link Syndicator.lua, TrainerSpells.lua, and Poise.lua once, then tap Sync all now whenever you want fresh data. If they live under Google Drive → My Computer, Star them once in Drive so Android's picker shows them.",
+                text = "Link Syndicator.lua, TrainerSpells.lua, Poise.lua, and Journalator_Statistics.lua once, then tap Sync all now whenever you want fresh data. If they live under Google Drive → My Computer, Star them once in Drive so Android's picker shows them.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.testTag("${testTagPrefix}_helper_note")

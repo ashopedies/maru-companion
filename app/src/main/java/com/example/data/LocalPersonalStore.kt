@@ -116,6 +116,7 @@ data class PersonalLocalState(
     val linkedLuaFiles: List<LinkedLuaFile> = emptyList(),
     val syndicatorSnapshots: Map<String, SyndicatorCharacterSnapshot> = emptyMap(),
     val poiseSnapshots: Map<String, PoiseProfileSnapshot> = emptyMap(),
+    val journalatorStatsSnapshot: JournalatorStatsSnapshot? = null,
     val marketRadar: MarketRadarPreferences = MarketRadarPreferences(),
     val watchedItems: List<WatchedItemRecord> = emptyList()
 ) {
@@ -241,6 +242,7 @@ interface PersonalStore {
     fun removeLinkedLuaFile(uriString: String) {}
     fun saveSyndicatorSnapshot(snapshot: SyndicatorCharacterSnapshot) {}
     fun savePoiseProfileSnapshot(snapshot: PoiseProfileSnapshot) {}
+    fun saveJournalatorStatsSnapshot(snapshot: JournalatorStatsSnapshot?) {}
     fun updateMarketRadar(transform: (MarketRadarPreferences) -> MarketRadarPreferences) {}
     fun saveWatchedItem(record: WatchedItemRecord) {}
     fun removeWatchedItem(itemId: Int) {}
@@ -684,6 +686,10 @@ class InMemoryPersonalStore(
         _state.update { cur ->
             cur.copy(poiseSnapshots = cur.poiseSnapshots + (snapshot.characterId to snapshot))
         }
+    }
+
+    override fun saveJournalatorStatsSnapshot(snapshot: JournalatorStatsSnapshot?) {
+        _state.update { cur -> cur.copy(journalatorStatsSnapshot = snapshot) }
     }
 
     override fun updateMarketRadar(transform: (MarketRadarPreferences) -> MarketRadarPreferences) {
@@ -1281,6 +1287,17 @@ class SharedPreferencesPersonalStore(
             .apply()
     }
 
+    override fun saveJournalatorStatsSnapshot(snapshot: JournalatorStatsSnapshot?) {
+        _state.update { cur -> cur.copy(journalatorStatsSnapshot = snapshot) }
+        val editor = prefs.edit()
+        if (snapshot == null) {
+            editor.remove(KEY_JOURNALATOR_STATS_SNAPSHOT)
+        } else {
+            editor.putString(KEY_JOURNALATOR_STATS_SNAPSHOT, encodeJournalatorStatsSnapshotJson(snapshot))
+        }
+        editor.apply()
+    }
+
     override fun updateMarketRadar(transform: (MarketRadarPreferences) -> MarketRadarPreferences) {
         val current = _state.value
         val updated = transform(current.marketRadar)
@@ -1611,6 +1628,9 @@ class SharedPreferencesPersonalStore(
             linkedLuaFiles = decodeLinkedLuaFilesJson(prefs.getString(KEY_LINKED_LUA_FILES, null)),
             syndicatorSnapshots = decodeSyndicatorSnapshotsJson(prefs.getString(KEY_SYNDICATOR_SNAPSHOTS, null)),
             poiseSnapshots = decodePoiseSnapshotsJson(prefs.getString(KEY_POISE_SNAPSHOTS, null)),
+            journalatorStatsSnapshot = decodeJournalatorStatsSnapshotJson(
+                prefs.getString(KEY_JOURNALATOR_STATS_SNAPSHOT, null)
+            ),
             marketRadar = resolvedRadar,
             watchedItems = resolvedWatched
         )
@@ -2283,6 +2303,80 @@ class SharedPreferencesPersonalStore(
         }.getOrDefault(emptyMap())
     }
 
+    private fun encodeJournalatorMilestoneJson(milestone: JournalatorItemMilestone): JSONObject =
+        JSONObject()
+            .put("itemKey", milestone.itemKey)
+            .put("itemId", milestone.itemId ?: JSONObject.NULL)
+            .put("itemName", milestone.itemName)
+            .put("copperValue", milestone.copperValue)
+            .put("unitCount", milestone.unitCount)
+            .put("successes", milestone.successes)
+            .put("failures", milestone.failures)
+
+    private fun decodeJournalatorMilestoneJson(obj: JSONObject?): JournalatorItemMilestone? {
+        if (obj == null) return null
+        val itemName = obj.optString("itemName").trim().takeIf { it.isNotEmpty() && it != "null" } ?: return null
+        val itemKey = obj.optString("itemKey").trim().ifBlank { itemName }
+        val itemId = if (!obj.has("itemId") || obj.isNull("itemId")) {
+            null
+        } else {
+            obj.optInt("itemId", 0).takeIf { it > 0 }
+        }
+        return JournalatorItemMilestone(
+            itemKey = itemKey,
+            itemId = itemId,
+            itemName = itemName,
+            copperValue = obj.optLong("copperValue", 0L).coerceAtLeast(0L),
+            unitCount = obj.optLong("unitCount", 0L).coerceAtLeast(0L),
+            successes = obj.optLong("successes", 0L).coerceAtLeast(0L),
+            failures = obj.optLong("failures", 0L).coerceAtLeast(0L)
+        )
+    }
+
+    private fun encodeJournalatorStatsSnapshotJson(snapshot: JournalatorStatsSnapshot): String {
+        val bucketsArr = JSONArray()
+        snapshot.realmBuckets.filter { it.isNotBlank() }.distinct().forEach { bucketsArr.put(it) }
+        return JSONObject()
+            .put("totalGrossSoldCopper", snapshot.totalGrossSoldCopper)
+            .put("totalUnitsSold", snapshot.totalUnitsSold)
+            .put("totalSpentCopper", snapshot.totalSpentCopper)
+            .put("totalUnitsBought", snapshot.totalUnitsBought)
+            .put("distinctTrackedItems", snapshot.distinctTrackedItems)
+            .put("realmBuckets", bucketsArr)
+            .put("biggestSingleSale", snapshot.biggestSingleSale?.let(::encodeJournalatorMilestoneJson) ?: JSONObject.NULL)
+            .put("topVolumeStaple", snapshot.topVolumeStaple?.let(::encodeJournalatorMilestoneJson) ?: JSONObject.NULL)
+            .put("cleanSheetHighlight", snapshot.cleanSheetHighlight?.let(::encodeJournalatorMilestoneJson) ?: JSONObject.NULL)
+            .put("syncedAtMs", snapshot.syncedAtMs)
+            .toString()
+    }
+
+    private fun decodeJournalatorStatsSnapshotJson(raw: String?): JournalatorStatsSnapshot? {
+        if (raw.isNullOrBlank()) return null
+        return runCatching {
+            val obj = JSONObject(raw)
+            val buckets = buildList {
+                obj.optJSONArray("realmBuckets")?.let { arr ->
+                    for (i in 0 until arr.length()) {
+                        val b = arr.optString(i).trim()
+                        if (b.isNotEmpty() && b != "null") add(b)
+                    }
+                }
+            }.distinct()
+            JournalatorStatsSnapshot(
+                totalGrossSoldCopper = obj.optLong("totalGrossSoldCopper", 0L).coerceAtLeast(0L),
+                totalUnitsSold = obj.optLong("totalUnitsSold", 0L).coerceAtLeast(0L),
+                totalSpentCopper = obj.optLong("totalSpentCopper", 0L).coerceAtLeast(0L),
+                totalUnitsBought = obj.optLong("totalUnitsBought", 0L).coerceAtLeast(0L),
+                distinctTrackedItems = obj.optInt("distinctTrackedItems", 0).coerceAtLeast(0),
+                realmBuckets = buckets,
+                biggestSingleSale = decodeJournalatorMilestoneJson(obj.optJSONObject("biggestSingleSale")),
+                topVolumeStaple = decodeJournalatorMilestoneJson(obj.optJSONObject("topVolumeStaple")),
+                cleanSheetHighlight = decodeJournalatorMilestoneJson(obj.optJSONObject("cleanSheetHighlight")),
+                syncedAtMs = obj.optLong("syncedAtMs", 0L).coerceAtLeast(0L)
+            )
+        }.getOrNull()
+    }
+
     private fun encodeMarketRadarPreferences(prefsModel: MarketRadarPreferences): String {
         val pinnedArr = JSONArray()
         prefsModel.pinnedItemIds.filter { it > 0 }.sorted().forEach { pinnedArr.put(it) }
@@ -2406,6 +2500,7 @@ class SharedPreferencesPersonalStore(
         private const val KEY_LINKED_LUA_FILES = "linked_lua_files_json"
         private const val KEY_SYNDICATOR_SNAPSHOTS = "syndicator_snapshots_json"
         private const val KEY_POISE_SNAPSHOTS = "poise_snapshots_json"
+        private const val KEY_JOURNALATOR_STATS_SNAPSHOT = "journalator_stats_snapshot_json"
         private const val KEY_MARKET_RADAR_PREFS = "market_radar_prefs_json"
         private const val KEY_MAIN_CHARACTER_ID = "roster_main_character_id"
         private const val KEY_CHARACTER_ORDER = "roster_character_order_json"

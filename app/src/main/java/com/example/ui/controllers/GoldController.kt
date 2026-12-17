@@ -2,6 +2,7 @@ package com.example.ui.controllers
 
 import android.net.Uri
 import com.example.data.AhLedgerMarket
+import com.example.data.JournalatorStatisticsParseResult
 import com.example.data.LinkedLuaFile
 import com.example.data.MarketFetchBundle
 import com.example.data.MarketRefreshOutcome
@@ -571,11 +572,15 @@ internal class GoldController(
             is SavedVariablesImportResult.Syndicator -> importSyndicatorLua(routed.data, silent)
             is SavedVariablesImportResult.TrainerSpells -> importTrainerSpellsLua(routed.data, silent)
             is SavedVariablesImportResult.Poise -> importPoiseLua(routed.data, silent)
+            is SavedVariablesImportResult.JournalatorStatistics -> importJournalatorStatisticsLua(routed.data, silent)
             is SavedVariablesImportResult.Unsupported -> {
-                val msg = if (routed.isLegacyMaruBridge) {
-                    "MaruBridge.lua is retired. Please link Syndicator.lua, TrainerSpells.lua, or Poise.lua instead."
-                } else {
-                    "No supported SavedVariables data (Syndicator, TrainerSpells, or Poise) found in that .lua file."
+                val msg = when {
+                    routed.isLegacyMaruBridge ->
+                        "MaruBridge.lua is retired. Please link Syndicator.lua, TrainerSpells.lua, Poise.lua, or Journalator_Statistics.lua instead."
+                    routed.isIgnoredJournalatorArchive ->
+                        "Journalator.lua archive data is ignored. Link Journalator_Statistics.lua instead."
+                    else ->
+                        "No supported SavedVariables data (Syndicator, TrainerSpells, Poise, or Journalator_Statistics) found in that .lua file."
                 }
                 if (!silent) {
                     localState.update { it.copy(errorBanner = msg) }
@@ -815,6 +820,26 @@ internal class GoldController(
         return Result.success(summary)
     }
 
+    private fun importJournalatorStatisticsLua(
+        parsed: JournalatorStatisticsParseResult,
+        silent: Boolean
+    ): Result<String> {
+        val syncedAtMs = clockMillis()
+        val snapshot = parsed.toSnapshot(
+            syncedAtMs = syncedAtMs,
+            verifiedNamesById = personalStore.state.value.verifiedEnglishItemNames,
+            marketItems = marketAndNews.value.items
+        )
+        personalStore.saveJournalatorStatsSnapshot(snapshot)
+        val summary = if (snapshot.hasAnyActivity) {
+            "Imported Journalator stats (${formatGoldCompact(snapshot.totalGrossSoldCopper)} sold across ${snapshot.distinctTrackedItems} item${if (snapshot.distinctTrackedItems == 1) "" else "s"})."
+        } else {
+            "Read Journalator_Statistics.lua (no cumulative auction stats yet)."
+        }
+        if (!silent) localState.update { it.copy(statusMessage = summary, errorBanner = null) }
+        return Result.success(summary)
+    }
+
     fun linkAndSyncLuaUris(uriStrings: List<String>) {
         scope.launch {
             linkAndSyncLuaUrisSuspend(uriStrings)
@@ -882,6 +907,7 @@ internal class GoldController(
             var successCount = 0
             val detectedKinds = mutableListOf<String>()
             val failureMessages = mutableListOf<String>()
+            var journalatorSummaryPart: String? = null
 
             targets.forEach { file ->
                 val readOutcome = runCatching { reader.readDocument(file.uriString) }
@@ -918,6 +944,14 @@ internal class GoldController(
                             successCount += 1
                             if (!resolvedKind.isNullOrBlank()) {
                                 detectedKinds += resolvedKind
+                            }
+                            if (detectedFormat == SavedVariablesFormat.JOURNALATOR_STATISTICS) {
+                                val jSnap = personalStore.state.value.journalatorStatsSnapshot
+                                journalatorSummaryPart = if (jSnap != null && jSnap.hasAnyActivity) {
+                                    "Journalator: ${formatGoldCompact(jSnap.totalGrossSoldCopper)} sold (${jSnap.totalUnitsSold} units)"
+                                } else {
+                                    "Journalator synced"
+                                }
                             }
                         } else {
                             val errMsg = imported.exceptionOrNull()?.message
@@ -971,8 +1005,12 @@ internal class GoldController(
                 val failCount = failureMessages.size
                 "Synced $successCount/$total $noun · $failCount need${if (failCount == 1) "s" else ""} attention"
             }
-            val summary = if (radarSuffix != null && failureMessages.isEmpty()) {
-                "$baseSummary · $radarSuffix"
+            val extraParts = buildList {
+                if (journalatorSummaryPart != null) add(journalatorSummaryPart!!)
+                if (radarSuffix != null && failureMessages.isEmpty()) add(radarSuffix)
+            }
+            val summary = if (extraParts.isNotEmpty()) {
+                "$baseSummary · ${extraParts.joinToString(" · ")}"
             } else {
                 baseSummary
             }

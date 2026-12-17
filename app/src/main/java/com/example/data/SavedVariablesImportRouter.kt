@@ -4,6 +4,7 @@ enum class SavedVariablesFormat(val displayName: String) {
     SYNDICATOR("Syndicator"),
     TRAINER_SPELLS("TrainerSpells"),
     POISE("Poise"),
+    JOURNALATOR_STATISTICS("Journalator"),
     UNKNOWN("Unknown")
 }
 
@@ -22,9 +23,14 @@ sealed interface SavedVariablesImportResult {
         override val format: SavedVariablesFormat = SavedVariablesFormat.POISE
     }
 
+    data class JournalatorStatistics(val data: JournalatorStatisticsParseResult) : SavedVariablesImportResult {
+        override val format: SavedVariablesFormat = SavedVariablesFormat.JOURNALATOR_STATISTICS
+    }
+
     data class Unsupported(
         val detectedTopLevelKeys: Set<String>,
-        val isLegacyMaruBridge: Boolean = false
+        val isLegacyMaruBridge: Boolean = false,
+        val isIgnoredJournalatorArchive: Boolean = false
     ) : SavedVariablesImportResult {
         override val format: SavedVariablesFormat = SavedVariablesFormat.UNKNOWN
     }
@@ -32,8 +38,10 @@ sealed interface SavedVariablesImportResult {
 
 /**
  * Auto-detects WoW: Forever SavedVariables `.lua` files (`SYNDICATOR_DATA` / `SYNDICATOR_SUMMARIES`,
- * `TrainerSpells_Global` / `TrainerSpells_Data` / `TrainerSpells_ProfessionData`, and `PoiseDB`)
- * and routes them to the matching parser. Legacy `MaruBridgeDB` files are flagged as unsupported.
+ * `TrainerSpells_Global` / `TrainerSpells_Data` / `TrainerSpells_ProfessionData`, `PoiseDB`, and
+ * `JOURNALATOR_STATISTICS`) and routes them to the matching parser. Legacy `MaruBridgeDB` files and
+ * compressed `Journalator.lua` (`JOURNALATOR_ARCHIVE` / `JOURNALATOR_CONFIG`) files are flagged as
+ * unsupported without crashing.
  */
 object SavedVariablesImportRouter {
 
@@ -44,16 +52,37 @@ object SavedVariablesImportRouter {
         "TrainerSpells_ProfessionData"
     )
     private val POISE_KEYS = setOf("PoiseDB")
+    private val JOURNALATOR_STATS_KEYS = setOf("JOURNALATOR_STATISTICS")
+    private val SUPPORTED_TOP_LEVEL_REGEX = Regex(
+        """(?m)^\s*(?:local\s+)?(SYNDICATOR_DATA|SYNDICATOR_SUMMARIES|TrainerSpells_Global|TrainerSpells_Data|TrainerSpells_ProfessionData|PoiseDB|JOURNALATOR_STATISTICS)\s*="""
+    )
 
     fun detectFormat(rawLua: String): SavedVariablesFormat {
         if (rawLua.isBlank()) return SavedVariablesFormat.UNKNOWN
-        val assignments = LuaTableReader(rawLua).parseTopLevelAssignments()
+        if (isIgnoredJournalatorArchiveOnly(rawLua)) return SavedVariablesFormat.UNKNOWN
+        val assignments = runCatching {
+            LuaTableReader(rawLua).parseTopLevelAssignments()
+        }.getOrElse { return SavedVariablesFormat.UNKNOWN }
         return detectFormatFromKeys(assignments.keys)
     }
 
     fun parse(rawLua: String): SavedVariablesImportResult {
         if (rawLua.isBlank()) return SavedVariablesImportResult.Unsupported(emptySet())
-        val assignments = LuaTableReader(rawLua).parseTopLevelAssignments()
+        val archiveKeys = JournalatorStatisticsLuaParser.detectIgnoredArchiveKeys(rawLua)
+        if (archiveKeys.isNotEmpty() && !SUPPORTED_TOP_LEVEL_REGEX.containsMatchIn(rawLua)) {
+            return SavedVariablesImportResult.Unsupported(
+                detectedTopLevelKeys = archiveKeys,
+                isIgnoredJournalatorArchive = true
+            )
+        }
+        val assignments = runCatching {
+            LuaTableReader(rawLua).parseTopLevelAssignments()
+        }.getOrElse {
+            return SavedVariablesImportResult.Unsupported(
+                detectedTopLevelKeys = archiveKeys,
+                isIgnoredJournalatorArchive = archiveKeys.isNotEmpty()
+            )
+        }
         if (assignments.isEmpty()) return SavedVariablesImportResult.Unsupported(emptySet())
         return when (detectFormatFromKeys(assignments.keys)) {
             SavedVariablesFormat.SYNDICATOR ->
@@ -62,22 +91,38 @@ object SavedVariablesImportRouter {
                 SavedVariablesImportResult.TrainerSpells(TrainerSpellsLuaParser.parseAssignments(assignments))
             SavedVariablesFormat.POISE ->
                 SavedVariablesImportResult.Poise(PoiseLuaParser.parseAssignments(assignments))
+            SavedVariablesFormat.JOURNALATOR_STATISTICS ->
+                SavedVariablesImportResult.JournalatorStatistics(
+                    JournalatorStatisticsLuaParser.parseAssignments(
+                        assignments = assignments,
+                        ignoredArchiveDetected = archiveKeys.isNotEmpty()
+                    )
+                )
             SavedVariablesFormat.UNKNOWN -> {
                 val isLegacy = assignments.keys.any {
                     it == "MaruBridgeDB" || it.contains("MaruBridge", ignoreCase = true)
                 }
+                val isArchive = archiveKeys.isNotEmpty() || assignments.keys.any {
+                    it == "JOURNALATOR_ARCHIVE" || it == "JOURNALATOR_CONFIG" || it == "JOURNALATOR_LOGS"
+                }
                 SavedVariablesImportResult.Unsupported(
                     detectedTopLevelKeys = assignments.keys,
-                    isLegacyMaruBridge = isLegacy
+                    isLegacyMaruBridge = isLegacy,
+                    isIgnoredJournalatorArchive = isArchive
                 )
             }
         }
     }
 
+    private fun isIgnoredJournalatorArchiveOnly(rawLua: String): Boolean =
+        JournalatorStatisticsLuaParser.detectIgnoredArchiveKeys(rawLua).isNotEmpty() &&
+            !SUPPORTED_TOP_LEVEL_REGEX.containsMatchIn(rawLua)
+
     private fun detectFormatFromKeys(keys: Set<String>): SavedVariablesFormat = when {
         keys.any { it in SYNDICATOR_KEYS } -> SavedVariablesFormat.SYNDICATOR
         keys.any { it in TRAINER_SPELLS_KEYS } -> SavedVariablesFormat.TRAINER_SPELLS
         keys.any { it in POISE_KEYS } -> SavedVariablesFormat.POISE
+        keys.any { it in JOURNALATOR_STATS_KEYS } -> SavedVariablesFormat.JOURNALATOR_STATISTICS
         else -> SavedVariablesFormat.UNKNOWN
     }
 }

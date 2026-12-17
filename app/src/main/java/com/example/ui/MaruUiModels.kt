@@ -7,6 +7,7 @@ import com.example.data.CampfireSync
 import com.example.data.CloudBackupMetadata
 import com.example.data.FollowedGuildRecord
 import com.example.data.GuildRosterMemberSnapshot
+import com.example.data.JournalatorStatsSnapshot
 import com.example.data.LinkedLuaFile
 import com.example.data.MarketRefreshDiagnostics
 import com.example.data.PoiseProfileSnapshot
@@ -122,6 +123,7 @@ data class MaruUiState(
     val linkedLuaSyncSummary: String? = null,
     val activeSyndicatorSnapshot: SyndicatorCharacterSnapshot? = null,
     val activePoiseSnapshot: PoiseProfileSnapshot? = null,
+    val journalatorStatsSnapshot: JournalatorStatsSnapshot? = null,
     val ahUpgradeScan: com.example.data.UpgradeScanResult? = null,
     val isAhUpgradeScanFromFullIndex: Boolean = false,
     val isScanningAhUpgrades: Boolean = false,
