@@ -1,7 +1,9 @@
 package com.example
 
 import android.content.Context
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.CompositionLocalProvider
@@ -629,6 +631,60 @@ class HearthLedgerCampfireTest {
             "Expected price row (${priceBounds.top}) to render below item name (${nameBounds.bottom})",
             priceBounds.top >= nameBounds.bottom
         )
+    }
+
+    @Test
+    fun standard_phone_suffixed_gear_names_keep_consistent_top_right_price_placement() {
+        composeRule.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(density = 2f, fontScale = 1.0f)) {
+                MaruTheme(darkTheme = true) {
+                    Column(
+                        modifier = Modifier.width(340.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        HearthItemSummaryRow(
+                            name = "Royal Boots of the Gorilla",
+                            slot = GearSlot.FEET,
+                            rarity = ItemRarity.UNCOMMON,
+                            subtitle = "Replaces Cavalier's Boots",
+                            priceCopper = 35_000L,
+                            marketLabel = "EU PvP",
+                            quoteAgeLabel = "14m ago",
+                            pointsDeltaLabel = "+4.2%"
+                        )
+                        HearthItemSummaryRow(
+                            name = "Windchaser Footpads of the Gorilla",
+                            slot = GearSlot.FEET,
+                            rarity = ItemRarity.UNCOMMON,
+                            subtitle = "Replaces Cavalier's Boots",
+                            priceCopper = 42_000L,
+                            marketLabel = "EU PvP",
+                            quoteAgeLabel = "14m ago",
+                            pointsDeltaLabel = "+5.1%"
+                        )
+                    }
+                }
+            }
+        }
+
+        composeRule.onAllNodesWithTag("hearth_item_price_below").assertCountEquals(0)
+        val trailingPrices = composeRule.onAllNodesWithTag("hearth_item_price_trailing")
+        trailingPrices.assertCountEquals(2)
+        val names = composeRule.onAllNodesWithTag("hearth_item_name")
+        names.assertCountEquals(2)
+
+        for (i in 0..1) {
+            val nameBounds = names[i].assertIsDisplayed().getUnclippedBoundsInRoot()
+            val priceBounds = trailingPrices[i].assertIsDisplayed().getUnclippedBoundsInRoot()
+            assertTrue(
+                "Expected trailing price block #$i (${priceBounds.left}) to stay to the right of item name (${nameBounds.right})",
+                priceBounds.left >= nameBounds.right
+            )
+            assertTrue(
+                "Expected trailing price block #$i (${priceBounds.top}) to align top-right rather than stacking below (${nameBounds.bottom})",
+                priceBounds.top < nameBounds.bottom
+            )
+        }
     }
 
     @Test

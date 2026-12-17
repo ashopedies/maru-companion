@@ -404,8 +404,9 @@ fun HearthItemIcon(
 
 /**
  * Shared responsive item header row used across Campfire, Gear, Gold, Market, and the Item Sheet.
- * Automatically moves the price and market/quote age below the item name when space is tight
- * (narrow phone width, enlarged system text, or long localized item names).
+ * Automatically moves the price and market/quote age below the item name only when layout space
+ * is constrained (narrow phone width or enlarged system text), keeping consistent card alignment
+ * across varying item title lengths.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -434,8 +435,7 @@ fun HearthItemSummaryRow(
         val hasPriceBlock = (priceCopper != null) || !marketLabel.isNullOrBlank() || !quoteAgeLabel.isNullOrBlank()
         val stackPriceBelow = hasPriceBlock && (
             maxWidth < 290.dp ||
-                fontScale >= 1.2f ||
-                name.length > 26
+                fontScale >= 1.2f
             )
 
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -460,7 +460,7 @@ fun HearthItemSummaryRow(
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold,
                         color = qualityColor,
-                        maxLines = if (stackPriceBelow) 4 else 2,
+                        maxLines = if (stackPriceBelow) 4 else 3,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.testTag("hearth_item_name")
                     )
@@ -525,7 +525,8 @@ fun HearthItemSummaryRow(
                         priceCopper = priceCopper,
                         marketLabel = marketLabel,
                         quoteAgeLabel = quoteAgeLabel,
-                        stackedBelow = false
+                        stackedBelow = false,
+                        modifier = Modifier.testTag("hearth_item_price_trailing")
                     )
                 }
             }
