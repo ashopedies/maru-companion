@@ -1082,7 +1082,7 @@ class MakeGoldAndAppearanceTest {
             readiness = OpportunityReadiness.READY_NOW,
             readinessReason = "Ready to craft",
             crossProfessionNote = null,
-            demand = DemandAssessment(DemandStatus.MEDIUM_DEMAND, "Medium"),
+            demand = DemandAssessment(DemandStatus.MODERATE_DEMAND, "Moderate"),
             outputPerBatch = 1,
             finishedUnitBuyoutCopper = 50_000L,
             grossProceedsCopper = 50_000L,
