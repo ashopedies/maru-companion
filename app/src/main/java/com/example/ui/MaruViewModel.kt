@@ -692,7 +692,13 @@ class MaruViewModel(
         )
         val activeChar = state.activeCharacter
         val scanKey = activeChar?.let {
-            gearSimController.upgradeScanKey(it, state.simConfig, state.activePlayIntent, state.savedArmoryProfile)
+            gearSimController.upgradeScanKey(
+                it,
+                state.simConfig,
+                state.activePlayIntent,
+                state.savedArmoryProfile,
+                state.activePoiseSnapshot
+            )
         }
         val fullScan = scanKey?.let { scanState.scansByKey[it] }
         val fallbackScan = if (fullScan == null && activeChar != null && state.marketItems.isNotEmpty()) {
@@ -702,7 +708,8 @@ class MaruViewModel(
                 saved = state.savedArmoryProfile,
                 intent = state.activePlayIntent,
                 marketItems = state.marketItems,
-                observedFallbackMs = state.marketLastSyncedMs
+                observedFallbackMs = state.marketLastSyncedMs,
+                poiseSnapshot = state.activePoiseSnapshot
             )
         } else null
         val effectiveScan = fullScan ?: fallbackScan

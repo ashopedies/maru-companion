@@ -121,9 +121,9 @@ fun isVerifiedAhGearOffer(
 }
 
 private val auctionOfferComparator: Comparator<UpgradeCandidateResult> =
-    compareByDescending<UpgradeCandidateResult> { !it.isUnverifiedRandomSuffixGuess }
-        .thenByDescending { it.gainPerGold }
+    compareByDescending<UpgradeCandidateResult> { it.gainPerGold }
         .thenByDescending { it.metricDelta }
+        .thenByDescending { !it.isUnverifiedRandomSuffixGuess }
         .thenBy { it.item.itemId }
 
 /**
@@ -174,10 +174,11 @@ fun scoreCatalogAhGearOffers(
     saved: SavedArmoryProfileRecord?,
     intent: CharacterPlayIntent,
     marketItems: Map<Int, MarketItemSnapshot>,
-    observedFallbackMs: Long = 0L
+    observedFallbackMs: Long = 0L,
+    poiseSnapshot: PoiseProfileSnapshot? = null
 ): UpgradeScanResult? {
     val matchingSaved = matchingScoreProfile(character, saved)
-    val scorer = gearScoreFor(character, config, matchingSaved, intent)
+    val scorer = gearScoreFor(character, config, matchingSaved, intent, poiseSnapshot)
     val equipment = character.equippedItems.associateBy { it.slot }
     val verifiedOffers = mutableListOf<UpgradeCandidateResult>()
     val unverifiedOffers = mutableListOf<UpgradeCandidateResult>()
@@ -358,16 +359,47 @@ internal fun talentNamesOf(saved: SavedArmoryProfileRecord?): Map<String, Int> {
     }
 }
 
+internal fun poiseWeightOverrideFor(
+    character: ForeverCharacter,
+    poiseSnapshot: PoiseProfileSnapshot?
+): PoiseWeightOverride? {
+    if (poiseSnapshot == null) return null
+    val preferredSpec = character.spec.takeIf { it.isNotBlank() }?.let {
+        ItemDisplayResolver.canonicalSpecName(it)
+            .takeUnless { s -> s.equals("Unknown", ignoreCase = true) }
+    }
+    val (scaleName, rawWeights) = poiseSnapshot.resolvedPrimaryScaleAndWeights(preferredSpec) ?: return null
+    return PoiseWeightOverride(
+        scaleName = scaleName,
+        rawWeights = rawWeights,
+        fromExportFallback = poiseSnapshot.weightsFromExportFallback
+    )
+}
+
+internal fun poiseWeightsFingerprintFor(
+    character: ForeverCharacter,
+    poiseSnapshot: PoiseProfileSnapshot?
+): String {
+    if (poiseSnapshot == null) return ""
+    val preferredSpec = character.spec.takeIf { it.isNotBlank() }?.let {
+        ItemDisplayResolver.canonicalSpecName(it)
+            .takeUnless { s -> s.equals("Unknown", ignoreCase = true) }
+    }
+    return poiseSnapshot.activeWeightsFingerprint(preferredSpec)
+}
+
 internal fun gearScoreFor(
     character: ForeverCharacter,
     config: SimConfig,
     saved: SavedArmoryProfileRecord?,
-    intent: CharacterPlayIntent = CharacterPlayIntent.AUTO
+    intent: CharacterPlayIntent = CharacterPlayIntent.AUTO,
+    poiseSnapshot: PoiseProfileSnapshot? = null
 ): GearScore {
     val talentsAvailable = !saved?.talentTrees.isNullOrEmpty()
     val ranks = saved?.talentTrees.orEmpty().flatMap { it.talents }.associate { it.id to it.rank }
     val names = talentNamesOf(saved)
-    return GearScore.forCharacter(character, config, ranks, intent, talentsAvailable, names)
+    val poiseOverride = poiseWeightOverrideFor(character, poiseSnapshot)
+    return GearScore.forCharacter(character, config, ranks, intent, talentsAvailable, names, poiseOverride)
 }
 
 /**
@@ -605,7 +637,7 @@ class AuctionUpgradeScan(
     private val store = LedgerScanStore(context.filesDir)
 
     companion object {
-        const val CLASSIFICATION_VERSION = 2
+        const val CLASSIFICATION_VERSION = 3
         private val downloadLock = Mutex()
         private val http = OkHttpClient.Builder().callTimeout(90, TimeUnit.SECONDS).build()
     }
@@ -645,7 +677,8 @@ class AuctionUpgradeScan(
         refresh: Boolean,
         profile: SavedArmoryProfileRecord? = null,
         intent: CharacterPlayIntent = CharacterPlayIntent.AUTO,
-        observedItemNames: Collection<String> = emptyList()
+        observedItemNames: Collection<String> = emptyList(),
+        poiseSnapshot: PoiseProfileSnapshot? = null
     ): UpgradeScanResult? =
         withContext(Dispatchers.IO) {
             val pool = listOf(
@@ -670,7 +703,7 @@ class AuctionUpgradeScan(
             val cls = character.wowClass.displayName
             val equipment = character.equippedItems.associateBy { it.slot }
             val saved = matchingScoreProfile(character, profile)
-            val scorer = gearScoreFor(character, config, saved, intent)
+            val scorer = gearScoreFor(character, config, saved, intent, poiseSnapshot)
             val ambiguousRole = GearScore.isAmbiguousHybridRole(character, intent)
             val offers = mutableListOf<UpgradeCandidateResult>()
             val randomSuffixEstimates = mutableListOf<UpgradeCandidateResult>()
@@ -678,7 +711,8 @@ class AuctionUpgradeScan(
             var listedEligible = 0
             val skipped = linkedMapOf<String, Int>()
             fun skip(reason: String) { skipped[reason] = (skipped[reason] ?: 0) + 1 }
-            val allowDefensiveStats = scorer.role == GearScoreRole.TANK
+            val allowDefensiveStats = scorer.role == GearScoreRole.TANK ||
+                (scorer.isPoiseActive && scorer.hasDefensiveWeights)
             val externalObservedByBase = RandomSuffixResolver.collectObservedSuffixesByBaseName(
                 buildList {
                     addAll(observedItemNames)

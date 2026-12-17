@@ -183,8 +183,30 @@ fun SimScreen(
     val activeSaved = remember(activeChar, uiState.savedArmoryProfile) {
         matchingScoreProfile(activeChar, uiState.savedArmoryProfile)
     }
-    val activeScorer = remember(activeChar, effectiveConfig, activeSaved, uiState.activePlayIntent) {
-        gearScoreFor(activeChar, effectiveConfig, activeSaved, uiState.activePlayIntent)
+    val normalizedSpec = remember(activeChar.spec) {
+        activeChar.spec.takeIf { it.isNotBlank() }?.let {
+            ItemDisplayResolver.canonicalSpecName(it)
+                .takeUnless { s -> s.equals("Unknown", ignoreCase = true) }
+        }
+    }
+    val poise = uiState.activePoiseSnapshot
+    val resolvedPoiseScaleAndWeights = remember(poise, normalizedSpec) {
+        poise?.resolvedPrimaryScaleAndWeights(normalizedSpec)
+    }
+    val hasPoiseWeights = resolvedPoiseScaleAndWeights != null || poise?.weightsByScale?.isNotEmpty() == true
+    val hasPoiseBadge = poise != null && (
+        !poise.scale.isNullOrBlank() ||
+            !poise.second.isNullOrBlank() ||
+            hasPoiseWeights
+        )
+    val hasSyncedPoiseFile = uiState.linkedLuaFiles.any {
+        it.detectedKind == "Poise" && it.lastSyncedAtMs != null
+    }
+    val defaultMaruScorer = remember(activeChar, effectiveConfig, activeSaved, uiState.activePlayIntent) {
+        gearScoreFor(activeChar, effectiveConfig, activeSaved, uiState.activePlayIntent, poiseSnapshot = null)
+    }
+    val activeScorer = remember(activeChar, effectiveConfig, activeSaved, uiState.activePlayIntent, poise) {
+        gearScoreFor(activeChar, effectiveConfig, activeSaved, uiState.activePlayIntent, poiseSnapshot = poise)
     }
 
     val context = LocalContext.current.applicationContext
@@ -195,16 +217,16 @@ fun SimScreen(
         MakeGoldEngine.ensureForeverDropRatesLoaded(context.assets)
     }
 
-    var localScan by remember(activeChar, effectiveConfig, uiState.savedArmoryProfile, uiState.activePlayIntent) {
+    var localScan by remember(activeChar, effectiveConfig, uiState.savedArmoryProfile, uiState.activePlayIntent, poise) {
         mutableStateOf<UpgradeScanResult?>(null)
     }
-    var request by remember(activeChar, effectiveConfig, uiState.savedArmoryProfile, uiState.activePlayIntent) {
+    var request by remember(activeChar, effectiveConfig, uiState.savedArmoryProfile, uiState.activePlayIntent, poise) {
         mutableIntStateOf(0)
     }
-    var localLoading by remember(activeChar, effectiveConfig, uiState.savedArmoryProfile, uiState.activePlayIntent) {
+    var localLoading by remember(activeChar, effectiveConfig, uiState.savedArmoryProfile, uiState.activePlayIntent, poise) {
         mutableStateOf(false)
     }
-    var localError by remember(activeChar, effectiveConfig, uiState.savedArmoryProfile, uiState.activePlayIntent) {
+    var localError by remember(activeChar, effectiveConfig, uiState.savedArmoryProfile, uiState.activePlayIntent, poise) {
         mutableStateOf<String?>(null)
     }
 
@@ -213,6 +235,7 @@ fun SimScreen(
         effectiveConfig,
         uiState.savedArmoryProfile,
         uiState.activePlayIntent,
+        poise,
         request
     ) {
         if (onScanAhUpgrades != null) {
@@ -240,7 +263,8 @@ fun SimScreen(
                     request > 0,
                     uiState.savedArmoryProfile,
                     uiState.activePlayIntent,
-                    observedItemNames = observedNames
+                    observedItemNames = observedNames,
+                    poiseSnapshot = poise
                 )
             } catch (e: CancellationException) {
                 throw e
@@ -508,10 +532,6 @@ fun SimScreen(
                 contentPadding = PaddingValues(10.dp)
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    val normalizedSpec = activeChar.spec.takeIf { it.isNotBlank() }?.let {
-                        ItemDisplayResolver.canonicalSpecName(it)
-                            .takeUnless { s -> s.equals("Unknown", ignoreCase = true) }
-                    }
                     AnimatedContent(
                         targetState = "${activeChar.id}|${activeChar.spec}|${activeScorer.profile.displayName}|$isLeveling",
                         transitionSpec = {
@@ -553,6 +573,44 @@ fun SimScreen(
                             )
                         }
                     }
+
+                    val scoringSourceSummary = when {
+                        activeScorer.isPoiseActive -> buildString {
+                            append("Active weights: Poise (")
+                            append(activeScorer.poiseScaleName ?: poise?.scale ?: "Synced")
+                            append(")")
+                            if (poise?.weightsFromExportFallback == true) append(" · export")
+                        }
+                        hasPoiseBadge && poise != null -> {
+                            val tag = poise.scale?.takeIf { it.isNotBlank() }
+                                ?: poise.second?.takeIf { it.isNotBlank() }
+                            when {
+                                poise.weightsByScale.isEmpty() && tag != null ->
+                                    "Active weights: Maru Forever · Poise tag only ($tag)"
+                                tag != null ->
+                                    "Active weights: Maru Forever · no Poise weights matched $tag"
+                                else ->
+                                    "Active weights: Maru Forever · Poise weights inactive"
+                            }
+                        }
+                        hasSyncedPoiseFile ->
+                            "Active weights: Maru Forever · Poise.lua unmatched"
+                        else ->
+                            "Active weights: Maru Forever default"
+                    }
+                    Text(
+                        text = scoringSourceSummary,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = if (activeScorer.isPoiseActive) FontWeight.SemiBold else FontWeight.Normal,
+                        color = if (activeScorer.isPoiseActive) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.testTag("gear_scoring_source_badge")
+                    )
 
                     // Active Leveling vs. Endgame Segmented Toggle
                     SingleChoiceSegmentedButtonRow(
@@ -1094,19 +1152,8 @@ fun SimScreen(
             }
         }
 
-        // 4. How gear is scored (Forever stat weight model + optional Poise comparison)
+        // 4. How gear is scored (Active stat weight model + optional Poise comparison)
         item(key = "gear_score_weights") {
-            val poise = uiState.activePoiseSnapshot
-            val hasPoiseWeights = poise != null &&
-                (poise.primaryWeights()?.isNotEmpty() == true || poise.weightsByScale.isNotEmpty())
-            val hasPoiseBadge = poise != null && (
-                !poise.scale.isNullOrBlank() ||
-                    !poise.second.isNullOrBlank() ||
-                    hasPoiseWeights
-                )
-            val hasSyncedPoiseFile = uiState.linkedLuaFiles.any {
-                it.detectedKind == "Poise" && it.lastSyncedAtMs != null
-            }
             var showPoiseCompare by rememberSaveable(activeChar.id) { mutableStateOf(false) }
 
             MaruCard(modifier = Modifier.testTag("gear_weights_card")) {
@@ -1116,23 +1163,35 @@ fun SimScreen(
                         subtitle = "${if (isLeveling) "Leveling" else "Endgame"} · Lv ${activeChar.level}"
                     )
                     if (hasPoiseBadge && poise != null) {
-                        val badgeLine = listOfNotNull(
-                            poise.scale?.takeIf { it.isNotBlank() }?.let { "Poise scale: $it" },
-                            poise.second?.takeIf { it.isNotBlank() }?.let { "Alt: $it" }
-                        ).joinToString(" · ").ifBlank {
-                            val scaleNames = poise.weightsByScale.keys.take(2).joinToString(", ")
-                            "Poise weights: $scaleNames"
+                        val badgeLine = if (activeScorer.isPoiseActive) {
+                            listOfNotNull(
+                                "Poise active: ${activeScorer.poiseScaleName ?: poise.scale ?: "Synced"}",
+                                poise.second?.takeIf { it.isNotBlank() }?.let { "Alt: $it" }
+                            ).joinToString(" · ")
+                        } else {
+                            val baseTag = listOfNotNull(
+                                poise.scale?.takeIf { it.isNotBlank() }?.let { "Poise scale: $it" },
+                                poise.second?.takeIf { it.isNotBlank() }?.let { "Alt: $it" }
+                            ).joinToString(" · ").ifBlank {
+                                val scaleNames = poise.weightsByScale.keys.take(2).joinToString(", ")
+                                "Poise weights: $scaleNames"
+                            }
+                            "$baseTag · Maru default scoring"
                         }
                         Text(
                             text = badgeLine,
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.primary,
+                            color = if (activeScorer.isPoiseActive) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
                             modifier = Modifier.testTag("gear_poise_scale_badge")
                         )
                     } else if (hasSyncedPoiseFile) {
                         Text(
-                            text = "Poise.lua synced · no scale matched ${activeChar.name} yet",
+                            text = "Poise.lua synced · no scale matched ${activeChar.name} yet · Maru default scoring",
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.testTag("gear_poise_unmatched_note")
@@ -1153,6 +1212,9 @@ fun SimScreen(
                     }
                     HorizontalDivider(color = MaterialTheme.maruColors.cardBorder)
                     val weights = activeScorer.marginalWeights(currentHitPct)
+                    val defaultMaruWeights = remember(defaultMaruScorer, currentHitPct) {
+                        defaultMaruScorer.marginalWeights(currentHitPct)
+                    }
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         weights.forEach { (name, points) ->
                             Row(
@@ -1186,14 +1248,13 @@ fun SimScreen(
                                 .testTag("gear_poise_compare_toggle")
                         ) {
                             Text(
-                                text = if (showPoiseCompare) "Hide Poise comparison ▴" else "Compare Poise weights ▾",
+                                text = if (showPoiseCompare) "Hide Poise comparison ▴" else "Compare Poise vs Maru ▾",
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.SemiBold
                             )
                         }
                         if (showPoiseCompare) {
-                            val poiseWeights = poise.primaryWeights()
-                                ?: poise.weightsByScale.values.singleOrNull()
+                            val poiseWeights = resolvedPoiseScaleAndWeights?.second
                             Surface(
                                 shape = RoundedCornerShape(10.dp),
                                 color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
@@ -1231,7 +1292,7 @@ fun SimScreen(
                                             )
                                         }
                                         poiseWeights.entries.forEach { (poiseStat, poiseValue) ->
-                                            val matchedMaru = findMatchingMaruWeight(poiseStat, weights)
+                                            val matchedMaru = findMatchingMaruWeight(poiseStat, defaultMaruWeights)
                                             Row(
                                                 modifier = Modifier
                                                     .fillMaxWidth()
@@ -1262,14 +1323,22 @@ fun SimScreen(
                                         }
                                         if (poise.weightsFromExportFallback) {
                                             Text(
-                                                text = "Parsed from PoiseDB.export · Maru Forever model remains primary.",
+                                                text = if (activeScorer.isPoiseActive) {
+                                                    "Parsed from PoiseDB.export · currently driving Gear upgrade scores."
+                                                } else {
+                                                    "Parsed from PoiseDB.export · Maru Forever model remains primary."
+                                                },
                                                 style = MaterialTheme.typography.labelSmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                                             )
                                         }
                                     } else {
                                         Text(
-                                            text = "Poise weights table is empty — showing scale tag only. Maru's WoW: Forever stat weight model remains authoritative.",
+                                            text = if (poise.weightsByScale.isEmpty()) {
+                                                "Poise weights table is empty — showing scale tag only. Maru's WoW: Forever stat weight model remains active."
+                                            } else {
+                                                "No Poise weight table matched '${poise.scale}' — Maru's WoW: Forever stat weight model remains active."
+                                            },
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             modifier = Modifier.testTag("gear_poise_empty_weights_note")
@@ -1287,9 +1356,14 @@ fun SimScreen(
                         )
                     }
                     Text(
-                        text = "Upgrade score Forever stat weight model",
+                        text = if (activeScorer.isPoiseActive) {
+                            "Active scorer: Poise weights (${activeScorer.poiseScaleName ?: poise?.scale ?: "Synced"})"
+                        } else {
+                            "Active scorer: Maru Forever stat weight model"
+                        },
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.maruColors.mutedText
+                        color = MaterialTheme.maruColors.mutedText,
+                        modifier = Modifier.testTag("gear_active_scorer_footer")
                     )
                 }
             }

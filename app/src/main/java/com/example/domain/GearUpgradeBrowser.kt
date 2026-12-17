@@ -426,36 +426,36 @@ object GearUpgradeBrowser {
 
     private fun entryComparator(sortOrder: GearUpgradeSortOrder): Comparator<GearBrowserEntry> = when (sortOrder) {
         GearUpgradeSortOrder.BEST_VALUE -> compareByDescending<GearBrowserEntry> {
-            !it.offer.isUnverifiedRandomSuffixGuess
+            isPricedForSort(it, GearUpgradeSortOrder.BEST_VALUE)
         }
-            .thenByDescending { isPricedForSort(it, GearUpgradeSortOrder.BEST_VALUE) }
             .thenByDescending { it.ptsPerGold ?: Double.NEGATIVE_INFINITY }
             .thenByDescending { it.displayedDelta }
             .thenByDescending { it.gainPercent }
+            .thenByDescending { !it.offer.isUnverifiedRandomSuffixGuess }
             .thenBy { it.offer.item.itemId }
         GearUpgradeSortOrder.LARGEST_GAIN -> compareByDescending<GearBrowserEntry> {
-            !it.offer.isUnverifiedRandomSuffixGuess
+            it.displayedDelta
         }
-            .thenByDescending { it.displayedDelta }
             .thenByDescending { it.gainPercent }
             .thenByDescending { it.ptsPerGold ?: -1.0 }
+            .thenByDescending { !it.offer.isUnverifiedRandomSuffixGuess }
             .thenBy { it.offer.item.itemId }
         GearUpgradeSortOrder.LOWEST_GOLD -> compareByDescending<GearBrowserEntry> {
-            !it.offer.isUnverifiedRandomSuffixGuess
+            isPricedForSort(it, GearUpgradeSortOrder.LOWEST_GOLD)
         }
-            .thenByDescending { isPricedForSort(it, GearUpgradeSortOrder.LOWEST_GOLD) }
             .thenBy { it.offer.ahPriceCopper ?: Long.MAX_VALUE }
             .thenByDescending { it.displayedDelta }
             .thenByDescending { it.gainPercent }
+            .thenByDescending { !it.offer.isUnverifiedRandomSuffixGuess }
             .thenBy { it.offer.item.itemId }
     }
 
     /**
      * Curates an upgrade pool down to the top [maxTotal] candidates under [sortOrder] with per-slot
-     * diversity (at most [maxPerSlot] candidates per slot, prioritizing confirmed/observed items over
-     * unverified theoretical random-suffix guesses, each slot's #1 candidate before adding runner-ups,
-     * and keeping unpriced items behind priced entries in price-based views) so dozens of items in one
-     * slot never drown out other gear slots.
+     * diversity (at most [maxPerSlot] candidates per slot, each slot's #1 candidate before adding
+     * runner-ups, keeping unpriced items behind priced entries in price-based views, and using
+     * confirmed status as a tie-breaker after value/gain/price) so dozens of items in one slot never
+     * drown out other gear slots or high-value random-suffix AH upgrades.
      */
     fun curateUpgradeEntries(
         entries: List<GearBrowserEntry>,
@@ -477,11 +477,8 @@ object GearUpgradeBrowser {
             }
             .sortedWith(
                 compareByDescending<Pair<Int, GearBrowserEntry>> { (_, entry) ->
-                    !entry.offer.isUnverifiedRandomSuffixGuess
+                    isPricedForSort(entry, sortOrder)
                 }
-                    .thenByDescending { (_, entry) ->
-                        isPricedForSort(entry, sortOrder)
-                    }
                     .thenBy { (slotRank, _) -> slotRank }
                     .thenComparator { (_, a), (_, b) -> comparator.compare(a, b) }
             )

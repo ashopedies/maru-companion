@@ -14,6 +14,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.FollowedGuildRecord
+import com.example.data.InMemoryPersonalStore
 import com.example.data.LinkedLuaFile
 import com.example.data.MaruTransferBundle
 import com.example.data.PersonalLocalState
@@ -24,6 +25,11 @@ import com.example.data.SyndicatorCharacterSnapshot
 import com.example.data.SyndicatorItemStock
 import com.example.data.SyndicatorLuaParser
 import com.example.data.TransferPreferences
+import com.example.data.gearScoreFor
+import com.example.ui.controllers.GearSimController
+import com.example.ui.controllers.LocalWorkspaceState
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import com.example.ui.components.SettingsBottomSheet
 import com.example.ui.components.isCraftRecipeMaterialsReady
 import com.example.domain.CharacterProfessionEntry
@@ -1285,6 +1291,122 @@ class MakeGoldAndAppearanceTest {
         useUnmatched = true
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("gear_poise_unmatched_note", useUnmergedTree = true).assertIsDisplayed()
+    }
+
+    @Test
+    fun poiseWeights_driveGearScore_invalidateUpgradeScanKey_andSurfaceClearlyOnGearTab() {
+        val hero = warriorHero()
+        val config = com.example.domain.SimConfig(leveling = false, bossLevelDelta = 3)
+
+        // 1. Scale resolution handles normalized/token matches and multi-scale weights-only snapshots,
+        // while refusing to cross-apply an unrelated alt scale.
+        val tokenScalePoise = PoiseProfileSnapshot(
+            characterId = hero.id,
+            scale = "Fury Warrior",
+            weightsByScale = mapOf(
+                "Fury" to mapOf("Strength" to 2.5, "Spirit" to 3.0),
+                "Holy" to mapOf("Healing" to 2.0)
+            )
+        )
+        assertEquals("Fury", tokenScalePoise.resolvedPrimaryScaleAndWeights("Fury")?.first)
+
+        val multiScaleNoPrimary = PoiseProfileSnapshot(
+            characterId = hero.id,
+            scale = null,
+            weightsByScale = mapOf(
+                "Holy" to mapOf("Healing" to 2.0),
+                "Fury" to mapOf("Strength" to 2.4, "Agility" to 1.5)
+            )
+        )
+        assertEquals("Fury", multiScaleNoPrimary.resolvedPrimaryScaleAndWeights("Fury")?.first)
+
+        val mismatchedScalePoise = PoiseProfileSnapshot(
+            characterId = hero.id,
+            scale = "Fury",
+            weightsByScale = mapOf("Holy" to mapOf("Healing" to 2.0))
+        )
+        assertNull(mismatchedScalePoise.resolvedPrimaryScaleAndWeights("Fury"))
+
+        // 2. Populated Poise weights actually drive GearScore (changing scores & upgrade ranking)
+        val defaultScorer = gearScoreFor(hero, config, saved = null, poiseSnapshot = null)
+        val poiseScorer = gearScoreFor(hero, config, saved = null, poiseSnapshot = tokenScalePoise)
+        val emptyWeightsScorer = gearScoreFor(
+            hero,
+            config,
+            saved = null,
+            poiseSnapshot = PoiseProfileSnapshot(characterId = hero.id, scale = "Fury", weightsByScale = emptyMap())
+        )
+        assertFalse(defaultScorer.isPoiseActive)
+        assertTrue(poiseScorer.isPoiseActive)
+        assertEquals("Fury", poiseScorer.poiseScaleName)
+        assertFalse(emptyWeightsScorer.isPoiseActive)
+
+        val strDeltaDefault = defaultScorer.explainSwap(
+            old = CharacterStats(),
+            new = CharacterStats(strength = 10.0),
+            currentHit = 0.0
+        )!!.totalDeltaPoints
+        val strDeltaPoise = poiseScorer.explainSwap(
+            old = CharacterStats(),
+            new = CharacterStats(strength = 10.0),
+            currentHit = 0.0
+        )!!.totalDeltaPoints
+        assertEquals(25.0, strDeltaPoise, 0.001)
+        assertTrue("Poise custom Strength weight (2.5) must differ from Maru default ($strDeltaDefault)", kotlin.math.abs(strDeltaPoise - strDeltaDefault) > 0.5)
+
+        // 3. GearSimController.upgradeScanKey invalidates cached scans when Poise weights change
+        val controller = GearSimController(
+            scope = CoroutineScope(Dispatchers.Unconfined),
+            personalStore = InMemoryPersonalStore(),
+            upgradeScanner = null,
+            upgradeScanRunner = null,
+            clockMillis = { 1_796_600_000_000L },
+            localState = MutableStateFlow(LocalWorkspaceState()),
+            uiStateProvider = { MaruUiState() }
+        )
+        val keyDefault = controller.upgradeScanKey(hero, config, com.example.domain.CharacterPlayIntent.AUTO, poiseSnapshot = null)
+        val keyPoise = controller.upgradeScanKey(hero, config, com.example.domain.CharacterPlayIntent.AUTO, poiseSnapshot = tokenScalePoise)
+        assertTrue("Poise weights must invalidate upgradeScanKey", keyDefault != keyPoise)
+
+        // 4. Gear tab surfaces active Poise weights vs Maru default clearly at the top AND in "How gear is scored"
+        val simResult = com.example.domain.SimEngine.simulate(hero, config, emptyMap())
+        var activeSnapshot by mutableStateOf<PoiseProfileSnapshot?>(tokenScalePoise)
+        composeRule.setContent {
+            MaruTheme {
+                com.example.ui.screens.SimScreen(
+                    uiState = MaruUiState(
+                        activeCharacter = hero,
+                        simConfig = config,
+                        simResult = simResult,
+                        activePoiseSnapshot = activeSnapshot
+                    ),
+                    onOpenArmory = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Active Poise weights visible immediately in the top profile card
+        composeRule.onNodeWithTag("gear_scoring_source_badge", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Active weights: Poise (Fury)", substring = true, useUnmergedTree = true).assertIsDisplayed()
+
+        // Scroll to "How gear is scored" and verify active footer + comparison panel
+        composeRule.onNodeWithTag("sim_lazy_column").performScrollToKey("gear_score_weights")
+        composeRule.onNodeWithText("Poise active: Fury", substring = true, useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("gear_active_scorer_footer", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Active scorer: Poise weights (Fury)", useUnmergedTree = true).assertIsDisplayed()
+
+        // Switch to scale-tag-only Poise -> clearly tells the user Maru Forever is scoring
+        activeSnapshot = PoiseProfileSnapshot(characterId = hero.id, scale = "Fury", weightsByScale = emptyMap())
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Active scorer: Maru Forever stat weight model", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("sim_lazy_column").performScrollToKey("gear_summary_and_caps")
+        composeRule.onNodeWithText("Active weights: Maru Forever · Poise tag only (Fury)", useUnmergedTree = true).assertIsDisplayed()
+
+        // Switch to no Poise synced -> shows Maru Forever default
+        activeSnapshot = null
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Active weights: Maru Forever default", useUnmergedTree = true).assertIsDisplayed()
     }
 }
 

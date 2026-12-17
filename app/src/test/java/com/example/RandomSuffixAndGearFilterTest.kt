@@ -26,6 +26,7 @@ import com.example.data.ForeverArmoryLinkClient
 import com.example.data.LedgerScanStore
 import com.example.data.SavedArmoryProfileRecord
 import com.example.data.UpgradeScanResult
+import com.example.data.rankAllAuctionOffers
 import com.example.domain.ArmorType
 import com.example.domain.CatalogItem
 import com.example.domain.CharacterPlayIntent
@@ -1299,22 +1300,70 @@ class RandomSuffixAndGearFilterTest {
             GearUpgradeBrowser.wrapAhOffer(offer, scorer, equippedBySlot, currentHit = null)
         }
 
-        // Unverified theoretical rolls must NEVER outrank confirmed items in BEST_VALUE (pts / gold), LARGEST_GAIN, or LOWEST_GOLD
+        // Higher-value / cheaper unverified random-suffix rolls compete on merit instead of being hard-partitioned behind confirmed items
+        val rankedByValue = GearUpgradeBrowser.filterAndSortEntries(
+            entries = entries,
+            sourceFilter = GearUpgradeSourceFilter.AH,
+            categoryFilter = GearCategoryFilter.ALL,
+            sortOrder = GearUpgradeSortOrder.BEST_VALUE
+        )
+        assertEquals(
+            "Cheaper higher-pts/g Royal Boots (50s) should rank ahead of 4g Lordly Armguards under BEST_VALUE",
+            9912,
+            rankedByValue.first().offer.item.itemId
+        )
+        val rankedByGold = GearUpgradeBrowser.filterAndSortEntries(
+            entries = entries,
+            sourceFilter = GearUpgradeSourceFilter.AH,
+            categoryFilter = GearCategoryFilter.ALL,
+            sortOrder = GearUpgradeSortOrder.LOWEST_GOLD
+        )
+        assertEquals(
+            "Cheapest upgrade (50s Royal Boots) should rank #1 under LOWEST_GOLD",
+            9912,
+            rankedByGold.first().offer.item.itemId
+        )
+
+        // Exact ties in value, gain, and price still break in favor of the confirmed item
+        val tiedUnverified = GearBrowserEntry(
+            offer = unverifiedRoyal.copy(
+                item = unverifiedRoyal.item.copy(itemId = 99120),
+                metricDelta = 18.0,
+                pctGain = 40.0,
+                ahPriceCopper = 20_000L
+            ),
+            displayedDelta = 18.0,
+            gainPercent = 40.0,
+            isAhOffer = true,
+            ptsPerGold = 9.0
+        )
+        val tiedConfirmed = GearBrowserEntry(
+            offer = confirmedWrist.copy(
+                item = confirmedWrist.item.copy(itemId = 99121, slot = GearSlot.FEET),
+                metricDelta = 18.0,
+                pctGain = 40.0,
+                ahPriceCopper = 20_000L
+            ),
+            displayedDelta = 18.0,
+            gainPercent = 40.0,
+            isAhOffer = true,
+            ptsPerGold = 9.0
+        )
         for (sortOrder in listOf(
             GearUpgradeSortOrder.BEST_VALUE,
             GearUpgradeSortOrder.LARGEST_GAIN,
             GearUpgradeSortOrder.LOWEST_GOLD
         )) {
-            val ranked = GearUpgradeBrowser.filterAndSortEntries(
-                entries = entries,
+            val tieRanked = GearUpgradeBrowser.filterAndSortEntries(
+                entries = listOf(tiedUnverified, tiedConfirmed),
                 sourceFilter = GearUpgradeSourceFilter.AH,
                 categoryFilter = GearCategoryFilter.ALL,
                 sortOrder = sortOrder
             )
             assertEquals(
-                "Confirmed Lordly Armguards must stay #1 under $sortOrder ahead of unverified Royal Boots",
-                10328,
-                ranked.first().offer.item.itemId
+                "Confirmed item must still win exact ties under $sortOrder",
+                99121,
+                tieRanked.first().offer.item.itemId
             )
         }
 
@@ -2178,6 +2227,140 @@ class RandomSuffixAndGearFilterTest {
             "Updating forever-upgrade-items.db lastModified() must invalidate cached upgradeScanKey",
             keyBefore,
             keyAfter
+        )
+    }
+
+    @Test
+    fun curateUpgradeEntries_and_auctionOfferComparator_rankHighValueRandomSuffixInTop18_andBreakTiesForConfirmed() {
+        // 18 modest fixed AH / dungeon upgrades across slots that previously filled all 18 Top-18 slots
+        val fillerSlots = listOf(
+            GearSlot.HEAD, GearSlot.NECK, GearSlot.SHOULDERS, GearSlot.BACK,
+            GearSlot.CHEST, GearSlot.WRIST, GearSlot.HANDS, GearSlot.WAIST,
+            GearSlot.LEGS, GearSlot.FEET, GearSlot.FINGER1, GearSlot.TRINKET1,
+            GearSlot.MAIN_HAND, GearSlot.OFF_HAND, GearSlot.RANGED,
+            GearSlot.HEAD, GearSlot.CHEST, GearSlot.LEGS
+        )
+        val fixedFillerEntries = fillerSlots.mapIndexed { idx, slot ->
+            val isAh = idx < 10
+            val id = 50_000 + idx
+            val delta = 8.0 + (idx % 5)
+            val priceCopper = if (isAh) 80_000L + idx * 10_000L else null
+            val offer = UpgradeCandidateResult(
+                item = sampleCatalogItem(
+                    itemId = id,
+                    name = "Fixed Upgrade $idx",
+                    slot = slot,
+                    stats = CharacterStats(strength = delta),
+                    rarity = ItemRarity.RARE
+                ).copy(
+                    acquireType = if (isAh) ItemAcquireType.AH_BOE else ItemAcquireType.DUNGEON
+                ),
+                currentItemName = "Old Item",
+                metricDelta = delta,
+                pctGain = 14.0,
+                metricUnit = "pts",
+                longevityLabel = "Strength +$delta pts",
+                ahPriceCopper = priceCopper,
+                copperPerDps = null,
+                equippedScore = 50.0,
+                candidateScore = 50.0 + delta
+            )
+            GearBrowserEntry(
+                offer = offer,
+                displayedDelta = delta,
+                gainPercent = 14.0,
+                isAhOffer = isAh,
+                ptsPerGold = priceCopper?.let { delta / (it / 10_000.0) }
+            )
+        }
+
+        // Massive random-suffix AH upgrade: Mercurial Greaves of the Gorilla (2g 33s, +28 pts / +91% over Southsea Mojo Boots)
+        val mercurialGreavesOffer = UpgradeCandidateResult(
+            item = sampleCatalogItem(
+                itemId = 10256,
+                name = "Mercurial Greaves",
+                slot = GearSlot.FEET,
+                stats = CharacterStats(armor = 215.0, strength = 13.0, intellect = 13.0),
+                requiredLevel = 54,
+                itemLevel = 59,
+                rarity = ItemRarity.UNCOMMON
+            ).copy(armorType = ArmorType.MAIL, acquireType = ItemAcquireType.AH_BOE),
+            currentItemName = "Southsea Mojo Boots",
+            metricDelta = 28.0,
+            pctGain = 91.0,
+            metricUnit = "pts",
+            longevityLabel = "Unverified roll · suffix not yet observed on Forever AH\nPossible roll: of the Gorilla · +13 Str, +13 Int",
+            ahPriceCopper = 23_300L,
+            copperPerDps = null,
+            equippedScore = 30.8,
+            candidateScore = 58.8,
+            isRandomSuffixRollEstimate = true,
+            randomSuffixConfidence = RandomSuffixRollConfidence.UNVERIFIED_THEORETICAL,
+            evaluatedSuffixLabel = "of the Gorilla"
+        )
+        val mercurialEntry = GearBrowserEntry(
+            offer = mercurialGreavesOffer,
+            displayedDelta = 28.0,
+            gainPercent = 91.0,
+            isAhOffer = true,
+            ptsPerGold = 28.0 / 2.33
+        )
+
+        val allEntries = fixedFillerEntries + mercurialEntry
+
+        // Under BEST_VALUE, LARGEST_GAIN, and LOWEST_GOLD, Mercurial Greaves must NOT be pushed out of Top 18
+        for (sortOrder in listOf(
+            GearUpgradeSortOrder.BEST_VALUE,
+            GearUpgradeSortOrder.LARGEST_GAIN,
+            GearUpgradeSortOrder.LOWEST_GOLD
+        )) {
+            val top18 = GearUpgradeBrowser.curateUpgradeEntries(
+                entries = allEntries,
+                maxTotal = GearUpgradeBrowser.CURATED_UPGRADE_LIMIT,
+                sortOrder = sortOrder
+            )
+            assertEquals(18, top18.size)
+            assertTrue(
+                "Expected Mercurial Greaves (10256) in Top 18 under $sortOrder",
+                top18.any { it.offer.item.itemId == 10256 }
+            )
+            val sorted = GearUpgradeBrowser.filterAndSortEntries(
+                entries = allEntries,
+                sourceFilter = GearUpgradeSourceFilter.ALL,
+                categoryFilter = GearCategoryFilter.ALL,
+                sortOrder = sortOrder
+            )
+            assertEquals(
+                "Mercurial Greaves should rank #1 under $sortOrder ahead of weaker/pricier fixed items",
+                10256,
+                sorted.first().offer.item.itemId
+            )
+        }
+
+        // auctionOfferComparator (via rankAllAuctionOffers(..., includeUnverified = true)):
+        // higher-value unverified roll outranks weaker fixed offer, while exact ties favor confirmed items
+        val weakerConfirmed = fixedFillerEntries.first().offer
+        val rankedMixed = rankAllAuctionOffers(
+            offers = listOf(weakerConfirmed, mercurialGreavesOffer),
+            includeUnverified = true
+        )
+        assertEquals(10256, rankedMixed.first().item.itemId)
+
+        val tiedConfirmed = mercurialGreavesOffer.copy(
+            item = mercurialGreavesOffer.item.copy(itemId = 10257, name = "Confirmed Greaves"),
+            isRandomSuffixRollEstimate = false,
+            randomSuffixConfidence = RandomSuffixRollConfidence.CONFIRMED_FIXED_OR_EXPLICIT,
+            evaluatedSuffixLabel = null,
+            longevityLabel = "Strength +28.00 pts"
+        )
+        val rankedTie = rankAllAuctionOffers(
+            offers = listOf(mercurialGreavesOffer, tiedConfirmed),
+            includeUnverified = true
+        )
+        assertEquals(
+            "Confirmed item must still win exact ties in auctionOfferComparator",
+            10257,
+            rankedTie.first().item.itemId
         )
     }
 }

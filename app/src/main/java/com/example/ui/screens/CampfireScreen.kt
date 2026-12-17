@@ -745,8 +745,8 @@ fun CampfireScreen(
     val activeSaved = remember(activeHero, uiState.savedArmoryProfile) {
         activeHero?.let { matchingScoreProfile(it, uiState.savedArmoryProfile) }
     }
-    val activeScorer = remember(activeHero, uiState.simConfig, activeSaved, uiState.activePlayIntent) {
-        activeHero?.let { gearScoreFor(it, uiState.simConfig, activeSaved, uiState.activePlayIntent) }
+    val activeScorer = remember(activeHero, uiState.simConfig, activeSaved, uiState.activePlayIntent, uiState.activePoiseSnapshot) {
+        activeHero?.let { gearScoreFor(it, uiState.simConfig, activeSaved, uiState.activePlayIntent, uiState.activePoiseSnapshot) }
     }
     val activeProfileLabel = remember(activeHero, uiState.ahUpgradeScan, activeScorer) {
         uiState.ahUpgradeScan?.profileLabel?.takeIf { it.isNotBlank() }

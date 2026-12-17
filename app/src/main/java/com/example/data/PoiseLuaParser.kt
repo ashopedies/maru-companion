@@ -47,15 +47,78 @@ data class PoiseProfileSnapshot(
 ) {
     fun primaryWeights(): Map<String, Double>? {
         val name = scale?.trim()?.takeIf { it.isNotEmpty() } ?: return null
-        return weightsByScale[name]
-            ?: weightsByScale.entries.firstOrNull { it.key.equals(name, ignoreCase = true) }?.value
+        return findMatchingScaleEntry(name)?.value
     }
 
     fun secondaryWeights(): Map<String, Double>? {
         val name = second?.trim()?.takeIf { it.isNotEmpty() } ?: return null
-        return weightsByScale[name]
-            ?: weightsByScale.entries.firstOrNull { it.key.equals(name, ignoreCase = true) }?.value
+        return findMatchingScaleEntry(name)?.value
     }
+
+    /**
+     * Resolves the active `(scaleName, statWeights)` entry for gear scoring and comparison.
+     * - When [scale] is set, only matches [scale] (exact, case-insensitive, or normalized token match)
+     *   so an unrelated alt's scale in [weightsByScale] is never applied by mistake.
+     * - When [scale] is blank (weights-only import), prefers a match against [preferredSpec], then a
+     *   single populated scale, then the first non-empty scale in [weightsByScale].
+     */
+    fun resolvedPrimaryScaleAndWeights(preferredSpec: String? = null): Pair<String, Map<String, Double>>? {
+        if (weightsByScale.isEmpty()) return null
+        val explicitScale = scale?.trim()?.takeIf { it.isNotEmpty() }
+        if (explicitScale != null) {
+            return findMatchingScaleEntry(explicitScale)?.let { it.key to it.value }
+        }
+        val specHint = preferredSpec?.trim()?.takeIf { it.isNotEmpty() }
+        if (specHint != null) {
+            findMatchingScaleEntry(specHint)?.let { return it.key to it.value }
+        }
+        val single = weightsByScale.entries.singleOrNull { it.value.isNotEmpty() }
+        if (single != null) return single.key to single.value
+        val firstNonEmpty = weightsByScale.entries.firstOrNull { it.value.isNotEmpty() }
+        return firstNonEmpty?.let { it.key to it.value }
+    }
+
+    fun activeWeightsFingerprint(preferredSpec: String? = null): String {
+        val (scaleName, stats) = resolvedPrimaryScaleAndWeights(preferredSpec) ?: return ""
+        val sortedStats = stats.entries
+            .filter { it.value.isFinite() }
+            .sortedBy { it.key.trim().lowercase(Locale.ROOT) }
+            .joinToString(",") { (k, v) ->
+                "${k.trim().lowercase(Locale.ROOT)}=${String.format(Locale.US, "%.4f", v)}"
+            }
+        if (sortedStats.isEmpty()) return ""
+        return "${scaleName.trim().lowercase(Locale.ROOT)}:$sortedStats"
+    }
+
+    private fun findMatchingScaleEntry(target: String): Map.Entry<String, Map<String, Double>>? {
+        val populated = weightsByScale.entries.filter { it.value.isNotEmpty() }
+        if (populated.isEmpty()) return null
+        populated.firstOrNull { it.key == target }?.let { return it }
+        populated.firstOrNull { it.key.equals(target, ignoreCase = true) }?.let { return it }
+        val compactTarget = compactScaleKey(target)
+        if (compactTarget.isNotEmpty()) {
+            populated.firstOrNull { compactScaleKey(it.key) == compactTarget }?.let { return it }
+        }
+        val targetTokens = scaleTokens(target)
+        if (targetTokens.isNotEmpty()) {
+            populated.firstOrNull { entry ->
+                val keyTokens = scaleTokens(entry.key)
+                keyTokens.isNotEmpty() && (
+                    keyTokens.all { it in targetTokens } || targetTokens.all { it in keyTokens }
+                    )
+            }?.let { return it }
+        }
+        return null
+    }
+
+    private fun compactScaleKey(raw: String): String =
+        raw.trim().lowercase(Locale.ROOT).replace(Regex("[^a-z0-9]+"), "")
+
+    private fun scaleTokens(raw: String): Set<String> =
+        raw.trim().lowercase(Locale.ROOT)
+            .split(Regex("[^a-z0-9]+"))
+            .filter { it.length >= 3 }
+            .toSet()
 }
 
 data class PoiseParseResult(

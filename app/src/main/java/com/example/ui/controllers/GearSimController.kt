@@ -3,8 +3,10 @@ package com.example.ui.controllers
 import com.example.data.AuctionUpgradeScan
 import com.example.data.CampfireMemory
 import com.example.data.PersonalStore
+import com.example.data.PoiseProfileSnapshot
 import com.example.data.SavedArmoryProfileRecord
 import com.example.data.UpgradeScanResult
+import com.example.data.poiseWeightsFingerprintFor
 import com.example.data.scoreCatalogAhGearOffers
 import com.example.data.talentFingerprintOf
 import com.example.domain.CharacterPlayIntent
@@ -38,7 +40,8 @@ internal class GearSimController(
         character: ForeverCharacter,
         config: SimConfig,
         intent: CharacterPlayIntent,
-        savedArmoryProfile: SavedArmoryProfileRecord? = null
+        savedArmoryProfile: SavedArmoryProfileRecord? = null,
+        poiseSnapshot: PoiseProfileSnapshot? = null
     ): String = listOf(
         "v${AuctionUpgradeScan.CLASSIFICATION_VERSION}",
         (upgradeScanner?.databaseLastModifiedMillis() ?: 0L).toString(),
@@ -48,7 +51,8 @@ internal class GearSimController(
             hero = character,
             config = config,
             intent = intent,
-            talentFingerprintOverride = talentFingerprintOf(savedArmoryProfile)
+            talentFingerprintOverride = talentFingerprintOf(savedArmoryProfile),
+            poiseWeightsFingerprint = poiseWeightsFingerprintFor(character, poiseSnapshot)
         ),
         character.equippedItems.joinToString(",") { "${it.slot.name}:${it.itemId}" }
     ).joinToString("|")
@@ -67,7 +71,8 @@ internal class GearSimController(
             saved = personalStore.state.value.armoryProfileFor(syncHero),
             intent = intent,
             marketItems = marketItems,
-            observedFallbackMs = lastSyncedEpochMs
+            observedFallbackMs = lastSyncedEpochMs,
+            poiseSnapshot = personalStore.state.value.poiseSnapshots[syncHero.id]
         )
         val newOfferIds = scoredAfterSync?.offers?.map { it.item.itemId }?.toSet() ?: return
         ahUpgradeScanFlow.update { current ->
@@ -119,12 +124,26 @@ internal class GearSimController(
                 SavedArmoryProfileRecord?,
                 CharacterPlayIntent
             ) -> UpgradeScanResult? = { c, cfg, ref, saved, intent ->
-                scanner.run(c, cfg, ref, saved, intent, observedItemNames = observedNames)
+                scanner.run(
+                    c,
+                    cfg,
+                    ref,
+                    saved,
+                    intent,
+                    observedItemNames = observedNames,
+                    poiseSnapshot = state.activePoiseSnapshot
+                )
             }
             defaultRunner
         }
 
-        val key = upgradeScanKey(activeChar, state.simConfig, state.activePlayIntent, state.savedArmoryProfile)
+        val key = upgradeScanKey(
+            activeChar,
+            state.simConfig,
+            state.activePlayIntent,
+            state.savedArmoryProfile,
+            state.activePoiseSnapshot
+        )
         if (!refresh && ahUpgradeScanFlow.value.scansByKey.containsKey(key)) return
         upgradeScanJob?.cancel()
         upgradeScanJob = scope.launch {
@@ -143,7 +162,8 @@ internal class GearSimController(
                     activeChar,
                     state.simConfig,
                     state.activePlayIntent,
-                    state.savedArmoryProfile
+                    state.savedArmoryProfile,
+                    state.activePoiseSnapshot
                 )
                 ahUpgradeScanFlow.update { current ->
                     val nextScans = if (result != null) current.scansByKey + (resolvedKey to result) else current.scansByKey
@@ -156,7 +176,7 @@ internal class GearSimController(
                         current.lastUpgradeItemIdsByCharId
                     }
                     val nextNewUpgradeMs = if (foundNewUpgrade) {
-                        val observedAt = result?.observed?.takeIf { it > 0L } ?: clockMillis()
+                        val observedAt = result.observed.takeIf { it > 0L } ?: clockMillis()
                         current.latestNewUpgradeMsByCharId + (activeChar.id to observedAt)
                     } else {
                         current.latestNewUpgradeMsByCharId
@@ -176,7 +196,8 @@ internal class GearSimController(
                     activeChar,
                     state.simConfig,
                     state.activePlayIntent,
-                    state.savedArmoryProfile
+                    state.savedArmoryProfile,
+                    state.activePoiseSnapshot
                 )
                 ahUpgradeScanFlow.update { current ->
                     current.copy(
