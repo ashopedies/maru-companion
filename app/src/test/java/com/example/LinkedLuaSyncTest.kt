@@ -35,10 +35,18 @@ import com.example.domain.WowRuleset
 import com.example.ui.MaruViewModel
 import com.example.ui.components.SettingsBottomSheet
 import com.example.ui.theme.MaruTheme
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -296,115 +304,134 @@ class LinkedLuaSyncTest {
         assertEquals(uriSyndicator, reopened.state.value.linkedLuaFiles.single().uriString)
     }
 
+    @OptIn(ExperimentalCoroutinesApi::class)
     @Test
-    fun syncAllLinkedLuaFiles_routesAllThreeFormats_andReportsPartialErrorsGracefully() = runBlocking {
-        val hero = drugHero()
-        val store = InMemoryPersonalStore()
-        store.saveArmoryProfile(
-            SavedArmoryProfileRecord(
-                armoryUrl = "https://worldofwarcraft.blizzard.com/en-us/forever/eu/armory/character/drug-freeyth",
-                locale = "en-us",
-                characterId = hero.id,
-                cachedCharacter = hero,
-                lastSuccessfulImportMs = 1_700_000_000_000L
-            )
-        )
-
-        val uriSyn = "content://drive/doc/syndicator"
-        val uriTrn = "content://drive/doc/trainerspells"
-        val uriPoi = "content://drive/doc/poise"
-
-        val reader = MultiFileFakeReader(
-            displayNamesByUri = mapOf(
-                uriSyn to "Syndicator.lua",
-                uriTrn to "TrainerSpells.lua",
-                uriPoi to "Poise.lua"
-            ),
-            resultsByUri = mutableMapOf(
-                uriSyn to SavedVariablesReadResult.Success(
-                    SavedVariablesDocumentSnapshot("Syndicator.lua", 10_000L, syndicatorLua(), sha256Hex(syndicatorLua()))
-                ),
-                uriTrn to SavedVariablesReadResult.Success(
-                    SavedVariablesDocumentSnapshot("TrainerSpells.lua", 20_000L, trainerSpellsLua(), sha256Hex(trainerSpellsLua()))
-                ),
-                uriPoi to SavedVariablesReadResult.Success(
-                    SavedVariablesDocumentSnapshot("Poise.lua", 30_000L, poiseLua(), sha256Hex(poiseLua()))
+    fun syncAllLinkedLuaFiles_routesAllThreeFormats_andReportsPartialErrorsGracefully() = runTest {
+        val dispatcher = UnconfinedTestDispatcher(testScheduler)
+        Dispatchers.setMain(dispatcher)
+        val vmStore = androidx.lifecycle.ViewModelStore()
+        try {
+            val hero = drugHero()
+            val store = InMemoryPersonalStore()
+            store.saveArmoryProfile(
+                SavedArmoryProfileRecord(
+                    armoryUrl = "https://worldofwarcraft.blizzard.com/en-us/forever/eu/armory/character/drug-freeyth",
+                    locale = "en-us",
+                    characterId = hero.id,
+                    cachedCharacter = hero,
+                    lastSuccessfulImportMs = 1_700_000_000_000L
                 )
             )
-        )
 
-        var nowMs = 1_796_601_000_000L
-        val vm = MaruViewModel(
-            repository = FakeRepo(hero),
-            marketClient = SaddlebagAndNewsClient(),
-            personalStore = store,
-            clockMillis = { nowMs },
-            tickIntervalMs = 0L,
-            autoFetchOnInit = false,
-            savedVariablesReader = reader
-        )
+            val uriSyn = "content://drive/doc/syndicator"
+            val uriTrn = "content://drive/doc/trainerspells"
+            val uriPoi = "content://drive/doc/poise"
 
-        val initialResult = vm.linkAndSyncLuaUrisSuspend(listOf(uriSyn, uriTrn, uriPoi))
-        assertTrue(initialResult.isSuccess)
-        val initialMsg = initialResult.getOrThrow()
-        assertTrue("Expected Synced 3/3 summary, got: $initialMsg", initialMsg.startsWith("Synced 3/3 Lua files"))
+            val reader = MultiFileFakeReader(
+                displayNamesByUri = mapOf(
+                    uriSyn to "Syndicator.lua",
+                    uriTrn to "TrainerSpells.lua",
+                    uriPoi to "Poise.lua"
+                ),
+                resultsByUri = mutableMapOf(
+                    uriSyn to SavedVariablesReadResult.Success(
+                        SavedVariablesDocumentSnapshot("Syndicator.lua", 10_000L, syndicatorLua(), sha256Hex(syndicatorLua()))
+                    ),
+                    uriTrn to SavedVariablesReadResult.Success(
+                        SavedVariablesDocumentSnapshot("TrainerSpells.lua", 20_000L, trainerSpellsLua(), sha256Hex(trainerSpellsLua()))
+                    ),
+                    uriPoi to SavedVariablesReadResult.Success(
+                        SavedVariablesDocumentSnapshot("Poise.lua", 30_000L, poiseLua(), sha256Hex(poiseLua()))
+                    )
+                )
+            )
 
-        assertEquals(listOf(uriSyn, uriTrn, uriPoi), reader.takenUris)
-        val linked = store.state.value.linkedLuaFiles
-        assertEquals(3, linked.size)
-        assertEquals("Syndicator", linked[0].detectedKind)
-        assertEquals("TrainerSpells", linked[1].detectedKind)
-        assertEquals("Poise", linked[2].detectedKind)
-        linked.forEach { entry ->
-            assertEquals(nowMs, entry.lastSyncedAtMs)
-            assertNull(entry.lastError)
+            var nowMs = 1_796_601_000_000L
+            val vm = MaruViewModel(
+                repository = FakeRepo(hero),
+                marketClient = SaddlebagAndNewsClient(ioDispatcher = dispatcher),
+                personalStore = store,
+                clockMillis = { nowMs },
+                tickIntervalMs = 0L,
+                autoFetchOnInit = false,
+                savedVariablesReader = reader
+            )
+            vmStore.put("vm", vm)
+            val collectJob = backgroundScope.launch(dispatcher) { vm.uiState.collect {} }
+            advanceUntilIdle()
+
+            val initialResult = vm.linkAndSyncLuaUrisSuspend(listOf(uriSyn, uriTrn, uriPoi))
+            advanceUntilIdle()
+            assertTrue(initialResult.isSuccess)
+            val initialMsg = initialResult.getOrThrow()
+            assertTrue("Expected Synced 3/3 summary, got: $initialMsg", initialMsg.startsWith("Synced 3/3 Lua files"))
+            assertEquals("Synced 3/3 Lua files", vm.uiState.value.linkedLuaSyncSummary)
+
+            assertEquals(listOf(uriSyn, uriTrn, uriPoi), reader.takenUris)
+            val linked = store.state.value.linkedLuaFiles
+            assertEquals(3, linked.size)
+            assertEquals("Syndicator", linked[0].detectedKind)
+            assertEquals("TrainerSpells", linked[1].detectedKind)
+            assertEquals("Poise", linked[2].detectedKind)
+            linked.forEach { entry ->
+                assertEquals(nowMs, entry.lastSyncedAtMs)
+                assertNull(entry.lastError)
+            }
+
+            val profile = store.state.value.professionProfiles[hero.id]
+            assertNotNull(profile)
+            // Strict per-character stock: 12 bags + 3 bankTabs + 5 mail = 20 (never picks up alt "Drug"'s 99)
+            assertEquals(20, profile!!.ownedMaterials[13463])
+            assertEquals(4, profile.ownedMaterials[13468])
+            assertEquals(7, profile.ownedMaterials[13465])
+            assertTrue(13452 in profile.knownRecipeIds)
+            assertEquals(300, profile.skillFor("Alchemy"))
+
+            val syndicatorSnapshot = store.state.value.syndicatorSnapshots[hero.id]
+            assertNotNull(syndicatorSnapshot)
+            assertEquals(123456L, syndicatorSnapshot!!.moneyCopper)
+            assertEquals(2, syndicatorSnapshot.distinctItemCount)
+            val dreamfoilStock = syndicatorSnapshot.stockFor(13463)!!
+            assertEquals(12, dreamfoilStock.bags)
+            assertEquals(3, dreamfoilStock.bank)
+            assertEquals(5, dreamfoilStock.mail)
+            assertEquals(20, dreamfoilStock.total)
+
+            val poiseSnapshot = store.state.value.poiseSnapshots[hero.id]
+            assertNotNull(poiseSnapshot)
+            assertEquals("ShamanResto", poiseSnapshot!!.scale)
+            assertEquals("ShamanElem", poiseSnapshot.second)
+
+            // Simulate one unreadable file while the other two remain readable
+            nowMs += 60_000L
+            readerResultsRevoke(reader, uriTrn)
+            val partialResult = vm.syncAllLinkedLuaFilesSuspend()
+            advanceUntilIdle()
+            assertTrue(partialResult.isSuccess)
+            val partialMsg = partialResult.getOrThrow()
+            assertEquals("Synced 2/3 Lua files · 1 needs attention", partialMsg)
+
+            val afterPartial = store.state.value.linkedLuaFiles
+            assertEquals(nowMs, afterPartial[0].lastSyncedAtMs)
+            assertNull(afterPartial[0].lastError)
+            assertEquals("Access expired — re-select file", afterPartial[1].lastError)
+            assertEquals(nowMs, afterPartial[2].lastSyncedAtMs)
+            assertNull(afterPartial[2].lastError)
+
+            // Removing a file releases persistable URI permission, deletes only that row, and refreshes summary
+            vm.removeLinkedLuaFile(uriPoi)
+            advanceUntilIdle()
+            assertEquals(listOf(uriPoi), reader.releasedUris)
+            assertEquals(listOf(uriSyn, uriTrn), store.state.value.linkedLuaFiles.map { it.uriString })
+            vm.removeLinkedLuaFile(uriTrn)
+            advanceUntilIdle()
+            assertEquals("Synced 1/1 Lua file", vm.uiState.value.linkedLuaSyncSummary)
+
+            collectJob.cancel()
+            vmStore.clear()
+        } finally {
+            Dispatchers.resetMain()
         }
-
-        val profile = store.state.value.professionProfiles[hero.id]
-        assertNotNull(profile)
-        // Strict per-character stock: 12 bags + 3 bankTabs + 5 mail = 20 (never picks up alt "Drug"'s 99)
-        assertEquals(20, profile!!.ownedMaterials[13463])
-        assertEquals(4, profile.ownedMaterials[13468])
-        assertEquals(7, profile.ownedMaterials[13465])
-        assertTrue(13452 in profile.knownRecipeIds)
-        assertEquals(300, profile.skillFor("Alchemy"))
-
-        val syndicatorSnapshot = store.state.value.syndicatorSnapshots[hero.id]
-        assertNotNull(syndicatorSnapshot)
-        assertEquals(123456L, syndicatorSnapshot!!.moneyCopper)
-        assertEquals(2, syndicatorSnapshot.distinctItemCount)
-        val dreamfoilStock = syndicatorSnapshot.stockFor(13463)!!
-        assertEquals(12, dreamfoilStock.bags)
-        assertEquals(3, dreamfoilStock.bank)
-        assertEquals(5, dreamfoilStock.mail)
-        assertEquals(20, dreamfoilStock.total)
-
-        val poiseSnapshot = store.state.value.poiseSnapshots[hero.id]
-        assertNotNull(poiseSnapshot)
-        assertEquals("ShamanResto", poiseSnapshot!!.scale)
-        assertEquals("ShamanElem", poiseSnapshot.second)
-
-        // Simulate one unreadable file while the other two remain readable
-        nowMs += 60_000L
-        readerResultsRevoke(reader, uriTrn)
-        val partialResult = vm.syncAllLinkedLuaFilesSuspend()
-        assertTrue(partialResult.isSuccess)
-        val partialMsg = partialResult.getOrThrow()
-        assertEquals("Synced 2/3 Lua files · 1 needs attention", partialMsg)
-
-        val afterPartial = store.state.value.linkedLuaFiles
-        assertEquals(nowMs, afterPartial[0].lastSyncedAtMs)
-        assertNull(afterPartial[0].lastError)
-        assertEquals("Access expired — re-select file", afterPartial[1].lastError)
-        assertEquals(nowMs, afterPartial[2].lastSyncedAtMs)
-        assertNull(afterPartial[2].lastError)
-
-        // Removing a file releases persistable URI permission, deletes only that row, and refreshes summary
-        vm.removeLinkedLuaFile(uriPoi)
-        assertEquals(listOf(uriPoi), reader.releasedUris)
-        assertEquals(listOf(uriSyn, uriTrn), store.state.value.linkedLuaFiles.map { it.uriString })
-        vm.removeLinkedLuaFile(uriTrn)
-        assertEquals("Synced 1/1 Lua file", vm.uiState.value.linkedLuaSyncSummary)
     }
 
     private fun readerResultsRevoke(reader: MultiFileFakeReader, uri: String) {
