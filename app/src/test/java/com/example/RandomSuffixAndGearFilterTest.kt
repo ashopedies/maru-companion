@@ -1538,6 +1538,7 @@ class RandomSuffixAndGearFilterTest {
                 db.execSQL("INSERT INTO armor_proficiency VALUES ('Shaman', 'Cloth', 1)")
                 db.execSQL("INSERT INTO armor_proficiency VALUES ('Shaman', 'Leather', 1)")
                 db.execSQL("INSERT INTO armor_proficiency VALUES ('Shaman', 'Mail', 40)")
+                db.execSQL("INSERT INTO armor_proficiency VALUES ('Shaman', 'Miscellaneous', 1)")
 
                 db.execSQL("INSERT INTO items (id, name, quality, quality_name, item_level, required_level, item_class, subclass, inventory_type, slot, stamina, spirit, armor) VALUES (61920, 'Southsea Mojo Boots', 2, 'Uncommon', 47, 42, 'Armor', 'Leather', 8, 'Feet', 5, 10, 85)")
                 // 1) Base name + explicit suffix column with 0 base secondary stats
@@ -1575,13 +1576,16 @@ class RandomSuffixAndGearFilterTest {
             val strengthBoots = scan.offers.firstOrNull { it.item.itemId == 102222 }
             val tigerRing = scan.offers.firstOrNull { it.item.itemId == 102223 }
 
-            assertEquals("Nightshade Boots of the Monkey", monkeyBoots?.item?.name)
-            assertEquals("Brigandine Boots of Strength", strengthBoots?.item?.name)
-            assertEquals("Copper Band of the Tiger", tigerRing?.item?.name)
+            assertNotNull("Expected 102221 in scan.offers (skipReasons=${scan.skipReasons})", monkeyBoots)
+            assertNotNull("Expected 102222 in scan.offers (skipReasons=${scan.skipReasons})", strengthBoots)
+            assertNotNull("Expected 102223 in scan.offers (skipReasons=${scan.skipReasons})", tigerRing)
+            assertEquals("Nightshade Boots of the Monkey", monkeyBoots!!.item.name)
+            assertEquals("Brigandine Boots of Strength", strengthBoots!!.item.name)
+            assertEquals("Copper Band of the Tiger", tigerRing!!.item.name)
 
             // Item sheet & BaseItemFacts retain affixes even when market snapshot carries a conflicting suffix
             val sheet = buildUpgradeOfferSheetData(
-                offer = tigerRing!!,
+                offer = tigerRing,
                 character = hero,
                 marketPoolLabel = "EU Normal · Horde",
                 observedAtEpochMs = nowMs,
@@ -1602,7 +1606,7 @@ class RandomSuffixAndGearFilterTest {
                 "Nightshade Boots of the Monkey",
                 HearthItemCatalogIndex.resolveBaseItemFacts(
                     itemId = 102221,
-                    fallbackName = monkeyBoots!!.item.name
+                    fallbackName = monkeyBoots.item.name
                 ).name
             )
         } finally {
