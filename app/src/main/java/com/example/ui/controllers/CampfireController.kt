@@ -531,7 +531,7 @@ internal class CampfireController(
                             ?: ItemDisplayResolver.verifiedEnglishBaseName(itemId = targetId, marketItems = marketMap)
                     } else null
 
-                    val mailAdditions = if (preSyndicator != null && postSyndicator != null) {
+                    val mailAdditions: Map<Int, Int> = if (preSyndicator != null && postSyndicator != null) {
                         postSyndicator.mailByItemId.mapNotNull { (itemId, postCount) ->
                             val delta = postCount - (preSyndicator.mailByItemId[itemId] ?: 0)
                             if (delta > 0) itemId to delta else null
@@ -540,10 +540,10 @@ internal class CampfireController(
                         emptyMap()
                     }
                     val totalNewMailQty = mailAdditions.values.sum()
-                    val topMailItemName = if (mailAdditions.isNotEmpty() && postSyndicator != null) {
-                        val topId = mailAdditions.maxByOrNull { it.value }?.key
+                    val topMailItemName: String? = if (mailAdditions.isNotEmpty() && postSyndicator != null) {
+                        val topId: Int? = mailAdditions.maxByOrNull { it.value }?.key
                         topId?.let { id ->
-                            postSyndicator.itemNamesById[id]?.takeIf { it.isNotBlank() }
+                            postPersonal.verifiedEnglishItemNames[id]?.takeIf { it.isNotBlank() }
                                 ?: ItemDisplayResolver.verifiedEnglishBaseName(itemId = id, marketItems = marketMap)
                         }
                     } else null
