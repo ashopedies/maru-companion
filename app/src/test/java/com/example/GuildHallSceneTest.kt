@@ -44,10 +44,12 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleRegistry
 import com.example.ui.components.GuildHallSceneCard
 import com.example.ui.components.GuildHallSemantics
+import com.example.ui.components.HearthAmbientStyle
 import com.example.ui.components.LocalMotionDurationScale
 import com.example.ui.components.LocalReducedMotion
 import com.example.ui.components.isAnimatorDurationScaleDisabled
-import com.example.ui.components.resolveGuildHallShibaTapTransform
+import com.example.ui.components.resolveGuildHallSceneDrawableRes
+import com.example.ui.components.resolveHearthAmbientParticles
 import com.example.ui.screens.GuildScreen
 import com.example.ui.theme.MaruTheme
 import org.junit.Assert.assertEquals
@@ -475,12 +477,9 @@ class GuildHallSceneTest {
         composeRule.onNodeWithTag("guild_hall_scene_card").assertIsDisplayed()
         composeRule.onNodeWithTag("guild_hall_state_active", useUnmergedTree = true).assertIsDisplayed()
 
-        // Multi-layered scene stack is present
-        composeRule.onNodeWithTag("guild_hall_layer_backdrop", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNodeWithTag("guild_hall_layer_room_lighting", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNodeWithTag("guild_hall_layer_hearth_shiba", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNodeWithTag("guild_hall_layer_midground_scene", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNodeWithTag("guild_hall_layer_atmosphere_foreground", useUnmergedTree = true).assertIsDisplayed()
+        // Simplified cohesive scene artwork + HearthAmbientOverlay stack is present
+        composeRule.onNodeWithTag("guild_hall_scene_artwork", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("guild_hall_ambient_overlay", useUnmergedTree = true).assertIsDisplayed()
 
         // Scene artwork container is generous and readable (>= 150.dp tall)
         val artBounds = composeRule.onNodeWithTag("guild_hall_artwork_container").getUnclippedBoundsInRoot()
@@ -492,42 +491,20 @@ class GuildHallSceneTest {
         composeRule.onNodeWithTag("guild_hall_anchor_slot_1").assertIsDisplayed()
         composeRule.onNodeWithTag("guild_hall_anchor_slot_2").assertIsDisplayed()
 
-        // Prominent class-matched busy Shibas (with distinct coats & in-world activities) + 1 resting hearth Shiba
-        composeRule.onNodeWithTag("guild_hall_crew_shiba_0", useUnmergedTree = true)
-            .assertIsDisplayed()
-            .assertContentDescriptionContains("Korga, Lv 60 Warrior", substring = true)
-            .assertContentDescriptionContains("studying the war map", substring = true)
-        composeRule.onNodeWithTag("guild_hall_crew_shiba_1", useUnmergedTree = true)
-            .assertIsDisplayed()
-            .assertContentDescriptionContains("Wita, Lv 60 Priest", substring = true)
-            .assertContentDescriptionContains("tending class gear", substring = true)
-        composeRule.onNodeWithTag("guild_hall_crew_shiba_2", useUnmergedTree = true)
-            .assertIsDisplayed()
-            .assertContentDescriptionContains("Mirella, Lv 60 Mage", substring = true)
-            .assertContentDescriptionContains("jotting ledger notes", substring = true)
-        composeRule.onNodeWithTag("guild_hall_hearth_shiba_0", useUnmergedTree = true)
-            .assertIsDisplayed()
-            .assertContentDescriptionContains("curled up peacefully", substring = true)
-        composeRule.onAllNodesWithTag("guild_hall_hearth_shiba_1", useUnmergedTree = true).assertCountEquals(0)
-
-        // Tapping any dog, hearth, lantern, legend plaque, or scene surface triggers ONLY in-scene tactile reactions
-        composeRule.onNodeWithTag("guild_hall_crew_shiba_0", useUnmergedTree = true).performClick()
+        // Tapping anchor plaques or the scene surface triggers ONLY calm in-scene reactions
+        composeRule.onNodeWithTag("guild_hall_anchor_slot_0").performClick()
         composeRule.onNodeWithTag("guild_hall_scene_card")
             .assert(diagnosticsContains("reactions:1|target:anchor_0"))
 
-        composeRule.onNodeWithTag("guild_hall_crew_shiba_1", useUnmergedTree = true).performClick()
+        composeRule.onNodeWithTag("guild_hall_anchor_slot_1").performClick()
         composeRule.onNodeWithTag("guild_hall_scene_card")
             .assert(diagnosticsContains("reactions:2|target:anchor_1"))
 
-        composeRule.onNodeWithTag("guild_hall_crew_shiba_2", useUnmergedTree = true).performClick()
-        composeRule.onNodeWithTag("guild_hall_hearth_shiba_0", useUnmergedTree = true).performClick()
-        composeRule.onNodeWithTag("guild_hall_hearth_hotspot", useUnmergedTree = true).performClick()
-        composeRule.onNodeWithTag("guild_hall_lantern_hotspot", useUnmergedTree = true).performClick()
-        composeRule.onNodeWithTag("guild_hall_anchor_slot_0").performClick()
+        composeRule.onNodeWithTag("guild_hall_anchor_slot_2").performClick()
         composeRule.onNodeWithTag("guild_hall_scene_surface", useUnmergedTree = true).performClick()
 
         composeRule.onNodeWithTag("guild_hall_scene_card")
-            .assert(diagnosticsContains("reactions:8|target:scene"))
+            .assert(diagnosticsContains("reactions:4|target:scene"))
 
         // Critical: zero WoW character links or inspection sheets opened by tapping the scene or plaques
         assertTrue("Expected zero character inspect callbacks from Guild Hall scene, got $inspected", inspected.isEmpty())
@@ -588,22 +565,16 @@ class GuildHallSceneTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("guild_hall_scene_card")
             .assertIsDisplayed()
-            .assert(diagnosticsContains("reducedMotion:true"))
+            .assert(diagnosticsContains("reducedMotion:true|ambientActive:false"))
         composeRule.onNodeWithTag("guild_hall_state_quiet", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("guild_hall_scene_artwork", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("guild_hall_ambient_overlay", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithTag("guild_hall_status_text", useUnmergedTree = true)
             .assertTextContains("Quiet Hall", substring = true)
         composeRule.onAllNodesWithTag("guild_hall_sixty_tier_badge").assertCountEquals(0)
-        composeRule.onNodeWithTag("guild_hall_anchor_slot_0").assertIsDisplayed()
+        composeRule.onNodeWithTag("guild_hall_anchor_slot_0").assertIsDisplayed().performClick()
         composeRule.onNodeWithTag("guild_hall_anchor_slot_1").assertIsDisplayed()
         composeRule.onNodeWithTag("guild_hall_anchor_slot_2").assertIsDisplayed()
-
-        // 3-member roster renders 3 prominent class Shibas and 0 background hearth Shibas
-        composeRule.onNodeWithTag("guild_hall_crew_shiba_0", useUnmergedTree = true)
-            .assertIsDisplayed()
-            .assertContentDescriptionContains("Drug, Lv 42 Shaman", substring = true)
-            .performClick()
-        composeRule.onAllNodesWithTag("guild_hall_hearth_shiba_0", useUnmergedTree = true).assertCountEquals(0)
-        composeRule.onAllNodesWithTag("guild_hall_layer_hearth_shiba", useUnmergedTree = true).assertCountEquals(0)
 
         // Calm reduced-motion tap reaction registers without opening character profile
         composeRule.onNodeWithTag("guild_hall_scene_card")
@@ -651,13 +622,11 @@ class GuildHallSceneTest {
         }
 
         composeRule.waitForIdle()
-        // Strictly capped at 3 prominent class Shibas + 1 subtle background hearth Shiba
-        composeRule.onNodeWithTag("guild_hall_crew_shiba_0", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNodeWithTag("guild_hall_crew_shiba_1", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNodeWithTag("guild_hall_crew_shiba_2", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onAllNodesWithTag("guild_hall_crew_shiba_3", useUnmergedTree = true).assertCountEquals(0)
-        composeRule.onNodeWithTag("guild_hall_hearth_shiba_0", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onAllNodesWithTag("guild_hall_hearth_shiba_1", useUnmergedTree = true).assertCountEquals(0)
+        // Strictly capped at 3 featured anchor plaques even when roster triples
+        composeRule.onNodeWithTag("guild_hall_anchor_slot_0").assertIsDisplayed()
+        composeRule.onNodeWithTag("guild_hall_anchor_slot_1").assertIsDisplayed()
+        composeRule.onNodeWithTag("guild_hall_anchor_slot_2").assertIsDisplayed()
+        composeRule.onAllNodesWithTag("guild_hall_anchor_slot_3").assertCountEquals(0)
     }
 
     @Test
@@ -757,8 +726,8 @@ class GuildHallSceneTest {
         }
 
         composeRule.waitForIdle()
-        // Scribe slot 2 is absent in this 2-member guild, yet the ledger reaction & bookmark still appear
-        composeRule.onAllNodesWithTag("guild_hall_crew_shiba_2", useUnmergedTree = true).assertCountEquals(0)
+        // Slot 2 is absent in this 2-member guild, yet the ledger acknowledgement & bookmark still appear
+        composeRule.onAllNodesWithTag("guild_hall_anchor_slot_2").assertCountEquals(0)
         composeRule.onNodeWithTag("guild_hall_ledger_bookmark", useUnmergedTree = true)
             .assertIsDisplayed()
             .assertContentDescriptionContains("Wita", substring = true)
@@ -1092,12 +1061,11 @@ class GuildHallSceneTest {
     }
 
     @Test
-    fun allFourShibasReactDistinctlyOnTap_withFixedBoundsAndNoQueuing() {
+    fun guildHallScene_plaqueAndSurfaceTapsHighlightWithoutShiftingArtworkOrQueuing() {
         val roster = listOf(
             member("Korga", 60, WowClass.WARRIOR, rankId = 0, avgIlvl = 67),
             member("Wita", 60, WowClass.PRIEST, rankId = 1, avgIlvl = 64),
-            member("Mirella", 60, WowClass.MAGE, rankId = 2, avgIlvl = 63),
-            member("Pip", 50, WowClass.HUNTER, rankId = 3, avgIlvl = 45)
+            member("Mirella", 60, WowClass.MAGE, rankId = 2, avgIlvl = 63)
         )
         val state = GuildHallSceneResolver.resolve(
             guild = guildRecord(roster, lastCheckedMs = baseNowMs - 2 * 60_000L),
@@ -1114,86 +1082,27 @@ class GuildHallSceneTest {
             }
             composeRule.mainClock.advanceTimeByFrame()
 
-            // 1. Orange map-reader (slot 0): looks up & turns near ear cleanly, keeps bounds/paws fixed, never queues
-            val mapRestBounds = composeRule.onNodeWithTag("guild_hall_sprite_slot_0", useUnmergedTree = true)
+            val restBounds = composeRule.onNodeWithTag("guild_hall_scene_artwork", useUnmergedTree = true)
                 .getUnclippedBoundsInRoot()
+
+            // Rapidly tap anchor plaque 0: highlights cleanly, artwork stays completely grounded, and never queues
             repeat(4) {
-                composeRule.onNodeWithTag("guild_hall_crew_shiba_0", useUnmergedTree = true).performClick()
+                composeRule.onNodeWithTag("guild_hall_anchor_slot_0").performClick()
                 composeRule.mainClock.advanceTimeBy(40L)
             }
-            composeRule.mainClock.advanceTimeBy(160L)
-            composeRule.onNodeWithTag("guild_hall_crew_shiba_0", useUnmergedTree = true)
-                .assert(stateDescriptionContains("pose:peak"))
-            val mapTapBounds = composeRule.onNodeWithTag("guild_hall_sprite_slot_0", useUnmergedTree = true)
+            composeRule.mainClock.advanceTimeBy(120L)
+            composeRule.onNodeWithTag("guild_hall_anchor_slot_0")
+                .assert(stateDescriptionContains("highlighted"))
+            val tapBounds = composeRule.onNodeWithTag("guild_hall_scene_artwork", useUnmergedTree = true)
                 .getUnclippedBoundsInRoot()
-            assertEquals("Map-reader bottom must stay fixed on tap", mapRestBounds.bottom.value, mapTapBounds.bottom.value, 0.01f)
-            assertEquals("Map-reader top must stay fixed on tap", mapRestBounds.top.value, mapTapBounds.top.value, 0.01f)
-            assertEquals("Map-reader left must stay fixed on tap", mapRestBounds.left.value, mapTapBounds.left.value, 0.01f)
-            // After the single replaced hold duration finishes (~380ms from last tap), it settles cleanly without queuing
-            composeRule.mainClock.advanceTimeBy(260L)
-            composeRule.onNodeWithTag("guild_hall_crew_shiba_0", useUnmergedTree = true)
-                .assert(stateDescriptionContains("pose:rest"))
+            assertEquals("Guild Hall artwork top must stay fixed on tap", restBounds.top.value, tapBounds.top.value, 0.01f)
+            assertEquals("Guild Hall artwork bottom must stay fixed on tap", restBounds.bottom.value, tapBounds.bottom.value, 0.01f)
+            assertEquals("Guild Hall artwork left must stay fixed on tap", restBounds.left.value, tapBounds.left.value, 0.01f)
 
-            // 2. Black-and-tan bench dog (slot 1): gives one short tail wag, keeps seated body & bench fixed, never queues
-            val benchRestBounds = composeRule.onNodeWithTag("guild_hall_sprite_slot_1", useUnmergedTree = true)
-                .getUnclippedBoundsInRoot()
-            repeat(4) {
-                composeRule.onNodeWithTag("guild_hall_crew_shiba_1", useUnmergedTree = true).performClick()
-                composeRule.mainClock.advanceTimeBy(40L)
-            }
-            composeRule.mainClock.advanceTimeBy(140L)
-            composeRule.onNodeWithTag("guild_hall_crew_shiba_1", useUnmergedTree = true)
-                .assert(stateDescriptionContains("pose:peak"))
-            val benchTapBounds = composeRule.onNodeWithTag("guild_hall_sprite_slot_1", useUnmergedTree = true)
-                .getUnclippedBoundsInRoot()
-            assertEquals("Bench dog bottom must stay fixed on tap", benchRestBounds.bottom.value, benchTapBounds.bottom.value, 0.01f)
-            assertEquals("Bench dog top must stay fixed on tap", benchRestBounds.top.value, benchTapBounds.top.value, 0.01f)
-            composeRule.mainClock.advanceTimeBy(240L)
-            composeRule.onNodeWithTag("guild_hall_crew_shiba_1", useUnmergedTree = true)
-                .assert(stateDescriptionContains("pose:rest"))
-
-            // 3. White scribe (slot 2): paw visibly initiates Stroke 1 while quill/ink animate & face/body stay steady
-            val scribeRestBounds = composeRule.onNodeWithTag("guild_hall_sprite_slot_2", useUnmergedTree = true)
-                .getUnclippedBoundsInRoot()
-            val scribePawRestBounds = composeRule.onNodeWithTag("guild_hall_sprite_slot_2_paw", useUnmergedTree = true)
-                .getUnclippedBoundsInRoot()
-            repeat(3) {
-                composeRule.onNodeWithTag("guild_hall_crew_shiba_2", useUnmergedTree = true).performClick()
-                composeRule.mainClock.advanceTimeBy(30L)
-            }
-            composeRule.mainClock.advanceTimeBy(180L)
-            composeRule.onNodeWithTag("guild_hall_crew_shiba_2", useUnmergedTree = true)
-                .assert(stateDescriptionContains("pose:peak|writing:true"))
-            val scribeWritingBounds = composeRule.onNodeWithTag("guild_hall_sprite_slot_2", useUnmergedTree = true)
-                .getUnclippedBoundsInRoot()
-            val scribePawWritingBounds = composeRule.onNodeWithTag("guild_hall_sprite_slot_2_paw", useUnmergedTree = true)
-                .getUnclippedBoundsInRoot()
-            assertEquals("Scribe face/body must stay steady while writing", scribeRestBounds.top.value, scribeWritingBounds.top.value, 0.01f)
-            assertEquals("Scribe base must stay steady while writing", scribeRestBounds.bottom.value, scribeWritingBounds.bottom.value, 0.01f)
-            assertEquals("Scribe foreground paw layer must stay pixel-aligned", scribePawRestBounds.top.value, scribePawWritingBounds.top.value, 0.01f)
-            assertEquals("Scribe foreground paw layer must stay pixel-aligned", scribePawRestBounds.left.value, scribePawWritingBounds.left.value, 0.01f)
-            composeRule.mainClock.advanceTimeBy(900L)
-            composeRule.onNodeWithTag("guild_hall_crew_shiba_2", useUnmergedTree = true)
-                .assert(stateDescriptionContains("pose:rest|writing:false"))
-
-            // 4. Sleeping hearth dog keeps its gentle ear-flick animation and repeated taps never queue
-            val hearthRestBounds = composeRule.onNodeWithTag("guild_hall_sprite_hearth", useUnmergedTree = true)
-                .getUnclippedBoundsInRoot()
-            repeat(5) {
-                composeRule.onNodeWithTag("guild_hall_hearth_shiba_0", useUnmergedTree = true).performClick()
-                composeRule.mainClock.advanceTimeBy(30L)
-            }
-            composeRule.mainClock.advanceTimeBy(150L)
-            composeRule.onNodeWithTag("guild_hall_hearth_shiba_0", useUnmergedTree = true)
-                .assert(stateDescriptionContains("pose:peak|embers:true"))
-            val hearthPeakBounds = composeRule.onNodeWithTag("guild_hall_sprite_hearth", useUnmergedTree = true)
-                .getUnclippedBoundsInRoot()
-            assertEquals("Hearth dog contact point must stay fixed at ear flick", hearthRestBounds.bottom.value, hearthPeakBounds.bottom.value, 0.01f)
-            assertEquals("Hearth dog left must stay fixed at ear flick", hearthRestBounds.left.value, hearthPeakBounds.left.value, 0.01f)
-
-            composeRule.mainClock.advanceTimeBy(290L)
-            composeRule.onNodeWithTag("guild_hall_hearth_shiba_0", useUnmergedTree = true)
-                .assert(stateDescriptionContains("pose:rest|embers:false"))
+            // After the single replaced ~380ms hold completes, plaque settles back to steady without queuing
+            composeRule.mainClock.advanceTimeBy(320L)
+            composeRule.onNodeWithTag("guild_hall_anchor_slot_0")
+                .assert(stateDescriptionContains("steady"))
         } finally {
             composeRule.mainClock.autoAdvance = true
         }
@@ -1272,109 +1181,60 @@ class GuildHallSceneTest {
     }
 
     @Test
-    fun shibaTapTransform_preservesUniformProportionsAndGroundedBaseAcrossEntireCurve() {
-        val testProgressSteps = listOf(0.0f, 0.15f, 0.35f, 0.5f, 0.72f, 0.88f, 1.0f)
-        val peakFlags = listOf(false, true)
-        val reducedMotionFlags = listOf(false, true)
-
-        for (progress in testProgressSteps) {
-            for (isPeak in peakFlags) {
-                for (isReduced in reducedMotionFlags) {
-                    val transform = resolveGuildHallShibaTapTransform(
-                        pulseProgress = progress,
-                        isPeakPose = isPeak,
-                        reducedMotion = isReduced
-                    )
-
-                    // 1. Proportions must remain strictly uniform (scaleX == scaleY == 1.0f) with zero snout/head distortion
-                    assertTrue(
-                        "Expected uniform scale at progress=$progress, peak=$isPeak, reduced=$isReduced",
-                        transform.isUniformScale
-                    )
-                    assertEquals(
-                        "scaleX and scaleY must match exactly to prevent snout warping",
-                        transform.scaleX,
-                        transform.scaleY,
-                        0.0001f
-                    )
-                    assertEquals("scaleX must remain strictly 1.0f (no expansion or compression)", 1.0f, transform.scaleX, 0.0001f)
-                    assertEquals("scaleY must remain strictly 1.0f (no expansion or compression)", 1.0f, transform.scaleY, 0.0001f)
-
-                    // 2. Base/paws must remain grounded (pivotY = 1.0f, pivotX = 0.5f)
-                    assertTrue(
-                        "Expected grounded paws anchor at progress=$progress, peak=$isPeak, reduced=$isReduced",
-                        transform.isGroundedAtPaws
-                    )
-                    assertEquals(0.5f, transform.pivotX, 0.0001f)
-                    assertEquals(1.0f, transform.pivotY, 0.0001f)
-
-                    // 3. Zero shear or rotation distortion across the entire curve
-                    assertEquals(0f, transform.rotationZ, 0.0001f)
-                    assertEquals(0f, transform.shearX, 0.0001f)
-                    assertEquals(0f, transform.shearY, 0.0001f)
-                    assertTrue(transform.isUndistorted)
-                    assertTrue("Base transform must remain strictly fixed across all frames", transform.isFixedBase)
-                }
-            }
-        }
-    }
-
-    @Test
-    fun allStations_keepBaseTransformAndBoundsFixedOnTap() {
+    fun guildHallScene_mapsActiveAndQuietStatesToExistingCompleteDrawables() {
         val roster = listOf(
             member("Korga", 60, WowClass.WARRIOR, rankId = 0, avgIlvl = 67),
-            member("Wita", 60, WowClass.PRIEST, rankId = 1, avgIlvl = 64),
-            member("Mirella", 60, WowClass.MAGE, rankId = 2, avgIlvl = 63),
-            member("Pip", 50, WowClass.HUNTER, rankId = 3, avgIlvl = 45)
+            member("Wita", 60, WowClass.PRIEST, rankId = 1, avgIlvl = 64)
         )
-        val state = GuildHallSceneResolver.resolve(
+        val activeState = GuildHallSceneResolver.resolve(
             guild = guildRecord(roster, lastCheckedMs = baseNowMs - 2 * 60_000L),
             resolvedMembers = emptyList(),
             nowMs = baseNowMs
         )
+        val quietState = GuildHallSceneResolver.resolve(
+            guild = guildRecord(roster, lastCheckedMs = baseNowMs - 18 * 3_600_000L),
+            resolvedMembers = emptyList(),
+            nowMs = baseNowMs
+        )
+        val emptyState = GuildHallSceneResolver.resolve(
+            guild = null,
+            resolvedMembers = emptyList(),
+            nowMs = baseNowMs
+        )
 
-        composeRule.mainClock.autoAdvance = false
-        try {
-            composeRule.setContent {
-                MaruTheme(darkTheme = true) {
-                    GuildHallSceneCard(sceneState = state, reducedMotion = false)
-                }
-            }
-            composeRule.mainClock.advanceTimeByFrame()
+        assertEquals(R.drawable.img_maru_guild_hall_active, resolveGuildHallSceneDrawableRes(activeState))
+        assertEquals(R.drawable.img_maru_guild_hall_quiet, resolveGuildHallSceneDrawableRes(quietState))
+        assertEquals(R.drawable.img_maru_guild_hall_quiet, resolveGuildHallSceneDrawableRes(emptyState))
 
-            // Station 1: Bench Dog (Slot 1)
-            val benchRestBounds = composeRule.onNodeWithTag("guild_hall_sprite_slot_1", useUnmergedTree = true)
-                .getUnclippedBoundsInRoot()
-            composeRule.onNodeWithTag("guild_hall_crew_shiba_1", useUnmergedTree = true).performClick()
-            composeRule.mainClock.advanceTimeBy(180L)
-            val benchPeakBounds = composeRule.onNodeWithTag("guild_hall_sprite_slot_1", useUnmergedTree = true)
-                .getUnclippedBoundsInRoot()
-            assertEquals("Bench dog paws/base must not move", benchRestBounds.bottom.value, benchPeakBounds.bottom.value, 0.01f)
-            assertEquals("Bench dog left must not move", benchRestBounds.left.value, benchPeakBounds.left.value, 0.01f)
-            composeRule.mainClock.advanceTimeBy(300L)
+        // Verify both existing Guild Hall drawables decode cleanly from resources
+        val context = composeRule.activity
+        val opts = android.graphics.BitmapFactory.Options().apply { inScaled = false }
+        listOf(
+            "img_maru_guild_hall_active" to R.drawable.img_maru_guild_hall_active,
+            "img_maru_guild_hall_quiet" to R.drawable.img_maru_guild_hall_quiet
+        ).forEach { (name, resId) ->
+            val bmp = android.graphics.BitmapFactory.decodeResource(context.resources, resId, opts)
+            assertNotNull("Failed to decode $name", bmp)
+            assertTrue("$name should have positive dimensions", bmp!!.width > 0 && bmp.height > 0)
+        }
+    }
 
-            // Station 2: Scribe (Slot 2)
-            val scribeRestBounds = composeRule.onNodeWithTag("guild_hall_sprite_slot_2", useUnmergedTree = true)
-                .getUnclippedBoundsInRoot()
-            composeRule.onNodeWithTag("guild_hall_crew_shiba_2", useUnmergedTree = true).performClick()
-            composeRule.mainClock.advanceTimeBy(180L)
-            val scribePeakBounds = composeRule.onNodeWithTag("guild_hall_sprite_slot_2", useUnmergedTree = true)
-                .getUnclippedBoundsInRoot()
-            assertEquals("Scribe base must not move", scribeRestBounds.bottom.value, scribePeakBounds.bottom.value, 0.01f)
-            assertEquals("Scribe left must not move", scribeRestBounds.left.value, scribePeakBounds.left.value, 0.01f)
-            composeRule.mainClock.advanceTimeBy(300L)
+    @Test
+    fun hearthAmbientOverlay_suppressesParticlesUnderReducedMotionForBothStyles() {
+        for (style in HearthAmbientStyle.entries) {
+            val activeParticles = resolveHearthAmbientParticles(
+                style = style,
+                phase = 0.35f,
+                reducedMotion = false
+            )
+            assertTrue("Expected subtle ambient particles for $style when motion is enabled", activeParticles.isNotEmpty())
 
-            // Station 3: Curled Hearth Dog
-            val hearthRestBounds = composeRule.onNodeWithTag("guild_hall_sprite_hearth", useUnmergedTree = true)
-                .getUnclippedBoundsInRoot()
-            composeRule.onNodeWithTag("guild_hall_hearth_shiba_0", useUnmergedTree = true).performClick()
-            composeRule.mainClock.advanceTimeBy(150L)
-            val hearthFlickBounds = composeRule.onNodeWithTag("guild_hall_sprite_hearth", useUnmergedTree = true)
-                .getUnclippedBoundsInRoot()
-            assertEquals("Hearth dog body/rug base must not move", hearthRestBounds.bottom.value, hearthFlickBounds.bottom.value, 0.01f)
-            assertEquals("Hearth dog left must not move", hearthRestBounds.left.value, hearthFlickBounds.left.value, 0.01f)
-        } finally {
-            composeRule.mainClock.autoAdvance = true
+            val reducedParticles = resolveHearthAmbientParticles(
+                style = style,
+                phase = 0.35f,
+                reducedMotion = true
+            )
+            assertTrue("Expected zero ambient particles for $style when reducedMotion is enabled", reducedParticles.isEmpty())
         }
     }
 
@@ -1383,8 +1243,7 @@ class GuildHallSceneTest {
         val roster = listOf(
             member("Korga", 60, WowClass.WARRIOR, rankId = 0, avgIlvl = 67),
             member("Wita", 60, WowClass.PRIEST, rankId = 1, avgIlvl = 64),
-            member("Mirella", 60, WowClass.MAGE, rankId = 2, avgIlvl = 63),
-            member("Pip", 50, WowClass.HUNTER, rankId = 3, avgIlvl = 45)
+            member("Mirella", 60, WowClass.MAGE, rankId = 2, avgIlvl = 63)
         )
         val state = GuildHallSceneResolver.resolve(
             guild = guildRecord(roster, lastCheckedMs = baseNowMs - 2 * 60_000L),
@@ -1406,17 +1265,14 @@ class GuildHallSceneTest {
         composeRule.onNodeWithTag("guild_hall_scene_card")
             .assert(diagnosticsContains("reducedMotion:true|ambientActive:false"))
 
-        // Tap each of the Shiba stations in reduced-motion mode — all reactions fire reliably without distortion
-        composeRule.onNodeWithTag("guild_hall_crew_shiba_0", useUnmergedTree = true).performClick()
-        composeRule.onNodeWithTag("guild_hall_crew_shiba_1", useUnmergedTree = true).performClick()
-        composeRule.onNodeWithTag("guild_hall_crew_shiba_2", useUnmergedTree = true).performClick()
-        composeRule.onNodeWithTag("guild_hall_hearth_shiba_0", useUnmergedTree = true).performClick()
+        // Tap each anchor plaque and the scene surface in reduced-motion mode — all register calmly
+        composeRule.onNodeWithTag("guild_hall_anchor_slot_0").performClick()
+        composeRule.onNodeWithTag("guild_hall_anchor_slot_1").performClick()
+        composeRule.onNodeWithTag("guild_hall_anchor_slot_2").performClick()
+        composeRule.onNodeWithTag("guild_hall_scene_surface", useUnmergedTree = true).performClick()
 
-        composeRule.onNodeWithTag("guild_hall_hearth_shiba_0", useUnmergedTree = true)
-            .assert(stateDescriptionContains("reacted"))
-            .assert(stateDescriptionContains("embers:false"))
         composeRule.onNodeWithTag("guild_hall_scene_card")
-            .assert(diagnosticsContains("reactions:4"))
+            .assert(diagnosticsContains("reactions:4|target:scene|reducedMotion:true"))
 
         // Verify Android system animator duration scale detection
         val context = composeRule.activity
@@ -1472,99 +1328,6 @@ class GuildHallSceneTest {
                 .assert(diagnosticsContains("reducedMotion:true|ambientActive:false"))
         } finally {
             Settings.Global.putFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f)
-        }
-    }
-
-    @Test
-    fun foregroundGuildDrawables_haveTransparentAlphaAndQuietHallRendersWithoutTintBoxes() {
-        val context = composeRule.activity
-        val drawables = listOf(
-            "guild_hall_war_table" to R.drawable.guild_hall_war_table,
-            "guild_shiba_map_study" to R.drawable.guild_shiba_map_study,
-            "guild_shiba_map_study_peak" to R.drawable.guild_shiba_map_study_peak,
-            "guild_shiba_bench_tending" to R.drawable.guild_shiba_bench_tending,
-            "guild_shiba_bench_tending_peak" to R.drawable.guild_shiba_bench_tending_peak,
-            "guild_shiba_lantern_scribe" to R.drawable.guild_shiba_lantern_scribe,
-            "guild_shiba_lantern_scribe_paw_rest" to R.drawable.guild_shiba_lantern_scribe_paw_rest,
-            "guild_shiba_lantern_scribe_paw_peak" to R.drawable.guild_shiba_lantern_scribe_paw_peak,
-            "guild_shiba_hearth_curled" to R.drawable.guild_shiba_hearth_curled,
-            "guild_shiba_hearth_curled_peak" to R.drawable.guild_shiba_hearth_curled_peak,
-        )
-        val opts = android.graphics.BitmapFactory.Options().apply { inScaled = false }
-        drawables.forEach { (name, resId) ->
-            val bmp = android.graphics.BitmapFactory.decodeResource(context.resources, resId, opts)
-            assertNotNull("Failed to decode $name", bmp)
-            val w = bmp!!.width
-            val h = bmp.height
-            assertTrue("$name must have an alpha channel", bmp.hasAlpha())
-            val cornerAlphas = listOf(
-                android.graphics.Color.alpha(bmp.getPixel(0, 0)),
-                android.graphics.Color.alpha(bmp.getPixel(w - 1, 0)),
-                android.graphics.Color.alpha(bmp.getPixel(0, h - 1)),
-                android.graphics.Color.alpha(bmp.getPixel(w - 1, h - 1)),
-            )
-            assertEquals("$name corner pixels must have alpha == 0", listOf(0, 0, 0, 0), cornerAlphas)
-        }
-
-        // Render Quiet Hall and confirm Modulate tinting leaves transparent areas dark (no #D6CCC0 / #CFC5B8 boxes)
-        val roster = listOf(
-            member("Drug", 56, WowClass.SHAMAN, rankId = 1),
-            member("Gloria", 45, WowClass.HUNTER, rankId = 2),
-            member("Wita", 20, WowClass.PRIEST, rankId = 3),
-            member("Tor", 18, WowClass.MAGE, rankId = 4),
-        )
-        val quietState = GuildHallSceneResolver.resolve(
-            guild = guildRecord(roster, lastCheckedMs = baseNowMs - (2 * 60 * 60_000L)),
-            resolvedMembers = emptyList(),
-            nowMs = baseNowMs,
-        )
-        composeRule.setContent {
-            MaruTheme(darkTheme = true) {
-                GuildHallSceneCard(sceneState = quietState, reducedMotion = true)
-            }
-        }
-        composeRule.waitForIdle()
-
-        val bounds = composeRule.onNodeWithTag("guild_hall_artwork_container", useUnmergedTree = true)
-            .getUnclippedBoundsInRoot()
-        val decor = composeRule.activity.window.decorView
-        val bitmap = android.graphics.Bitmap.createBitmap(
-            decor.width.coerceAtLeast(1),
-            decor.height.coerceAtLeast(1),
-            android.graphics.Bitmap.Config.ARGB_8888,
-        )
-        val canvas = android.graphics.Canvas(bitmap)
-        composeRule.runOnUiThread {
-            decor.draw(canvas)
-        }
-        val density = composeRule.density.density
-        val leftPx = bounds.left.value * density
-        val topPx = bounds.top.value * density
-        val widthPx = (bounds.right.value - bounds.left.value) * density
-        val heightPx = (bounds.bottom.value - bounds.top.value) * density
-
-        fun pixelLuma(fx: Float, fy: Float): Int {
-            val px = (leftPx + widthPx * fx).toInt().coerceIn(0, bitmap.width - 1)
-            val py = (topPx + heightPx * fy).toInt().coerceIn(0, bitmap.height - 1)
-            val argb = bitmap.getPixel(px, py)
-            val r = (argb ushr 16) and 0xFF
-            val g = (argb ushr 8) and 0xFF
-            val b = argb and 0xFF
-            return (r + g + b) / 3
-        }
-
-        // Sample points inside sprite bounding boxes that must stay transparent over the dark tavern room
-        val samplePoints = listOf(
-            "bench_topLeft" to (0.14f to 0.56f),
-            "map_topLeft" to (0.56f to 0.39f),
-            "scribe_paw_box" to (0.92f to 0.54f),
-        )
-        samplePoints.forEach { (label, coords) ->
-            val luma = pixelLuma(coords.first, coords.second)
-            assertTrue(
-                "Expected dark tavern background at $label (not opaque grey tint box), got luma=$luma",
-                luma < 90,
-            )
         }
     }
 }
