@@ -40,6 +40,8 @@ internal class GearSimController(
         intent: CharacterPlayIntent,
         savedArmoryProfile: SavedArmoryProfileRecord? = null
     ): String = listOf(
+        "v${AuctionUpgradeScan.CLASSIFICATION_VERSION}",
+        (upgradeScanner?.databaseLastModifiedMillis() ?: 0L).toString(),
         CampfireMemory.key(character),
         character.level.toString(),
         GearScore.scoringProfileKey(
@@ -137,8 +139,14 @@ internal class GearSimController(
                     state.savedArmoryProfile,
                     state.activePlayIntent
                 )
+                val resolvedKey = upgradeScanKey(
+                    activeChar,
+                    state.simConfig,
+                    state.activePlayIntent,
+                    state.savedArmoryProfile
+                )
                 ahUpgradeScanFlow.update { current ->
-                    val nextScans = if (result != null) current.scansByKey + (key to result) else current.scansByKey
+                    val nextScans = if (result != null) current.scansByKey + (resolvedKey to result) else current.scansByKey
                     val nextIds = result?.takeIf { !it.refreshFailed }?.offers?.map { it.item.itemId }?.toSet()
                     val prevIds = current.lastUpgradeItemIdsByCharId[activeChar.id]
                     val foundNewUpgrade = refresh && nextIds != null && prevIds != null && (nextIds - prevIds).isNotEmpty()
@@ -156,6 +164,7 @@ internal class GearSimController(
                     current.copy(
                         scansByKey = nextScans,
                         scanningKey = if (current.scanningKey == key) null else current.scanningKey,
+                        errorByKey = current.errorByKey - key - resolvedKey,
                         lastUpgradeItemIdsByCharId = nextLastIds,
                         latestNewUpgradeMsByCharId = nextNewUpgradeMs
                     )
@@ -163,11 +172,17 @@ internal class GearSimController(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                val resolvedKey = upgradeScanKey(
+                    activeChar,
+                    state.simConfig,
+                    state.activePlayIntent,
+                    state.savedArmoryProfile
+                )
                 ahUpgradeScanFlow.update { current ->
                     current.copy(
                         scanningKey = if (current.scanningKey == key) null else current.scanningKey,
                         errorByKey = if (refresh) {
-                            current.errorByKey + (key to (e.localizedMessage ?: "Scan unavailable"))
+                            current.errorByKey + (resolvedKey to (e.localizedMessage ?: "Scan unavailable"))
                         } else {
                             current.errorByKey
                         }

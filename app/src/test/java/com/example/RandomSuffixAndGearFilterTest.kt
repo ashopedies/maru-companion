@@ -64,6 +64,7 @@ import com.example.data.HearthArrivalKind
 import com.example.data.HearthCompanion
 import com.example.data.HearthDogPose
 import com.example.data.HearthKeepsakeKind
+import com.example.data.InMemoryPersonalStore
 import com.example.domain.GearBrowserEntry
 import com.example.domain.GearCategoryFilter
 import com.example.domain.GearScore
@@ -73,6 +74,11 @@ import com.example.domain.GearUpgradeSortOrder
 import com.example.domain.GearUpgradeSourceFilter
 import com.example.ui.components.buildUpgradeOfferSheetData
 import com.example.ui.components.resolveAhUpgradeTradeoffObservation
+import com.example.ui.controllers.GearSimController
+import com.example.ui.controllers.LocalWorkspaceState
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -1875,6 +1881,304 @@ class RandomSuffixAndGearFilterTest {
         } finally {
             ItemDisplayResolver.clearDynamicCachesForTest()
         }
+    }
+
+    @Test
+    fun sqliteScan_bakedStatEstimatedUncommons_routeWorldDropsAndObservedBasesToRandomSuffixEvaluation_andKeepFixedItems(): Unit = runBlocking {
+        ItemDisplayResolver.clearDynamicCachesForTest()
+        try {
+            val context = ApplicationProvider.getApplicationContext<Context>()
+            val dbFile = File(context.filesDir, "forever-upgrade-items.db")
+            dbFile.delete()
+            SQLiteDatabase.openOrCreateDatabase(dbFile, null).use { db ->
+                db.execSQL("CREATE TABLE proficiency (class TEXT, subclass TEXT)")
+                db.execSQL("CREATE TABLE armor_proficiency (class TEXT, armor TEXT, from_level INTEGER)")
+                db.execSQL(
+                    """
+                    CREATE TABLE items (
+                        id INTEGER PRIMARY KEY, name TEXT, quality INTEGER, quality_name TEXT DEFAULT 'Uncommon',
+                        item_level INTEGER, required_level INTEGER,
+                        item_class TEXT, subclass TEXT, inventory_type INTEGER, class_mask INTEGER,
+                        slot TEXT DEFAULT '', bonding TEXT DEFAULT '', source_summary TEXT DEFAULT '',
+                        is_unique INTEGER DEFAULT 0, required_reputation TEXT DEFAULT '',
+                        strength REAL DEFAULT 0, agility REAL DEFAULT 0, stamina REAL DEFAULT 0,
+                        intellect REAL DEFAULT 0, spirit REAL DEFAULT 0, attack_power REAL DEFAULT 0,
+                        ranged_attack_power REAL DEFAULT 0, spell_damage REAL DEFAULT 0, spell_power REAL DEFAULT 0,
+                        healing REAL DEFAULT 0, mp5 REAL DEFAULT 0, armor REAL DEFAULT 0, bonus_armor REAL DEFAULT 0,
+                        hit REAL DEFAULT 0, crit REAL DEFAULT 0, haste REAL DEFAULT 0, dps REAL DEFAULT 0,
+                        dps_approx REAL DEFAULT 0, speed REAL DEFAULT 0, estimated REAL DEFAULT 0,
+                        hidden REAL DEFAULT 0, junk REAL DEFAULT 0, effects TEXT DEFAULT '',
+                        other_stats TEXT DEFAULT '', item_set TEXT DEFAULT '',
+                        defense REAL DEFAULT 0, dodge REAL DEFAULT 0, parry REAL DEFAULT 0,
+                        block REAL DEFAULT 0, block_value REAL DEFAULT 0, expertise REAL DEFAULT 0,
+                        fire_res REAL DEFAULT 0, frost_res REAL DEFAULT 0, nature_res REAL DEFAULT 0,
+                        shadow_res REAL DEFAULT 0, arcane_res REAL DEFAULT 0
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("INSERT INTO armor_proficiency VALUES ('Shaman', 'Cloth', 1)")
+                db.execSQL("INSERT INTO armor_proficiency VALUES ('Shaman', 'Leather', 1)")
+                db.execSQL("INSERT INTO armor_proficiency VALUES ('Shaman', 'Mail', 40)")
+                db.execSQL("INSERT INTO armor_proficiency VALUES ('Shaman', 'Miscellaneous', 1)")
+
+                // Equipped starter gloves
+                db.execSQL("INSERT INTO items (id, name, quality, quality_name, item_level, required_level, item_class, subclass, inventory_type, slot, stamina, armor) VALUES (61925, 'Worn Leather Gloves', 2, 'Uncommon', 28, 23, 'Armor', 'Leather', 10, 'Hands', 3, 50)")
+
+                // 1) BoE World drop random-enchant greens carrying baked sample primary stats (real wow_forever.db rows)
+                db.execSQL(
+                    """
+                    INSERT INTO items (id, name, quality, quality_name, item_level, required_level, item_class, subclass, inventory_type, slot, bonding, source_summary, strength, intellect, armor, estimated)
+                    VALUES (8298, 'Traveler''s Gloves', 2, 'Uncommon', 57, 52, 'Armor', 'Leather', 10, 'Hands', 'Binds when equipped', 'World drop: 670 creatures, lvl 50-62, up to 0.89% each | Chest/object: Solid Chest (0.218%)', 13, 12, 92, 1)
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    INSERT INTO items (id, name, quality, quality_name, item_level, required_level, item_class, subclass, inventory_type, slot, bonding, source_summary, agility, intellect, armor, estimated)
+                    VALUES (8305, 'Hero''s Gauntlets', 2, 'Uncommon', 59, 54, 'Armor', 'Mail', 10, 'Hands', 'Binds when equipped', 'World drop: 738 creatures, lvl 52-63, up to 0.89% each | Chest/object: Solid Chest (0.218%)', 13, 13, 198, 1)
+                    """.trimIndent()
+                )
+
+                // 2) Baked-stat estimated=1 item without World drop source, but with an observed suffixed name
+                db.execSQL(
+                    """
+                    INSERT INTO items (id, name, quality, quality_name, item_level, required_level, item_class, subclass, inventory_type, slot, bonding, source_summary, strength, spirit, armor, estimated)
+                    VALUES (8399, 'Pathfinder Gloves', 2, 'Uncommon', 56, 51, 'Armor', 'Leather', 10, 'Hands', 'Binds when equipped', 'Vendor: Wandering Merchant', 11, 11, 88, 1)
+                    """.trimIndent()
+                )
+
+                // 3) Genuine fixed-stat quality=2, estimated=1 items that MUST remain fixed offers
+                db.execSQL(
+                    """
+                    INSERT INTO items (id, name, quality, quality_name, item_level, required_level, item_class, subclass, inventory_type, slot, bonding, source_summary, agility, stamina, estimated)
+                    VALUES (1076, 'Defias Renegade Ring', 2, 'Uncommon', 24, 19, 'Armor', 'Miscellaneous', 11, 'Finger', 'Binds when equipped', 'Drop: Defias Prisoner (1.2%)', 4, 3, 1)
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    INSERT INTO items (id, name, quality, quality_name, item_level, required_level, item_class, subclass, inventory_type, slot, bonding, source_summary, strength, stamina, armor, estimated)
+                    VALUES (1264, 'Headbasher', 2, 'Uncommon', 50, 45, 'Armor', 'Mail', 10, 'Hands', 'Binds when picked up', 'Quest: Smash the Camp', 10, 10, 150, 1)
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    INSERT INTO items (id, name, quality, quality_name, item_level, required_level, item_class, subclass, inventory_type, slot, bonding, source_summary, strength, crit, armor, estimated)
+                    VALUES (8450, 'Precision Worlddrop Grips', 2, 'Uncommon', 58, 53, 'Armor', 'Mail', 10, 'Hands', 'Binds when equipped', 'World drop: 120 creatures', 10, 14, 180, 1)
+                    """.trimIndent()
+                )
+            }
+
+            val pool = "forever.normal.horde.eu"
+            val nowMs = System.currentTimeMillis()
+            val observedSec = (nowMs - 300_000L) / 1000L
+            LedgerScanStore(context.filesDir).save(
+                pool,
+                buildString {
+                    appendLine("AHL1|forever/normal/horde/eu|$observedSec|6")
+                    appendLine("8298:18000:18000:2:::::")
+                    appendLine("8305:24000:24000:2:::::")
+                    appendLine("8399:16000:16000:2:::::")
+                    appendLine("1076:12000:12000:2:::::")
+                    appendLine("1264:15000:15000:2:::::")
+                    appendLine("8450:32000:32000:2:::::")
+                },
+                nowMs
+            )
+
+            val hero = enhancementShaman(level = 54).copy(
+                equippedItems = listOf(
+                    EquippedSlotItem(
+                        slot = GearSlot.HANDS,
+                        itemId = 61925,
+                        name = "Worn Leather Gloves",
+                        itemLevel = 28,
+                        rarity = ItemRarity.UNCOMMON,
+                        stats = CharacterStats(armor = 50.0, stamina = 3.0)
+                    )
+                )
+            )
+            val config = SimConfig(FightStyle.PATCHWERK, levelingMode = true, leveling = true, bossLevelDelta = 0)
+            val scan = AuctionUpgradeScan(context).run(
+                character = hero,
+                config = config,
+                refresh = false,
+                intent = CharacterPlayIntent.AUTO,
+                observedItemNames = listOf("Pathfinder Gloves of the Monkey")
+            )!!
+
+            // 8298 Traveler's Gloves & 8305 Hero's Gauntlets route through randomSuffixEstimates (not fixed offers)
+            assertNull("8298 Traveler's Gloves must not remain a fixed offer", scan.allRankedOffers.firstOrNull { it.item.itemId == 8298 })
+            assertNull("8305 Hero's Gauntlets must not remain a fixed offer", scan.allRankedOffers.firstOrNull { it.item.itemId == 8305 })
+            assertNull("8399 Pathfinder Gloves must not remain a fixed offer", scan.allRankedOffers.firstOrNull { it.item.itemId == 8399 })
+
+            val traveler = scan.unverifiedOffers.firstOrNull { it.item.itemId == 8298 }
+            val heroGauntlets = scan.unverifiedOffers.firstOrNull { it.item.itemId == 8305 }
+            val pathfinder = scan.unverifiedOffers.firstOrNull { it.item.itemId == 8399 }
+            assertNotNull("Expected 8298 Traveler's Gloves in unverifiedOffers", traveler)
+            assertNotNull("Expected 8305 Hero's Gauntlets in unverifiedOffers", heroGauntlets)
+            assertNotNull("Expected 8399 Pathfinder Gloves in unverifiedOffers", pathfinder)
+
+            assertTrue(traveler!!.isRandomSuffixRollEstimate)
+            assertTrue(heroGauntlets!!.isRandomSuffixRollEstimate)
+            assertTrue(pathfinder!!.isRandomSuffixRollEstimate)
+            assertNotNull(traveler.evaluatedSuffixLabel)
+            assertNotNull(heroGauntlets.evaluatedSuffixLabel)
+            assertEquals("of the Monkey", pathfinder.evaluatedSuffixLabel)
+            assertEquals(RandomSuffixRollConfidence.OBSERVED_FOREVER_POOL, pathfinder.randomSuffixConfidence)
+
+            // Baked sample stats must NOT be double-counted on top of the evaluated suffix roll
+            val expectedTravelerRoll = RandomSuffixResolver.resolveExplicitSuffixStats(
+                name = "Traveler's Gloves",
+                explicitSuffix = traveler.evaluatedSuffixLabel!!,
+                itemLevel = 57,
+                inventoryType = 10,
+                rarity = ItemRarity.UNCOMMON
+            )!!
+            assertEquals(
+                CharacterStats(armor = 92.0) + expectedTravelerRoll.stats,
+                traveler.item.stats
+            )
+            val expectedHeroRoll = RandomSuffixResolver.resolveExplicitSuffixStats(
+                name = "Hero's Gauntlets",
+                explicitSuffix = heroGauntlets.evaluatedSuffixLabel!!,
+                itemLevel = 59,
+                inventoryType = 10,
+                rarity = ItemRarity.UNCOMMON
+            )!!
+            assertEquals(
+                CharacterStats(armor = 198.0) + expectedHeroRoll.stats,
+                heroGauntlets.item.stats
+            )
+            val expectedPathfinderRoll = RandomSuffixResolver.resolveExplicitSuffixStats(
+                name = "Pathfinder Gloves",
+                explicitSuffix = "of the Monkey",
+                itemLevel = 56,
+                inventoryType = 10,
+                rarity = ItemRarity.UNCOMMON
+            )!!
+            assertEquals(
+                CharacterStats(armor = 88.0) + expectedPathfinderRoll.stats,
+                pathfinder.item.stats
+            )
+            assertEquals(0.0, pathfinder.item.stats.strength, 0.001)
+            assertEquals(0.0, pathfinder.item.stats.spirit, 0.001)
+
+            // Display title & detail sheet attach the evaluated affix
+            val travelerTitle = "Traveler's Gloves ${traveler.evaluatedSuffixLabel}"
+            val heroTitle = "Hero's Gauntlets ${heroGauntlets.evaluatedSuffixLabel}"
+            assertEquals(travelerTitle, ItemDisplayResolver.displayOfferName(traveler))
+            assertEquals(heroTitle, ItemDisplayResolver.displayOfferName(heroGauntlets))
+            assertEquals("Pathfinder Gloves of the Monkey", ItemDisplayResolver.displayOfferName(pathfinder))
+
+            val travelerSheet = buildUpgradeOfferSheetData(
+                offer = traveler,
+                character = hero,
+                marketPoolLabel = "EU Normal · Horde",
+                observedAtEpochMs = nowMs,
+                profileLabel = "Enhancement",
+                marketItem = null,
+                nowMs = nowMs
+            )
+            assertEquals(travelerTitle, travelerSheet.baseItem.name)
+            assertEquals(travelerTitle, travelerSheet.swapComparison?.candidateName)
+
+            // Genuine fixed-stat quality=2, estimated=1 items stay fixed offers
+            val fixedIds = scan.allRankedOffers.map { it.item.itemId }.toSet()
+            assertTrue("Named Drop: item 1076 must stay fixed", 1076 in fixedIds)
+            assertTrue("BoP Quest: item 1264 must stay fixed", 1264 in fixedIds)
+            assertTrue("Non-suffix crit item 8450 must stay fixed", 8450 in fixedIds)
+            for (fixedId in listOf(1076, 1264, 8450)) {
+                val fixedOffer = scan.allRankedOffers.first { it.item.itemId == fixedId }
+                assertFalse(fixedOffer.isRandomSuffixRollEstimate)
+                assertNull(fixedOffer.evaluatedSuffixLabel)
+                assertNull(scan.unverifiedOffers.firstOrNull { it.item.itemId == fixedId })
+            }
+
+            // SimScreen renders the evaluated affix on the Gear upgrade cards for Traveler's Gloves & Hero's Gauntlets
+            val focusedScan = UpgradeScanResult(
+                observed = nowMs,
+                scored = 0,
+                positive = 0,
+                skipReasons = scan.skipReasons,
+                offers = emptyList(),
+                refreshFailed = false,
+                allRankedOffers = emptyList(),
+                unverifiedOffers = listOf(traveler, heroGauntlets),
+                profileLabel = "Enhancement"
+            )
+            val simResult = SimEngine.simulate(hero, config, emptyMap())
+            composeRule.setContent {
+                MaruTheme(darkTheme = true, activeClass = WowClass.SHAMAN, useClassColor = false) {
+                    CompositionLocalProvider(LocalMaruMascot provides MaruMascotContext(WowClass.SHAMAN, true)) {
+                        Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+                            SimScreen(
+                                uiState = MaruUiState(
+                                    activeCharacter = hero,
+                                    characters = listOf(hero),
+                                    simConfig = config,
+                                    simResult = simResult,
+                                    ahUpgradeScan = focusedScan,
+                                    marketItems = emptyMap()
+                                ),
+                                listState = LazyListState(),
+                                onOpenArmory = {},
+                                onScanAhUpgrades = {},
+                                currentEpochDay = 20_500L
+                            )
+                        }
+                    }
+                }
+            }
+            composeRule.waitForIdle()
+
+            composeRule.onNodeWithTag("sim_lazy_column").performScrollToNode(hasTestTag("gear_upgrade_card_8298"))
+            composeRule.onNode(
+                hasAnyAncestor(hasTestTag("gear_upgrade_card_8298")) and hasText(travelerTitle),
+                useUnmergedTree = true
+            ).assertIsDisplayed()
+
+            composeRule.onNodeWithTag("sim_lazy_column").performScrollToNode(hasTestTag("gear_upgrade_card_8305"))
+            composeRule.onNode(
+                hasAnyAncestor(hasTestTag("gear_upgrade_card_8305")) and hasText(heroTitle),
+                useUnmergedTree = true
+            ).assertIsDisplayed()
+        } finally {
+            ItemDisplayResolver.clearDynamicCachesForTest()
+        }
+    }
+
+    @Test
+    fun gearSimController_upgradeScanKey_includesClassificationVersionAndDbLastModified() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val dbFile = File(context.filesDir, "forever-upgrade-items.db")
+        dbFile.writeBytes(byteArrayOf(1, 2, 3))
+        dbFile.setLastModified(1_796_000_000_000L)
+
+        val scanner = AuctionUpgradeScan(context)
+        val controller = GearSimController(
+            scope = CoroutineScope(Dispatchers.Unconfined),
+            personalStore = InMemoryPersonalStore(),
+            upgradeScanner = scanner,
+            upgradeScanRunner = null,
+            clockMillis = { 1_796_560_000_000L },
+            localState = MutableStateFlow(LocalWorkspaceState()),
+            uiStateProvider = { MaruUiState() }
+        )
+        val hero = enhancementShaman(level = 54)
+        val config = SimConfig(leveling = true, bossLevelDelta = 0)
+
+        val keyBefore = controller.upgradeScanKey(hero, config, CharacterPlayIntent.AUTO)
+        assertTrue(
+            "Expected scan key to include classification version token, was: $keyBefore",
+            keyBefore.startsWith("v${AuctionUpgradeScan.CLASSIFICATION_VERSION}|")
+        )
+
+        dbFile.setLastModified(1_796_123_456_000L)
+        val keyAfter = controller.upgradeScanKey(hero, config, CharacterPlayIntent.AUTO)
+        assertNotEquals(
+            "Updating forever-upgrade-items.db lastModified() must invalidate cached upgradeScanKey",
+            keyBefore,
+            keyAfter
+        )
     }
 }
 

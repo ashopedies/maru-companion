@@ -425,7 +425,9 @@ private data class FixedGear(
     val inventory: Int,
     val speed: Double,
     val excluded: String?,
-    val explicitSuffixLabel: String? = null
+    val explicitSuffixLabel: String? = null,
+    val isEstimatedUncommonBakedCandidate: Boolean = false,
+    val isBoeWorldDropRandomEnchant: Boolean = false
 )
 
 private fun defaultInventoryTypeForSlot(slot: GearSlot): Int = when (slot) {
@@ -491,16 +493,19 @@ private fun Cursor.fixedGear(
         blockValue = if (allowDefensiveStats) n("block_value") else 0.0
     )
     val qualityInt = n("quality").toInt()
+    val estimatedInt = optN("estimated")?.toInt() ?: 0
     val itemRarity = when (qualityInt) {
         3 -> ItemRarity.RARE
         4 -> ItemRarity.EPIC
         else -> ItemRarity.UNCOMMON
     }
+    val rawName = optText("name")
     val rawSuffixCol = optText("suffix").ifBlank { optText("random_suffix") }.trim()
+    val hasExplicitNameSuffix = RandomSuffixResolver.splitBaseNameAndSuffix(rawName) != null
     val baseNoSecondaryStats = baseStats.copy(armor = 0.0, weaponDps = 0.0) == CharacterStats()
     val explicitSuffix = if (baseNoSecondaryStats && qualityInt >= 2) {
         RandomSuffixResolver.resolveExplicitSuffixStats(
-            name = optText("name"),
+            name = rawName,
             explicitSuffix = rawSuffixCol,
             itemLevel = optN("item_level")?.toInt() ?: 0,
             inventoryType = inventory,
@@ -544,7 +549,53 @@ private fun Cursor.fixedGear(
             "No scorable fixed bonus"
         else -> null
     }
-    return FixedGear(stats, inventory, n("speed"), reason, explicitSuffixLabel)
+    val hasNonSuffixStats = n("hit") != 0.0 ||
+        n("crit") != 0.0 ||
+        n("haste") != 0.0 ||
+        n("parry") != 0.0 ||
+        n("block_value") != 0.0 ||
+        n("expertise") != 0.0 ||
+        n("bonus_armor") != 0.0 ||
+        n("ranged_attack_power") != 0.0 ||
+        (optN("feral_attack_power") ?: 0.0) != 0.0 ||
+        n("fire_res") != 0.0 ||
+        n("frost_res") != 0.0 ||
+        n("nature_res") != 0.0 ||
+        n("shadow_res") != 0.0 ||
+        n("arcane_res") != 0.0
+    val hasPureSuffixStats = !noSecondaryStats &&
+        !hasNonSuffixStats &&
+        text("effects").isBlank() &&
+        text("other_stats").isBlank() &&
+        text("item_set").isBlank()
+    val isEstimatedUncommonBakedCandidate = reason == null &&
+        qualityInt == 2 &&
+        estimatedInt == 1 &&
+        explicitSuffixLabel == null &&
+        !hasExplicitNameSuffix &&
+        !isScorableFixedWand &&
+        hasPureSuffixStats
+    val bonding = optText("bonding").trim()
+    val sourceSegments = optText("source_summary")
+        .split('|')
+        .map { it.trim() }
+        .filter { it.isNotEmpty() }
+    val isBoeWorldDropSource = bonding.equals("Binds when equipped", ignoreCase = true) &&
+        sourceSegments.firstOrNull()?.startsWith("World drop:", ignoreCase = true) == true &&
+        sourceSegments.none { segment ->
+            segment.startsWith("Drop:", ignoreCase = true) ||
+                segment.startsWith("Quest:", ignoreCase = true)
+        }
+    val isBoeWorldDropRandomEnchant = isEstimatedUncommonBakedCandidate && isBoeWorldDropSource
+    return FixedGear(
+        stats = stats,
+        inventory = inventory,
+        speed = n("speed"),
+        excluded = reason,
+        explicitSuffixLabel = explicitSuffixLabel,
+        isEstimatedUncommonBakedCandidate = isEstimatedUncommonBakedCandidate,
+        isBoeWorldDropRandomEnchant = isBoeWorldDropRandomEnchant
+    )
 }
 
 class AuctionUpgradeScan(
@@ -554,9 +605,13 @@ class AuctionUpgradeScan(
     private val store = LedgerScanStore(context.filesDir)
 
     companion object {
+        const val CLASSIFICATION_VERSION = 2
         private val downloadLock = Mutex()
         private val http = OkHttpClient.Builder().callTimeout(90, TimeUnit.SECONDS).build()
     }
+
+    internal fun databaseLastModifiedMillis(): Long =
+        File(context.filesDir, "forever-upgrade-items.db").takeIf { it.exists() }?.lastModified() ?: 0L
 
     internal suspend fun database(refresh: Boolean): File = downloadLock.withLock {
         val file = File(context.filesDir, "forever-upgrade-items.db")
@@ -804,11 +859,22 @@ class AuctionUpgradeScan(
                         val offHandBlocked = inv == 17 && equipment[GearSlot.OFF_HAND] != null &&
                             worn[GearSlot.OFF_HAND]?.let { it.excluded == null } != true
 
-                        if (candidate.excluded != null || equipReason != null) {
-                            val skipReason = equipReason ?: candidate.excluded!!
+                        val baseKey = resolvedName.trim().lowercase(Locale.ROOT)
+                        val hasObservedSuffixForBase =
+                            !catalogSuffixPoolById[id].isNullOrEmpty() ||
+                            !observedAhSuffixesByBase[baseKey].isNullOrEmpty() ||
+                            !catalogSuffixesByBase[baseKey].isNullOrEmpty() ||
+                            !externalObservedByBase[baseKey].isNullOrEmpty()
+                        val isBakedRandomEnchantRow = candidate.isEstimatedUncommonBakedCandidate &&
+                            (hasObservedSuffixForBase || candidate.isBoeWorldDropRandomEnchant)
+                        val effectiveExcluded = candidate.excluded
+                            ?: if (isBakedRandomEnchantRow) "Random suffix / unfixed stats" else null
+
+                        if (effectiveExcluded != null || equipReason != null) {
+                            val skipReason = equipReason ?: effectiveExcluded!!
                             skip(skipReason)
                             if (equipReason == null &&
-                                candidate.excluded == "Random suffix / unfixed stats" &&
+                                effectiveExcluded == "Random suffix / unfixed stats" &&
                                 usable.isNotEmpty() &&
                                 !offHandBlocked
                             ) {
@@ -821,7 +887,6 @@ class AuctionUpgradeScan(
                                     ((previous?.stats ?: CharacterStats()) + weightedOffStats) to (previous?.speed ?: 0.0)
                                 }
                                 val itemRarity = ItemRarity.fromRaw(str("quality_name"))
-                                val baseKey = resolvedName.trim().lowercase(Locale.ROOT)
                                 val observedAhForBase = observedAhSuffixesByBase[baseKey].orEmpty()
                                 val observedPool = linkedSetOf<String>().apply {
                                     catalogSuffixPoolById[id]?.let { addAll(it) }
@@ -829,11 +894,19 @@ class AuctionUpgradeScan(
                                     catalogSuffixesByBase[baseKey]?.let { addAll(it) }
                                     externalObservedByBase[baseKey]?.let { addAll(it) }
                                 }
+                                val evalBaseStats = if (isBakedRandomEnchantRow) {
+                                    CharacterStats(
+                                        armor = candidate.stats.armor,
+                                        weaponDps = candidate.stats.weaponDps
+                                    )
+                                } else {
+                                    candidate.stats
+                                }
                                 val eval = RandomSuffixResolver.evaluateBestSpecRolls(
                                     itemLevel = number("item_level").toInt(),
                                     inventoryType = inv,
                                     rarity = itemRarity,
-                                    baseStats = candidate.stats,
+                                    baseStats = evalBaseStats,
                                     usableSlots = usable,
                                     equippedBefore = equippedBefore,
                                     scorer = scorer,
