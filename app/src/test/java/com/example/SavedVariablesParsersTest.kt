@@ -5,6 +5,7 @@ import com.example.data.SavedVariablesFormat
 import com.example.data.SavedVariablesIdentity
 import com.example.data.SavedVariablesImportResult
 import com.example.data.SavedVariablesImportRouter
+import com.example.data.SyndicatorCharacterSnapshot
 import com.example.data.SyndicatorContainerKind
 import com.example.data.SyndicatorLuaParser
 import com.example.data.TrainerSpellsLuaParser
@@ -549,5 +550,38 @@ class SavedVariablesParsersTest {
         assertFalse(SavedVariablesIdentity.matchesExactCharacter("Drug Freeyth", "Drug"))
         assertFalse(SavedVariablesIdentity.matchesExactCharacter("Wita", "Wita Pargur"))
         assertTrue(SavedVariablesIdentity.matchesExactCharacter("drug  freeyth", "Drug Freeyth"))
+    }
+
+    @Test
+    fun syndicatorCharacterSnapshot_distinctItemCountDeduplicatesContainersAndIgnoresNonPositiveEntries() {
+        val snapshot = SyndicatorCharacterSnapshot(
+            characterId = "shaman_1",
+            bagsByItemId = mapOf(
+                13463 to 5,
+                13468 to 2,
+                99999 to 0,
+                -1 to 4
+            ),
+            bankByItemId = mapOf(
+                13463 to 8,
+                10286 to 3,
+                0 to 2
+            ),
+            mailByItemId = mapOf(
+                13463 to 2,
+                13464 to 4,
+                88888 to -3
+            ),
+            moneyCopper = 12345L,
+            syncedAtMs = 1_796_601_000_000L
+        )
+
+        // Item 13463 appears in bags, bank, and mail; unique positive item IDs are 13463, 13468, 10286, 13464.
+        assertEquals(4, snapshot.distinctItemCount)
+        assertEquals(15, snapshot.stockFor(13463)?.total)
+        assertNull(snapshot.stockFor(99999))
+        assertNull(snapshot.stockFor(88888))
+        assertNull(snapshot.stockFor(-1))
+        assertNull(snapshot.stockFor(0))
     }
 }

@@ -372,6 +372,7 @@ class LinkedLuaSyncTest {
         val syndicatorSnapshot = store.state.value.syndicatorSnapshots[hero.id]
         assertNotNull(syndicatorSnapshot)
         assertEquals(123456L, syndicatorSnapshot!!.moneyCopper)
+        assertEquals(2, syndicatorSnapshot.distinctItemCount)
         val dreamfoilStock = syndicatorSnapshot.stockFor(13463)!!
         assertEquals(12, dreamfoilStock.bags)
         assertEquals(3, dreamfoilStock.bank)

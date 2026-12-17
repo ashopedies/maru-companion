@@ -135,7 +135,7 @@ data class SyndicatorCharacterSnapshot(
         return SyndicatorItemStock(bags = bags, bank = bank, mail = mail)
     }
 
-    val distinctMaterialCount: Int
+    val distinctItemCount: Int
         get() = (bagsByItemId.keys + bankByItemId.keys + mailByItemId.keys)
             .count { id -> (stockFor(id)?.total ?: 0) > 0 }
 }
