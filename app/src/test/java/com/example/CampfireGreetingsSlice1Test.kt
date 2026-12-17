@@ -196,7 +196,7 @@ class CampfireGreetingsSlice1Test {
     """.trimIndent()
 
     @Test
-    fun catalog_hasTwentyAmbientLinesAcrossTwelveDistinctIdeas_andEightUnchangedSyncLines() {
+    fun catalog_hasTwentyAmbientLinesAcrossTwelveDistinctIdeas_andFourteenUnchangedSyncLines() {
         val ambient = MaruGreetingCatalog.ambientLines
         assertEquals(20, ambient.size)
         assertEquals(20, ambient.map { it.id }.toSet().size)
@@ -206,9 +206,18 @@ class CampfireGreetingsSlice1Test {
         assertEquals(12, ambientIdeas.size)
 
         val unchanged = MaruGreetingCatalog.unchangedSyncLines
-        assertEquals(8, unchanged.size)
-        assertEquals(8, unchanged.map { it.id }.toSet().size)
-        assertEquals(5, unchanged.map { it.ideaGroup }.toSet().size)
+        assertEquals(14, unchanged.size)
+        assertEquals(14, unchanged.map { it.id }.toSet().size)
+        assertEquals(14, unchanged.map { it.text }.toSet().size)
+        assertEquals(11, unchanged.map { it.ideaGroup }.toSet().size)
+
+        val armoryUnchanged = unchanged.filterNot { it.id.startsWith("sync.lua.") }
+        assertEquals(8, armoryUnchanged.size)
+        assertEquals(5, armoryUnchanged.map { it.ideaGroup }.toSet().size)
+
+        val luaUnchanged = unchanged.filter { it.id.startsWith("sync.lua.") }
+        assertEquals(6, luaUnchanged.size)
+        assertEquals(6, luaUnchanged.map { it.ideaGroup }.toSet().size)
     }
 
     @Test

@@ -281,8 +281,8 @@ object MaruGreetingCatalog {
     )
 
     /**
-     * Slice 1 unchanged-Armory-sync pool: 8 lines spanning 5 distinct ideas.
-     * Strictly gated on a verified, successful unchanged Armory comparison.
+     * Unchanged-sync pool: 8 Armory lines (5 distinct ideas) + 6 Lua lines (6 distinct ideas).
+     * Strictly gated on a verified, successful unchanged Armory and/or Lua comparison.
      */
     val unchangedSyncLines: List<MaruPhrase> = listOf(
         // 1. sync_wand (specificity = 2)
