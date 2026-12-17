@@ -947,11 +947,7 @@ internal class GoldController(
                 null
             }
             val baseSummary = if (failureMessages.isEmpty()) {
-                val kindsSuffix = detectedKinds.distinct().takeIf { it.isNotEmpty() }
-                    ?.joinToString(", ")
-                    ?.let { " ($it)" }
-                    .orEmpty()
-                "Synced $successCount/$total $noun$kindsSuffix"
+                "Synced $successCount/$total $noun"
             } else {
                 val failCount = failureMessages.size
                 "Synced $successCount/$total $noun · $failCount need${if (failCount == 1) "s" else ""} attention"
@@ -1003,13 +999,7 @@ internal class GoldController(
         val syncedFiles = files.filter { it.lastSyncedAtMs != null }
         if (syncedFiles.isEmpty()) return null
         val noun = if (files.size == 1) "Lua file" else "Lua files"
-        val kindsSuffix = files.mapNotNull { it.detectedKind?.takeIf { k -> k.isNotBlank() } }
-            .distinct()
-            .takeIf { it.isNotEmpty() }
-            ?.joinToString(", ")
-            ?.let { " ($it)" }
-            .orEmpty()
-        return "Synced ${syncedFiles.size}/${files.size} $noun$kindsSuffix"
+        return "Synced ${syncedFiles.size}/${files.size} $noun"
     }
 
     fun resolveUnknownScannedMaterials(

@@ -411,11 +411,37 @@ object SyndicatorLuaParser {
         for ((slotKey, slotVal) in slotsTable.entries()) {
             val slotTable = slotVal as? LuaValue.Table ?: continue
             if (slotTable.isEmpty()) continue
-            parseSingleItemSlot(
-                slotTable = slotTable,
-                kind = kind,
-                slotIndex = slotKey.asIntOrNull()
-            )?.let { out += it }
+            if (looksLikeItemSlotTable(slotTable)) {
+                parseSingleItemSlot(
+                    slotTable = slotTable,
+                    kind = kind,
+                    slotIndex = slotKey.asIntOrNull()
+                )?.let { out += it }
+            } else {
+                for ((innerKey, innerVal) in slotTable.entries()) {
+                    val innerTable = innerVal as? LuaValue.Table ?: continue
+                    if (innerTable.isEmpty()) continue
+                    if (looksLikeItemSlotTable(innerTable)) {
+                        parseSingleItemSlot(
+                            slotTable = innerTable,
+                            kind = kind,
+                            slotIndex = innerKey.asIntOrNull() ?: slotKey.asIntOrNull()
+                        )?.let { out += it }
+                    } else {
+                        for ((deepKey, deepVal) in innerTable.entries()) {
+                            val deepTable = deepVal as? LuaValue.Table ?: continue
+                            if (deepTable.isEmpty()) continue
+                            if (looksLikeItemSlotTable(deepTable)) {
+                                parseSingleItemSlot(
+                                    slotTable = deepTable,
+                                    kind = kind,
+                                    slotIndex = deepKey.asIntOrNull() ?: innerKey.asIntOrNull() ?: slotKey.asIntOrNull()
+                                )?.let { out += it }
+                            }
+                        }
+                    }
+                }
+            }
         }
         return out
     }

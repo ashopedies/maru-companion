@@ -599,7 +599,7 @@ fun MakeGoldScreen(
                             onEditMaterials = { editMaterials = true }
                         )
                     }
-                    item("material_recipe_filter_compact") {
+                    item("material_actions") {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()

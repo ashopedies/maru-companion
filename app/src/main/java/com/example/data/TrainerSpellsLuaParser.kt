@@ -3,6 +3,7 @@ package com.example.data
 import com.example.domain.CharacterProfessionEntry
 import com.example.domain.ForeverCharacter
 import com.example.domain.ScannedProfessionRecipes
+import com.example.domain.ScannedRecipeReagent
 import com.example.domain.ScannedTradeSkillRecipe
 import com.example.domain.WowClass
 import com.example.domain.professionKey
@@ -13,14 +14,18 @@ data class TrainerSpellMetadata(
     val name: String? = null,
     val profession: String? = null,
     val craftedItemId: Int? = null,
-    val requiredSkill: Int? = null
+    val requiredSkill: Int? = null,
+    val minMade: Int = 1,
+    val maxMade: Int = 1,
+    val reagents: List<ScannedRecipeReagent> = emptyList()
 )
 
 data class TrainerSpellsProfessionRecord(
     val profession: String,
     val skillLevel: Int = 0,
     val maxSkillLevel: Int = 0,
-    val learnedSpellIds: Set<Int> = emptySet()
+    val learnedSpellIds: Set<Int> = emptySet(),
+    val unlearnedSpellIds: Set<Int> = emptySet()
 )
 
 data class TrainerSpellsCharacterRecord(
@@ -48,23 +53,39 @@ data class TrainerSpellsCharacterRecord(
     fun toScannedProfessionRecipes(
         spellMetadataById: Map<Int, TrainerSpellMetadata> = emptyMap()
     ): Map<String, ScannedProfessionRecipes> = professions.mapValues { (_, rec) ->
-        val entries = rec.learnedSpellIds.sorted().map { spellId ->
+        val learnedEntries = rec.learnedSpellIds.sorted().map { spellId ->
             val meta = spellMetadataById[spellId]
             ScannedTradeSkillRecipe(
                 name = meta?.name?.takeIf { it.isNotBlank() } ?: "Spell #$spellId",
                 learned = true,
                 difficulty = "easy",
-                craftedItemId = meta?.craftedItemId ?: 0
+                craftedItemId = meta?.craftedItemId ?: 0,
+                minMade = meta?.minMade ?: 1,
+                maxMade = meta?.maxMade ?: 1,
+                reagents = meta?.reagents.orEmpty()
             )
         }
+        val unlearnedEntries = rec.unlearnedSpellIds.sorted().map { spellId ->
+            val meta = spellMetadataById[spellId]
+            ScannedTradeSkillRecipe(
+                name = meta?.name?.takeIf { it.isNotBlank() } ?: "Spell #$spellId",
+                learned = false,
+                difficulty = "unknown",
+                craftedItemId = meta?.craftedItemId ?: 0,
+                minMade = meta?.minMade ?: 1,
+                maxMade = meta?.maxMade ?: 1,
+                reagents = meta?.reagents.orEmpty()
+            )
+        }
+        val allEntries = learnedEntries + unlearnedEntries
         ScannedProfessionRecipes(
             profession = rec.profession,
             skill = rec.skillLevel.coerceIn(0, 300),
             maxSkill = rec.maxSkillLevel.coerceIn(0, 300),
             scannedAtEpochSec = updatedAtEpochSec,
-            learnedCount = entries.size,
-            unlearnedCount = 0,
-            entries = entries
+            learnedCount = learnedEntries.size,
+            unlearnedCount = unlearnedEntries.size,
+            entries = allEntries
         )
     }
 
@@ -196,8 +217,8 @@ object TrainerSpellsLuaParser {
                     ?: entryTable.int("maxSkill")
                     ?: entryTable.int("maxRank")
                     ?: 0).coerceAtLeast(0)
-                val learnedSpells = parseRecipeSpellIds(entryTable.table("recipes") ?: entryTable.table("spells"))
-                if (skillLevel == 0 && maxSkillLevel == 0 && learnedSpells.isEmpty() && entryTable.isEmpty()) {
+                val parsedSpells = parseRecipeSpells(entryTable.table("recipes") ?: entryTable.table("spells"))
+                if (skillLevel == 0 && maxSkillLevel == 0 && parsedSpells.learned.isEmpty() && parsedSpells.unlearned.isEmpty() && entryTable.isEmpty()) {
                     continue
                 }
                 val pKey = professionKey(profName)
@@ -208,7 +229,8 @@ object TrainerSpellsLuaParser {
                         profession = profName,
                         skillLevel = skillLevel,
                         maxSkillLevel = maxSkillLevel,
-                        learnedSpellIds = learnedSpells
+                        learnedSpellIds = parsedSpells.learned,
+                        unlearnedSpellIds = parsedSpells.unlearned
                     )
                 )
             }
@@ -228,15 +250,25 @@ object TrainerSpellsLuaParser {
         )
     }
 
-    private fun parseRecipeSpellIds(recipesTable: LuaValue.Table?): Set<Int> {
-        if (recipesTable == null || recipesTable.isEmpty()) return emptySet()
-        val ids = linkedSetOf<Int>()
+    private data class ParsedRecipeSpells(
+        val learned: Set<Int>,
+        val unlearned: Set<Int>
+    )
+
+    private fun parseRecipeSpells(recipesTable: LuaValue.Table?): ParsedRecipeSpells {
+        if (recipesTable == null || recipesTable.isEmpty()) return ParsedRecipeSpells(emptySet(), emptySet())
+        val learned = linkedSetOf<Int>()
+        val unlearned = linkedSetOf<Int>()
         for ((k, v) in recipesTable.entries()) {
             val keySpellId = k.asIntOrNull()
             when (v) {
                 is LuaValue.Bool -> {
-                    if (v.value && keySpellId != null && keySpellId > 0) {
-                        ids += keySpellId
+                    if (keySpellId != null && keySpellId > 0) {
+                        if (v.value) {
+                            learned += keySpellId
+                        } else {
+                            unlearned += keySpellId
+                        }
                     }
                 }
                 is LuaValue.Num -> {
@@ -244,27 +276,33 @@ object TrainerSpellsLuaParser {
                     if (keySpellId != null && keySpellId > 0 && valueInt != 0) {
                         // Distinguish [spellID] = 1 (flag map) vs array entry [1] = 11450 (list of spell IDs).
                         if (valueInt == 1 && keySpellId > 100) {
-                            ids += keySpellId
+                            learned += keySpellId
                         } else if (valueInt > 100) {
-                            ids += valueInt
+                            learned += valueInt
                         } else {
-                            ids += keySpellId
+                            learned += keySpellId
                         }
                     } else if (valueInt > 0) {
-                        ids += valueInt
+                        learned += valueInt
+                    } else if (valueInt == 0 && keySpellId != null && keySpellId > 0) {
+                        unlearned += keySpellId
                     }
                 }
                 is LuaValue.Table -> {
-                    val learned = v.bool("learned") ?: v.bool("known") ?: true
+                    val isLearned = v.bool("learned") ?: v.bool("known") ?: true
                     val explicitId = v.int("spellID") ?: v.int("spellId") ?: v.int("id") ?: keySpellId
-                    if (learned && explicitId != null && explicitId > 0) {
-                        ids += explicitId
+                    if (explicitId != null && explicitId > 0) {
+                        if (isLearned) {
+                            learned += explicitId
+                        } else {
+                            unlearned += explicitId
+                        }
                     }
                 }
                 else -> Unit
             }
         }
-        return ids
+        return ParsedRecipeSpells(learned, unlearned - learned)
     }
 
     private fun mergeCharacterVariant(
@@ -324,11 +362,14 @@ object TrainerSpellsLuaParser {
         incoming: TrainerSpellsProfessionRecord
     ): TrainerSpellsProfessionRecord {
         if (existing == null) return incoming
+        val learned = existing.learnedSpellIds + incoming.learnedSpellIds
+        val unlearned = (existing.unlearnedSpellIds + incoming.unlearnedSpellIds) - learned
         return TrainerSpellsProfessionRecord(
             profession = existing.profession.ifBlank { incoming.profession },
             skillLevel = maxOf(existing.skillLevel, incoming.skillLevel),
             maxSkillLevel = maxOf(existing.maxSkillLevel, incoming.maxSkillLevel),
-            learnedSpellIds = existing.learnedSpellIds + incoming.learnedSpellIds
+            learnedSpellIds = learned,
+            unlearnedSpellIds = unlearned
         )
     }
 
@@ -418,7 +459,10 @@ object TrainerSpellsLuaParser {
             ?: table.int("requiredSkill")
             ?: table.int("minSkill")
             ?: table.int("orange"))?.takeIf { it > 0 }
-        if (name == null && craftedItemId == null && requiredSkill == null && profession == null) return
+        val minMade = (table.int("minMade") ?: table.int("minCount") ?: 1).coerceAtLeast(1)
+        val maxMade = (table.int("maxMade") ?: table.int("maxCount") ?: minMade).coerceAtLeast(minMade)
+        val reagents = parseReagents(table.table("reagents"))
+        if (name == null && craftedItemId == null && requiredSkill == null && profession == null && reagents.isEmpty()) return
 
         val prev = out[spellId]
         out[spellId] = TrainerSpellMetadata(
@@ -426,7 +470,23 @@ object TrainerSpellsLuaParser {
             name = prev?.name ?: name,
             profession = prev?.profession ?: profession,
             craftedItemId = prev?.craftedItemId ?: craftedItemId,
-            requiredSkill = prev?.requiredSkill ?: requiredSkill
+            requiredSkill = prev?.requiredSkill ?: requiredSkill,
+            minMade = if (prev != null && prev.minMade > 1) prev.minMade else minMade,
+            maxMade = if (prev != null && prev.maxMade > 1) prev.maxMade else maxMade,
+            reagents = if (prev != null && prev.reagents.isNotEmpty()) prev.reagents else reagents
         )
+    }
+
+    private fun parseReagents(table: LuaValue.Table?): List<ScannedRecipeReagent> {
+        if (table == null || table.isEmpty()) return emptyList()
+        val list = mutableListOf<ScannedRecipeReagent>()
+        for ((_, v) in table.entries()) {
+            val t = v as? LuaValue.Table ?: continue
+            val id = (t.int("id") ?: t.int("itemID") ?: t.int("itemId"))?.takeIf { it > 0 } ?: continue
+            val rName = t.string("name")?.trim().orEmpty()
+            val count = (t.int("count") ?: t.int("num") ?: t.int("qty") ?: 1).coerceAtLeast(1)
+            list += ScannedRecipeReagent(id = id, name = rName, count = count)
+        }
+        return list
     }
 }

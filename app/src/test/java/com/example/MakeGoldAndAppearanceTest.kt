@@ -30,6 +30,9 @@ import com.example.domain.CharacterProfessionEntry
 import com.example.domain.CharacterProfessionProfile
 import com.example.domain.CharacterSourceType
 import com.example.domain.CharacterStats
+import com.example.domain.CraftGoldOpportunity
+import com.example.domain.CraftReagentBreakdown
+import com.example.domain.DemandAssessment
 import com.example.domain.DemandStatus
 import com.example.domain.DropRateBasis
 import com.example.domain.FarmDropObservation
@@ -1067,12 +1070,50 @@ class MakeGoldAndAppearanceTest {
             moneyCopper = 245_678L,
             syncedAtMs = System.currentTimeMillis() - 60_000L
         )
+        val dreamfoilCraft = CraftGoldOpportunity(
+            spec = GoldCraftSpec(
+                finishedItemId = 13444,
+                name = "Major Mana Potion",
+                profession = "Alchemy",
+                requiredSkill = 275,
+                requiresLearnedRecipe = false,
+                reagents = listOf(13463 to 2)
+            ),
+            readiness = OpportunityReadiness.READY_NOW,
+            readinessReason = "Ready to craft",
+            crossProfessionNote = null,
+            demand = DemandAssessment(DemandStatus.MEDIUM_DEMAND, "Medium"),
+            outputPerBatch = 1,
+            finishedUnitBuyoutCopper = 50_000L,
+            grossProceedsCopper = 50_000L,
+            ahFeeCopper = 2_500L,
+            estimatedNetProceedsCopper = 47_500L,
+            fullMaterialCostCopper = 10_000L,
+            cashOutlayNowCopper = 0L,
+            estimatedEconomicMarginCopper = 37_500L,
+            priceBasisLabel = "Current buyout",
+            pricingStatusNote = null,
+            reagents = listOf(
+                CraftReagentBreakdown(13463, "Dreamfoil", 2, 20, 0, 5_000L, 10_000L, 0L, null, "AH", auctionUnit = 5_000L)
+            ),
+            sourceLabel = "AHledger",
+            region = WowRegion.EU,
+            ruleset = WowRuleset.Normal,
+            observedAtEpochMs = System.currentTimeMillis(),
+            isStale = false,
+            listingCount = 10,
+            calculationSummary = "",
+            markedGain = 37_500L,
+            isRecipeConfirmedKnown = true,
+            isScannedUnlearned = false
+        )
         val state = MaruUiState(
             region = WowRegion.EU,
             ruleset = WowRuleset.Normal,
             activeCharacter = hero,
             activeProfessionProfile = profile,
             activeSyndicatorSnapshot = snap,
+            craftGoldOpportunities = listOf(dreamfoilCraft),
             linkedLuaFiles = listOf(
                 LinkedLuaFile(uriString = "content://doc/syn", displayName = "Syndicator.lua", detectedKind = "Syndicator")
             ),
@@ -1147,16 +1188,16 @@ class MakeGoldAndAppearanceTest {
 
         composeRule.onNodeWithTag("sim_lazy_column").performScrollToKey("gear_score_weights")
         composeRule.onNodeWithTag("gear_poise_scale_badge", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNodeWithTag("gear_poise_compare_toggle", useUnmergedTree = true).performClick()
+        composeRule.onNodeWithTag("gear_poise_compare_toggle", useUnmergedTree = true).performScrollTo().performClick()
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithTag("gear_poise_comparison_panel", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNodeWithTag("gear_poise_weight_row_Strength", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("gear_poise_comparison_panel", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("gear_poise_weight_row_Strength", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
 
         // Switch to empty Poise weights table and confirm explicit informational note
         useEmptyWeights = true
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("gear_poise_empty_weights_note", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("gear_poise_empty_weights_note", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
     }
 
     @Test
