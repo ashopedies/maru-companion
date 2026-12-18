@@ -129,8 +129,12 @@ internal object GuildHallSemantics {
  * Resolves the unified Guild Hall illustration for the active [mood] and [sceneState].
  * 1. Checks the dedicated Guild Hall drawable keys (`guild_hall_idle` / `guild_hall_event_awake`)
  *    via [resolveDrawableByName], fully isolated from Campfire drawables.
- * 2. Falls back cleanly to Guild's existing compile-time artwork (`img_maru_guild_hall_active` /
- *    `img_maru_guild_hall_quiet`) until both new paintings are dropped into `res/drawable/`.
+ * 2. If only `guild_hall_idle` is present, `EVENT_AWAKE` falls back to `guild_hall_idle` so the
+ *    room framing stays locked (using only a subtle warm glow shift + status pill cue).
+ * 3. Until those paintings are added to `res/drawable/`, locks BOTH `IDLE` and `EVENT_AWAKE` to
+ *    the hall's current compile-time fallback (`img_maru_guild_hall_quiet` or
+ *    `img_maru_guild_hall_active`) so tapping never swaps between two differently-framed legacy
+ *    single-Shiba renders.
  */
 @DrawableRes
 internal fun resolveGuildHallSceneDrawableRes(
@@ -138,18 +142,17 @@ internal fun resolveGuildHallSceneDrawableRes(
     mood: GuildHallMood = GuildHallMood.IDLE,
     resolveDrawableByName: (String) -> Int = { 0 }
 ): Int {
-    val slotName = when (mood) {
-        GuildHallMood.IDLE -> GUILD_HALL_IDLE_DRAWABLE_NAME
-        GuildHallMood.EVENT_AWAKE -> GUILD_HALL_EVENT_AWAKE_DRAWABLE_NAME
-    }
-    val customRes = resolveDrawableByName(slotName)
-    if (customRes != 0) return customRes
-    return when (mood) {
-        GuildHallMood.EVENT_AWAKE -> R.drawable.img_maru_guild_hall_active
-        GuildHallMood.IDLE -> when (sceneState.activityState) {
-            GuildHallActivityState.ACTIVE -> R.drawable.img_maru_guild_hall_active
-            GuildHallActivityState.QUIET -> R.drawable.img_maru_guild_hall_quiet
+    val idleRes = resolveDrawableByName(GUILD_HALL_IDLE_DRAWABLE_NAME)
+    val eventAwakeRes = resolveDrawableByName(GUILD_HALL_EVENT_AWAKE_DRAWABLE_NAME)
+    if (idleRes != 0 || eventAwakeRes != 0) {
+        return when (mood) {
+            GuildHallMood.IDLE -> if (idleRes != 0) idleRes else eventAwakeRes
+            GuildHallMood.EVENT_AWAKE -> if (eventAwakeRes != 0) eventAwakeRes else idleRes
         }
+    }
+    return when (sceneState.activityState) {
+        GuildHallActivityState.ACTIVE -> R.drawable.img_maru_guild_hall_active
+        GuildHallActivityState.QUIET -> R.drawable.img_maru_guild_hall_quiet
     }
 }
 
@@ -431,15 +434,26 @@ fun GuildHallSceneCard(
         seenUnlockedKey = unlockedAchievementKey
     }
 
-    val sceneDrawableRes = remember(context, sceneState.activityState, reactionState.mood) {
+    val resolveByName: (String) -> Int = remember(context) {
+        { drawableName ->
+            context.resources.getIdentifier(drawableName, "drawable", context.packageName)
+        }
+    }
+    val idleDrawableRes = remember(context, sceneState.activityState) {
         resolveGuildHallSceneDrawableRes(
             sceneState = sceneState,
-            mood = reactionState.mood,
-            resolveDrawableByName = { drawableName ->
-                context.resources.getIdentifier(drawableName, "drawable", context.packageName)
-            }
+            mood = GuildHallMood.IDLE,
+            resolveDrawableByName = resolveByName
         )
     }
+    val eventAwakeDrawableRes = remember(context, sceneState.activityState) {
+        resolveGuildHallSceneDrawableRes(
+            sceneState = sceneState,
+            mood = GuildHallMood.EVENT_AWAKE,
+            resolveDrawableByName = resolveByName
+        )
+    }
+    val hasDistinctEventAwakeFrame = idleDrawableRes != eventAwakeDrawableRes
 
     val cardBorderColor = if (sceneState.isActiveHall || reactionState.mood == GuildHallMood.EVENT_AWAKE) {
         GuildHallGoldRim.copy(alpha = 0.50f)
@@ -519,21 +533,31 @@ fun GuildHallSceneCard(
                             .testTag("guild_hall_mood_${reactionState.mood.name.lowercase()}")
                     )
 
-                    // Unified two-state Guild Hall illustration (IDLE <-> EVENT_AWAKE via smooth Crossfade)
+                    // Unified two-state Guild Hall illustration (strictly IDLE <-> EVENT_AWAKE via Crossfade, locked framing)
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
                             .testTag("guild_hall_scene_artwork")
                     ) {
                         if (effectiveReducedMotion) {
-                            GuildHallIllustrationImage(drawableRes = sceneDrawableRes)
+                            GuildHallSceneMoodFrame(
+                                mood = reactionState.mood,
+                                idleDrawableRes = idleDrawableRes,
+                                eventAwakeDrawableRes = eventAwakeDrawableRes,
+                                showFallbackWarmWash = !hasDistinctEventAwakeFrame
+                            )
                         } else {
                             Crossfade(
-                                targetState = sceneDrawableRes,
+                                targetState = reactionState.mood,
                                 animationSpec = tween(durationMillis = GUILD_SCENE_CROSSFADE_MS),
                                 label = "guild_hall_scene_crossfade"
-                            ) { resId ->
-                                GuildHallIllustrationImage(drawableRes = resId)
+                            ) { targetMood ->
+                                GuildHallSceneMoodFrame(
+                                    mood = targetMood,
+                                    idleDrawableRes = idleDrawableRes,
+                                    eventAwakeDrawableRes = eventAwakeDrawableRes,
+                                    showFallbackWarmWash = !hasDistinctEventAwakeFrame
+                                )
                             }
                         }
                     }
@@ -761,6 +785,29 @@ fun GuildHallSceneCard(
                 achievements = sceneState.achievements,
                 unlockedCount = sceneState.unlockedAchievementCount,
                 onDismiss = { showAchievementsSheet = false }
+            )
+        }
+    }
+}
+
+@Composable
+private fun GuildHallSceneMoodFrame(
+    mood: GuildHallMood,
+    @DrawableRes idleDrawableRes: Int,
+    @DrawableRes eventAwakeDrawableRes: Int,
+    showFallbackWarmWash: Boolean
+) {
+    val drawableRes = when (mood) {
+        GuildHallMood.IDLE -> idleDrawableRes
+        GuildHallMood.EVENT_AWAKE -> eventAwakeDrawableRes
+    }
+    Box(modifier = Modifier.fillMaxSize()) {
+        GuildHallIllustrationImage(drawableRes = drawableRes)
+        if (mood == GuildHallMood.EVENT_AWAKE && showFallbackWarmWash) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(GuildHallGoldRim.copy(alpha = 0.08f))
             )
         }
     }

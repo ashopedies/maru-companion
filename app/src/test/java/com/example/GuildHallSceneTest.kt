@@ -1217,20 +1217,35 @@ class GuildHallSceneTest {
         assertEquals("guild_hall_idle", GUILD_HALL_IDLE_DRAWABLE_NAME)
         assertEquals("guild_hall_event_awake", GUILD_HALL_EVENT_AWAKE_DRAWABLE_NAME)
 
-        // Safe compile-time fallbacks before guild_hall_idle / guild_hall_event_awake are added to res/drawable/
+        // Safe compile-time fallbacks before guild_hall_idle / guild_hall_event_awake are added to res/drawable/:
+        // Both IDLE and EVENT_AWAKE stay locked to the same base drawable so tapping never jumps between misaligned renders.
         val campfireDrawables = setOf(
             R.drawable.img_maru_campfire_hearth_bg,
             R.drawable.img_maru_campfire_quiet_sleep,
             R.drawable.img_maru_campfire_quiet_peek
         )
         assertEquals(R.drawable.img_maru_guild_hall_active, resolveGuildHallSceneDrawableRes(activeState, GuildHallMood.IDLE))
+        assertEquals(R.drawable.img_maru_guild_hall_active, resolveGuildHallSceneDrawableRes(activeState, GuildHallMood.EVENT_AWAKE))
         assertEquals(R.drawable.img_maru_guild_hall_quiet, resolveGuildHallSceneDrawableRes(quietState, GuildHallMood.IDLE))
-        assertEquals(R.drawable.img_maru_guild_hall_active, resolveGuildHallSceneDrawableRes(quietState, GuildHallMood.EVENT_AWAKE))
+        assertEquals(R.drawable.img_maru_guild_hall_quiet, resolveGuildHallSceneDrawableRes(quietState, GuildHallMood.EVENT_AWAKE))
         assertEquals(R.drawable.img_maru_guild_hall_quiet, resolveGuildHallSceneDrawableRes(emptyState))
         assertFalse(resolveGuildHallSceneDrawableRes(quietState, GuildHallMood.IDLE) in campfireDrawables)
         assertFalse(resolveGuildHallSceneDrawableRes(quietState, GuildHallMood.EVENT_AWAKE) in campfireDrawables)
 
-        // Dedicated guild_hall_idle / guild_hall_event_awake drop-in slots activate automatically when present
+        // When only guild_hall_idle is present, EVENT_AWAKE stays locked to guild_hall_idle (subtle glow shift only)
+        val idleOnlyResolver: (String) -> Int = { name ->
+            if (name == "guild_hall_idle") R.drawable.img_maru_guild_hall_quiet else 0
+        }
+        assertEquals(
+            R.drawable.img_maru_guild_hall_quiet,
+            resolveGuildHallSceneDrawableRes(activeState, GuildHallMood.IDLE, idleOnlyResolver)
+        )
+        assertEquals(
+            R.drawable.img_maru_guild_hall_quiet,
+            resolveGuildHallSceneDrawableRes(activeState, GuildHallMood.EVENT_AWAKE, idleOnlyResolver)
+        )
+
+        // Dedicated guild_hall_idle / guild_hall_event_awake drop-in slots activate automatically when both are present
         val customSlotResolver: (String) -> Int = { name ->
             when (name) {
                 "guild_hall_idle" -> R.drawable.img_maru_guild_hall_quiet
