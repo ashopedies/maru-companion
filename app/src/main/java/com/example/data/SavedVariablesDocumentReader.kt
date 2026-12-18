@@ -20,7 +20,8 @@ data class LinkedLuaFile(
     val displayName: String,
     val detectedKind: String? = null,
     val lastSyncedAtMs: Long? = null,
-    val lastError: String? = null
+    val lastError: String? = null,
+    val syncNote: String? = null
 )
 
 data class SavedVariablesDocumentSnapshot(

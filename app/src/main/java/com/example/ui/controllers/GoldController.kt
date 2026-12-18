@@ -567,12 +567,15 @@ internal class GoldController(
         localState.update { it.copy(statusMessage = "Saved professions privately on device.") }
     }
 
-    fun importSavedVariablesLua(rawLua: String, silent: Boolean = false): Result<String> {
+    fun importSavedVariablesLua(rawLua: String, silent: Boolean = false): Result<String> =
+        importSavedVariablesLuaWithNote(rawLua, silent).first
+
+    private fun importSavedVariablesLuaWithNote(rawLua: String, silent: Boolean = false): Pair<Result<String>, String?> {
         return when (val routed = SavedVariablesImportRouter.parse(rawLua)) {
-            is SavedVariablesImportResult.Syndicator -> importSyndicatorLua(routed.data, silent)
-            is SavedVariablesImportResult.TrainerSpells -> importTrainerSpellsLua(routed.data, silent)
-            is SavedVariablesImportResult.Poise -> importPoiseLua(routed.data, silent)
-            is SavedVariablesImportResult.JournalatorStatistics -> importJournalatorStatisticsLua(routed.data, silent)
+            is SavedVariablesImportResult.Syndicator -> importSyndicatorLua(routed.data, silent) to null
+            is SavedVariablesImportResult.TrainerSpells -> importTrainerSpellsLua(routed.data, silent) to null
+            is SavedVariablesImportResult.Poise -> importPoiseLuaWithNote(routed.data, silent)
+            is SavedVariablesImportResult.JournalatorStatistics -> importJournalatorStatisticsLua(routed.data, silent) to null
             is SavedVariablesImportResult.Unsupported -> {
                 val msg = when {
                     routed.isLegacyMaruBridge ->
@@ -585,7 +588,7 @@ internal class GoldController(
                 if (!silent) {
                     localState.update { it.copy(errorBanner = msg) }
                 }
-                Result.failure(IllegalArgumentException(msg))
+                Result.failure<String>(IllegalArgumentException(msg)) to null
             }
         }
     }
@@ -753,45 +756,82 @@ internal class GoldController(
         return Result.success(summary)
     }
 
-    private fun importPoiseLua(parsed: PoiseParseResult, silent: Boolean): Result<String> {
+    private fun importPoiseLuaWithNote(parsed: PoiseParseResult, silent: Boolean): Pair<Result<String>, String?> {
         val resolvedWeights = parsed.resolvedWeightsByScale()
         if (parsed.characters.isEmpty() && resolvedWeights.isEmpty() && parsed.exportText == null) {
             val msg = "No Poise data found in that .lua file."
             if (!silent) localState.update { it.copy(errorBanner = msg) }
-            return Result.failure(IllegalArgumentException(msg))
+            return Result.failure<String>(IllegalArgumentException(msg)) to null
         }
         val knownCharacters = resolveKnownImportCharacters()
         val matched = knownCharacters.mapNotNull { hero ->
             parsed.characterFor(hero, totalKnownCharacters = knownCharacters.size)?.let { hero to it }
         }
         val syncedAtMs = clockMillis()
-        if (matched.isEmpty() && parsed.characters.isEmpty() && resolvedWeights.isNotEmpty() && knownCharacters.size == 1) {
-            val onlyHero = knownCharacters.first()
-            personalStore.savePoiseProfileSnapshot(
-                PoiseProfileSnapshot(
-                    characterId = onlyHero.id,
-                    scale = resolvedWeights.keys.firstOrNull(),
-                    second = resolvedWeights.keys.drop(1).firstOrNull(),
-                    weightsByScale = resolvedWeights,
-                    weightsFromExportFallback = parsed.weightsFromExportFallback,
-                    syncedAtMs = syncedAtMs
+        val activeHero = uiStateProvider().activeCharacter
+        if (matched.isEmpty() && parsed.characters.isEmpty() && resolvedWeights.isNotEmpty()) {
+            if (knownCharacters.size == 1) {
+                val onlyHero = knownCharacters.first()
+                personalStore.savePoiseProfileSnapshot(
+                    PoiseProfileSnapshot(
+                        characterId = onlyHero.id,
+                        scale = resolvedWeights.keys.firstOrNull(),
+                        second = resolvedWeights.keys.drop(1).firstOrNull(),
+                        weightsByScale = resolvedWeights,
+                        weightsFromExportFallback = parsed.weightsFromExportFallback,
+                        syncedAtMs = syncedAtMs
+                    )
                 )
-            )
-            val summary = "Imported Poise weights for ${onlyHero.name} (${resolvedWeights.keys.joinToString(", ")})."
-            if (!silent) localState.update { it.copy(statusMessage = summary, errorBanner = null) }
-            return Result.success(summary)
+                val summary = "Imported Poise weights for ${onlyHero.name} (${resolvedWeights.keys.joinToString(", ")})."
+                if (!silent) localState.update { it.copy(statusMessage = summary, errorBanner = null) }
+                return Result.success(summary) to null
+            }
+            // Multi-character weights-only import: match only when a scale's class hint uniquely identifies one hero
+            val classMatchedScales = linkedMapOf<ForeverCharacter, MutableMap<String, Map<String, Double>>>()
+            resolvedWeights.forEach { (scaleName, stats) ->
+                val hintedClass = PoiseLuaParser.inferClassHintFromScale(scaleName) ?: return@forEach
+                val uniqueHero = knownCharacters.singleOrNull { it.wowClass == hintedClass } ?: return@forEach
+                classMatchedScales.getOrPut(uniqueHero) { linkedMapOf() }[scaleName] = stats
+            }
+            if (classMatchedScales.isNotEmpty()) {
+                classMatchedScales.forEach { (hero, heroWeights) ->
+                    personalStore.savePoiseProfileSnapshot(
+                        PoiseProfileSnapshot(
+                            characterId = hero.id,
+                            scale = heroWeights.keys.firstOrNull(),
+                            second = heroWeights.keys.drop(1).firstOrNull(),
+                            weightsByScale = heroWeights,
+                            weightsFromExportFallback = parsed.weightsFromExportFallback,
+                            syncedAtMs = syncedAtMs
+                        )
+                    )
+                }
+                val activeMatched = activeHero?.let { h -> classMatchedScales.entries.firstOrNull { it.key.id == h.id } }
+                val note = if (activeHero != null && activeMatched == null) {
+                    parsed.diagnosticSummaryFor(activeHero, totalKnownCharacters = knownCharacters.size)
+                } else {
+                    null
+                }
+                val summary = classMatchedScales.entries.joinToString("; ") { (hero, heroWeights) ->
+                    "Imported Poise weights for ${hero.name} (${heroWeights.keys.joinToString(", ")})"
+                } + "."
+                if (!silent) localState.update { it.copy(statusMessage = summary, errorBanner = null) }
+                return Result.success(summary) to note
+            }
         }
+        val savedByHeroId = linkedMapOf<String, PoiseProfileSnapshot>()
         matched.forEach { (hero, rec) ->
-            personalStore.savePoiseProfileSnapshot(
-                PoiseProfileSnapshot(
-                    characterId = hero.id,
-                    scale = rec.scale,
-                    second = rec.second,
-                    weightsByScale = resolvedWeights,
-                    weightsFromExportFallback = parsed.weightsFromExportFallback,
-                    syncedAtMs = syncedAtMs
-                )
+            val heroWeights = parsed.resolvedWeightsFor(rec)
+            val snap = PoiseProfileSnapshot(
+                characterId = hero.id,
+                scale = rec.scale,
+                second = rec.second,
+                weightsByScale = heroWeights,
+                weightsFromExportFallback = parsed.weightsFromExportFallback,
+                syncedAtMs = syncedAtMs
             )
+            personalStore.savePoiseProfileSnapshot(snap)
+            savedByHeroId[hero.id] = snap
             if (rec.bankItems.isEmpty()) return@forEach
             val existing = personalStore.state.value.professionProfiles[hero.id]
             val nextMaterials = existing?.ownedMaterials.orEmpty() + rec.bankItems
@@ -808,8 +848,20 @@ internal class GoldController(
             )
             onObserveHeroProfessionsAndBank(hero, existing?.professions.orEmpty(), nextMaterials, syncedAtMs)
         }
-        val activeHero = uiStateProvider().activeCharacter
         val focusPair = matched.firstOrNull { it.first.id == activeHero?.id } ?: matched.firstOrNull()
+        val activeSnapshot = activeHero?.let { savedByHeroId[it.id] }
+        val activeHasScaleOrWeights = activeSnapshot != null && (
+            !activeSnapshot.scale.isNullOrBlank() ||
+                !activeSnapshot.second.isNullOrBlank() ||
+                activeSnapshot.weightsByScale.isNotEmpty()
+            )
+        val syncNote = when {
+            activeHero != null && !activeHasScaleOrWeights ->
+                parsed.diagnosticSummaryFor(activeHero, totalKnownCharacters = knownCharacters.size)
+            focusPair == null ->
+                parsed.diagnosticSummaryFor(null, totalKnownCharacters = knownCharacters.size)
+            else -> null
+        }
         val summary = if (focusPair != null) {
             val (hero, rec) = focusPair
             val scaleDesc = listOfNotNull(
@@ -818,10 +870,11 @@ internal class GoldController(
             ).joinToString(", ").ifBlank { "no spec scale set" }
             "Imported Poise profile for ${hero.name} ($scaleDesc)."
         } else {
-            "Read PoiseDB (${parsed.characters.size} character(s), ${resolvedWeights.size} weight scale(s))."
+            val diag = syncNote?.let { " · $it" }.orEmpty()
+            "Read PoiseDB (${parsed.characters.size} character(s), ${resolvedWeights.size} weight scale(s))$diag."
         }
         if (!silent) localState.update { it.copy(statusMessage = summary, errorBanner = null) }
-        return Result.success(summary)
+        return Result.success(summary) to syncNote
     }
 
     private fun importJournalatorStatisticsLua(
@@ -929,7 +982,7 @@ internal class GoldController(
                         val snap = read.snapshot
                         val name = snap.displayName.takeIf { it.isNotBlank() } ?: file.displayName
                         val detectedFormat = SavedVariablesImportRouter.detectFormat(snap.content)
-                        val imported = importSavedVariablesLua(snap.content, silent = true)
+                        val (imported, syncNote) = importSavedVariablesLuaWithNote(snap.content, silent = true)
                         val resolvedKind = if (detectedFormat != SavedVariablesFormat.UNKNOWN) {
                             detectedFormat.displayName
                         } else {
@@ -942,7 +995,8 @@ internal class GoldController(
                                     displayName = name,
                                     detectedKind = resolvedKind,
                                     lastSyncedAtMs = syncedAt,
-                                    lastError = null
+                                    lastError = null,
+                                    syncNote = syncNote
                                 )
                             }
                             successCount += 1

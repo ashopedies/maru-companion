@@ -1,6 +1,7 @@
 package com.example
 
 import com.example.data.PoiseLuaParser
+import com.example.data.PoiseProfileSnapshot
 import com.example.data.SavedVariablesFormat
 import com.example.data.SavedVariablesIdentity
 import com.example.data.SavedVariablesImportResult
@@ -646,5 +647,134 @@ class SavedVariablesParsersTest {
         assertEquals("Discipline", acePriest!!.scale)
         assertEquals("Holy", acePriest.second)
         assertEquals(2.1, parsedAce.primaryWeightsFor(acePriest)?.get("Healing") ?: 0.0, 0.001)
+    }
+
+    @Test
+    fun poise_handlesNestedRealmChars_classNestedWeights_shorthandScales_andDiagnostics() {
+        val shaman = hero("s1", "Drug Freeyth", WowClass.SHAMAN).copy(level = 56)
+        val priest = hero("p1", "Wita Pargur", WowClass.PRIEST, WowFaction.ALLIANCE)
+
+        // 1. Nested chars[realm][charName] with alternate scale keys & class-nested weights
+        val nestedLua = """
+            PoiseDB = {
+                ["chars"] = {
+                    ["CAMWOW EU5 Realm 7 PvE"] = {
+                        ["Drug Freeyth"] = {
+                            ["selectedScale"] = "ShamanEnh",
+                            ["offScale"] = "ShamanResto",
+                        },
+                    },
+                },
+                ["weights"] = {
+                    ["SHAMAN"] = {
+                        ["version"] = 2,
+                        ["Enhancement"] = { ["Strength"] = 2.0, ["Agility"] = 1.6 },
+                        ["Restoration"] = { ["Healing"] = 2.2, ["MP5"] = 2.5 },
+                    },
+                },
+            }
+        """.trimIndent()
+        val parsedNested = PoiseLuaParser.parse(nestedLua)
+        val matchedShaman = parsedNested.characterFor(shaman, totalKnownCharacters = 2)
+        assertNotNull(matchedShaman)
+        assertEquals("ShamanEnh", matchedShaman!!.scale)
+        assertEquals("ShamanResto", matchedShaman.second)
+        assertEquals("CAMWOW EU5 Realm 7 PvE", matchedShaman.realm)
+
+        val snap = PoiseProfileSnapshot(
+            characterId = shaman.id,
+            scale = matchedShaman.scale,
+            second = matchedShaman.second,
+            weightsByScale = parsedNested.resolvedWeightsFor(matchedShaman)
+        )
+        assertEquals("Enhancement", snap.resolvedPrimaryScaleAndWeights("Enhancement")?.first)
+        assertEquals(2.0, snap.primaryWeights()?.get("Strength") ?: 0.0, 0.001)
+        assertEquals(2.2, snap.secondaryWeights()?.get("Healing") ?: 0.0, 0.001)
+
+        // Strict isolation: Fury never matches Holy or Restoration
+        val crossSnap = PoiseProfileSnapshot(
+            characterId = "w1",
+            scale = "Fury",
+            weightsByScale = mapOf("Holy" to mapOf("Healing" to 2.0), "Restoration" to mapOf("MP5" to 2.5))
+        )
+        assertNull(crossSnap.resolvedPrimaryScaleAndWeights("Fury"))
+
+        // 2. PoiseV1 export without chars extracts scale name instead of dropping export
+        val exportOnly = PoiseLuaParser.parse(
+            """
+            PoiseDB = {
+                ["weights"] = {},
+                ["export"] = "PoiseV1:Enhancement:STR=1.8:INT=1.1",
+            }
+            """.trimIndent()
+        )
+        assertTrue(exportOnly.weightsFromExportFallback)
+        assertEquals(1.8, exportOnly.resolvedWeightsByScale()["Enhancement"]?.get("STR") ?: 0.0, 0.001)
+        assertEquals(WowClass.SHAMAN, PoiseLuaParser.inferClassHintFromScale("ShamanEnh"))
+        assertEquals(WowClass.SHAMAN, PoiseLuaParser.inferClassHintFromScale("Enh_Leveling"))
+
+        // 3. GUID-keyed entry infers Shaman from second scale when primary is generic "Default"
+        val guidSecondHint = PoiseLuaParser.parse(
+            """
+            PoiseDB = {
+                ["chars"] = {
+                    ["Player-1234-00ABCDEF"] = {
+                        ["scale"] = "Default",
+                        ["second"] = "Enhancement",
+                    },
+                },
+                ["weights"] = {},
+            }
+            """.trimIndent()
+        )
+        assertNotNull(guidSecondHint.characterFor(shaman, totalKnownCharacters = 2))
+        assertNull(guidSecondHint.characterFor(priest, totalKnownCharacters = 2))
+
+        // 4. Per-character AceDB profile weights stay isolated per character
+        val multiAce = PoiseLuaParser.parse(
+            """
+            PoiseDB = {
+                ["profileKeys"] = {
+                    ["Wita Pargur - Freeyth"] = "PriestProfile",
+                    ["Drug Freeyth - Freeyth"] = "ShamanProfile",
+                },
+                ["profiles"] = {
+                    ["PriestProfile"] = {
+                        ["scale"] = "Holy",
+                        ["weights"] = { ["Holy"] = { ["Healing"] = 2.0 } },
+                    },
+                    ["ShamanProfile"] = {
+                        ["scale"] = "Elemental",
+                        ["weights"] = { ["Elemental"] = { ["SpellPower"] = 1.9 } },
+                    },
+                },
+            }
+            """.trimIndent()
+        )
+        val aceShaman = multiAce.characterFor(shaman, totalKnownCharacters = 2)!!
+        val acePriest = multiAce.characterFor(priest, totalKnownCharacters = 2)!!
+        assertEquals(1.9, multiAce.resolvedWeightsFor(aceShaman)["Elemental"]?.get("SpellPower") ?: 0.0, 0.001)
+        assertEquals(2.0, multiAce.resolvedWeightsFor(acePriest)["Holy"]?.get("Healing") ?: 0.0, 0.001)
+
+        // 5. Diagnostic summary clearly describes why no scale matched
+        val unmatched = PoiseLuaParser.parse(
+            """
+            PoiseDB = {
+                ["chars"] = {
+                    ["Wita Pargur - Freeyth"] = {
+                        ["class"] = "PRIEST",
+                        ["scale"] = "Holy",
+                    },
+                },
+                ["weights"] = {},
+            }
+            """.trimIndent()
+        )
+        val diag = unmatched.diagnosticSummaryFor(shaman, totalKnownCharacters = 2)
+        assertTrue(diag.contains("Wita Pargur"))
+        assertTrue(diag.contains("0 weight scales"))
+
+        val emptyMatchedDiag = guidSecondHint.diagnosticSummaryFor(shaman, totalKnownCharacters = 2)
+        assertTrue(emptyMatchedDiag.contains("PoiseDB.weights is empty"))
     }
 }

@@ -115,10 +115,32 @@ data class PoiseProfileSnapshot(
         raw.trim().lowercase(Locale.ROOT).replace(Regex("[^a-z0-9]+"), "")
 
     private fun scaleTokens(raw: String): Set<String> =
-        raw.trim().lowercase(Locale.ROOT)
+        raw.trim()
+            .replace(Regex("(?<=[a-z])(?=[A-Z])"), " ")
+            .lowercase(Locale.ROOT)
             .split(Regex("[^a-z0-9]+"))
-            .filter { it.length >= 3 }
+            .filter { it.length >= 2 }
+            .map { normalizeScaleToken(it) }
             .toSet()
+
+    private fun normalizeScaleToken(token: String): String = when (token) {
+        "enh", "enhance" -> "enhancement"
+        "ele", "elem" -> "elemental"
+        "resto" -> "restoration"
+        "prot" -> "protection"
+        "ret" -> "retribution"
+        "bm" -> "beastmastery"
+        "mm" -> "marksmanship"
+        "surv" -> "survival"
+        "aff" -> "affliction"
+        "demo" -> "demonology"
+        "destro" -> "destruction"
+        "disc" -> "discipline"
+        "sub" -> "subtlety"
+        "bal" -> "balance"
+        "mut", "assass" -> "assassination"
+        else -> token
+    }
 }
 
 data class PoiseParseResult(
@@ -126,10 +148,20 @@ data class PoiseParseResult(
     val weightsByScale: Map<String, Map<String, Double>> = emptyMap(),
     val exportText: String? = null,
     val exportWeightsByScale: Map<String, Map<String, Double>> = emptyMap(),
-    val weightsFromExportFallback: Boolean = false
+    val weightsFromExportFallback: Boolean = false,
+    val detectedTopLevelKeys: Set<String> = emptySet(),
+    val weightsByCharacter: Map<String, Map<String, Map<String, Double>>> = emptyMap()
 ) {
     fun resolvedWeightsByScale(): Map<String, Map<String, Double>> =
         if (weightsByScale.isNotEmpty()) weightsByScale else exportWeightsByScale
+
+    fun resolvedWeightsFor(character: PoiseCharacterRecord?): Map<String, Map<String, Double>> {
+        if (character != null) {
+            val charWeights = weightsByCharacter[character.key]
+            if (!charWeights.isNullOrEmpty()) return charWeights
+        }
+        return resolvedWeightsByScale()
+    }
 
     /**
      * Exact normalized character lookup (never substring/prefix matching).
@@ -164,11 +196,57 @@ data class PoiseParseResult(
             return classless.first()
         }
         val scaleHinted = classless.filter { entry ->
-            inferClassHintFromScale(entry.scale ?: entry.second) == hero.wowClass
+            PoiseLuaParser.inferClassHintFromScale(entry.scale) == hero.wowClass ||
+                PoiseLuaParser.inferClassHintFromScale(entry.second) == hero.wowClass
         }
         if (scaleHinted.size == 1) return scaleHinted.first()
 
         return null
+    }
+
+    /**
+     * Produces a concise diagnostic line explaining why a hero did not receive an active Poise
+     * scale or stat weights after a successful `PoiseDB` sync.
+     */
+    fun diagnosticSummaryFor(hero: ForeverCharacter? = null, totalKnownCharacters: Int = 1): String {
+        val weights = resolvedWeightsByScale()
+        val matched = hero?.let { characterFor(it, totalKnownCharacters = totalKnownCharacters) }
+        if (matched != null) {
+            val matchedWeights = resolvedWeightsFor(matched)
+            return when {
+                matched.scale.isNullOrBlank() && matched.second.isNullOrBlank() && matchedWeights.isEmpty() ->
+                    "Matched ${matched.name.ifBlank { hero.name }}, but PoiseDB has no scale or weights for them yet."
+                matchedWeights.isEmpty() ->
+                    "Matched ${matched.name.ifBlank { hero.name }} (${matched.scale ?: matched.second}), but PoiseDB.weights is empty."
+                else ->
+                    "Matched ${matched.name.ifBlank { hero.name }}, but scale '${matched.scale}' didn't match ${matchedWeights.keys.take(3).joinToString(", ")}."
+            }
+        }
+        val charPreview = characters
+            .take(3)
+            .map { rec ->
+                val label = rec.name.ifBlank { rec.guid?.take(14) ?: "unknown" }
+                val cls = rec.wowClass?.name ?: rec.scale ?: rec.second
+                if (!cls.isNullOrBlank()) "$label ($cls)" else label
+            }
+        val extraCharCount = (characters.size - charPreview.size).coerceAtLeast(0)
+        val charsPart = if (charPreview.isNotEmpty()) {
+            val suffix = if (extraCharCount > 0) " +$extraCharCount more" else ""
+            "Found: ${charPreview.joinToString(", ")}$suffix"
+        } else {
+            val keyPreview = detectedTopLevelKeys.take(4).joinToString(", ")
+            if (keyPreview.isNotEmpty()) "No chars found (keys: $keyPreview)" else "No chars found in PoiseDB"
+        }
+        val scalesPart = if (weights.isNotEmpty()) {
+            val scaleList = weights.keys.take(3).joinToString(", ")
+            val more = if (weights.size > 3) " +${weights.size - 3}" else ""
+            "${weights.size} scale${if (weights.size == 1) "" else "s"}: $scaleList$more"
+        } else if (!exportText.isNullOrBlank()) {
+            "export text only (no parsed weights)"
+        } else {
+            "0 weight scales"
+        }
+        return "$charsPart · $scalesPart"
     }
 
     fun characterNamed(
@@ -227,22 +305,6 @@ data class PoiseParseResult(
             )
         }
     }
-
-    private fun inferClassHintFromScale(rawScale: String?): WowClass? {
-        val text = rawScale?.trim()?.lowercase(Locale.ROOT)?.takeIf { it.isNotEmpty() } ?: return null
-        return when {
-            "shaman" in text || "enhancement" in text || "elemental" in text -> WowClass.SHAMAN
-            "priest" in text || "discipline" in text || "shadow" in text -> WowClass.PRIEST
-            "warrior" in text || "fury" in text || "arms" in text -> WowClass.WARRIOR
-            "paladin" in text || "retribution" in text -> WowClass.PALADIN
-            "hunter" in text || "beast mastery" in text || "marksmanship" in text -> WowClass.HUNTER
-            "rogue" in text || "assassination" in text || "subtlety" in text -> WowClass.ROGUE
-            "mage" in text || "arcane" in text -> WowClass.MAGE
-            "warlock" in text || "affliction" in text || "demonology" in text || "destruction" in text -> WowClass.WARLOCK
-            "druid" in text || "feral" in text || "balance" in text -> WowClass.DRUID
-            else -> null
-        }
-    }
 }
 
 /**
@@ -255,8 +317,41 @@ data class PoiseParseResult(
 object PoiseLuaParser {
 
     private val WOW_PLAYER_GUID_REGEX = Regex("""^(?:Player-\d+-[0-9A-Za-f]+|0x[0-9A-Fa-f]{6,})$""", RegexOption.IGNORE_CASE)
+    private val POISE_V1_EXPORT_REGEX = Regex("""^\s*PoiseV\d+\s*:\s*([^:=]+?)\s*:""", RegexOption.IGNORE_CASE)
+    private val CHARACTER_FIELD_KEYS = setOf(
+        "name", "charname", "character", "charactername", "playername", "player", "fullname", "unitname",
+        "class", "classname", "classtoken", "classfile", "englishclass", "classid",
+        "scale", "primaryscale", "activescale", "specscale", "currentscale", "selectedscale", "selected",
+        "active", "current", "mainscale", "primaryspec", "activespec", "spec", "primary",
+        "second", "secondary", "secondaryscale", "secondscale", "altscale", "offscale", "secondaryspec",
+        "secondspec", "altspec", "alt", "offspec",
+        "bank", "weights", "scales", "customscales"
+    )
+    private val SHAMAN_ABBREV_REGEX = Regex("""\b(?:enh|ele|elem)\b""")
 
     private fun isWowPlayerGuid(raw: String): Boolean = WOW_PLAYER_GUID_REGEX.matches(raw.trim())
+
+    internal fun inferClassHintFromScale(rawScale: String?): WowClass? {
+        val text = rawScale?.trim()
+            ?.replace(Regex("(?<=[a-z])(?=[A-Z])"), " ")
+            ?.lowercase(Locale.ROOT)
+            ?.replace(Regex("[^a-z0-9]+"), " ")
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+            ?: return null
+        return when {
+            "shaman" in text || "enhancement" in text || "elemental" in text || SHAMAN_ABBREV_REGEX.containsMatchIn(text) -> WowClass.SHAMAN
+            "priest" in text || "discipline" in text || "shadow" in text -> WowClass.PRIEST
+            "warrior" in text || "fury" in text || "arms" in text -> WowClass.WARRIOR
+            "paladin" in text || "retribution" in text -> WowClass.PALADIN
+            "hunter" in text || "beast mastery" in text || "marksmanship" in text || "survival" in text -> WowClass.HUNTER
+            "rogue" in text || "assassination" in text || "subtlety" in text || "combat" in text -> WowClass.ROGUE
+            "mage" in text || "arcane" in text || "frost" in text || "fire" in text -> WowClass.MAGE
+            "warlock" in text || "affliction" in text || "demonology" in text || "destruction" in text -> WowClass.WARLOCK
+            "druid" in text || "feral" in text || "balance" in text -> WowClass.DRUID
+            else -> null
+        }
+    }
 
     fun parse(luaSource: String): PoiseParseResult {
         if (luaSource.isBlank()) return PoiseParseResult()
@@ -269,13 +364,26 @@ object PoiseLuaParser {
             ?: (assignments.entries.firstOrNull { it.key.equals("PoiseDB", ignoreCase = true) }?.value as? LuaValue.Table)
             ?: return PoiseParseResult()
 
+        val topLevelKeys = root.entries().map { it.key.toString() }.toSet()
         val mergedChars = linkedMapOf<String, PoiseCharacterRecord>()
-        val charsTable = root.firstTable("chars", "characters", "char")
-        if (charsTable != null && !charsTable.isEmpty()) {
+        val weightsByChar = linkedMapOf<String, Map<String, Map<String, Double>>>()
+
+        val charsTables = listOfNotNull(
+            root.firstTable("chars", "characters", "char", "perChar", "perCharacter", "charScales"),
+            root.firstTable("global")?.firstTable("chars", "characters", "char", "perChar", "perCharacter", "charScales")
+        )
+        for (charsTable in charsTables) {
+            if (charsTable.isEmpty()) continue
             for ((rawKey, rawVal) in charsTable.entries()) {
-                val charTable = rawVal as? LuaValue.Table ?: continue
-                val parsed = parseCharacter(rawKey.toString(), charTable) ?: continue
-                mergeCharacter(mergedChars, parsed)
+                val entryTable = rawVal as? LuaValue.Table ?: continue
+                collectCharacterEntries(
+                    rawKey = rawKey.toString(),
+                    entryTable = entryTable,
+                    inheritedRealm = null,
+                    mergedChars = mergedChars,
+                    weightsByChar = weightsByChar,
+                    depth = 0
+                )
             }
         }
 
@@ -286,17 +394,23 @@ object PoiseLuaParser {
                 val rawStr = extractScaleString(rawVal) ?: continue
                 val profileObj = profilesTable?.firstTable(rawStr)
                 val scale = if (profileObj != null) {
-                    profileObj.firstScaleString("scale", "primaryScale", "activeScale", "specScale", "currentScale", "spec", "primary")
-                        ?: rawStr
+                    profileObj.firstScaleString(
+                        "scale", "primaryScale", "activeScale", "specScale", "currentScale",
+                        "selectedScale", "selected", "active", "current", "mainScale",
+                        "primarySpec", "activeSpec", "spec", "primary"
+                    ) ?: rawStr
                 } else {
                     rawStr
                 }
-                val second = profileObj?.firstScaleString("second", "secondary", "secondaryScale", "secondScale", "altScale", "alt", "offspec")
+                val second = profileObj?.firstScaleString(
+                    "second", "secondary", "secondaryScale", "secondScale",
+                    "altScale", "offScale", "secondarySpec", "secondSpec", "altSpec", "alt", "offspec"
+                )
                 val (keyName, keyRealm) = SavedVariablesIdentity.splitCharacterRealmKey(rawKey.toString())
                 if (keyName.isBlank() || isWowPlayerGuid(rawKey.toString())) continue
                 val realmVariants = keyRealm?.let { setOf(it) } ?: emptySet()
                 val canonicalRealm = SavedVariablesIdentity.pickCanonicalRealm(keyName, realmVariants)
-                mergeCharacter(
+                val charKey = mergeCharacter(
                     mergedChars,
                     PoiseCharacterRecord(
                         key = buildKey(keyName, canonicalRealm, null, null),
@@ -307,11 +421,19 @@ object PoiseLuaParser {
                         second = second
                     )
                 )
+                val profileWeights = parseWeights(profileObj?.firstTable("weights", "scales", "customScales", "statWeights"))
+                if (profileWeights.isNotEmpty()) {
+                    weightsByChar[charKey] = profileWeights
+                }
             }
         }
 
-        val rootScale = root.firstScaleString("scale", "activeScale", "primaryScale", "specScale")
-        val rootSecond = root.firstScaleString("second", "secondary", "secondaryScale", "secondScale", "altScale")
+        val rootScale = root.firstScaleString(
+            "scale", "activeScale", "primaryScale", "specScale", "currentScale", "selectedScale", "selected", "active", "current"
+        )
+        val rootSecond = root.firstScaleString(
+            "second", "secondary", "secondaryScale", "secondScale", "altScale", "offScale", "secondarySpec", "secondSpec", "altSpec"
+        )
         if (mergedChars.size == 1 && (rootScale != null || rootSecond != null)) {
             val onlyKey = mergedChars.keys.first()
             val only = mergedChars.getValue(onlyKey)
@@ -331,10 +453,10 @@ object PoiseLuaParser {
             )
         }
 
-        val weightsTable = root.firstTable("weights", "scales")
-            ?: root.firstTable("global")?.firstTable("weights", "scales")
+        val weightsTable = root.firstTable("weights", "scales", "customScales", "statWeights")
+            ?: root.firstTable("global")?.firstTable("weights", "scales", "customScales", "statWeights")
             ?: profilesTable?.entries()?.firstNotNullOfOrNull { (_, v) ->
-                (v as? LuaValue.Table)?.firstTable("weights", "scales")
+                (v as? LuaValue.Table)?.firstTable("weights", "scales", "customScales", "statWeights")
             }
         val parsedWeights = parseWeights(weightsTable)
         val exportText = parseExport(root.firstValue("export"))
@@ -350,13 +472,52 @@ object PoiseLuaParser {
             weightsByScale = parsedWeights,
             exportText = exportText,
             exportWeightsByScale = exportFallbackWeights,
-            weightsFromExportFallback = parsedWeights.isEmpty() && exportFallbackWeights.isNotEmpty()
+            weightsFromExportFallback = parsedWeights.isEmpty() && exportFallbackWeights.isNotEmpty(),
+            detectedTopLevelKeys = topLevelKeys,
+            weightsByCharacter = weightsByChar
         )
+    }
+
+    private fun isCharacterRecordTable(table: LuaValue.Table): Boolean =
+        table.entries().any { (k, _) -> k.toString().lowercase(Locale.ROOT) in CHARACTER_FIELD_KEYS }
+
+    private fun collectCharacterEntries(
+        rawKey: String,
+        entryTable: LuaValue.Table,
+        inheritedRealm: String?,
+        mergedChars: MutableMap<String, PoiseCharacterRecord>,
+        weightsByChar: MutableMap<String, Map<String, Map<String, Double>>>,
+        depth: Int
+    ) {
+        if (entryTable.isEmpty()) return
+        if (isCharacterRecordTable(entryTable) || depth >= 2) {
+            val parsed = parseCharacter(rawKey, entryTable, inheritedRealm) ?: return
+            val mergedKey = mergeCharacter(mergedChars, parsed)
+            val charWeights = parseWeights(entryTable.firstTable("weights", "scales", "customScales", "statWeights"))
+            if (charWeights.isNotEmpty()) {
+                weightsByChar[mergedKey] = charWeights
+            }
+            return
+        }
+        // Nested Realm -> Character (or Faction -> Realm -> Character) structure
+        val childRealm = rawKey.trim().takeIf { it.isNotEmpty() && !isWowPlayerGuid(it) } ?: inheritedRealm
+        for ((subKey, subVal) in entryTable.entries()) {
+            val subTable = subVal as? LuaValue.Table ?: continue
+            collectCharacterEntries(
+                rawKey = subKey.toString(),
+                entryTable = subTable,
+                inheritedRealm = childRealm,
+                mergedChars = mergedChars,
+                weightsByChar = weightsByChar,
+                depth = depth + 1
+            )
+        }
     }
 
     private fun parseCharacter(
         rawKey: String,
-        charTable: LuaValue.Table
+        charTable: LuaValue.Table,
+        inheritedRealm: String? = null
     ): PoiseCharacterRecord? {
         val trimmedKey = rawKey.trim()
         val keyIsGuid = isWowPlayerGuid(trimmedKey)
@@ -378,6 +539,7 @@ object PoiseLuaParser {
             charTable.firstString("realm", "realmName", "server")?.let { add(it) }
             splitExplicitRealm?.takeIf { it.isNotBlank() }?.let { add(it) }
             keyRealm?.takeIf { it.isNotBlank() }?.let { add(it) }
+            inheritedRealm?.takeIf { it.isNotBlank() }?.let { add(it) }
         }
         val canonicalRealm = if (name.isNotBlank()) SavedVariablesIdentity.pickCanonicalRealm(name, realmVariants) else realmVariants.firstOrNull()
         val classToken = SavedVariablesIdentity.normalizeClassToken(
@@ -386,8 +548,15 @@ object PoiseLuaParser {
         val classIdVal = charTable.firstInt("classId", "classID", "class")
         val wowClass = SavedVariablesIdentity.parseClassOrNull(classToken)
             ?: SavedVariablesIdentity.parseClassIdOrNull(classIdVal)
-        val scale = charTable.firstScaleString("scale", "primaryScale", "activeScale", "specScale", "currentScale", "spec", "primary")
-        val second = charTable.firstScaleString("second", "secondary", "secondaryScale", "secondScale", "altScale", "alt", "offspec")
+        val scale = charTable.firstScaleString(
+            "scale", "primaryScale", "activeScale", "specScale", "currentScale",
+            "selectedScale", "selected", "active", "current", "mainScale",
+            "primarySpec", "activeSpec", "spec", "primary"
+        )
+        val second = charTable.firstScaleString(
+            "second", "secondary", "secondaryScale", "secondScale",
+            "altScale", "offScale", "secondarySpec", "secondSpec", "altSpec", "alt", "offspec"
+        )
         val bankItems = parseBank(charTable.firstTable("bank"))
 
         if (name.isBlank() && (!keyIsGuid || (scale == null && second == null && bankItems.isEmpty()))) {
@@ -478,18 +647,42 @@ object PoiseLuaParser {
             val scaleName = scaleKey.toString().trim().takeIf { it.isNotEmpty() } ?: continue
             val scaleTable = scaleVal as? LuaValue.Table ?: continue
             if (scaleTable.isEmpty()) continue
-            val statSource = scaleTable.table("stats") ?: scaleTable.table("weights") ?: scaleTable
-            val statMap = linkedMapOf<String, Double>()
-            for ((statKey, statVal) in statSource.entries()) {
-                val statName = statKey.toString().trim().takeIf { it.isNotEmpty() } ?: continue
-                val weight = statVal.asDoubleOrNull() ?: continue
-                statMap[statName] = weight
+            val explicitSource = scaleTable.firstTable("stats", "weights", "values", "statWeights")
+            if (explicitSource != null) {
+                val statMap = extractNumericStatMap(explicitSource)
+                if (statMap.isNotEmpty()) out[scaleName] = statMap
+                continue
             }
-            if (statMap.isNotEmpty()) {
-                out[scaleName] = statMap
+            // Handle class-nested weights tables, e.g. weights["SHAMAN"]["Enhancement"] = { Strength = 1.9 }
+            // even if sibling numeric metadata (e.g. version = 2) exists alongside nested scale tables.
+            val nestedOut = linkedMapOf<String, Map<String, Double>>()
+            for ((innerKey, innerVal) in scaleTable.entries()) {
+                val innerName = innerKey.toString().trim().takeIf { it.isNotEmpty() } ?: continue
+                val innerTable = innerVal as? LuaValue.Table ?: continue
+                val innerSource = innerTable.firstTable("stats", "weights", "values", "statWeights") ?: innerTable
+                val innerStats = extractNumericStatMap(innerSource)
+                if (innerStats.isNotEmpty()) {
+                    nestedOut[innerName] = innerStats
+                }
+            }
+            if (nestedOut.isNotEmpty()) {
+                out.putAll(nestedOut)
+            } else {
+                val statMap = extractNumericStatMap(scaleTable)
+                if (statMap.isNotEmpty()) out[scaleName] = statMap
             }
         }
         return out
+    }
+
+    private fun extractNumericStatMap(source: LuaValue.Table): Map<String, Double> {
+        val statMap = linkedMapOf<String, Double>()
+        for ((statKey, statVal) in source.entries()) {
+            val statName = statKey.toString().trim().takeIf { it.isNotEmpty() } ?: continue
+            val weight = statVal.asDoubleOrNull() ?: continue
+            statMap[statName] = weight
+        }
+        return statMap
     }
 
     private fun parseExport(exportVal: LuaValue?): String? = when (exportVal) {
@@ -523,7 +716,9 @@ object PoiseLuaParser {
             if (out.isNotEmpty()) return out
         }
 
-        val scaleName = fallbackScaleName?.trim()?.takeIf { it.isNotEmpty() } ?: return emptyMap()
+        val scaleName = fallbackScaleName?.trim()?.takeIf { it.isNotEmpty() }
+            ?: POISE_V1_EXPORT_REGEX.find(exportText)?.groupValues?.getOrNull(1)?.trim()?.takeIf { it.isNotEmpty() }
+            ?: return emptyMap()
         val stats = parseStatTokens(exportText)
         if (stats.isNotEmpty()) {
             out[scaleName] = stats
@@ -568,7 +763,7 @@ object PoiseLuaParser {
     private fun mergeCharacter(
         target: MutableMap<String, PoiseCharacterRecord>,
         incoming: PoiseCharacterRecord
-    ) {
+    ): String {
         val normName = SavedVariablesIdentity.normalizeCharacterName(incoming.name)
         val incomingRealms = incoming.realmVariants.map { SavedVariablesIdentity.normalizeRealmKey(it) }.filter { it.isNotEmpty() }.toSet()
         val matchKey = target.entries.firstOrNull { (_, existing) ->
@@ -583,7 +778,7 @@ object PoiseLuaParser {
 
         if (matchKey == null) {
             target[incoming.key] = incoming
-            return
+            return incoming.key
         }
         val prev = target.getValue(matchKey)
         val allRealms = prev.realmVariants + incoming.realmVariants
@@ -602,5 +797,6 @@ object PoiseLuaParser {
             second = incoming.second ?: prev.second,
             bankItems = if (incoming.bankItems.isNotEmpty()) incoming.bankItems else prev.bankItems
         )
+        return matchKey
     }
 }

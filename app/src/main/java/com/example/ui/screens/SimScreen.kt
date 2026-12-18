@@ -199,9 +199,10 @@ fun SimScreen(
             !poise.second.isNullOrBlank() ||
             hasPoiseWeights
         )
-    val hasSyncedPoiseFile = uiState.linkedLuaFiles.any {
+    val syncedPoiseFile = uiState.linkedLuaFiles.firstOrNull {
         it.detectedKind == "Poise" && it.lastSyncedAtMs != null
     }
+    val hasSyncedPoiseFile = syncedPoiseFile != null
     val defaultMaruScorer = remember(activeChar, effectiveConfig, activeSaved, uiState.activePlayIntent) {
         gearScoreFor(activeChar, effectiveConfig, activeSaved, uiState.activePlayIntent, poiseSnapshot = null)
     }
@@ -1190,12 +1191,23 @@ fun SimScreen(
                             modifier = Modifier.testTag("gear_poise_scale_badge")
                         )
                     } else if (hasSyncedPoiseFile) {
-                        Text(
-                            text = "Poise.lua synced · no scale matched ${activeChar.name} yet · Maru default scoring",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.testTag("gear_poise_unmatched_note")
-                        )
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = "Poise.lua synced · no scale matched ${activeChar.name} yet · Maru default scoring",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.testTag("gear_poise_unmatched_note")
+                            )
+                            val diag = syncedPoiseFile.syncNote?.takeIf { it.isNotBlank() }
+                            if (diag != null) {
+                                Text(
+                                    text = diag,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.maruColors.mutedText,
+                                    modifier = Modifier.testTag("gear_poise_unmatched_detail")
+                                )
+                            }
+                        }
                     }
                     Text(
                         text = activeScorer.profile.assumptionsNote,

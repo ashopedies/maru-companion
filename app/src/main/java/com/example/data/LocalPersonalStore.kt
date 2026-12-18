@@ -2161,6 +2161,7 @@ class SharedPreferencesPersonalStore(
                     .put("detectedKind", file.detectedKind ?: JSONObject.NULL)
                     .put("lastSyncedAtMs", file.lastSyncedAtMs ?: JSONObject.NULL)
                     .put("lastError", file.lastError ?: JSONObject.NULL)
+                    .put("syncNote", file.syncNote ?: JSONObject.NULL)
             )
         }
         return arr.toString()
@@ -2183,12 +2184,15 @@ class SharedPreferencesPersonalStore(
                 else obj.optLong("lastSyncedAtMs", 0L).takeIf { it > 0L }
                 val error = if (obj.isNull("lastError")) null
                 else obj.optString("lastError").trim().takeIf { it.isNotBlank() && it != "null" }
+                val syncNote = if (!obj.has("syncNote") || obj.isNull("syncNote")) null
+                else obj.optString("syncNote").trim().takeIf { it.isNotBlank() && it != "null" }
                 list += LinkedLuaFile(
                     uriString = uri,
                     displayName = display,
                     detectedKind = kind,
                     lastSyncedAtMs = syncedAt,
-                    lastError = error
+                    lastError = error,
+                    syncNote = syncNote
                 )
             }
             normalizeLinkedLuaFiles(list)
@@ -2618,7 +2622,8 @@ internal fun normalizeLinkedLuaFiles(files: List<LinkedLuaFile>): List<LinkedLua
             displayName = name,
             detectedKind = entry.detectedKind?.trim()?.takeIf { it.isNotBlank() },
             lastSyncedAtMs = entry.lastSyncedAtMs?.takeIf { it > 0L },
-            lastError = entry.lastError?.trim()?.takeIf { it.isNotBlank() }
+            lastError = entry.lastError?.trim()?.takeIf { it.isNotBlank() },
+            syncNote = entry.syncNote?.trim()?.takeIf { it.isNotBlank() }
         )
     }
     return byUri.values.toList()
@@ -2639,7 +2644,8 @@ internal fun upsertLinkedLuaFilesList(
                 displayName = inc.displayName.ifBlank { prev.displayName },
                 detectedKind = inc.detectedKind ?: prev.detectedKind,
                 lastSyncedAtMs = inc.lastSyncedAtMs ?: prev.lastSyncedAtMs,
-                lastError = inc.lastError
+                lastError = inc.lastError,
+                syncNote = inc.syncNote ?: prev.syncNote
             )
         }
     }
