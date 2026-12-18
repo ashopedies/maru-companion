@@ -17,21 +17,27 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.onNodeWithText
 import com.example.data.ActiveGuildSelection
+import com.example.data.ArmoryProfessionSnapshot
 import com.example.data.FollowedGuildRecord
 import com.example.data.GuildAnchorPropTier
+import com.example.data.GuildHallAchievementId
 import com.example.data.GuildHallActivityReason
 import com.example.data.GuildHallActivityState
+import com.example.data.GuildHallMood
 import com.example.data.GuildHallSceneResolver
 import com.example.data.GuildHallTimeAmbience
 import com.example.data.GuildLedger
 import com.example.data.GuildMilestone
 import com.example.data.GuildMilestoneKind
+import com.example.data.GuildPlanningRole
 import com.example.data.GuildRosterMemberSnapshot
 import com.example.data.GuildShibaCoat
 import com.example.data.GuildShibaPosture
 import com.example.data.GuildSixtyMilestoneTier
 import com.example.data.GuildSnapshot
+import com.example.data.ResolvedGuildMember
 import com.example.domain.CharacterSourceType
 import com.example.domain.ForeverCharacter
 import com.example.domain.WowClass
@@ -48,8 +54,6 @@ import com.example.ui.components.HearthAmbientStyle
 import com.example.ui.components.LocalMotionDurationScale
 import com.example.ui.components.LocalReducedMotion
 import com.example.ui.components.isAnimatorDurationScaleDisabled
-import com.example.ui.components.resolveGuildCrewShibaDrawableRes
-import com.example.ui.components.resolveGuildHallRoomBackdropDrawableRes
 import com.example.ui.components.resolveGuildHallSceneDrawableRes
 import com.example.ui.components.resolveHearthAmbientParticles
 import com.example.ui.screens.GuildScreen
@@ -1183,7 +1187,7 @@ class GuildHallSceneTest {
     }
 
     @Test
-    fun guildHallScene_mapsActiveAndQuietStatesToExistingCompleteDrawables() {
+    fun guildHallScene_mapsIdleAndEventAwakeMoodsToUnifiedDrawables() {
         val roster = listOf(
             member("Korga", 60, WowClass.WARRIOR, rankId = 0, avgIlvl = 67),
             member("Wita", 60, WowClass.PRIEST, rankId = 1, avgIlvl = 64)
@@ -1204,20 +1208,17 @@ class GuildHallSceneTest {
             nowMs = baseNowMs
         )
 
-        assertEquals(R.drawable.img_maru_guild_hall_active, resolveGuildHallSceneDrawableRes(activeState))
-        assertEquals(R.drawable.img_maru_guild_hall_quiet, resolveGuildHallSceneDrawableRes(quietState))
+        assertEquals(R.drawable.img_maru_guild_hall_active, resolveGuildHallSceneDrawableRes(activeState, GuildHallMood.IDLE))
+        assertEquals(R.drawable.img_maru_guild_hall_quiet, resolveGuildHallSceneDrawableRes(quietState, GuildHallMood.IDLE))
+        assertEquals(R.drawable.img_maru_guild_hall_active, resolveGuildHallSceneDrawableRes(quietState, GuildHallMood.EVENT_AWAKE))
         assertEquals(R.drawable.img_maru_guild_hall_quiet, resolveGuildHallSceneDrawableRes(emptyState))
 
-        // Verify both existing Guild Hall drawables decode cleanly from resources
+        // Verify both unified Guild Hall drawables decode cleanly from resources
         val context = composeRule.activity
         val opts = android.graphics.BitmapFactory.Options().apply { inScaled = false }
         listOf(
             "img_maru_guild_hall_active" to R.drawable.img_maru_guild_hall_active,
-            "img_maru_guild_hall_quiet" to R.drawable.img_maru_guild_hall_quiet,
-            "img_maru_guild_hall_room_active" to R.drawable.img_maru_guild_hall_room_active,
-            "img_maru_guild_hall_room_quiet" to R.drawable.img_maru_guild_hall_room_quiet,
-            "guild_hall_war_table" to R.drawable.guild_hall_war_table,
-            "guild_hearth_shiba_resting" to R.drawable.guild_hearth_shiba_resting
+            "img_maru_guild_hall_quiet" to R.drawable.img_maru_guild_hall_quiet
         ).forEach { (name, resId) ->
             val bmp = android.graphics.BitmapFactory.decodeResource(context.resources, resId, opts)
             assertNotNull("Failed to decode $name", bmp)
@@ -1226,74 +1227,199 @@ class GuildHallSceneTest {
     }
 
     @Test
-    fun guildHallScene_mapsEveryWowClassToWakingClassGearedCrewDrawableAndRendersAroundTable() {
-        val context = composeRule.activity
-        val opts = android.graphics.BitmapFactory.Options().apply { inScaled = false }
-        val sleepingDrawables = setOf(
-            R.drawable.guild_hearth_shiba_resting,
-            R.drawable.guild_shiba_hearth_curled,
-            R.drawable.img_maru_campfire_quiet_sleep
-        )
-        val expectedByClass = mapOf(
-            WowClass.WARRIOR to R.drawable.guild_crew_warrior,
-            WowClass.PALADIN to R.drawable.guild_crew_paladin,
-            WowClass.HUNTER to R.drawable.guild_crew_hunter,
-            WowClass.ROGUE to R.drawable.guild_crew_rogue,
-            WowClass.PRIEST to R.drawable.guild_crew_priest,
-            WowClass.SHAMAN to R.drawable.guild_crew_shaman,
-            WowClass.MAGE to R.drawable.guild_crew_mage,
-            WowClass.WARLOCK to R.drawable.guild_crew_warlock,
-            WowClass.DRUID to R.drawable.guild_crew_druid
-        )
-        assertEquals(WowClass.entries.toSet(), expectedByClass.keys)
-        expectedByClass.forEach { (wowClass, expectedRes) ->
-            val resolved = resolveGuildCrewShibaDrawableRes(wowClass)
-            assertEquals("Expected waking class-geared sprite for $wowClass", expectedRes, resolved)
-            assertFalse("Active member $wowClass must never use a sleeping drawable", resolved in sleepingDrawables)
-            val bmp = android.graphics.BitmapFactory.decodeResource(context.resources, resolved, opts)
-            assertNotNull("Failed to decode guild_crew sprite for $wowClass", bmp)
-            assertTrue("Expected positive dimensions for $wowClass", bmp!!.width > 0 && bmp.height > 0)
-        }
-        assertFalse(resolveGuildCrewShibaDrawableRes(null) in sleepingDrawables)
-
+    fun guildHallScene_usesUnifiedSceneWithoutCutoutHitboxesAndWakesOnBackgroundTap() {
         val roster = listOf(
             member("Korga", 60, WowClass.WARRIOR, rankId = 0, avgIlvl = 67),
             member("Wita", 60, WowClass.PRIEST, rankId = 1, avgIlvl = 64),
             member("Drug", 54, WowClass.SHAMAN, rankId = 2, avgIlvl = 52),
             member("Vex", 60, WowClass.ROGUE, rankId = 3, avgIlvl = 62)
         )
-        val quietMultiMemberState = GuildHallSceneResolver.resolve(
+        val quietState = GuildHallSceneResolver.resolve(
             guild = guildRecord(roster, lastCheckedMs = baseNowMs - 18 * 3_600_000L),
             resolvedMembers = emptyList(),
             nowMs = baseNowMs
         )
-        assertEquals(R.drawable.img_maru_guild_hall_room_quiet, resolveGuildHallRoomBackdropDrawableRes(quietMultiMemberState))
+
+        composeRule.mainClock.autoAdvance = false
+        try {
+            composeRule.setContent {
+                MaruTheme(darkTheme = true) {
+                    GuildHallSceneCard(sceneState = quietState, reducedMotion = false)
+                }
+            }
+            composeRule.mainClock.advanceTimeByFrame()
+
+            // No old cutout sprites or per-dog clickable hitboxes exist in the unified scene
+            composeRule.onAllNodesWithTag("guild_hall_war_table", useUnmergedTree = true).assertCountEquals(0)
+            composeRule.onAllNodesWithTag("guild_hall_scene_hearth_shiba", useUnmergedTree = true).assertCountEquals(0)
+            composeRule.onAllNodesWithTag("guild_hall_scene_member_0", useUnmergedTree = true).assertCountEquals(0)
+            composeRule.onAllNodesWithTag("guild_hall_scene_member_1", useUnmergedTree = true).assertCountEquals(0)
+            composeRule.onAllNodesWithTag("guild_hall_scene_member_2", useUnmergedTree = true).assertCountEquals(0)
+
+            // Starts calmly in IDLE
+            composeRule.onNodeWithTag("guild_hall_mood_idle", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithTag("guild_hall_scene_card")
+                .assert(diagnosticsContains("mood:idle"))
+
+            // Tapping the background scene transitions smoothly to EVENT_AWAKE for ~2s, then settles to IDLE
+            composeRule.onNodeWithTag("guild_hall_scene_surface", useUnmergedTree = true).performClick()
+            composeRule.mainClock.advanceTimeBy(120L)
+            composeRule.onNodeWithTag("guild_hall_mood_event_awake", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithTag("guild_hall_scene_card")
+                .assert(diagnosticsContains("reactions:1|target:scene"))
+                .assert(diagnosticsContains("mood:event_awake"))
+
+            composeRule.mainClock.advanceTimeBy(2_050L)
+            composeRule.onNodeWithTag("guild_hall_mood_idle", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithTag("guild_hall_scene_card")
+                .assert(diagnosticsContains("mood:idle"))
+        } finally {
+            composeRule.mainClock.autoAdvance = true
+        }
+    }
+
+    @Test
+    fun guildHallScene_achievementPropsReflectLiveGuildDataAndOpenDetailsSheetOnTap() {
+        val korga = member("Korga", 60, WowClass.WARRIOR, rankId = 0, avgIlvl = 67)
+        val wita = member("Wita", 56, WowClass.PRIEST, rankId = 1, avgIlvl = 58)
+        val drug = member("Drug", 54, WowClass.SHAMAN, rankId = 2, avgIlvl = 52)
+        val resolvedMembers = listOf(
+            ResolvedGuildMember(
+                member = korga,
+                memberKey = "eu:korga",
+                isOwnActiveCharacter = false,
+                hasProfileData = true,
+                verifiedSpec = "Protection",
+                isSpecAmbiguous = false,
+                specSplitLabel = null,
+                inferredRole = GuildPlanningRole.TANK,
+                planningNote = null,
+                professions = listOf(ArmoryProfessionSnapshot("Blacksmithing", 285, 300, isPrimary = true)),
+                blizzardLastUpdatedIso = null,
+                profileLastCheckedAtEpochMs = baseNowMs,
+                lastObservedChangeMs = null
+            ),
+            ResolvedGuildMember(
+                member = wita,
+                memberKey = "eu:wita",
+                isOwnActiveCharacter = false,
+                hasProfileData = true,
+                verifiedSpec = "Holy",
+                isSpecAmbiguous = false,
+                specSplitLabel = null,
+                inferredRole = GuildPlanningRole.HEALER,
+                planningNote = null,
+                professions = listOf(ArmoryProfessionSnapshot("Alchemy", 300, 300, isPrimary = true)),
+                blizzardLastUpdatedIso = null,
+                profileLastCheckedAtEpochMs = baseNowMs,
+                lastObservedChangeMs = null
+            ),
+            ResolvedGuildMember(
+                member = drug,
+                memberKey = "eu:drug",
+                isOwnActiveCharacter = true,
+                hasProfileData = true,
+                verifiedSpec = "Enhancement",
+                isSpecAmbiguous = false,
+                specSplitLabel = null,
+                inferredRole = GuildPlanningRole.DAMAGE,
+                planningNote = null,
+                professions = listOf(ArmoryProfessionSnapshot("Herbalism", 300, 300, isPrimary = true)),
+                blizzardLastUpdatedIso = null,
+                profileLastCheckedAtEpochMs = baseNowMs,
+                lastObservedChangeMs = null
+            )
+        )
+        val levelUpMilestone = GuildMilestone(
+            kind = GuildMilestoneKind.LEVEL_UP,
+            headline = "Wita reached Lv 56 (+1)",
+            detail = "Up from Lv 55 · Priest",
+            characterSlug = "wita",
+            memberName = "Wita",
+            fromLevel = 55,
+            toLevel = 56,
+            detectedAtMillis = baseNowMs - 3 * 24 * 60 * 60_000L
+        )
+        val state = GuildHallSceneResolver.resolve(
+            guild = guildRecord(
+                members = listOf(korga, wita, drug),
+                lastCheckedMs = baseNowMs - 5 * 60_000L,
+                milestones = listOf(levelUpMilestone)
+            ),
+            resolvedMembers = resolvedMembers,
+            nowMs = baseNowMs,
+            activeCharacterName = "Drug"
+        )
+
+        // All 8 interactive props exist with normalized in-room coordinates
+        assertEquals(GuildHallAchievementId.entries.size, state.achievements.size)
+        val byId = state.achievements.associateBy { it.id }
+        state.achievements.forEach { prop ->
+            assertTrue("Anchor X out of bounds for ${prop.id}", prop.anchorX in 0.05f..0.95f)
+            assertTrue("Anchor Y out of bounds for ${prop.id}", prop.anchorY in 0.15f..0.92f)
+        }
+
+        // First 4 live achievements are unlocked from real guild data
+        assertTrue(byId.getValue(GuildHallAchievementId.FIRST_LEDGER_SYNC).isUnlocked)
+        assertTrue(byId.getValue(GuildHallAchievementId.FOUNDING_PACK).isUnlocked)
+        assertTrue(byId.getValue(GuildHallAchievementId.MASTER_CRAFTER).isUnlocked)
+        assertTrue(byId.getValue(GuildHallAchievementId.FIRST_MILESTONE).isUnlocked)
+
+        // 4 future milestones remain scaffolded & locked while reporting real progress
+        listOf(
+            GuildHallAchievementId.DUNGEON_CREW,
+            GuildHallAchievementId.LEVEL_60_TRAILBLAZER,
+            GuildHallAchievementId.HEALTHY_COFFERS,
+            GuildHallAchievementId.ARTISAN_GUILD
+        ).forEach { id ->
+            assertFalse("Future prop $id should remain locked for now", byId.getValue(id).isUnlocked)
+            assertTrue(byId.getValue(id).isFutureMilestone)
+        }
 
         composeRule.setContent {
             MaruTheme(darkTheme = true) {
-                GuildHallSceneCard(sceneState = quietMultiMemberState, reducedMotion = true)
+                GuildHallSceneCard(sceneState = state, reducedMotion = true)
             }
         }
         composeRule.waitForIdle()
 
-        // Even in Quiet Hall, the 3 featured guildmate Shibas render around the war table + hearth Shiba
-        composeRule.onNodeWithTag("guild_hall_war_table", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNodeWithTag("guild_hall_scene_hearth_shiba", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNodeWithTag("guild_hall_scene_member_0", useUnmergedTree = true)
-            .assertIsDisplayed()
-            .assertContentDescriptionContains("Warrior", substring = true)
-        composeRule.onNodeWithTag("guild_hall_scene_member_1", useUnmergedTree = true)
-            .assertIsDisplayed()
-            .assertContentDescriptionContains("Priest", substring = true)
-        composeRule.onNodeWithTag("guild_hall_scene_member_2", useUnmergedTree = true)
-            .assertIsDisplayed()
-            .assertContentDescriptionContains("Rogue", substring = true)
+        // Verify comfortable >= 40dp tap targets on unlocked & locked props
+        val crafterNode = composeRule.onNodeWithTag("guild_hall_prop_master_crafter", useUnmergedTree = true)
+        crafterNode.assertIsDisplayed()
+        val crafterBounds = crafterNode.getUnclippedBoundsInRoot()
+        assertTrue(
+            "Expected >= 40dp tap width, got ${crafterBounds.right.value - crafterBounds.left.value}",
+            (crafterBounds.right.value - crafterBounds.left.value) >= 39.5f
+        )
+        assertTrue(
+            "Expected >= 40dp tap height, got ${crafterBounds.bottom.value - crafterBounds.top.value}",
+            (crafterBounds.bottom.value - crafterBounds.top.value) >= 39.5f
+        )
 
-        // Direct tap on a guildmate Shiba in the scene highlights its plaque without opening character links
-        composeRule.onNodeWithTag("guild_hall_scene_member_1", useUnmergedTree = true).performClick()
+        // Tapping an unlocked prop opens the details sheet showing title, status, and achievement detail
+        crafterNode.performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("guild_hall_prop_sheet").assertIsDisplayed()
+        composeRule.onNodeWithText("Master Crafter").assertIsDisplayed()
+        composeRule.onNodeWithText("Unlocked").assertIsDisplayed()
+        composeRule.onNodeWithText("2 at 300/300").assertIsDisplayed()
+        composeRule.onNodeWithText("Herbalism", substring = true).assertIsDisplayed()
+
+        // Dismiss and verify tapping a prop did not trigger the background scene surface reaction
+        composeRule.onNodeWithTag("guild_hall_prop_sheet_close").performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("guild_hall_scene_card")
-            .assert(diagnosticsContains("reactions:1|target:anchor_1"))
-        composeRule.onNodeWithTag("guild_hall_anchor_slot_1").assertIsDisplayed()
+            .assert(diagnosticsContains("reactions:0"))
+
+        // Inspect a locked future prop
+        composeRule.onNodeWithTag("guild_hall_prop_dungeon_crew", useUnmergedTree = true)
+            .assertIsDisplayed()
+            .performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("guild_hall_prop_sheet").assertIsDisplayed()
+        composeRule.onNodeWithText("Dungeon Crew").assertIsDisplayed()
+        composeRule.onNodeWithText("Locked · Upcoming").assertIsDisplayed()
+        composeRule.onNodeWithText("3 / 3 roles at Lv 45+").assertIsDisplayed()
     }
 
     @Test

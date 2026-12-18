@@ -4,15 +4,13 @@ import androidx.compose.runtime.MonotonicFrameClock
 import com.example.data.GuildAnchorPropTier
 import com.example.data.GuildHallAnchorMember
 import com.example.data.GuildHallAnchorSlot
+import com.example.data.GuildHallMood
 import com.example.data.GuildRosterMemberSnapshot
 import com.example.domain.WowClass
-import androidx.compose.ui.graphics.luminance
 import com.example.ui.components.CampfireMaruMood
 import com.example.ui.components.GuildHallSceneReactionState
 import com.example.ui.components.HearthAmbientStyle
 import com.example.ui.components.MaruMascotContext
-import com.example.ui.components.resolveGuildCrewLightingTint
-import com.example.ui.components.resolveGuildCrewPlacement
 import com.example.ui.components.resolveHearthAmbientParticles
 import com.example.ui.screens.CampfireScenePose
 import com.example.ui.screens.resolveCampfireSceneDrawableRes
@@ -292,30 +290,38 @@ class GuildHallReactionStateTest {
     }
 
     @Test
-    fun guildCrewPlacementAndLighting_groundsShibasWithFacingVarietyAndWarmRoomTint() {
-        val mapPlacement = resolveGuildCrewPlacement(GuildHallAnchorSlot.MAP_TABLE)
-        val benchPlacement = resolveGuildCrewPlacement(GuildHallAnchorSlot.CRAFT_BENCH)
-        val lanternPlacement = resolveGuildCrewPlacement(GuildHallAnchorSlot.LANTERN_SIDE)
+    fun sceneTapAndGuildEvent_transitionMoodToEventAwakeAndSettleToIdle() = runTest {
+        val frameScope = CoroutineScope(coroutineContext + TestFrameClock())
+        val state = GuildHallSceneReactionState(scope = frameScope, reducedMotionProvider = { false })
 
-        // At least one Shiba is horizontally flipped so guildmates face inward rather than sharing one stare
-        assertFalse(benchPlacement.flipHorizontally)
-        assertTrue(lanternPlacement.flipHorizontally)
-        assertTrue(
-            "Expected back-table Shiba to sit slightly smaller for room depth",
-            mapPlacement.heightFraction < benchPlacement.heightFraction
-        )
+        assertEquals(GuildHallMood.IDLE, state.mood)
 
-        // Lighting tint keeps the lantern-side Shiba warmer/brighter than the shaded left edge,
-        // and gently dims all slots in Quiet Hall compared to Active Hall
-        val activeLantern = resolveGuildCrewLightingTint(GuildHallAnchorSlot.LANTERN_SIDE, isActiveHall = true)
-        val activeMap = resolveGuildCrewLightingTint(GuildHallAnchorSlot.MAP_TABLE, isActiveHall = true)
-        val activeBench = resolveGuildCrewLightingTint(GuildHallAnchorSlot.CRAFT_BENCH, isActiveHall = true)
-        val quietLantern = resolveGuildCrewLightingTint(GuildHallAnchorSlot.LANTERN_SIDE, isActiveHall = false)
-        val quietBench = resolveGuildCrewLightingTint(GuildHallAnchorSlot.CRAFT_BENCH, isActiveHall = false)
+        // Scene tap wakes EVENT_AWAKE briefly (~2s) then settles back to IDLE
+        state.triggerSceneSurface()
+        runCurrent()
+        assertEquals(GuildHallMood.EVENT_AWAKE, state.mood)
 
-        assertTrue(activeLantern.luminance() > activeMap.luminance())
-        assertTrue(activeMap.luminance() > activeBench.luminance())
-        assertTrue(activeLantern.luminance() > quietLantern.luminance())
-        assertTrue(activeBench.luminance() > quietBench.luminance())
+        advanceTimeBy(1_500L)
+        runCurrent()
+        assertEquals(GuildHallMood.EVENT_AWAKE, state.mood)
+
+        advanceTimeBy(600L)
+        runCurrent()
+        assertEquals(GuildHallMood.IDLE, state.mood)
+
+        // Guild event (fresh sync / achievement) wakes EVENT_AWAKE and repeated triggers replace without queuing
+        state.triggerGuildEvent("fresh_sync")
+        advanceTimeBy(1_000L)
+        runCurrent()
+        assertEquals(GuildHallMood.EVENT_AWAKE, state.mood)
+
+        state.triggerGuildEvent("achievement_unlocked")
+        advanceTimeBy(1_500L)
+        runCurrent()
+        assertEquals(GuildHallMood.EVENT_AWAKE, state.mood)
+
+        advanceTimeBy(600L)
+        runCurrent()
+        assertEquals(GuildHallMood.IDLE, state.mood)
     }
 }
