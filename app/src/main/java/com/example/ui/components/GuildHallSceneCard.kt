@@ -21,11 +21,12 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Assignment
 import androidx.compose.material.icons.automirrored.rounded.MenuBook
@@ -104,7 +105,15 @@ private const val GUILD_SCENE_CROSSFADE_MS = 300
 private const val EVENT_AWAKE_HOLD_MS = 2_000L
 private const val PLAQUE_HIGHLIGHT_HOLD_MS = 380L
 private const val LEVEL_UP_WARMTH_HOLD_MS = 620L
-private val ACHIEVEMENT_PROP_TAP_SIZE = 40.dp
+
+/**
+ * Drop-in drawable names for the two cohesive unified Guild Hall frames (Tank, Healer, DPS + 1
+ * sleeping dog naturally painted into the room). Adding `img_maru_guild_hall_idle.webp` (or `.png`)
+ * and `img_maru_guild_hall_event_awake.webp` (or `.png`) under `app/src/main/res/drawable/`
+ * activates them automatically while `keep.xml` protects `@drawable/img_maru_guild_hall_*`.
+ */
+internal const val GUILD_HALL_IDLE_DRAWABLE_NAME = "img_maru_guild_hall_idle"
+internal const val GUILD_HALL_EVENT_AWAKE_DRAWABLE_NAME = "img_maru_guild_hall_event_awake"
 
 /**
  * Test-only semantics key carrying the Guild Hall scene's raw diagnostics.
@@ -117,38 +126,30 @@ internal object GuildHallSemantics {
 
 /**
  * Resolves the unified Guild Hall illustration for the active [mood] and [sceneState].
- * Uses the existing unified Guild Hall artwork (`img_maru_guild_hall_active` /
- * `img_maru_guild_hall_quiet`) as clean fallbacks until dedicated same-style `IDLE`
- * (`img_maru_guild_hall_idle`) and `EVENT_AWAKE` (`img_maru_guild_hall_event_awake`)
- * art frames are dropped into `res/drawable/`.
+ * 1. Checks the dedicated two-frame drop-in slots (`img_maru_guild_hall_idle` /
+ *    `img_maru_guild_hall_event_awake`) via [resolveDrawableByName].
+ * 2. Falls back cleanly to the existing unified Guild Hall artwork (`img_maru_guild_hall_active` /
+ *    `img_maru_guild_hall_quiet`) until both final art frames are added to `res/drawable/`.
  */
 @DrawableRes
 internal fun resolveGuildHallSceneDrawableRes(
     sceneState: GuildHallSceneState,
-    mood: GuildHallMood = GuildHallMood.IDLE
-): Int = when (mood) {
-    GuildHallMood.EVENT_AWAKE -> R.drawable.img_maru_guild_hall_active
-    GuildHallMood.IDLE -> when (sceneState.activityState) {
-        GuildHallActivityState.ACTIVE -> R.drawable.img_maru_guild_hall_active
-        GuildHallActivityState.QUIET -> R.drawable.img_maru_guild_hall_quiet
+    mood: GuildHallMood = GuildHallMood.IDLE,
+    resolveDrawableByName: (String) -> Int = { 0 }
+): Int {
+    val slotName = when (mood) {
+        GuildHallMood.IDLE -> GUILD_HALL_IDLE_DRAWABLE_NAME
+        GuildHallMood.EVENT_AWAKE -> GUILD_HALL_EVENT_AWAKE_DRAWABLE_NAME
     }
-}
-
-/**
- * Drop-in hook for custom PNG/WebP achievement prop drawables (e.g. `R.drawable.guild_prop_ledger`).
- * Returns `null` while using lightweight warm-tinted placeholder vector tokens so real prop artwork
- * can be wired in later with zero anchor or layout changes.
- */
-@DrawableRes
-internal fun resolveGuildAchievementDrawableRes(id: GuildHallAchievementId): Int? = when (id) {
-    GuildHallAchievementId.FIRST_LEDGER_SYNC -> null
-    GuildHallAchievementId.FOUNDING_PACK -> null
-    GuildHallAchievementId.MASTER_CRAFTER -> null
-    GuildHallAchievementId.FIRST_MILESTONE -> null
-    GuildHallAchievementId.DUNGEON_CREW -> null
-    GuildHallAchievementId.LEVEL_60_TRAILBLAZER -> null
-    GuildHallAchievementId.HEALTHY_COFFERS -> null
-    GuildHallAchievementId.ARTISAN_GUILD -> null
+    val customRes = resolveDrawableByName(slotName)
+    if (customRes != 0) return customRes
+    return when (mood) {
+        GuildHallMood.EVENT_AWAKE -> R.drawable.img_maru_guild_hall_active
+        GuildHallMood.IDLE -> when (sceneState.activityState) {
+            GuildHallActivityState.ACTIVE -> R.drawable.img_maru_guild_hall_active
+            GuildHallActivityState.QUIET -> R.drawable.img_maru_guild_hall_quiet
+        }
+    }
 }
 
 private fun resolveGuildAchievementIcon(id: GuildHallAchievementId): ImageVector = when (id) {
@@ -331,13 +332,13 @@ internal fun rememberGuildHallReactionState(reducedMotion: Boolean): GuildHallSc
 
 /**
  * Unified, cohesive Guild Hall scene card:
- * - Renders 1 unified Guild Hall painting swapped between [GuildHallMood.IDLE] and
+ * - Renders 2 cohesive Guild Hall frames swapped between [GuildHallMood.IDLE] and
  *   [GuildHallMood.EVENT_AWAKE] via smooth 300ms [Crossfade] (instant under [reducedMotion]).
  * - Draws [HearthAmbientOverlay] on top of the scene artwork (pulsing fireplace + tabletop
  *   lantern glows and ~12 slow-drifting warm dust motes/embers; static glow only under reduced motion).
- * - Keeps the painted dogs non-interactive so background taps wake [GuildHallMood.EVENT_AWAKE]
- *   briefly (~2s), while interactive achievement props anchored in the room open a compact
- *   details sheet when tapped.
+ * - Keeps the painting completely unobstructed (no floating hotspot dots or per-dog hitboxes):
+ *   tapping the scene wakes [GuildHallMood.EVENT_AWAKE] briefly (~2s), and a single compact trophy
+ *   pill in the scene corner opens the full Guild Hall achievements breakdown sheet.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -380,12 +381,7 @@ fun GuildHallSceneCard(
     val isAmbientRunning = !effectiveReducedMotion && isSceneVisible && isLifecycleActive
     val isSyncingGuild = sceneState.activityReason == GuildHallActivityReason.SYNCING
 
-    var inspectedAchievementId by rememberSaveable { mutableStateOf<String?>(null) }
-    val inspectedAchievement = remember(inspectedAchievementId, sceneState.achievements) {
-        inspectedAchievementId?.let { idName ->
-            sceneState.achievements.firstOrNull { it.id.name == idName }
-        }
-    }
+    var showAchievementsSheet by rememberSaveable { mutableStateOf(false) }
 
     // Acknowledge fresh confirmed guildmate level-up once per Guild Hall visit (no replay on re-entry).
     var celebratedInVisitKey by rememberSaveable { mutableStateOf<String?>(null) }
@@ -434,10 +430,15 @@ fun GuildHallSceneCard(
         seenUnlockedKey = unlockedAchievementKey
     }
 
-    val sceneDrawableRes = resolveGuildHallSceneDrawableRes(
-        sceneState = sceneState,
-        mood = reactionState.mood
-    )
+    val sceneDrawableRes = remember(context, sceneState.activityState, reactionState.mood) {
+        resolveGuildHallSceneDrawableRes(
+            sceneState = sceneState,
+            mood = reactionState.mood,
+            resolveDrawableByName = { drawableName ->
+                context.resources.getIdentifier(drawableName, "drawable", context.packageName)
+            }
+        )
+    }
 
     val cardBorderColor = if (sceneState.isActiveHall || reactionState.mood == GuildHallMood.EVENT_AWAKE) {
         GuildHallGoldRim.copy(alpha = 0.50f)
@@ -469,7 +470,7 @@ fun GuildHallSceneCard(
                         append("${sceneState.sixtyTier.label} tier with ${sceneState.maxLevelCount} level 60 members. ")
                     }
                     if (sceneState.achievements.isNotEmpty()) {
-                        append("${sceneState.unlockedAchievementCount} of ${sceneState.achievements.size} hall props unlocked. ")
+                        append("${sceneState.unlockedAchievementCount} of ${sceneState.achievements.size} guild achievements unlocked. ")
                     }
                     sceneState.latestConfirmedLevelUp?.let { event ->
                         append("Guild ledger bookmarked for ${event.memberName} ${event.levelChangeLabel}. ")
@@ -486,14 +487,13 @@ fun GuildHallSceneCard(
             }
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
-            // 1. Unified ~16:9 Guild Hall Scene + HearthAmbientOverlay + Interactive Achievement Props
+            // 1. Unified ~16:9 Guild Hall Scene (IDLE <-> EVENT_AWAKE) + HearthAmbientOverlay
             BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
                 val resolvedArtworkHeight = artworkHeight ?: if (embedded) {
                     minOf(202.dp, (maxWidth / 1.72f).coerceAtLeast(174.dp))
                 } else {
                     minOf(208.dp, (maxWidth / 1.70f).coerceAtLeast(178.dp))
                 }
-                val artworkWidth = maxWidth
 
                 Box(
                     modifier = Modifier
@@ -593,19 +593,9 @@ fun GuildHallSceneCard(
                             .testTag("guild_hall_scene_surface")
                     )
 
-                    // Interactive Achievement Props Overlay anchored on wall, fireplace, bench, and war table
-                    if (sceneState.achievements.isNotEmpty()) {
-                        GuildHallAchievementPropsOverlay(
-                            achievements = sceneState.achievements,
-                            artworkWidth = artworkWidth,
-                            artworkHeight = resolvedArtworkHeight,
-                            onSelectAchievement = { achievement ->
-                                inspectedAchievementId = achievement.id.name
-                            }
-                        )
-                    }
-
-                    // Subtle top-bar whisper status (Hall state + Lv 60 Milestone tier)
+                    // Subtle top-bar chrome (Hall state on left; optional Lv 60 tier + compact trophy pill on right)
+                    val hasSixtyBadge = sceneState.sixtyTier != GuildSixtyMilestoneTier.NONE
+                    val hasTrophyPill = sceneState.achievements.isNotEmpty()
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -625,7 +615,10 @@ fun GuildHallSceneCard(
                                     Color.White.copy(alpha = 0.16f)
                                 }
                             ),
-                            modifier = Modifier.testTag("guild_hall_status_badge")
+                            modifier = Modifier
+                                .weight(1f, fill = false)
+                                .padding(end = if (hasSixtyBadge || hasTrophyPill) 6.dp else 0.dp)
+                                .testTag("guild_hall_status_badge")
                         ) {
                             Row(
                                 modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
@@ -653,24 +646,39 @@ fun GuildHallSceneCard(
                             }
                         }
 
-                        if (sceneState.sixtyTier != GuildSixtyMilestoneTier.NONE) {
-                            Surface(
-                                shape = RoundedCornerShape(8.dp),
-                                color = GuildHallUmberDark.copy(alpha = 0.76f),
-                                border = BorderStroke(0.75.dp, GuildHallGoldRim.copy(alpha = 0.48f))
+                        if (hasSixtyBadge || hasTrophyPill) {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text(
-                                    text = "${sceneState.sixtyTier.label} · ${sceneState.maxLevelCount} Lv 60",
-                                    style = MaterialTheme.typography.labelSmall.copy(
-                                        fontFamily = maruTabularFontFamily()
-                                    ),
-                                    color = GuildHallLanternCore,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1,
-                                    modifier = Modifier
-                                        .padding(horizontal = 7.dp, vertical = 3.dp)
-                                        .testTag("guild_hall_sixty_tier_badge")
-                                )
+                                if (hasSixtyBadge) {
+                                    Surface(
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = GuildHallUmberDark.copy(alpha = 0.76f),
+                                        border = BorderStroke(0.75.dp, GuildHallGoldRim.copy(alpha = 0.48f))
+                                    ) {
+                                        Text(
+                                            text = "${sceneState.sixtyTier.label} · ${sceneState.maxLevelCount} Lv 60",
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                fontFamily = maruTabularFontFamily()
+                                            ),
+                                            color = GuildHallLanternCore,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            modifier = Modifier
+                                                .padding(horizontal = 7.dp, vertical = 3.dp)
+                                                .testTag("guild_hall_sixty_tier_badge")
+                                        )
+                                    }
+                                }
+
+                                if (hasTrophyPill) {
+                                    GuildHallTrophyPill(
+                                        unlockedCount = sceneState.unlockedAchievementCount,
+                                        totalCount = sceneState.achievements.size,
+                                        onClick = { showAchievementsSheet = true }
+                                    )
+                                }
                             }
                         }
                     }
@@ -731,17 +739,18 @@ fun GuildHallSceneCard(
         }
     }
 
-    if (inspectedAchievement != null) {
+    if (showAchievementsSheet && sceneState.achievements.isNotEmpty()) {
         val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         ModalBottomSheet(
-            onDismissRequest = { inspectedAchievementId = null },
+            onDismissRequest = { showAchievementsSheet = false },
             sheetState = sheetState,
             containerColor = Color(0xFF1F1712),
             contentColor = Color(0xFFF5EBDC)
         ) {
-            GuildHallAchievementSheetContent(
-                achievement = inspectedAchievement,
-                onDismiss = { inspectedAchievementId = null }
+            GuildHallAchievementsBreakdownSheet(
+                achievements = sceneState.achievements,
+                unlockedCount = sceneState.unlockedAchievementCount,
+                onDismiss = { showAchievementsSheet = false }
             )
         }
     }
@@ -759,97 +768,68 @@ private fun GuildHallIllustrationImage(@DrawableRes drawableRes: Int) {
 }
 
 @Composable
-private fun GuildHallAchievementPropsOverlay(
-    achievements: List<GuildHallAchievement>,
-    artworkWidth: Dp,
-    artworkHeight: Dp,
-    onSelectAchievement: (GuildHallAchievement) -> Unit
+private fun GuildHallTrophyPill(
+    unlockedCount: Int,
+    totalCount: Int,
+    onClick: () -> Unit
 ) {
-    val halfTap = ACHIEVEMENT_PROP_TAP_SIZE / 2
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .testTag("guild_hall_achievement_props_overlay")
-    ) {
-        achievements.forEach { achievement ->
-            val maxOffsetX = (artworkWidth - ACHIEVEMENT_PROP_TAP_SIZE).coerceAtLeast(0.dp)
-            val maxOffsetY = (artworkHeight - ACHIEVEMENT_PROP_TAP_SIZE).coerceAtLeast(0.dp)
-            val offsetX = (artworkWidth * achievement.anchorX - halfTap).coerceIn(0.dp, maxOffsetX)
-            val offsetY = (artworkHeight * achievement.anchorY - halfTap).coerceIn(0.dp, maxOffsetY)
-            val customDrawableRes = resolveGuildAchievementDrawableRes(achievement.id)
-
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier
-                    .offset(x = offsetX, y = offsetY)
-                    .size(ACHIEVEMENT_PROP_TAP_SIZE)
-                    .clickable(
-                        interactionSource = remember(achievement.id) { MutableInteractionSource() },
-                        indication = null,
-                        role = Role.Button,
-                        onClickLabel = "Inspect ${achievement.title} (${achievement.statusLabel})",
-                        onClick = { onSelectAchievement(achievement) }
-                    )
-                    .semantics {
-                        contentDescription = "${achievement.title}, ${achievement.propName} (${achievement.statusLabel})"
-                        stateDescription = if (achievement.isUnlocked) "unlocked" else "locked"
-                    }
-                    .testTag("guild_hall_prop_${achievement.id.name.lowercase()}")
-            ) {
-                if (achievement.isUnlocked && customDrawableRes != null) {
-                    Image(
-                        painter = painterResource(customDrawableRes),
-                        contentDescription = null,
-                        contentScale = ContentScale.Fit,
-                        modifier = Modifier.size(28.dp)
-                    )
-                } else if (achievement.isUnlocked) {
-                    // Warm-tinted lantern-gold medallion placeholder for unlocked props
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier
-                            .size(24.dp)
-                            .clip(CircleShape)
-                            .background(Color(0xD9241911))
-                            .border(1.2.dp, GuildHallGoldRim.copy(alpha = 0.90f), CircleShape)
-                    ) {
-                        Icon(
-                            imageVector = resolveGuildAchievementIcon(achievement.id),
-                            contentDescription = null,
-                            tint = GuildHallLanternCore,
-                            modifier = Modifier.size(14.dp)
-                        )
-                    }
-                } else {
-                    // Subtle faint brass outline hook for locked / upcoming props so the room stays painterly
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier
-                            .size(18.dp)
-                            .clip(CircleShape)
-                            .background(Color(0x5A17100B))
-                            .border(0.9.dp, Color(0xFFB39B7C).copy(alpha = 0.42f), CircleShape)
-                    ) {
-                        Icon(
-                            imageVector = resolveGuildAchievementIcon(achievement.id),
-                            contentDescription = null,
-                            tint = Color(0xFFCBBBA4).copy(alpha = 0.46f),
-                            modifier = Modifier.size(10.dp)
-                        )
-                    }
-                }
+    val hasUnlocked = unlockedCount > 0
+    Surface(
+        shape = RoundedCornerShape(8.dp),
+        color = GuildHallUmberDark.copy(alpha = 0.78f),
+        border = BorderStroke(
+            width = 0.75.dp,
+            color = if (hasUnlocked) {
+                GuildHallGoldRim.copy(alpha = 0.58f)
+            } else {
+                Color.White.copy(alpha = 0.18f)
             }
+        ),
+        modifier = Modifier
+            .clip(RoundedCornerShape(8.dp))
+            .clickable(
+                role = Role.Button,
+                onClickLabel = "Open guild hall achievements ($unlockedCount of $totalCount unlocked)",
+                onClick = onClick
+            )
+            .semantics {
+                contentDescription = "Guild achievements: $unlockedCount of $totalCount unlocked"
+            }
+            .testTag("guild_hall_trophy_pill")
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.EmojiEvents,
+                contentDescription = null,
+                tint = if (hasUnlocked) GuildHallLanternCore else Color(0xFFB5A38C),
+                modifier = Modifier.size(13.dp)
+            )
+            Text(
+                text = "$unlockedCount/$totalCount",
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontFamily = maruTabularFontFamily()
+                ),
+                color = if (hasUnlocked) GuildHallLanternCore else Color(0xFFD8C8B2),
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1
+            )
         }
     }
 }
 
 @Composable
-private fun GuildHallAchievementSheetContent(
-    achievement: GuildHallAchievement,
+private fun GuildHallAchievementsBreakdownSheet(
+    achievements: List<GuildHallAchievement>,
+    unlockedCount: Int,
     onDismiss: () -> Unit
 ) {
-    val customDrawableRes = resolveGuildAchievementDrawableRes(achievement.id)
-    val accentColor = if (achievement.isUnlocked) GuildHallGoldRim else Color(0xFF9C8B78)
+    val orderedAchievements = remember(achievements) {
+        achievements.filter { it.isUnlocked } + achievements.filterNot { it.isUnlocked }
+    }
 
     Column(
         modifier = Modifier
@@ -857,7 +837,7 @@ private fun GuildHallAchievementSheetContent(
             .navigationBarsPadding()
             .padding(horizontal = 20.dp)
             .padding(bottom = 22.dp)
-            .testTag("guild_hall_prop_sheet"),
+            .testTag("guild_hall_achievements_sheet"),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Row(
@@ -868,26 +848,17 @@ private fun GuildHallAchievementSheetContent(
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
-                    .size(44.dp)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(if (achievement.isUnlocked) Color(0xFF2F2217) else Color(0xFF251D17))
-                    .border(1.dp, accentColor.copy(alpha = 0.65f), RoundedCornerShape(12.dp))
+                    .size(40.dp)
+                    .clip(RoundedCornerShape(11.dp))
+                    .background(Color(0xFF2F2217))
+                    .border(1.dp, GuildHallGoldRim.copy(alpha = 0.60f), RoundedCornerShape(11.dp))
             ) {
-                if (achievement.isUnlocked && customDrawableRes != null) {
-                    Image(
-                        painter = painterResource(customDrawableRes),
-                        contentDescription = null,
-                        contentScale = ContentScale.Fit,
-                        modifier = Modifier.size(30.dp)
-                    )
-                } else {
-                    Icon(
-                        imageVector = resolveGuildAchievementIcon(achievement.id),
-                        contentDescription = null,
-                        tint = if (achievement.isUnlocked) GuildHallLanternCore else Color(0xFFB5A38C),
-                        modifier = Modifier.size(22.dp)
-                    )
-                }
+                Icon(
+                    imageVector = Icons.Rounded.EmojiEvents,
+                    contentDescription = null,
+                    tint = GuildHallLanternCore,
+                    modifier = Modifier.size(21.dp)
+                )
             }
 
             Column(
@@ -895,90 +866,165 @@ private fun GuildHallAchievementSheetContent(
                 verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 Text(
-                    text = achievement.title,
+                    text = "Guild Hall Achievements",
                     style = MaterialTheme.typography.titleMedium,
                     color = Color(0xFFF5EBDC),
                     fontWeight = FontWeight.Bold
                 )
                 Text(
-                    text = "${achievement.propName} · ${achievement.roomSpot}",
-                    style = MaterialTheme.typography.bodySmall,
+                    text = "$unlockedCount of ${achievements.size} unlocked",
+                    style = MaterialTheme.typography.bodySmall.copy(
+                        fontFamily = maruTabularFontFamily()
+                    ),
                     color = Color(0xFFCBBBA4)
                 )
             }
 
             IconButton(
                 onClick = onDismiss,
-                modifier = Modifier.testTag("guild_hall_prop_sheet_close")
+                modifier = Modifier.testTag("guild_hall_achievements_sheet_close")
             ) {
                 Icon(
                     imageVector = Icons.Filled.Close,
-                    contentDescription = "Close achievement details",
+                    contentDescription = "Close guild achievements",
                     tint = Color(0xFFCBBBA4)
                 )
             }
         }
 
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Surface(
-                shape = RoundedCornerShape(8.dp),
-                color = if (achievement.isUnlocked) {
-                    GuildHallGoldRim.copy(alpha = 0.18f)
-                } else {
-                    Color.White.copy(alpha = 0.08f)
-                },
-                border = BorderStroke(
-                    width = 0.85.dp,
-                    color = accentColor.copy(alpha = 0.55f)
-                )
+            orderedAchievements.forEach { achievement ->
+                GuildHallAchievementRow(achievement = achievement)
+            }
+            Spacer(modifier = Modifier.height(2.dp))
+        }
+    }
+}
+
+@Composable
+private fun GuildHallAchievementRow(
+    achievement: GuildHallAchievement
+) {
+    val accentColor = if (achievement.isUnlocked) GuildHallGoldRim else Color(0xFF8C7C6B)
+
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = if (achievement.isUnlocked) Color(0xFF291F17) else Color(0xFF221A14),
+        border = BorderStroke(
+            width = 0.85.dp,
+            color = accentColor.copy(alpha = if (achievement.isUnlocked) 0.45f else 0.24f)
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("guild_hall_achievement_row_${achievement.id.name.lowercase()}")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(if (achievement.isUnlocked) Color(0xFF36271A) else Color(0xFF282019))
+                        .border(0.9.dp, accentColor.copy(alpha = 0.55f), RoundedCornerShape(10.dp))
                 ) {
                     Icon(
-                        imageVector = if (achievement.isUnlocked) Icons.Filled.CheckCircle else Icons.Filled.Lock,
+                        imageVector = resolveGuildAchievementIcon(achievement.id),
                         contentDescription = null,
                         tint = if (achievement.isUnlocked) GuildHallLanternCore else Color(0xFFB5A38C),
-                        modifier = Modifier.size(14.dp)
-                    )
-                    Text(
-                        text = achievement.statusLabel,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = if (achievement.isUnlocked) GuildHallLanternCore else Color(0xFFD8C8B2),
-                        fontWeight = FontWeight.SemiBold
+                        modifier = Modifier.size(18.dp)
                     )
                 }
-            }
 
-            achievement.progressLabel?.takeIf { it.isNotBlank() }?.let { progress ->
-                Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = Color(0xFF281F18),
-                    border = BorderStroke(0.75.dp, Color(0xFF3E3025))
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(1.dp)
                 ) {
                     Text(
-                        text = progress,
-                        style = MaterialTheme.typography.labelMedium.copy(
-                            fontFamily = maruTabularFontFamily()
-                        ),
-                        color = Color(0xFFE6D7C2),
-                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                        text = achievement.title,
+                        style = MaterialTheme.typography.titleSmall,
+                        color = if (achievement.isUnlocked) Color(0xFFF5EBDC) else Color(0xFFD8C8B2),
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        text = "${achievement.propName} · ${achievement.roomSpot}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color(0xFFB5A38C)
                     )
                 }
             }
-        }
 
-        Text(
-            text = achievement.detailText,
-            style = MaterialTheme.typography.bodyMedium,
-            color = Color(0xFFE9DCC8)
-        )
-        Spacer(modifier = Modifier.height(2.dp))
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(7.dp),
+                    color = if (achievement.isUnlocked) {
+                        GuildHallGoldRim.copy(alpha = 0.16f)
+                    } else {
+                        Color.White.copy(alpha = 0.06f)
+                    },
+                    border = BorderStroke(0.75.dp, accentColor.copy(alpha = 0.45f))
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (achievement.isUnlocked) Icons.Filled.CheckCircle else Icons.Filled.Lock,
+                            contentDescription = null,
+                            tint = if (achievement.isUnlocked) GuildHallLanternCore else Color(0xFFB5A38C),
+                            modifier = Modifier.size(12.dp)
+                        )
+                        Text(
+                            text = achievement.statusLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (achievement.isUnlocked) GuildHallLanternCore else Color(0xFFD8C8B2),
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+
+                achievement.progressLabel?.takeIf { it.isNotBlank() }?.let { progress ->
+                    Surface(
+                        shape = RoundedCornerShape(7.dp),
+                        color = Color(0xFF1D1611),
+                        border = BorderStroke(0.75.dp, Color(0xFF3E3025))
+                    ) {
+                        Text(
+                            text = progress,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontFamily = maruTabularFontFamily()
+                            ),
+                            color = Color(0xFFE6D7C2),
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                        )
+                    }
+                }
+            }
+
+            Text(
+                text = achievement.detailText,
+                style = MaterialTheme.typography.bodySmall,
+                color = if (achievement.isUnlocked) Color(0xFFE9DCC8) else Color(0xFFCBBBA4)
+            )
+        }
     }
 }
 

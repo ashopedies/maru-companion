@@ -15,9 +15,11 @@ import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import com.example.data.ActiveGuildSelection
 import com.example.data.ArmoryProfessionSnapshot
 import com.example.data.FollowedGuildRecord
@@ -48,6 +50,8 @@ import com.example.ui.MaruUiState
 import android.provider.Settings
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleRegistry
+import com.example.ui.components.GUILD_HALL_EVENT_AWAKE_DRAWABLE_NAME
+import com.example.ui.components.GUILD_HALL_IDLE_DRAWABLE_NAME
 import com.example.ui.components.GuildHallSceneCard
 import com.example.ui.components.GuildHallSemantics
 import com.example.ui.components.HearthAmbientStyle
@@ -1208,12 +1212,30 @@ class GuildHallSceneTest {
             nowMs = baseNowMs
         )
 
+        // Safe fallbacks before dedicated IDLE / EVENT_AWAKE art frames are added to res/drawable/
         assertEquals(R.drawable.img_maru_guild_hall_active, resolveGuildHallSceneDrawableRes(activeState, GuildHallMood.IDLE))
         assertEquals(R.drawable.img_maru_guild_hall_quiet, resolveGuildHallSceneDrawableRes(quietState, GuildHallMood.IDLE))
         assertEquals(R.drawable.img_maru_guild_hall_active, resolveGuildHallSceneDrawableRes(quietState, GuildHallMood.EVENT_AWAKE))
         assertEquals(R.drawable.img_maru_guild_hall_quiet, resolveGuildHallSceneDrawableRes(emptyState))
 
-        // Verify both unified Guild Hall drawables decode cleanly from resources
+        // Dedicated IDLE / EVENT_AWAKE drop-in drawable slots activate automatically when present
+        val customSlotResolver: (String) -> Int = { name ->
+            when (name) {
+                GUILD_HALL_IDLE_DRAWABLE_NAME -> R.drawable.img_maru_guild_hall_quiet
+                GUILD_HALL_EVENT_AWAKE_DRAWABLE_NAME -> R.drawable.img_maru_guild_hall_active
+                else -> 0
+            }
+        }
+        assertEquals(
+            R.drawable.img_maru_guild_hall_quiet,
+            resolveGuildHallSceneDrawableRes(activeState, GuildHallMood.IDLE, customSlotResolver)
+        )
+        assertEquals(
+            R.drawable.img_maru_guild_hall_active,
+            resolveGuildHallSceneDrawableRes(activeState, GuildHallMood.EVENT_AWAKE, customSlotResolver)
+        )
+
+        // Verify both fallback unified Guild Hall drawables decode cleanly from resources
         val context = composeRule.activity
         val opts = android.graphics.BitmapFactory.Options().apply { inScaled = false }
         listOf(
@@ -1227,7 +1249,7 @@ class GuildHallSceneTest {
     }
 
     @Test
-    fun guildHallScene_usesUnifiedSceneWithoutCutoutHitboxesAndWakesOnBackgroundTap() {
+    fun guildHallScene_usesUnifiedSceneWithoutCutoutsOrFloatingHotspotsAndWakesOnBackgroundTap() {
         val roster = listOf(
             member("Korga", 60, WowClass.WARRIOR, rankId = 0, avgIlvl = 67),
             member("Wita", 60, WowClass.PRIEST, rankId = 1, avgIlvl = 64),
@@ -1249,12 +1271,17 @@ class GuildHallSceneTest {
             }
             composeRule.mainClock.advanceTimeByFrame()
 
-            // No old cutout sprites or per-dog clickable hitboxes exist in the unified scene
+            // No cutout sprites, per-dog clickable hitboxes, or floating hotspot circles obstruct the painting
             composeRule.onAllNodesWithTag("guild_hall_war_table", useUnmergedTree = true).assertCountEquals(0)
             composeRule.onAllNodesWithTag("guild_hall_scene_hearth_shiba", useUnmergedTree = true).assertCountEquals(0)
             composeRule.onAllNodesWithTag("guild_hall_scene_member_0", useUnmergedTree = true).assertCountEquals(0)
             composeRule.onAllNodesWithTag("guild_hall_scene_member_1", useUnmergedTree = true).assertCountEquals(0)
             composeRule.onAllNodesWithTag("guild_hall_scene_member_2", useUnmergedTree = true).assertCountEquals(0)
+            composeRule.onAllNodesWithTag("guild_hall_achievement_props_overlay", useUnmergedTree = true).assertCountEquals(0)
+            GuildHallAchievementId.entries.forEach { id ->
+                composeRule.onAllNodesWithTag("guild_hall_prop_${id.name.lowercase()}", useUnmergedTree = true)
+                    .assertCountEquals(0)
+            }
 
             // Starts calmly in IDLE
             composeRule.onNodeWithTag("guild_hall_mood_idle", useUnmergedTree = true).assertIsDisplayed()
@@ -1279,7 +1306,7 @@ class GuildHallSceneTest {
     }
 
     @Test
-    fun guildHallScene_achievementPropsReflectLiveGuildDataAndOpenDetailsSheetOnTap() {
+    fun guildHallScene_trophyPillShowsUnlockedCountAndOpensAchievementsBreakdownSheet() {
         val korga = member("Korga", 60, WowClass.WARRIOR, rankId = 0, avgIlvl = 67)
         val wita = member("Wita", 56, WowClass.PRIEST, rankId = 1, avgIlvl = 58)
         val drug = member("Drug", 54, WowClass.SHAMAN, rankId = 2, avgIlvl = 52)
@@ -1351,28 +1378,23 @@ class GuildHallSceneTest {
             activeCharacterName = "Drug"
         )
 
-        // All 8 interactive props exist with normalized in-room coordinates
+        // All 8 guild achievements resolve with 4 live unlocked + 4 upcoming locked
         assertEquals(GuildHallAchievementId.entries.size, state.achievements.size)
+        assertEquals(4, state.unlockedAchievementCount)
         val byId = state.achievements.associateBy { it.id }
-        state.achievements.forEach { prop ->
-            assertTrue("Anchor X out of bounds for ${prop.id}", prop.anchorX in 0.05f..0.95f)
-            assertTrue("Anchor Y out of bounds for ${prop.id}", prop.anchorY in 0.15f..0.92f)
-        }
 
-        // First 4 live achievements are unlocked from real guild data
         assertTrue(byId.getValue(GuildHallAchievementId.FIRST_LEDGER_SYNC).isUnlocked)
         assertTrue(byId.getValue(GuildHallAchievementId.FOUNDING_PACK).isUnlocked)
         assertTrue(byId.getValue(GuildHallAchievementId.MASTER_CRAFTER).isUnlocked)
         assertTrue(byId.getValue(GuildHallAchievementId.FIRST_MILESTONE).isUnlocked)
 
-        // 4 future milestones remain scaffolded & locked while reporting real progress
         listOf(
             GuildHallAchievementId.DUNGEON_CREW,
             GuildHallAchievementId.LEVEL_60_TRAILBLAZER,
             GuildHallAchievementId.HEALTHY_COFFERS,
             GuildHallAchievementId.ARTISAN_GUILD
         ).forEach { id ->
-            assertFalse("Future prop $id should remain locked for now", byId.getValue(id).isUnlocked)
+            assertFalse("Future achievement $id should remain locked for now", byId.getValue(id).isUnlocked)
             assertTrue(byId.getValue(id).isFutureMilestone)
         }
 
@@ -1383,43 +1405,42 @@ class GuildHallSceneTest {
         }
         composeRule.waitForIdle()
 
-        // Verify comfortable >= 40dp tap targets on unlocked & locked props
-        val crafterNode = composeRule.onNodeWithTag("guild_hall_prop_master_crafter", useUnmergedTree = true)
-        crafterNode.assertIsDisplayed()
-        val crafterBounds = crafterNode.getUnclippedBoundsInRoot()
-        assertTrue(
-            "Expected >= 40dp tap width, got ${crafterBounds.right.value - crafterBounds.left.value}",
-            (crafterBounds.right.value - crafterBounds.left.value) >= 39.5f
-        )
-        assertTrue(
-            "Expected >= 40dp tap height, got ${crafterBounds.bottom.value - crafterBounds.top.value}",
-            (crafterBounds.bottom.value - crafterBounds.top.value) >= 39.5f
-        )
+        // No floating circular hotspot overlay or per-prop dots appear on the illustration
+        composeRule.onAllNodesWithTag("guild_hall_achievement_props_overlay", useUnmergedTree = true).assertCountEquals(0)
+        composeRule.onAllNodesWithTag("guild_hall_prop_master_crafter", useUnmergedTree = true).assertCountEquals(0)
 
-        // Tapping an unlocked prop opens the details sheet showing title, status, and achievement detail
-        crafterNode.performClick()
+        // Single compact trophy pill shows unlocked/total count and opens the breakdown sheet
+        val trophyPill = composeRule.onNodeWithTag("guild_hall_trophy_pill")
+        trophyPill.assertIsDisplayed()
+        trophyPill.assertTextContains("4/8")
+        trophyPill.performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("guild_hall_prop_sheet").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("guild_hall_achievements_sheet").assertIsDisplayed()
+        composeRule.onNodeWithText("Guild Hall Achievements").assertIsDisplayed()
+        composeRule.onNodeWithText("4 of 8 unlocked").assertIsDisplayed()
+        composeRule.onAllNodesWithText("Unlocked").assertCountEquals(4)
+        composeRule.onAllNodesWithText("Locked · Upcoming").assertCountEquals(4)
+
+        composeRule.onNodeWithTag("guild_hall_achievement_row_master_crafter")
+            .performScrollTo()
+            .assertIsDisplayed()
         composeRule.onNodeWithText("Master Crafter").assertIsDisplayed()
-        composeRule.onNodeWithText("Unlocked").assertIsDisplayed()
         composeRule.onNodeWithText("2 at 300/300").assertIsDisplayed()
         composeRule.onNodeWithText("Herbalism", substring = true).assertIsDisplayed()
 
-        // Dismiss and verify tapping a prop did not trigger the background scene surface reaction
-        composeRule.onNodeWithTag("guild_hall_prop_sheet_close").performClick()
+        composeRule.onNodeWithTag("guild_hall_achievement_row_dungeon_crew")
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule.onNodeWithText("Dungeon Crew").assertIsDisplayed()
+        composeRule.onNodeWithText("3 / 3 roles at Lv 45+").assertIsDisplayed()
+
+        // Dismissing returns cleanly without triggering the background scene surface reaction
+        composeRule.onNodeWithTag("guild_hall_achievements_sheet_close").performClick()
         composeRule.waitForIdle()
+        composeRule.onAllNodesWithTag("guild_hall_achievements_sheet").assertCountEquals(0)
         composeRule.onNodeWithTag("guild_hall_scene_card")
             .assert(diagnosticsContains("reactions:0"))
-
-        // Inspect a locked future prop
-        composeRule.onNodeWithTag("guild_hall_prop_dungeon_crew", useUnmergedTree = true)
-            .assertIsDisplayed()
-            .performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("guild_hall_prop_sheet").assertIsDisplayed()
-        composeRule.onNodeWithText("Dungeon Crew").assertIsDisplayed()
-        composeRule.onNodeWithText("Locked · Upcoming").assertIsDisplayed()
-        composeRule.onNodeWithText("3 / 3 roles at Lv 45+").assertIsDisplayed()
     }
 
     @Test

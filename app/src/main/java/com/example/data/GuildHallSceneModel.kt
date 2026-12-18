@@ -39,90 +39,69 @@ enum class GuildHallMood {
 }
 
 /**
- * Extensible interactive achievement props anchored in the unified Guild Hall room using
- * normalized `(anchorX, anchorY)` room coordinates. Future PNG/WebP prop assets can drop into
- * the renderer by ID without changing any anchor layout or unlock logic.
+ * Guild Hall achievements surfaced via the compact trophy pill and achievements breakdown sheet,
+ * keeping the unified Guild Hall painting completely unobstructed.
  */
 enum class GuildHallAchievementId(
     val title: String,
     val propName: String,
     val roomSpot: String,
-    val anchorX: Float,
-    val anchorY: Float,
     val isFutureMilestone: Boolean = false
 ) {
     FIRST_LEDGER_SYNC(
         title = "First Ledger Sync",
         propName = "Wax-Sealed Ledger",
-        roomSpot = "War Table",
-        anchorX = 0.81f,
-        anchorY = 0.80f
+        roomSpot = "War Table"
     ),
     FOUNDING_PACK(
         title = "Founding Pack",
         propName = "Guild Pennant",
-        roomSpot = "Back Stone Wall",
-        anchorX = 0.73f,
-        anchorY = 0.29f
+        roomSpot = "Back Stone Wall"
     ),
     MASTER_CRAFTER(
         title = "Master Crafter",
         propName = "Alchemist's Flask",
-        roomSpot = "Table Edge",
-        anchorX = 0.56f,
-        anchorY = 0.80f
+        roomSpot = "Table Edge"
     ),
     FIRST_MILESTONE(
         title = "First Milestone",
         propName = "Hearth Candle",
-        roomSpot = "Fireplace Mantle",
-        anchorX = 0.37f,
-        anchorY = 0.28f
+        roomSpot = "Fireplace Mantle"
     ),
     DUNGEON_CREW(
         title = "Dungeon Crew",
         propName = "Bounty Notice",
         roomSpot = "Timber Pillar",
-        anchorX = 0.14f,
-        anchorY = 0.34f,
         isFutureMilestone = true
     ),
     LEVEL_60_TRAILBLAZER(
         title = "Level 60 Trailblazer",
         propName = "Crossed Blades",
         roomSpot = "Hearth Crest",
-        anchorX = 0.52f,
-        anchorY = 0.24f,
         isFutureMilestone = true
     ),
     HEALTHY_COFFERS(
         title = "Healthy Coffers",
         propName = "Coin Pouch",
         roomSpot = "Oak Bench",
-        anchorX = 0.21f,
-        anchorY = 0.78f,
         isFutureMilestone = true
     ),
     ARTISAN_GUILD(
         title = "Artisan Guild",
         propName = "Jeweled Chalice",
         roomSpot = "Tavern Shelf",
-        anchorX = 0.91f,
-        anchorY = 0.29f,
         isFutureMilestone = true
     )
 }
 
 /**
- * Resolved interactive achievement prop for the Guild Hall room overlay.
+ * Resolved Guild Hall achievement displayed in the Guild Hall achievements breakdown sheet.
  */
 data class GuildHallAchievement(
     val id: GuildHallAchievementId,
     val title: String = id.title,
     val propName: String = id.propName,
     val roomSpot: String = id.roomSpot,
-    val anchorX: Float = id.anchorX,
-    val anchorY: Float = id.anchorY,
     val isUnlocked: Boolean,
     val isFutureMilestone: Boolean = id.isFutureMilestone,
     val statusLabel: String,
