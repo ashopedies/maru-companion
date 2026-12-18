@@ -51,6 +51,7 @@ import android.provider.Settings
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleRegistry
 import com.example.ui.components.GUILD_HALL_EVENT_AWAKE_DRAWABLE_NAME
+import com.example.ui.components.GUILD_HALL_EVENT_AWAKE_STATUS_CAPTION
 import com.example.ui.components.GUILD_HALL_IDLE_DRAWABLE_NAME
 import com.example.ui.components.GuildHallSceneCard
 import com.example.ui.components.GuildHallSemantics
@@ -1212,17 +1213,28 @@ class GuildHallSceneTest {
             nowMs = baseNowMs
         )
 
-        // Safe fallbacks before dedicated IDLE / EVENT_AWAKE art frames are added to res/drawable/
+        // Explicit Guild Hall drawable keys are separate from Campfire drawables
+        assertEquals("guild_hall_idle", GUILD_HALL_IDLE_DRAWABLE_NAME)
+        assertEquals("guild_hall_event_awake", GUILD_HALL_EVENT_AWAKE_DRAWABLE_NAME)
+
+        // Safe compile-time fallbacks before guild_hall_idle / guild_hall_event_awake are added to res/drawable/
+        val campfireDrawables = setOf(
+            R.drawable.img_maru_campfire_hearth_bg,
+            R.drawable.img_maru_campfire_quiet_sleep,
+            R.drawable.img_maru_campfire_quiet_peek
+        )
         assertEquals(R.drawable.img_maru_guild_hall_active, resolveGuildHallSceneDrawableRes(activeState, GuildHallMood.IDLE))
         assertEquals(R.drawable.img_maru_guild_hall_quiet, resolveGuildHallSceneDrawableRes(quietState, GuildHallMood.IDLE))
         assertEquals(R.drawable.img_maru_guild_hall_active, resolveGuildHallSceneDrawableRes(quietState, GuildHallMood.EVENT_AWAKE))
         assertEquals(R.drawable.img_maru_guild_hall_quiet, resolveGuildHallSceneDrawableRes(emptyState))
+        assertFalse(resolveGuildHallSceneDrawableRes(quietState, GuildHallMood.IDLE) in campfireDrawables)
+        assertFalse(resolveGuildHallSceneDrawableRes(quietState, GuildHallMood.EVENT_AWAKE) in campfireDrawables)
 
-        // Dedicated IDLE / EVENT_AWAKE drop-in drawable slots activate automatically when present
+        // Dedicated guild_hall_idle / guild_hall_event_awake drop-in slots activate automatically when present
         val customSlotResolver: (String) -> Int = { name ->
             when (name) {
-                GUILD_HALL_IDLE_DRAWABLE_NAME -> R.drawable.img_maru_guild_hall_quiet
-                GUILD_HALL_EVENT_AWAKE_DRAWABLE_NAME -> R.drawable.img_maru_guild_hall_active
+                "guild_hall_idle" -> R.drawable.img_maru_guild_hall_quiet
+                "guild_hall_event_awake" -> R.drawable.img_maru_guild_hall_active
                 else -> 0
             }
         }
@@ -1283,21 +1295,27 @@ class GuildHallSceneTest {
                     .assertCountEquals(0)
             }
 
-            // Starts calmly in IDLE
+            // Starts calmly in IDLE with quiet status pill
             composeRule.onNodeWithTag("guild_hall_mood_idle", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithTag("guild_hall_status_text", useUnmergedTree = true)
+                .assertTextContains("Quiet Hall", substring = true)
             composeRule.onNodeWithTag("guild_hall_scene_card")
                 .assert(diagnosticsContains("mood:idle"))
 
-            // Tapping the background scene transitions smoothly to EVENT_AWAKE for ~2s, then settles to IDLE
+            // Tapping the background scene transitions smoothly to EVENT_AWAKE for ~2s with a clear pill cue, then settles to IDLE
             composeRule.onNodeWithTag("guild_hall_scene_surface", useUnmergedTree = true).performClick()
             composeRule.mainClock.advanceTimeBy(120L)
             composeRule.onNodeWithTag("guild_hall_mood_event_awake", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithTag("guild_hall_status_text", useUnmergedTree = true)
+                .assertTextContains(GUILD_HALL_EVENT_AWAKE_STATUS_CAPTION)
             composeRule.onNodeWithTag("guild_hall_scene_card")
                 .assert(diagnosticsContains("reactions:1|target:scene"))
                 .assert(diagnosticsContains("mood:event_awake"))
 
             composeRule.mainClock.advanceTimeBy(2_050L)
             composeRule.onNodeWithTag("guild_hall_mood_idle", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithTag("guild_hall_status_text", useUnmergedTree = true)
+                .assertTextContains("Quiet Hall", substring = true)
             composeRule.onNodeWithTag("guild_hall_scene_card")
                 .assert(diagnosticsContains("mood:idle"))
         } finally {

@@ -107,13 +107,14 @@ private const val PLAQUE_HIGHLIGHT_HOLD_MS = 380L
 private const val LEVEL_UP_WARMTH_HOLD_MS = 620L
 
 /**
- * Drop-in drawable names for the two cohesive unified Guild Hall frames (Tank, Healer, DPS + 1
- * sleeping dog naturally painted into the room). Adding `img_maru_guild_hall_idle.webp` (or `.png`)
- * and `img_maru_guild_hall_event_awake.webp` (or `.png`) under `app/src/main/res/drawable/`
- * activates them automatically while `keep.xml` protects `@drawable/img_maru_guild_hall_*`.
+ * Explicit Guild Hall drawable keys isolated from Campfire artwork (Tank, Healer, DPS + 1 sleeping
+ * dog naturally painted into the Guild Hall). Dropping `guild_hall_idle.webp` (or `.png`) and
+ * `guild_hall_event_awake.webp` (or `.png`) into `app/src/main/res/drawable/` activates both frames
+ * automatically while `keep.xml` protects `@drawable/guild_*`.
  */
-internal const val GUILD_HALL_IDLE_DRAWABLE_NAME = "img_maru_guild_hall_idle"
-internal const val GUILD_HALL_EVENT_AWAKE_DRAWABLE_NAME = "img_maru_guild_hall_event_awake"
+internal const val GUILD_HALL_IDLE_DRAWABLE_NAME = "guild_hall_idle"
+internal const val GUILD_HALL_EVENT_AWAKE_DRAWABLE_NAME = "guild_hall_event_awake"
+internal const val GUILD_HALL_EVENT_AWAKE_STATUS_CAPTION = "Crew Stirred · Event"
 
 /**
  * Test-only semantics key carrying the Guild Hall scene's raw diagnostics.
@@ -126,10 +127,10 @@ internal object GuildHallSemantics {
 
 /**
  * Resolves the unified Guild Hall illustration for the active [mood] and [sceneState].
- * 1. Checks the dedicated two-frame drop-in slots (`img_maru_guild_hall_idle` /
- *    `img_maru_guild_hall_event_awake`) via [resolveDrawableByName].
- * 2. Falls back cleanly to the existing unified Guild Hall artwork (`img_maru_guild_hall_active` /
- *    `img_maru_guild_hall_quiet`) until both final art frames are added to `res/drawable/`.
+ * 1. Checks the dedicated Guild Hall drawable keys (`guild_hall_idle` / `guild_hall_event_awake`)
+ *    via [resolveDrawableByName], fully isolated from Campfire drawables.
+ * 2. Falls back cleanly to Guild's existing compile-time artwork (`img_maru_guild_hall_active` /
+ *    `img_maru_guild_hall_quiet`) until both new paintings are dropped into `res/drawable/`.
  */
 @DrawableRes
 internal fun resolveGuildHallSceneDrawableRes(
@@ -593,7 +594,13 @@ fun GuildHallSceneCard(
                             .testTag("guild_hall_scene_surface")
                     )
 
-                    // Subtle top-bar chrome (Hall state on left; optional Lv 60 tier + compact trophy pill on right)
+                    // Subtle top-bar chrome (Hall state / reaction cue on left; optional Lv 60 tier + compact trophy pill on right)
+                    val isEventAwake = reactionState.mood == GuildHallMood.EVENT_AWAKE
+                    val statusBadgeCaption = if (isEventAwake) {
+                        GUILD_HALL_EVENT_AWAKE_STATUS_CAPTION
+                    } else {
+                        sceneState.statusCaption
+                    }
                     val hasSixtyBadge = sceneState.sixtyTier != GuildSixtyMilestoneTier.NONE
                     val hasTrophyPill = sceneState.achievements.isNotEmpty()
                     Row(
@@ -606,13 +613,13 @@ fun GuildHallSceneCard(
                     ) {
                         Surface(
                             shape = RoundedCornerShape(8.dp),
-                            color = GuildHallUmberDark.copy(alpha = 0.76f),
+                            color = GuildHallUmberDark.copy(alpha = if (isEventAwake) 0.84f else 0.76f),
                             border = BorderStroke(
                                 width = 0.75.dp,
-                                color = if (sceneState.isActiveHall) {
-                                    GuildHallGoldRim.copy(alpha = 0.55f)
-                                } else {
-                                    Color.White.copy(alpha = 0.16f)
+                                color = when {
+                                    isEventAwake -> GuildHallLanternCore.copy(alpha = 0.78f)
+                                    sceneState.isActiveHall -> GuildHallGoldRim.copy(alpha = 0.55f)
+                                    else -> Color.White.copy(alpha = 0.16f)
                                 }
                             ),
                             modifier = Modifier
@@ -630,14 +637,17 @@ fun GuildHallSceneCard(
                                         .size(6.dp)
                                         .clip(CircleShape)
                                         .background(
-                                            if (sceneState.isActiveHall) GuildHallGoldRim
-                                            else Color(0xFF94A3B8)
+                                            when {
+                                                isEventAwake -> GuildHallLanternCore
+                                                sceneState.isActiveHall -> GuildHallGoldRim
+                                                else -> Color(0xFF94A3B8)
+                                            }
                                         )
                                 )
                                 Text(
-                                    text = sceneState.statusCaption,
+                                    text = statusBadgeCaption,
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = Color(0xFFF5EBDC),
+                                    color = if (isEventAwake) GuildHallLanternCore else Color(0xFFF5EBDC),
                                     fontWeight = FontWeight.SemiBold,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
