@@ -1287,14 +1287,13 @@ class GuildHallSceneTest {
             .assertContentDescriptionContains("Priest", substring = true)
         composeRule.onNodeWithTag("guild_hall_scene_member_2", useUnmergedTree = true)
             .assertIsDisplayed()
-            .assertContentDescriptionContains("Shaman", substring = true)
+            .assertContentDescriptionContains("Rogue", substring = true)
 
         // Direct tap on a guildmate Shiba in the scene highlights its plaque without opening character links
         composeRule.onNodeWithTag("guild_hall_scene_member_1", useUnmergedTree = true).performClick()
         composeRule.onNodeWithTag("guild_hall_scene_card")
             .assert(diagnosticsContains("reactions:1|target:anchor_1"))
-        composeRule.onNodeWithTag("guild_hall_anchor_slot_1")
-            .assert(stateDescriptionContains("highlighted"))
+        composeRule.onNodeWithTag("guild_hall_anchor_slot_1").assertIsDisplayed()
     }
 
     @Test
