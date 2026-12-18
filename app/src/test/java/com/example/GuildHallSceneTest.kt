@@ -1217,62 +1217,57 @@ class GuildHallSceneTest {
         assertEquals("guild_hall_idle", GUILD_HALL_IDLE_DRAWABLE_NAME)
         assertEquals("guild_hall_event_awake", GUILD_HALL_EVENT_AWAKE_DRAWABLE_NAME)
 
-        // Safe compile-time fallbacks before guild_hall_idle / guild_hall_event_awake are added to res/drawable/:
-        // Both IDLE and EVENT_AWAKE stay locked to the same base drawable so tapping never jumps between misaligned renders.
         val campfireDrawables = setOf(
             R.drawable.img_maru_campfire_hearth_bg,
             R.drawable.img_maru_campfire_quiet_sleep,
             R.drawable.img_maru_campfire_quiet_peek
         )
-        assertEquals(R.drawable.img_maru_guild_hall_active, resolveGuildHallSceneDrawableRes(activeState, GuildHallMood.IDLE))
-        assertEquals(R.drawable.img_maru_guild_hall_active, resolveGuildHallSceneDrawableRes(activeState, GuildHallMood.EVENT_AWAKE))
-        assertEquals(R.drawable.img_maru_guild_hall_quiet, resolveGuildHallSceneDrawableRes(quietState, GuildHallMood.IDLE))
-        assertEquals(R.drawable.img_maru_guild_hall_quiet, resolveGuildHallSceneDrawableRes(quietState, GuildHallMood.EVENT_AWAKE))
-        assertEquals(R.drawable.img_maru_guild_hall_quiet, resolveGuildHallSceneDrawableRes(emptyState))
+        assertEquals(R.drawable.guild_hall_idle, resolveGuildHallSceneDrawableRes(activeState, GuildHallMood.IDLE))
+        assertEquals(R.drawable.guild_hall_event_awake, resolveGuildHallSceneDrawableRes(activeState, GuildHallMood.EVENT_AWAKE))
+        assertEquals(R.drawable.guild_hall_idle, resolveGuildHallSceneDrawableRes(quietState, GuildHallMood.IDLE))
+        assertEquals(R.drawable.guild_hall_event_awake, resolveGuildHallSceneDrawableRes(quietState, GuildHallMood.EVENT_AWAKE))
+        assertEquals(R.drawable.guild_hall_idle, resolveGuildHallSceneDrawableRes(emptyState))
         assertFalse(resolveGuildHallSceneDrawableRes(quietState, GuildHallMood.IDLE) in campfireDrawables)
         assertFalse(resolveGuildHallSceneDrawableRes(quietState, GuildHallMood.EVENT_AWAKE) in campfireDrawables)
 
+        // Fallback safety when neither custom frame is present: both moods lock to the same base drawable
+        val missingResolver: (String) -> Int = { 0 }
+        assertEquals(R.drawable.img_maru_guild_hall_active, resolveGuildHallSceneDrawableRes(activeState, GuildHallMood.IDLE, missingResolver))
+        assertEquals(R.drawable.img_maru_guild_hall_active, resolveGuildHallSceneDrawableRes(activeState, GuildHallMood.EVENT_AWAKE, missingResolver))
+        assertEquals(R.drawable.img_maru_guild_hall_quiet, resolveGuildHallSceneDrawableRes(quietState, GuildHallMood.IDLE, missingResolver))
+        assertEquals(R.drawable.img_maru_guild_hall_quiet, resolveGuildHallSceneDrawableRes(quietState, GuildHallMood.EVENT_AWAKE, missingResolver))
+
         // When only guild_hall_idle is present, EVENT_AWAKE stays locked to guild_hall_idle (subtle glow shift only)
         val idleOnlyResolver: (String) -> Int = { name ->
-            if (name == "guild_hall_idle") R.drawable.img_maru_guild_hall_quiet else 0
+            if (name == "guild_hall_idle") R.drawable.guild_hall_idle else 0
         }
         assertEquals(
-            R.drawable.img_maru_guild_hall_quiet,
+            R.drawable.guild_hall_idle,
             resolveGuildHallSceneDrawableRes(activeState, GuildHallMood.IDLE, idleOnlyResolver)
         )
         assertEquals(
-            R.drawable.img_maru_guild_hall_quiet,
+            R.drawable.guild_hall_idle,
             resolveGuildHallSceneDrawableRes(activeState, GuildHallMood.EVENT_AWAKE, idleOnlyResolver)
         )
 
-        // Dedicated guild_hall_idle / guild_hall_event_awake drop-in slots activate automatically when both are present
-        val customSlotResolver: (String) -> Int = { name ->
-            when (name) {
-                "guild_hall_idle" -> R.drawable.img_maru_guild_hall_quiet
-                "guild_hall_event_awake" -> R.drawable.img_maru_guild_hall_active
-                else -> 0
-            }
-        }
-        assertEquals(
-            R.drawable.img_maru_guild_hall_quiet,
-            resolveGuildHallSceneDrawableRes(activeState, GuildHallMood.IDLE, customSlotResolver)
-        )
-        assertEquals(
-            R.drawable.img_maru_guild_hall_active,
-            resolveGuildHallSceneDrawableRes(activeState, GuildHallMood.EVENT_AWAKE, customSlotResolver)
-        )
-
-        // Verify both fallback unified Guild Hall drawables decode cleanly from resources
+        // Verify both 4-Shiba Guild Hall drawables resolve by resource name and decode at matching 16:9 dimensions
         val context = composeRule.activity
+        assertEquals(
+            R.drawable.guild_hall_idle,
+            context.resources.getIdentifier(GUILD_HALL_IDLE_DRAWABLE_NAME, "drawable", context.packageName)
+        )
+        assertEquals(
+            R.drawable.guild_hall_event_awake,
+            context.resources.getIdentifier(GUILD_HALL_EVENT_AWAKE_DRAWABLE_NAME, "drawable", context.packageName)
+        )
         val opts = android.graphics.BitmapFactory.Options().apply { inScaled = false }
-        listOf(
-            "img_maru_guild_hall_active" to R.drawable.img_maru_guild_hall_active,
-            "img_maru_guild_hall_quiet" to R.drawable.img_maru_guild_hall_quiet
-        ).forEach { (name, resId) ->
-            val bmp = android.graphics.BitmapFactory.decodeResource(context.resources, resId, opts)
-            assertNotNull("Failed to decode $name", bmp)
-            assertTrue("$name should have positive dimensions", bmp!!.width > 0 && bmp.height > 0)
-        }
+        val idleBmp = android.graphics.BitmapFactory.decodeResource(context.resources, R.drawable.guild_hall_idle, opts)
+        val awakeBmp = android.graphics.BitmapFactory.decodeResource(context.resources, R.drawable.guild_hall_event_awake, opts)
+        assertNotNull("Failed to decode guild_hall_idle", idleBmp)
+        assertNotNull("Failed to decode guild_hall_event_awake", awakeBmp)
+        assertTrue("guild_hall_idle should have positive dimensions", idleBmp!!.width > 0 && idleBmp.height > 0)
+        assertEquals("IDLE and EVENT_AWAKE frames must share exact width for seamless Crossfade", idleBmp.width, awakeBmp!!.width)
+        assertEquals("IDLE and EVENT_AWAKE frames must share exact height for seamless Crossfade", idleBmp.height, awakeBmp.height)
     }
 
     @Test

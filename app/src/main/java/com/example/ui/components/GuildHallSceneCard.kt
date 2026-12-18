@@ -126,24 +126,23 @@ internal object GuildHallSemantics {
 }
 
 /**
- * Resolves the unified Guild Hall illustration for the active [mood] and [sceneState].
- * 1. Checks the dedicated Guild Hall drawable keys (`guild_hall_idle` / `guild_hall_event_awake`)
- *    via [resolveDrawableByName], fully isolated from Campfire drawables.
- * 2. If only `guild_hall_idle` is present, `EVENT_AWAKE` falls back to `guild_hall_idle` so the
- *    room framing stays locked (using only a subtle warm glow shift + status pill cue).
- * 3. Until those paintings are added to `res/drawable/`, locks BOTH `IDLE` and `EVENT_AWAKE` to
- *    the hall's current compile-time fallback (`img_maru_guild_hall_quiet` or
- *    `img_maru_guild_hall_active`) so tapping never swaps between two differently-framed legacy
- *    single-Shiba renders.
+ * Resolves the unified 4-Shiba Guild Hall illustration for the active [mood] and [sceneState].
+ * Defaults directly to the compile-time Guild Hall drawables (`R.drawable.guild_hall_idle` and
+ * `R.drawable.guild_hall_event_awake`), completely separate from Campfire drawables.
+ * When a custom [resolveDrawableByName] lookup is supplied (e.g. in fallback unit tests),
+ * locks both moods to the same frame whenever a distinct `EVENT_AWAKE` frame is absent so
+ * tapping never shifts framing between mismatched images.
  */
 @DrawableRes
 internal fun resolveGuildHallSceneDrawableRes(
     sceneState: GuildHallSceneState,
     mood: GuildHallMood = GuildHallMood.IDLE,
-    resolveDrawableByName: (String) -> Int = { 0 }
+    resolveDrawableByName: ((String) -> Int)? = null
 ): Int {
-    val idleRes = resolveDrawableByName(GUILD_HALL_IDLE_DRAWABLE_NAME)
-    val eventAwakeRes = resolveDrawableByName(GUILD_HALL_EVENT_AWAKE_DRAWABLE_NAME)
+    val idleRes = resolveDrawableByName?.invoke(GUILD_HALL_IDLE_DRAWABLE_NAME)
+        ?: R.drawable.guild_hall_idle
+    val eventAwakeRes = resolveDrawableByName?.invoke(GUILD_HALL_EVENT_AWAKE_DRAWABLE_NAME)
+        ?: R.drawable.guild_hall_event_awake
     if (idleRes != 0 || eventAwakeRes != 0) {
         return when (mood) {
             GuildHallMood.IDLE -> if (idleRes != 0) idleRes else eventAwakeRes
@@ -434,25 +433,14 @@ fun GuildHallSceneCard(
         seenUnlockedKey = unlockedAchievementKey
     }
 
-    val resolveByName: (String) -> Int = remember(context) {
-        { drawableName ->
-            context.resources.getIdentifier(drawableName, "drawable", context.packageName)
-        }
-    }
-    val idleDrawableRes = remember(context, sceneState.activityState) {
-        resolveGuildHallSceneDrawableRes(
-            sceneState = sceneState,
-            mood = GuildHallMood.IDLE,
-            resolveDrawableByName = resolveByName
-        )
-    }
-    val eventAwakeDrawableRes = remember(context, sceneState.activityState) {
-        resolveGuildHallSceneDrawableRes(
-            sceneState = sceneState,
-            mood = GuildHallMood.EVENT_AWAKE,
-            resolveDrawableByName = resolveByName
-        )
-    }
+    val idleDrawableRes = resolveGuildHallSceneDrawableRes(
+        sceneState = sceneState,
+        mood = GuildHallMood.IDLE
+    )
+    val eventAwakeDrawableRes = resolveGuildHallSceneDrawableRes(
+        sceneState = sceneState,
+        mood = GuildHallMood.EVENT_AWAKE
+    )
     val hasDistinctEventAwakeFrame = idleDrawableRes != eventAwakeDrawableRes
 
     val cardBorderColor = if (sceneState.isActiveHall || reactionState.mood == GuildHallMood.EVENT_AWAKE) {
@@ -562,16 +550,16 @@ fun GuildHallSceneCard(
                         }
                     }
 
-                    // Pulsing fireplace & tabletop lantern glow + slow-drifting warm dust motes on top of artwork
+                    // Pulsing iron brazier & tabletop brass lantern glow + slow-drifting warm dust motes on top of artwork
                     HearthAmbientOverlay(
                         style = HearthAmbientStyle.GUILD,
                         reducedMotion = effectiveReducedMotion,
                         isActive = isAmbientRunning,
                         isRoomActive = sceneState.isActiveHall || reactionState.mood == GuildHallMood.EVENT_AWAKE,
-                        glowCenterXFraction = 0.42f,
-                        glowCenterYFraction = 0.43f,
-                        lanternCenterXFraction = 0.92f,
-                        lanternCenterYFraction = 0.63f,
+                        glowCenterXFraction = 0.21f,
+                        glowCenterYFraction = 0.60f,
+                        lanternCenterXFraction = 0.73f,
+                        lanternCenterYFraction = 0.66f,
                         flareIntensity = reactionState.warmthFlare,
                         modifier = Modifier
                             .fillMaxSize()
