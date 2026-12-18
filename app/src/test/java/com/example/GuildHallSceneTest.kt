@@ -48,6 +48,8 @@ import com.example.ui.components.HearthAmbientStyle
 import com.example.ui.components.LocalMotionDurationScale
 import com.example.ui.components.LocalReducedMotion
 import com.example.ui.components.isAnimatorDurationScaleDisabled
+import com.example.ui.components.resolveGuildCrewShibaDrawableRes
+import com.example.ui.components.resolveGuildHallRoomBackdropDrawableRes
 import com.example.ui.components.resolveGuildHallSceneDrawableRes
 import com.example.ui.components.resolveHearthAmbientParticles
 import com.example.ui.screens.GuildScreen
@@ -1211,12 +1213,88 @@ class GuildHallSceneTest {
         val opts = android.graphics.BitmapFactory.Options().apply { inScaled = false }
         listOf(
             "img_maru_guild_hall_active" to R.drawable.img_maru_guild_hall_active,
-            "img_maru_guild_hall_quiet" to R.drawable.img_maru_guild_hall_quiet
+            "img_maru_guild_hall_quiet" to R.drawable.img_maru_guild_hall_quiet,
+            "img_maru_guild_hall_room_active" to R.drawable.img_maru_guild_hall_room_active,
+            "img_maru_guild_hall_room_quiet" to R.drawable.img_maru_guild_hall_room_quiet,
+            "guild_hall_war_table" to R.drawable.guild_hall_war_table,
+            "guild_hearth_shiba_resting" to R.drawable.guild_hearth_shiba_resting
         ).forEach { (name, resId) ->
             val bmp = android.graphics.BitmapFactory.decodeResource(context.resources, resId, opts)
             assertNotNull("Failed to decode $name", bmp)
             assertTrue("$name should have positive dimensions", bmp!!.width > 0 && bmp.height > 0)
         }
+    }
+
+    @Test
+    fun guildHallScene_mapsEveryWowClassToWakingClassGearedCrewDrawableAndRendersAroundTable() {
+        val context = composeRule.activity
+        val opts = android.graphics.BitmapFactory.Options().apply { inScaled = false }
+        val sleepingDrawables = setOf(
+            R.drawable.guild_hearth_shiba_resting,
+            R.drawable.guild_shiba_hearth_curled,
+            R.drawable.img_maru_campfire_quiet_sleep
+        )
+        val expectedByClass = mapOf(
+            WowClass.WARRIOR to R.drawable.guild_crew_warrior,
+            WowClass.PALADIN to R.drawable.guild_crew_paladin,
+            WowClass.HUNTER to R.drawable.guild_crew_hunter,
+            WowClass.ROGUE to R.drawable.guild_crew_rogue,
+            WowClass.PRIEST to R.drawable.guild_crew_priest,
+            WowClass.SHAMAN to R.drawable.guild_crew_shaman,
+            WowClass.MAGE to R.drawable.guild_crew_mage,
+            WowClass.WARLOCK to R.drawable.guild_crew_warlock,
+            WowClass.DRUID to R.drawable.guild_crew_druid
+        )
+        assertEquals(WowClass.entries.toSet(), expectedByClass.keys)
+        expectedByClass.forEach { (wowClass, expectedRes) ->
+            val resolved = resolveGuildCrewShibaDrawableRes(wowClass)
+            assertEquals("Expected waking class-geared sprite for $wowClass", expectedRes, resolved)
+            assertFalse("Active member $wowClass must never use a sleeping drawable", resolved in sleepingDrawables)
+            val bmp = android.graphics.BitmapFactory.decodeResource(context.resources, resolved, opts)
+            assertNotNull("Failed to decode guild_crew sprite for $wowClass", bmp)
+            assertTrue("Expected positive dimensions for $wowClass", bmp!!.width > 0 && bmp.height > 0)
+        }
+        assertFalse(resolveGuildCrewShibaDrawableRes(null) in sleepingDrawables)
+
+        val roster = listOf(
+            member("Korga", 60, WowClass.WARRIOR, rankId = 0, avgIlvl = 67),
+            member("Wita", 60, WowClass.PRIEST, rankId = 1, avgIlvl = 64),
+            member("Drug", 54, WowClass.SHAMAN, rankId = 2, avgIlvl = 52),
+            member("Vex", 60, WowClass.ROGUE, rankId = 3, avgIlvl = 62)
+        )
+        val quietMultiMemberState = GuildHallSceneResolver.resolve(
+            guild = guildRecord(roster, lastCheckedMs = baseNowMs - 18 * 3_600_000L),
+            resolvedMembers = emptyList(),
+            nowMs = baseNowMs
+        )
+        assertEquals(R.drawable.img_maru_guild_hall_room_quiet, resolveGuildHallRoomBackdropDrawableRes(quietMultiMemberState))
+
+        composeRule.setContent {
+            MaruTheme(darkTheme = true) {
+                GuildHallSceneCard(sceneState = quietMultiMemberState, reducedMotion = true)
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Even in Quiet Hall, the 3 featured guildmate Shibas render around the war table + hearth Shiba
+        composeRule.onNodeWithTag("guild_hall_war_table", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("guild_hall_scene_hearth_shiba", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("guild_hall_scene_member_0", useUnmergedTree = true)
+            .assertIsDisplayed()
+            .assertContentDescriptionContains("Warrior", substring = true)
+        composeRule.onNodeWithTag("guild_hall_scene_member_1", useUnmergedTree = true)
+            .assertIsDisplayed()
+            .assertContentDescriptionContains("Priest", substring = true)
+        composeRule.onNodeWithTag("guild_hall_scene_member_2", useUnmergedTree = true)
+            .assertIsDisplayed()
+            .assertContentDescriptionContains("Shaman", substring = true)
+
+        // Direct tap on a guildmate Shiba in the scene highlights its plaque without opening character links
+        composeRule.onNodeWithTag("guild_hall_scene_member_1", useUnmergedTree = true).performClick()
+        composeRule.onNodeWithTag("guild_hall_scene_card")
+            .assert(diagnosticsContains("reactions:1|target:anchor_1"))
+        composeRule.onNodeWithTag("guild_hall_anchor_slot_1")
+            .assert(stateDescriptionContains("highlighted"))
     }
 
     @Test

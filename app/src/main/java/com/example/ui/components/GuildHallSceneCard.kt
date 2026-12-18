@@ -4,8 +4,15 @@ import androidx.annotation.DrawableRes
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -19,6 +26,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -40,10 +48,17 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
@@ -62,11 +77,14 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.R
 import com.example.data.GuildAnchorPropTier
+import com.example.data.GuildHallActivityReason
 import com.example.data.GuildHallActivityState
 import com.example.data.GuildHallAnchorMember
+import com.example.data.GuildHallAnchorSlot
 import com.example.data.GuildHallSceneResolver
 import com.example.data.GuildHallSceneState
 import com.example.data.GuildSixtyMilestoneTier
+import com.example.domain.WowClass
 import com.example.ui.theme.maruColors
 import com.example.ui.theme.maruTabularFontFamily
 import kotlinx.coroutines.CoroutineScope
@@ -78,6 +96,9 @@ import kotlin.time.Duration.Companion.milliseconds
 private const val GUILD_SCENE_CROSSFADE_MS = 300
 private const val PLAQUE_HIGHLIGHT_HOLD_MS = 380L
 private const val LEVEL_UP_WARMTH_HOLD_MS = 620L
+private const val GUILD_ROOM_ASPECT_RATIO = 1280f / 714f
+private const val GUILD_WAR_TABLE_ASPECT_RATIO = 720f / 401f
+private const val GUILD_HEARTH_RESTING_ASPECT_RATIO = 295f / 210f
 
 /**
  * Test-only semantics key carrying the Guild Hall scene's raw diagnostics.
@@ -89,11 +110,9 @@ internal object GuildHallSemantics {
 }
 
 /**
- * Resolves the verified existing Guild Hall illustration for the current [GuildHallSceneState]:
- * - [GuildHallActivityState.ACTIVE] (syncing, recent level-up, roster milestone, fresh sync) ->
- *   [R.drawable.img_maru_guild_hall_active]
- * - [GuildHallActivityState.QUIET] (quiet, idle, night, offline, empty) ->
- *   [R.drawable.img_maru_guild_hall_quiet]
+ * Resolves the verified complete Guild Hall illustration for empty/unfollowed states:
+ * - [GuildHallActivityState.ACTIVE] -> [R.drawable.img_maru_guild_hall_active]
+ * - [GuildHallActivityState.QUIET] -> [R.drawable.img_maru_guild_hall_quiet]
  */
 @DrawableRes
 internal fun resolveGuildHallSceneDrawableRes(sceneState: GuildHallSceneState): Int =
@@ -101,6 +120,73 @@ internal fun resolveGuildHallSceneDrawableRes(sceneState: GuildHallSceneState): 
         GuildHallActivityState.ACTIVE -> R.drawable.img_maru_guild_hall_active
         GuildHallActivityState.QUIET -> R.drawable.img_maru_guild_hall_quiet
     }
+
+/**
+ * Resolves the clean dog-free tavern room backdrop for multi-Shiba Guild Hall rendering:
+ * - [GuildHallActivityState.ACTIVE] -> [R.drawable.img_maru_guild_hall_room_active]
+ * - [GuildHallActivityState.QUIET] -> [R.drawable.img_maru_guild_hall_room_quiet]
+ */
+@DrawableRes
+internal fun resolveGuildHallRoomBackdropDrawableRes(sceneState: GuildHallSceneState): Int =
+    when (sceneState.activityState) {
+        GuildHallActivityState.ACTIVE -> R.drawable.img_maru_guild_hall_room_active
+        GuildHallActivityState.QUIET -> R.drawable.img_maru_guild_hall_room_quiet
+    }
+
+/**
+ * Resolves the waking, class-geared Shiba sprite for an active/awake Guild Hall anchor member.
+ * Always uses waking class-geared `guild_crew_*` artwork rather than sleeping poses.
+ */
+@DrawableRes
+internal fun resolveGuildCrewShibaDrawableRes(wowClass: WowClass?): Int = when (wowClass) {
+    WowClass.WARRIOR -> R.drawable.guild_crew_warrior
+    WowClass.PALADIN -> R.drawable.guild_crew_paladin
+    WowClass.HUNTER -> R.drawable.guild_crew_hunter
+    WowClass.ROGUE -> R.drawable.guild_crew_rogue
+    WowClass.PRIEST -> R.drawable.guild_crew_priest
+    WowClass.SHAMAN -> R.drawable.guild_crew_shaman
+    WowClass.MAGE -> R.drawable.guild_crew_mage
+    WowClass.WARLOCK -> R.drawable.guild_crew_warlock
+    WowClass.DRUID -> R.drawable.guild_crew_druid
+    null -> R.drawable.guild_crew_warrior
+}
+
+internal fun resolveGuildCrewAspectRatio(wowClass: WowClass?): Float = when (wowClass) {
+    WowClass.WARRIOR -> 219f / 280f
+    WowClass.PALADIN -> 231f / 280f
+    WowClass.HUNTER -> 238f / 280f
+    WowClass.ROGUE -> 211f / 280f
+    WowClass.PRIEST -> 246f / 280f
+    WowClass.SHAMAN -> 239f / 280f
+    WowClass.MAGE -> 247f / 280f
+    WowClass.WARLOCK -> 268f / 280f
+    WowClass.DRUID -> 271f / 280f
+    null -> 219f / 280f
+}
+
+internal data class GuildCrewScenePlacement(
+    val xCenterFraction: Float,
+    val bottomYFraction: Float,
+    val heightFraction: Float
+)
+
+internal fun resolveGuildCrewPlacement(slot: GuildHallAnchorSlot): GuildCrewScenePlacement = when (slot) {
+    GuildHallAnchorSlot.MAP_TABLE -> GuildCrewScenePlacement(
+        xCenterFraction = 0.620f,
+        bottomYFraction = 0.735f,
+        heightFraction = 0.420f
+    )
+    GuildHallAnchorSlot.CRAFT_BENCH -> GuildCrewScenePlacement(
+        xCenterFraction = 0.210f,
+        bottomYFraction = 0.915f,
+        heightFraction = 0.450f
+    )
+    GuildHallAnchorSlot.LANTERN_SIDE -> GuildCrewScenePlacement(
+        xCenterFraction = 0.865f,
+        bottomYFraction = 0.895f,
+        heightFraction = 0.425f
+    )
+}
 
 /**
  * Lightweight, grounded in-scene reaction controller for the Guild Hall scene.
@@ -239,13 +325,16 @@ internal fun rememberGuildHallReactionState(reducedMotion: Boolean): GuildHallSc
 }
 
 /**
- * Cohesive, grounded Guild Hall scene using existing complete painterly illustrations:
- * - State-driven [Crossfade] (~300ms, immediate when [reducedMotion] is enabled) between
- *   [R.drawable.img_maru_guild_hall_active] and [R.drawable.img_maru_guild_hall_quiet].
- * - Subtle atmospheric warm glow and slow drifting dust/light motes via [HearthAmbientOverlay]
- *   (static glow only with zero particles when reduced motion is enabled or scrolled off-screen).
- * - Preserves generous ~16:9 framing, top status & Lv 60 milestone badges, oak title bar, and
- *   bounded 3-anchor plaque strip with strictly in-scene tap feedback (never opening character links).
+ * Cohesive, grounded Guild Hall scene featuring Maru's guild pack in their tavern hall:
+ * - When guild anchors are present, layers the clean dog-free room backdrop
+ *   ([R.drawable.img_maru_guild_hall_room_active] / [R.drawable.img_maru_guild_hall_room_quiet]),
+ *   up to 3 waking class-geared guildmate Shibas (`R.drawable.guild_crew_*`) seated around the
+ *   oak war table, hearthside floorboards, and brass lantern, the oak war table overlay
+ *   ([R.drawable.guild_hall_war_table]), and at most 1 quiet resting hearth rug Shiba
+ *   ([R.drawable.guild_hearth_shiba_resting]) for larger guilds.
+ * - When no guild roster is loaded yet, falls back to the complete single-Shiba tavern illustration.
+ * - Keeps paws/furniture anchored with calm, reliable idle breathing and tap settle (no limb
+ *   offsets or walking paths), strictly respecting [reducedMotion] alongside [HearthAmbientOverlay].
  */
 @Composable
 fun GuildHallSceneCard(
@@ -285,8 +374,30 @@ fun GuildHallSceneCard(
         (LocalMotionDurationScale.current?.let { it <= 0f } == true)
     val reactionState = rememberGuildHallReactionState(reducedMotion = effectiveReducedMotion)
     val isAmbientRunning = !effectiveReducedMotion && isSceneVisible && isLifecycleActive
+    val isSyncingGuild = sceneState.activityReason == GuildHallActivityReason.SYNCING
 
-    val sceneDrawableRes = resolveGuildHallSceneDrawableRes(sceneState)
+    val hasCrewAnchors = sceneState.anchors.isNotEmpty()
+    val backdropDrawableRes = if (hasCrewAnchors) {
+        resolveGuildHallRoomBackdropDrawableRes(sceneState)
+    } else {
+        resolveGuildHallSceneDrawableRes(sceneState)
+    }
+
+    val idleBreathCycle = if (isAmbientRunning && hasCrewAnchors && !LocalInspectionMode.current) {
+        val transition = rememberInfiniteTransition(label = "guild_crew_breath")
+        val value by transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 3_600, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "guild_crew_breath_phase"
+        )
+        value
+    } else {
+        0f
+    }
 
     // Acknowledge fresh confirmed guildmate level-up once per Guild Hall visit (no replay on re-entry).
     var celebratedInVisitKey by rememberSaveable { mutableStateOf<String?>(null) }
@@ -326,7 +437,11 @@ fun GuildHallSceneCard(
                 }
                 contentDescription = buildString {
                     append(if (sceneState.isActiveHall) "Active Guild Hall" else "Quiet Guild Hall")
-                    append(" tavern scene with Maru at the oak war table. ")
+                    if (hasCrewAnchors) {
+                        append(" tavern scene with ${sceneState.totalShibaCount} guildmate Shibas around the oak war table. ")
+                    } else {
+                        append(" tavern scene with Maru at the oak war table. ")
+                    }
                     if (sceneState.maxLevelCount > 0) {
                         append("${sceneState.sixtyTier.label} tier with ${sceneState.maxLevelCount} level 60 members. ")
                     }
@@ -345,13 +460,34 @@ fun GuildHallSceneCard(
             }
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
-            // 1. Cohesive ~16:9 Guild Hall Scene with Crossfade + subtle HearthAmbientOverlay
+            // 1. Cohesive ~16:9 Guild Hall Scene with layered waking class-geared Shibas + HearthAmbientOverlay
             BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
                 val resolvedArtworkHeight = artworkHeight ?: if (embedded) {
                     minOf(202.dp, (maxWidth / 1.72f).coerceAtLeast(174.dp))
                 } else {
                     minOf(208.dp, (maxWidth / 1.70f).coerceAtLeast(178.dp))
                 }
+                val containerRatio = if (resolvedArtworkHeight > 0.dp) {
+                    maxWidth / resolvedArtworkHeight
+                } else {
+                    GUILD_ROOM_ASPECT_RATIO
+                }
+                val artWidth: Dp
+                val artHeight: Dp
+                if (containerRatio >= GUILD_ROOM_ASPECT_RATIO) {
+                    artWidth = maxWidth
+                    artHeight = maxWidth / GUILD_ROOM_ASPECT_RATIO
+                } else {
+                    artHeight = resolvedArtworkHeight
+                    artWidth = resolvedArtworkHeight * GUILD_ROOM_ASPECT_RATIO
+                }
+                val originX = (maxWidth - artWidth) / 2f
+                val originY = (resolvedArtworkHeight - artHeight) / 2f
+
+                val visibleAnchors = sceneState.anchors.take(GuildHallSceneResolver.MAX_ANCHORS)
+                val mapTableAnchor = visibleAnchors.firstOrNull { it.slot == GuildHallAnchorSlot.MAP_TABLE }
+                val foregroundAnchors = visibleAnchors.filter { it.slot != GuildHallAnchorSlot.MAP_TABLE }
+                val hearthBackgroundShiba = sceneState.backgroundShibas.firstOrNull()
 
                 Box(
                     modifier = Modifier
@@ -371,21 +507,94 @@ fun GuildHallSceneCard(
                             )
                     )
 
-                    // State-driven Guild Hall illustration (smooth ~300ms Crossfade, instant under reducedMotion)
+                    // State-driven Guild Hall illustration + grounded class-geared Shiba crew
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
                             .testTag("guild_hall_scene_artwork")
                     ) {
                         if (effectiveReducedMotion) {
-                            GuildHallIllustrationImage(drawableRes = sceneDrawableRes)
+                            GuildHallIllustrationImage(drawableRes = backdropDrawableRes)
                         } else {
                             Crossfade(
-                                targetState = sceneDrawableRes,
+                                targetState = backdropDrawableRes,
                                 animationSpec = tween(durationMillis = GUILD_SCENE_CROSSFADE_MS),
                                 label = "guild_hall_scene_crossfade"
                             ) { resId ->
                                 GuildHallIllustrationImage(drawableRes = resId)
+                            }
+                        }
+
+                        if (hasCrewAnchors) {
+                            // Optional 4th quiet resting Shiba on the braided hearth rug (capped at 1)
+                            if (hearthBackgroundShiba != null) {
+                                GuildHearthRestingShibaLayer(
+                                    artWidth = artWidth,
+                                    artHeight = artHeight,
+                                    originX = originX,
+                                    originY = originY,
+                                    breathFactor = if (isAmbientRunning) (1f - idleBreathCycle) else 0f,
+                                    reducedMotion = effectiveReducedMotion
+                                )
+                            }
+
+                            // Slot 0 (War Map Table): seated behind the oak war table so paws tuck behind table edge
+                            if (mapTableAnchor != null) {
+                                val slotBreath = if (isAmbientRunning) idleBreathCycle else 0f
+                                GuildCrewShibaLayer(
+                                    anchor = mapTableAnchor,
+                                    artWidth = artWidth,
+                                    artHeight = artHeight,
+                                    originX = originX,
+                                    originY = originY,
+                                    drawFloorShadow = false,
+                                    highlighted = reactionState.isSlotHighlighted(mapTableAnchor.slot.slotIndex),
+                                    isSyncing = isSyncingGuild,
+                                    isLevelUpAccent = reactionState.isCelebratingLevelUp || mapTableAnchor.syncLevelDelta > 0,
+                                    breathFactor = slotBreath,
+                                    reducedMotion = effectiveReducedMotion
+                                )
+                            }
+
+                            // Oak war table (war map, compass, scrolls, Guild Ledger, and brass lantern)
+                            val tableWidth = artWidth * 0.505f
+                            val tableHeight = tableWidth / GUILD_WAR_TABLE_ASPECT_RATIO
+                            val tableLeft = originX + artWidth * 0.585f - tableWidth / 2f
+                            val tableTop = originY + artHeight * 1.095f - tableHeight
+                            Image(
+                                painter = painterResource(R.drawable.guild_hall_war_table),
+                                contentDescription = null,
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier
+                                    .offset(x = tableLeft, y = tableTop)
+                                    .size(width = tableWidth, height = tableHeight)
+                                    .testTag("guild_hall_war_table")
+                            )
+
+                            // Foreground Slots 1 (hearthside left) & 2 (lantern side right)
+                            foregroundAnchors.forEach { anchor ->
+                                val slotBreath = if (isAmbientRunning) {
+                                    if (anchor.slot == GuildHallAnchorSlot.CRAFT_BENCH) {
+                                        1f - idleBreathCycle
+                                    } else {
+                                        (0.5f + 0.5f * idleBreathCycle)
+                                    }
+                                } else {
+                                    0f
+                                }
+                                GuildCrewShibaLayer(
+                                    anchor = anchor,
+                                    artWidth = artWidth,
+                                    artHeight = artHeight,
+                                    originX = originX,
+                                    originY = originY,
+                                    drawFloorShadow = true,
+                                    highlighted = reactionState.isSlotHighlighted(anchor.slot.slotIndex),
+                                    isSyncing = isSyncingGuild,
+                                    isLevelUpAccent = reactionState.isCelebratingLevelUp || anchor.syncLevelDelta > 0,
+                                    breathFactor = slotBreath,
+                                    reducedMotion = effectiveReducedMotion
+                                )
                             }
                         }
                     }
@@ -423,7 +632,23 @@ fun GuildHallSceneCard(
                                     }
                                 }
                                 .testTag("guild_hall_ledger_bookmark")
-                        )
+                        ) {
+                            if (hasCrewAnchors) {
+                                val bookmarkLeft = originX + artWidth * 0.72f
+                                val bookmarkTop = originY + artHeight * 0.80f
+                                Box(
+                                    modifier = Modifier
+                                        .offset(x = bookmarkLeft, y = bookmarkTop)
+                                        .size(width = 6.dp, height = 11.dp)
+                                        .clip(RoundedCornerShape(bottomStart = 2.dp, bottomEnd = 2.dp))
+                                        .background(
+                                            if (reactionState.isCelebratingLevelUp) GuildHallLanternCore
+                                            else GuildHallGoldRim.copy(alpha = 0.90f)
+                                        )
+                                        .border(0.5.dp, Color(0xFF4A250C), RoundedCornerShape(bottomStart = 2.dp, bottomEnd = 2.dp))
+                                )
+                            }
+                        }
                     }
 
                     // Tactile scene surface: calm in-scene warmth only (never opens links or character sheets)
@@ -443,6 +668,41 @@ fun GuildHallSceneCard(
                             }
                             .testTag("guild_hall_scene_surface")
                     )
+
+                    // Direct in-scene tap targets on each waking guildmate Shiba (clear of scene center 0.50, 0.50)
+                    if (hasCrewAnchors) {
+                        visibleAnchors.forEach { anchor ->
+                            val placement = resolveGuildCrewPlacement(anchor.slot)
+                            val spriteHeight = artHeight * placement.heightFraction
+                            val spriteWidth = spriteHeight * resolveGuildCrewAspectRatio(anchor.wowClass)
+                            val hitWidth = (spriteWidth * 0.78f).coerceAtLeast(36.dp)
+                            val hitHeight = (spriteHeight * 0.82f).coerceAtLeast(42.dp)
+                            val hitLeft = originX + artWidth * placement.xCenterFraction - hitWidth / 2f
+                            val hitTop = originY + artHeight * placement.bottomYFraction - spriteHeight + 4.dp
+                            val className = anchor.wowClass?.displayName ?: "Adventurer"
+                            Box(
+                                modifier = Modifier
+                                    .offset(x = hitLeft, y = hitTop)
+                                    .size(width = hitWidth, height = hitHeight)
+                                    .clickable(
+                                        interactionSource = remember(anchor.slot) { MutableInteractionSource() },
+                                        indication = null,
+                                        role = Role.Button,
+                                        onClickLabel = "Highlight ${anchor.shortName} in the Guild Hall",
+                                        onClick = { reactionState.triggerAnchor(anchor) }
+                                    )
+                                    .semantics {
+                                        contentDescription = "${anchor.shortName}, $className ${anchor.levelBadge} (${anchor.propName})"
+                                        stateDescription = if (reactionState.isSlotHighlighted(anchor.slot.slotIndex)) {
+                                            "highlighted"
+                                        } else {
+                                            "steady"
+                                        }
+                                    }
+                                    .testTag("guild_hall_scene_member_${anchor.slot.slotIndex}")
+                            )
+                        }
+                    }
 
                     // Subtle top-bar whisper status (Hall state + Lv 60 Milestone tier)
                     Row(
@@ -580,6 +840,138 @@ private fun GuildHallIllustrationImage(@DrawableRes drawableRes: Int) {
         alignment = Alignment.Center,
         modifier = Modifier.fillMaxSize()
     )
+}
+
+@Composable
+private fun GuildCrewShibaLayer(
+    anchor: GuildHallAnchorMember,
+    artWidth: Dp,
+    artHeight: Dp,
+    originX: Dp,
+    originY: Dp,
+    drawFloorShadow: Boolean,
+    highlighted: Boolean,
+    isSyncing: Boolean,
+    isLevelUpAccent: Boolean,
+    breathFactor: Float,
+    reducedMotion: Boolean
+) {
+    val placement = resolveGuildCrewPlacement(anchor.slot)
+    val spriteHeight = artHeight * placement.heightFraction
+    val spriteWidth = spriteHeight * resolveGuildCrewAspectRatio(anchor.wowClass)
+    val left = originX + artWidth * placement.xCenterFraction - spriteWidth / 2f
+    val top = originY + artHeight * placement.bottomYFraction - spriteHeight
+    val classColor = anchor.wowClass?.color ?: GuildHallGoldRim
+    val isEndgame = anchor.propTier == GuildAnchorPropTier.ENDGAME_60
+
+    val highlightBoost by animateFloatAsState(
+        targetValue = if (highlighted) 1f else 0f,
+        animationSpec = if (reducedMotion) snap() else tween(durationMillis = 200, easing = FastOutSlowInEasing),
+        label = "guild_crew_highlight_${anchor.slot.slotIndex}"
+    )
+
+    val subtleBreathScale = if (reducedMotion) 1f else 1f + 0.014f * breathFactor
+    val highlightScale = if (reducedMotion) 1f else 1f + 0.032f * highlightBoost
+    val finalScale = subtleBreathScale * highlightScale
+
+    val baseAuraAlpha = when {
+        highlighted -> 0.42f
+        isLevelUpAccent || isSyncing -> 0.28f
+        isEndgame -> 0.19f
+        else -> 0.12f
+    }
+
+    Box(
+        modifier = Modifier
+            .offset(x = left, y = top)
+            .size(width = spriteWidth, height = spriteHeight)
+    ) {
+        // Subtle class-colored warm accent aura behind the Shiba + grounded floor shadow
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val w = size.width
+            val h = size.height
+            if (drawFloorShadow) {
+                drawOval(
+                    color = Color(0xFF0E0906).copy(alpha = 0.44f),
+                    topLeft = Offset(w * 0.14f, h * 0.87f),
+                    size = androidx.compose.ui.geometry.Size(w * 0.72f, h * 0.13f)
+                )
+            }
+            val auraCenter = Offset(w * 0.50f, h * 0.52f)
+            val auraRadius = maxOf(w, h) * (0.52f + 0.08f * highlightBoost)
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        classColor.copy(alpha = baseAuraAlpha),
+                        classColor.copy(alpha = baseAuraAlpha * 0.35f),
+                        Color.Transparent
+                    ),
+                    center = auraCenter,
+                    radius = auraRadius
+                ),
+                radius = auraRadius,
+                center = auraCenter,
+                blendMode = BlendMode.Screen
+            )
+        }
+
+        Image(
+            painter = painterResource(resolveGuildCrewShibaDrawableRes(anchor.wowClass)),
+            contentDescription = null,
+            contentScale = ContentScale.Fit,
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    scaleX = finalScale
+                    scaleY = finalScale
+                    transformOrigin = TransformOrigin(0.5f, 1.0f)
+                }
+        )
+    }
+}
+
+@Composable
+private fun GuildHearthRestingShibaLayer(
+    artWidth: Dp,
+    artHeight: Dp,
+    originX: Dp,
+    originY: Dp,
+    breathFactor: Float,
+    reducedMotion: Boolean
+) {
+    val spriteHeight = artHeight * 0.190f
+    val spriteWidth = spriteHeight * GUILD_HEARTH_RESTING_ASPECT_RATIO
+    val left = originX + artWidth * 0.455f - spriteWidth / 2f
+    val top = originY + artHeight * 0.625f - spriteHeight
+    val breathScale = if (reducedMotion) 1f else 1f + 0.011f * breathFactor
+
+    Box(
+        modifier = Modifier
+            .offset(x = left, y = top)
+            .size(width = spriteWidth, height = spriteHeight)
+            .testTag("guild_hall_scene_hearth_shiba")
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            drawOval(
+                color = Color(0xFF0E0906).copy(alpha = 0.38f),
+                topLeft = Offset(size.width * 0.10f, size.height * 0.80f),
+                size = androidx.compose.ui.geometry.Size(size.width * 0.80f, size.height * 0.18f)
+            )
+        }
+        Image(
+            painter = painterResource(R.drawable.guild_hearth_shiba_resting),
+            contentDescription = null,
+            contentScale = ContentScale.Fit,
+            modifier = Modifier
+                .fillMaxSize()
+                .alpha(0.95f)
+                .graphicsLayer {
+                    scaleX = breathScale
+                    scaleY = breathScale
+                    transformOrigin = TransformOrigin(0.5f, 1.0f)
+                }
+        )
+    }
 }
 
 @Composable
