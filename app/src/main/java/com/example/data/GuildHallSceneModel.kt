@@ -943,7 +943,7 @@ object GuildHallSceneResolver {
         )
 
         // 4. First Milestone (wired to first recorded level-up milestone)
-        val anyLevelUpMilestone = guild?.milestones?.firstOrNull {
+        val anyLevelUpMilestone: GuildMilestone? = guild?.lastMilestones?.firstOrNull {
             it.kind == GuildMilestoneKind.LEVEL_UP || it.kind == GuildMilestoneKind.HIT_MAX_LEVEL
         }
         val hasFirstMilestone = latestConfirmedLevelUp != null || anyLevelUpMilestone != null
