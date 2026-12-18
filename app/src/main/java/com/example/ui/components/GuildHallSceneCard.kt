@@ -54,8 +54,12 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalInspectionMode
@@ -167,25 +171,44 @@ internal fun resolveGuildCrewAspectRatio(wowClass: WowClass?): Float = when (wow
 internal data class GuildCrewScenePlacement(
     val xCenterFraction: Float,
     val bottomYFraction: Float,
-    val heightFraction: Float
+    val heightFraction: Float,
+    val flipHorizontally: Boolean = false
 )
 
 internal fun resolveGuildCrewPlacement(slot: GuildHallAnchorSlot): GuildCrewScenePlacement = when (slot) {
     GuildHallAnchorSlot.MAP_TABLE -> GuildCrewScenePlacement(
-        xCenterFraction = 0.620f,
-        bottomYFraction = 0.735f,
-        heightFraction = 0.420f
+        xCenterFraction = 0.615f,
+        bottomYFraction = 0.745f,
+        heightFraction = 0.405f,
+        flipHorizontally = false
     )
     GuildHallAnchorSlot.CRAFT_BENCH -> GuildCrewScenePlacement(
         xCenterFraction = 0.210f,
         bottomYFraction = 0.915f,
-        heightFraction = 0.450f
+        heightFraction = 0.450f,
+        flipHorizontally = false
     )
     GuildHallAnchorSlot.LANTERN_SIDE -> GuildCrewScenePlacement(
         xCenterFraction = 0.865f,
         bottomYFraction = 0.895f,
-        heightFraction = 0.425f
+        heightFraction = 0.430f,
+        flipHorizontally = true
     )
+}
+
+/**
+ * Resolves a subtle multiplicative warm/dim room lighting tint so guildmate Shiba sprites
+ * settle naturally into the firelit tavern rather than reading as untinted bright cutouts.
+ * Shibas closer to the brass lantern/hearth stay slightly warmer; the dimmer left edge is
+ * gently shaded, and Quiet Hall lowers ambient brightness slightly across all slots.
+ */
+internal fun resolveGuildCrewLightingTint(
+    slot: GuildHallAnchorSlot,
+    isActiveHall: Boolean
+): Color = when (slot) {
+    GuildHallAnchorSlot.LANTERN_SIDE -> if (isActiveHall) Color(0xFFFAEBD8) else Color(0xFFE5D2BB)
+    GuildHallAnchorSlot.MAP_TABLE -> if (isActiveHall) Color(0xFFEDD9C2) else Color(0xFFD7C0A7)
+    GuildHallAnchorSlot.CRAFT_BENCH -> if (isActiveHall) Color(0xFFE0C8AE) else Color(0xFFC8B096)
 }
 
 /**
@@ -533,6 +556,7 @@ fun GuildHallSceneCard(
                                     artHeight = artHeight,
                                     originX = originX,
                                     originY = originY,
+                                    isActiveHall = sceneState.isActiveHall,
                                     breathFactor = if (isAmbientRunning) (1f - idleBreathCycle) else 0f,
                                     reducedMotion = effectiveReducedMotion
                                 )
@@ -548,6 +572,7 @@ fun GuildHallSceneCard(
                                     originX = originX,
                                     originY = originY,
                                     drawFloorShadow = false,
+                                    isActiveHall = sceneState.isActiveHall,
                                     highlighted = reactionState.isSlotHighlighted(mapTableAnchor.slot.slotIndex),
                                     isSyncing = isSyncingGuild,
                                     isLevelUpAccent = reactionState.isCelebratingLevelUp || mapTableAnchor.syncLevelDelta > 0,
@@ -589,6 +614,7 @@ fun GuildHallSceneCard(
                                     originX = originX,
                                     originY = originY,
                                     drawFloorShadow = true,
+                                    isActiveHall = sceneState.isActiveHall,
                                     highlighted = reactionState.isSlotHighlighted(anchor.slot.slotIndex),
                                     isSyncing = isSyncingGuild,
                                     isLevelUpAccent = reactionState.isCelebratingLevelUp || anchor.syncLevelDelta > 0,
@@ -599,14 +625,16 @@ fun GuildHallSceneCard(
                         }
                     }
 
-                    // Subtle warm hearth/lantern glow + slow drifting dust/light motes (static glow only when paused/reduced)
+                    // Pulsing warm fireplace & table lantern glows + slow drifting dust motes/embers (static glow only when paused/reduced)
                     HearthAmbientOverlay(
                         style = HearthAmbientStyle.GUILD,
                         reducedMotion = effectiveReducedMotion,
                         isActive = isAmbientRunning,
                         isRoomActive = sceneState.isActiveHall,
                         glowCenterXFraction = 0.42f,
-                        glowCenterYFraction = 0.44f,
+                        glowCenterYFraction = 0.43f,
+                        lanternCenterXFraction = if (hasCrewAnchors) 0.76f else 0.84f,
+                        lanternCenterYFraction = if (hasCrewAnchors) 0.71f else 0.64f,
                         flareIntensity = reactionState.warmthFlare,
                         modifier = Modifier
                             .fillMaxSize()
@@ -850,6 +878,7 @@ private fun GuildCrewShibaLayer(
     originX: Dp,
     originY: Dp,
     drawFloorShadow: Boolean,
+    isActiveHall: Boolean,
     highlighted: Boolean,
     isSyncing: Boolean,
     isLevelUpAccent: Boolean,
@@ -873,12 +902,16 @@ private fun GuildCrewShibaLayer(
     val subtleBreathScale = if (reducedMotion) 1f else 1f + 0.014f * breathFactor
     val highlightScale = if (reducedMotion) 1f else 1f + 0.032f * highlightBoost
     val finalScale = subtleBreathScale * highlightScale
+    val facingSign = if (placement.flipHorizontally) -1f else 1f
+
+    val baseTint = resolveGuildCrewLightingTint(anchor.slot, isActiveHall = isActiveHall)
+    val effectiveTint = lerp(baseTint, Color(0xFFFFF6E8), highlightBoost * 0.75f)
 
     val baseAuraAlpha = when {
-        highlighted -> 0.42f
-        isLevelUpAccent || isSyncing -> 0.28f
-        isEndgame -> 0.19f
-        else -> 0.12f
+        highlighted -> 0.38f
+        isLevelUpAccent || isSyncing -> 0.25f
+        isEndgame -> 0.14f
+        else -> 0.09f
     }
 
     Box(
@@ -886,24 +919,36 @@ private fun GuildCrewShibaLayer(
             .offset(x = left, y = top)
             .size(width = spriteWidth, height = spriteHeight)
     ) {
-        // Subtle class-colored warm accent aura behind the Shiba + grounded floor shadow
+        // Grounded soft elliptical contact shadow + subtle class-colored warm accent aura
         Canvas(modifier = Modifier.fillMaxSize()) {
             val w = size.width
             val h = size.height
             if (drawFloorShadow) {
-                drawOval(
-                    color = Color(0xFF0E0906).copy(alpha = 0.44f),
-                    topLeft = Offset(w * 0.14f, h * 0.87f),
-                    size = androidx.compose.ui.geometry.Size(w * 0.72f, h * 0.13f)
+                val shadowShiftX = if (placement.flipHorizontally) w * 0.025f else -w * 0.025f
+                drawSoftEllipticalContactShadow(
+                    center = Offset(w * 0.50f + shadowShiftX, h * 0.945f),
+                    radiusX = w * 0.47f,
+                    verticalSquash = 0.25f,
+                    outerAlpha = 0.52f,
+                    coreAlpha = 0.72f
+                )
+            } else {
+                // Soft depth shadow along the lower seated edge behind the oak war table
+                drawSoftEllipticalContactShadow(
+                    center = Offset(w * 0.50f, h * 0.92f),
+                    radiusX = w * 0.42f,
+                    verticalSquash = 0.24f,
+                    outerAlpha = 0.34f,
+                    coreAlpha = 0.44f
                 )
             }
             val auraCenter = Offset(w * 0.50f, h * 0.52f)
-            val auraRadius = maxOf(w, h) * (0.52f + 0.08f * highlightBoost)
+            val auraRadius = maxOf(w, h) * (0.50f + 0.08f * highlightBoost)
             drawCircle(
                 brush = Brush.radialGradient(
                     colors = listOf(
                         classColor.copy(alpha = baseAuraAlpha),
-                        classColor.copy(alpha = baseAuraAlpha * 0.35f),
+                        classColor.copy(alpha = baseAuraAlpha * 0.32f),
                         Color.Transparent
                     ),
                     center = auraCenter,
@@ -919,10 +964,11 @@ private fun GuildCrewShibaLayer(
             painter = painterResource(resolveGuildCrewShibaDrawableRes(anchor.wowClass)),
             contentDescription = null,
             contentScale = ContentScale.Fit,
+            colorFilter = ColorFilter.tint(effectiveTint, BlendMode.Modulate),
             modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer {
-                    scaleX = finalScale
+                    scaleX = facingSign * finalScale
                     scaleY = finalScale
                     transformOrigin = TransformOrigin(0.5f, 1.0f)
                 }
@@ -936,6 +982,7 @@ private fun GuildHearthRestingShibaLayer(
     artHeight: Dp,
     originX: Dp,
     originY: Dp,
+    isActiveHall: Boolean,
     breathFactor: Float,
     reducedMotion: Boolean
 ) {
@@ -944,6 +991,7 @@ private fun GuildHearthRestingShibaLayer(
     val left = originX + artWidth * 0.455f - spriteWidth / 2f
     val top = originY + artHeight * 0.625f - spriteHeight
     val breathScale = if (reducedMotion) 1f else 1f + 0.011f * breathFactor
+    val rugLightTint = if (isActiveHall) Color(0xFFF0D7BA) else Color(0xFFD9BFA1)
 
     Box(
         modifier = Modifier
@@ -952,24 +1000,68 @@ private fun GuildHearthRestingShibaLayer(
             .testTag("guild_hall_scene_hearth_shiba")
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
-            drawOval(
-                color = Color(0xFF0E0906).copy(alpha = 0.38f),
-                topLeft = Offset(size.width * 0.10f, size.height * 0.80f),
-                size = androidx.compose.ui.geometry.Size(size.width * 0.80f, size.height * 0.18f)
+            drawSoftEllipticalContactShadow(
+                center = Offset(size.width * 0.50f, size.height * 0.89f),
+                radiusX = size.width * 0.47f,
+                verticalSquash = 0.26f,
+                outerAlpha = 0.46f,
+                coreAlpha = 0.62f
             )
         }
         Image(
             painter = painterResource(R.drawable.guild_hearth_shiba_resting),
             contentDescription = null,
             contentScale = ContentScale.Fit,
+            colorFilter = ColorFilter.tint(rugLightTint, BlendMode.Modulate),
             modifier = Modifier
                 .fillMaxSize()
-                .alpha(0.95f)
+                .alpha(0.96f)
                 .graphicsLayer {
                     scaleX = breathScale
                     scaleY = breathScale
                     transformOrigin = TransformOrigin(0.5f, 1.0f)
                 }
+        )
+    }
+}
+
+private fun DrawScope.drawSoftEllipticalContactShadow(
+    center: Offset,
+    radiusX: Float,
+    verticalSquash: Float,
+    outerAlpha: Float,
+    coreAlpha: Float
+) {
+    if (radiusX <= 0f) return
+    withTransform({
+        scale(scaleX = 1f, scaleY = verticalSquash, pivot = center)
+    }) {
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(
+                    Color(0xFF0A0503).copy(alpha = outerAlpha),
+                    Color(0xFF140A05).copy(alpha = outerAlpha * 0.42f),
+                    Color.Transparent
+                ),
+                center = center,
+                radius = radiusX
+            ),
+            radius = radiusX,
+            center = center
+        )
+        val coreRadius = radiusX * 0.64f
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(
+                    Color(0xFF070301).copy(alpha = coreAlpha),
+                    Color(0xFF0D0704).copy(alpha = coreAlpha * 0.38f),
+                    Color.Transparent
+                ),
+                center = center,
+                radius = coreRadius
+            ),
+            radius = coreRadius,
+            center = center
         )
     }
 }

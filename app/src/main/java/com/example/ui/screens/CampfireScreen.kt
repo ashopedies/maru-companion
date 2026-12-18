@@ -183,6 +183,7 @@ import com.example.ui.components.buildImmutableSketchComparisonSheetData
 import com.example.ui.components.buildUpgradeOfferSheetData
 import com.example.ui.components.deriveCampfireMaruMood
 import com.example.ui.components.rememberHearthFlareStrength
+import com.example.ui.components.rememberReducedMotion
 import com.example.ui.components.rememberHearthHeroReactionState
 import com.example.ui.components.resolveHearthPropMemoryNote
 import com.example.ui.theme.AmberHighlight
@@ -305,7 +306,7 @@ fun CampfireScreen(
     val activeHero = uiState.activeCharacter
     val memory = uiState.campfireMemory
     val summary = uiState.sessionSummary
-    val reducedMotion = reducedMotionOverride ?: remember(context) { isSystemReducedMotion(context) }
+    val reducedMotion = rememberReducedMotion(reducedMotionOverride)
     val currentNowMs = nowMs ?: remember(
         activeHero?.id,
         summary?.checked,
@@ -3899,7 +3900,7 @@ private fun CampfireHearthHeroArtworkSection(
                 glowCenterYFraction = when {
                     isQuietSleepMode -> 0.44f
                     isFallbackPortraitLayout -> 0.46f
-                    else -> 0.48f
+                    else -> 0.44f
                 },
                 flareIntensity = combinedFlare,
                 modifier = Modifier

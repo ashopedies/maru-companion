@@ -6,10 +6,13 @@ import com.example.data.GuildHallAnchorMember
 import com.example.data.GuildHallAnchorSlot
 import com.example.data.GuildRosterMemberSnapshot
 import com.example.domain.WowClass
+import androidx.compose.ui.graphics.luminance
 import com.example.ui.components.CampfireMaruMood
 import com.example.ui.components.GuildHallSceneReactionState
 import com.example.ui.components.HearthAmbientStyle
 import com.example.ui.components.MaruMascotContext
+import com.example.ui.components.resolveGuildCrewLightingTint
+import com.example.ui.components.resolveGuildCrewPlacement
 import com.example.ui.components.resolveHearthAmbientParticles
 import com.example.ui.screens.CampfireScenePose
 import com.example.ui.screens.resolveCampfireSceneDrawableRes
@@ -238,7 +241,10 @@ class GuildHallReactionStateTest {
                 phase = phase,
                 reducedMotion = false
             )
-            assertTrue("Expected delicate rising embers at phase=$phase", campfireParticles.isNotEmpty())
+            assertTrue(
+                "Expected 10..14 rising campfire embers at phase=$phase, was ${campfireParticles.size}",
+                campfireParticles.size in 10..14
+            )
             campfireParticles.forEach { p ->
                 assertTrue(p.xFraction in 0.05f..0.95f)
                 assertTrue(p.yFraction in 0.06f..0.94f)
@@ -250,7 +256,10 @@ class GuildHallReactionStateTest {
                 phase = phase,
                 reducedMotion = false
             )
-            assertTrue("Expected subtle warm dust motes at phase=$phase", guildParticles.isNotEmpty())
+            assertTrue(
+                "Expected 10..14 drifting guild motes/embers at phase=$phase, was ${guildParticles.size}",
+                guildParticles.size in 10..14
+            )
             guildParticles.forEach { p ->
                 assertTrue(p.xFraction in 0.06f..0.94f)
                 assertTrue(p.yFraction in 0.08f..0.90f)
@@ -280,5 +289,33 @@ class GuildHallReactionStateTest {
                 ).isEmpty()
             )
         }
+    }
+
+    @Test
+    fun guildCrewPlacementAndLighting_groundsShibasWithFacingVarietyAndWarmRoomTint() {
+        val mapPlacement = resolveGuildCrewPlacement(GuildHallAnchorSlot.MAP_TABLE)
+        val benchPlacement = resolveGuildCrewPlacement(GuildHallAnchorSlot.CRAFT_BENCH)
+        val lanternPlacement = resolveGuildCrewPlacement(GuildHallAnchorSlot.LANTERN_SIDE)
+
+        // At least one Shiba is horizontally flipped so guildmates face inward rather than sharing one stare
+        assertFalse(benchPlacement.flipHorizontally)
+        assertTrue(lanternPlacement.flipHorizontally)
+        assertTrue(
+            "Expected back-table Shiba to sit slightly smaller for room depth",
+            mapPlacement.heightFraction < benchPlacement.heightFraction
+        )
+
+        // Lighting tint keeps the lantern-side Shiba warmer/brighter than the shaded left edge,
+        // and gently dims all slots in Quiet Hall compared to Active Hall
+        val activeLantern = resolveGuildCrewLightingTint(GuildHallAnchorSlot.LANTERN_SIDE, isActiveHall = true)
+        val activeMap = resolveGuildCrewLightingTint(GuildHallAnchorSlot.MAP_TABLE, isActiveHall = true)
+        val activeBench = resolveGuildCrewLightingTint(GuildHallAnchorSlot.CRAFT_BENCH, isActiveHall = true)
+        val quietLantern = resolveGuildCrewLightingTint(GuildHallAnchorSlot.LANTERN_SIDE, isActiveHall = false)
+        val quietBench = resolveGuildCrewLightingTint(GuildHallAnchorSlot.CRAFT_BENCH, isActiveHall = false)
+
+        assertTrue(activeLantern.luminance() > activeMap.luminance())
+        assertTrue(activeMap.luminance() > activeBench.luminance())
+        assertTrue(activeLantern.luminance() > quietLantern.luminance())
+        assertTrue(activeBench.luminance() > quietBench.luminance())
     }
 }
