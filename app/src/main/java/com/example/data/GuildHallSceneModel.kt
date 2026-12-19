@@ -39,63 +39,135 @@ enum class GuildHallMood {
 }
 
 /**
- * Guild Hall achievements surfaced via the compact trophy pill and achievements breakdown sheet,
- * keeping the unified Guild Hall painting completely unobstructed.
+ * Guild Hall achievements surfaced via the compact Guild Ledger pill and sheet.
+ * Each entry optionally declares a diegetic painted prop drawable (`guild_prop_*`) and normalized
+ * `(anchorX, anchorY)` position so unlocked milestones can enrich the room painting automatically
+ * when matching PNG/WebP assets are added to `res/drawable/`—rendering nothing when absent.
  */
 enum class GuildHallAchievementId(
     val title: String,
     val propName: String,
     val roomSpot: String,
+    val drawableName: String? = null,
+    val anchorX: Float = 0.5f,
+    val anchorY: Float = 0.5f,
+    val propWidthFraction: Float = 0.11f,
     val isFutureMilestone: Boolean = false
 ) {
     FIRST_LEDGER_SYNC(
         title = "First Ledger Sync",
         propName = "Wax-Sealed Ledger",
-        roomSpot = "War Table"
+        roomSpot = "War Table",
+        drawableName = "guild_prop_scroll",
+        anchorX = 0.48f,
+        anchorY = 0.60f,
+        propWidthFraction = 0.13f
     ),
     FOUNDING_PACK(
         title = "Founding Pack",
         propName = "Guild Pennant",
-        roomSpot = "Back Stone Wall"
+        roomSpot = "Back Stone Wall",
+        drawableName = "guild_prop_pennant",
+        anchorX = 0.30f,
+        anchorY = 0.34f,
+        propWidthFraction = 0.12f
     ),
     MASTER_CRAFTER(
         title = "Master Crafter",
         propName = "Alchemist's Flask",
-        roomSpot = "Table Edge"
+        roomSpot = "Right Desk",
+        drawableName = "guild_prop_flask",
+        anchorX = 0.79f,
+        anchorY = 0.77f,
+        propWidthFraction = 0.10f
     ),
     FIRST_MILESTONE(
         title = "First Milestone",
         propName = "Hearth Candle",
-        roomSpot = "Fireplace Mantle"
+        roomSpot = "Window Ledge",
+        drawableName = "guild_prop_candle",
+        anchorX = 0.15f,
+        anchorY = 0.48f,
+        propWidthFraction = 0.10f
     ),
-    DUNGEON_CREW(
-        title = "Dungeon Crew",
-        propName = "Bounty Notice",
+    CORE_LEVEL_20(
+        title = "Core at Lv 20",
+        propName = "Hearth Charm",
+        roomSpot = "Map Table",
+        drawableName = "guild_prop_lantern_charm",
+        anchorX = 0.55f,
+        anchorY = 0.56f,
+        propWidthFraction = 0.10f
+    ),
+    CORE_LEVEL_40(
+        title = "Core at Lv 40",
+        propName = "War Horn",
         roomSpot = "Timber Pillar",
-        isFutureMilestone = true
+        drawableName = "guild_prop_horn",
+        anchorX = 0.26f,
+        anchorY = 0.45f,
+        propWidthFraction = 0.11f
     ),
     LEVEL_60_TRAILBLAZER(
         title = "Level 60 Trailblazer",
-        propName = "Crossed Blades",
-        roomSpot = "Hearth Crest",
-        isFutureMilestone = true
+        propName = "Crossed Blades Plaque",
+        roomSpot = "Archway Pillar",
+        drawableName = "guild_prop_shield_plaque",
+        anchorX = 0.72f,
+        anchorY = 0.35f,
+        propWidthFraction = 0.13f
+    ),
+    CORE_LEVEL_60(
+        title = "Core at Lv 60",
+        propName = "War-Host Crest",
+        roomSpot = "Stone Arch",
+        drawableName = "guild_prop_war_crest",
+        anchorX = 0.58f,
+        anchorY = 0.28f,
+        propWidthFraction = 0.14f
+    ),
+    FULL_ROSTER_SYNCED(
+        title = "Full Roster Synced",
+        propName = "Brass Inkwell",
+        roomSpot = "Right Desk",
+        drawableName = "guild_prop_inkwell",
+        anchorX = 0.88f,
+        anchorY = 0.80f,
+        propWidthFraction = 0.11f
+    ),
+    GUILD_CENTURY(
+        title = "Guild Century",
+        propName = "Century Hourglass",
+        roomSpot = "Center Table",
+        drawableName = "guild_prop_hourglass",
+        anchorX = 0.42f,
+        anchorY = 0.58f,
+        propWidthFraction = 0.10f
     ),
     HEALTHY_COFFERS(
         title = "Healthy Coffers",
         propName = "Coin Pouch",
         roomSpot = "Oak Bench",
+        drawableName = "guild_prop_coin_pouch",
+        anchorX = 0.36f,
+        anchorY = 0.72f,
+        propWidthFraction = 0.11f,
         isFutureMilestone = true
     ),
     ARTISAN_GUILD(
         title = "Artisan Guild",
         propName = "Jeweled Chalice",
-        roomSpot = "Tavern Shelf",
-        isFutureMilestone = true
+        roomSpot = "Archive Shelf",
+        drawableName = "guild_prop_chalice",
+        anchorX = 0.92f,
+        anchorY = 0.44f,
+        propWidthFraction = 0.10f
     )
 }
 
 /**
- * Resolved Guild Hall achievement displayed in the Guild Hall achievements breakdown sheet.
+ * Resolved Guild Hall achievement displayed in the Guild Ledger sheet, with optional diegetic
+ * prop metadata (`drawableName`, `anchorX`, `anchorY`) kept separate from UI chrome.
  */
 data class GuildHallAchievement(
     val id: GuildHallAchievementId,
@@ -106,7 +178,61 @@ data class GuildHallAchievement(
     val isFutureMilestone: Boolean = id.isFutureMilestone,
     val statusLabel: String,
     val detailText: String,
-    val progressLabel: String? = null
+    val progressLabel: String? = null,
+    val progressCurrent: Int? = null,
+    val progressTarget: Int? = null,
+    val progressDetail: String? = null,
+    val unlockedAtEpochMs: Long? = null,
+    val drawableName: String? = id.drawableName,
+    val anchorX: Float = id.anchorX,
+    val anchorY: Float = id.anchorY,
+    val propWidthFraction: Float = id.propWidthFraction
+) {
+    val progressFraction: Float?
+        get() = if (progressCurrent != null && progressTarget != null && progressTarget > 0) {
+            (progressCurrent.toFloat() / progressTarget.toFloat()).coerceIn(0f, 1f)
+        } else {
+            null
+        }
+}
+
+enum class GuildLedgerEntryKind {
+    LEVEL_UP,
+    HIT_MAX_LEVEL,
+    RANK_CHANGE,
+    JOINED,
+    LEFT,
+    ROSTER_COUNT,
+    PROFESSION_MASTERY,
+    SYNC
+}
+
+/**
+ * One chronological entry in the Guild Ledger's Recent Ledger Entries timeline.
+ */
+data class GuildLedgerEntry(
+    val id: String,
+    val kind: GuildLedgerEntryKind,
+    val title: String,
+    val subtitle: String,
+    val badgeLabel: String,
+    val timestampEpochMs: Long? = null
+)
+
+/**
+ * Snapshot and timeline payload backing the Guild Ledger bottom sheet (Guild's counterpart to
+ * Campfire's Sketchbook), derived purely from cached guild, milestone, roster, and profession data.
+ */
+data class GuildLedgerSummary(
+    val guildName: String? = null,
+    val realmMetaLine: String? = null,
+    val lastSyncedAtEpochMs: Long? = null,
+    val syncCount: Int = 0,
+    val maxedProfessionCount: Int = 0,
+    val coveredPrimaryProfessionCount: Int = 0,
+    val totalPrimaryProfessionCount: Int = 9,
+    val nowMs: Long = 0L,
+    val recentEntries: List<GuildLedgerEntry> = emptyList()
 )
 
 /**
@@ -422,10 +548,12 @@ data class GuildHallSceneState(
     val isFreshLevelUpForCelebration: Boolean = false,
     /** True only when a fresh confirmed level-up has not yet been seen in the Guild Hall. */
     val hasPendingLevelUpCelebration: Boolean = false,
-    /** Interactive achievement props anchored in the unified Guild Hall room. */
+    /** Interactive achievement milestones surfaced in the Guild Ledger sheet. */
     val achievements: List<GuildHallAchievement> = emptyList(),
     /** Stable token advancing whenever a fresh guild sync completes, used to trigger brief EVENT_AWAKE reaction. */
-    val syncEventToken: String? = null
+    val syncEventToken: String? = null,
+    /** Snapshot metadata & recent logbook entries backing the Guild Ledger sheet. */
+    val ledgerSummary: GuildLedgerSummary = GuildLedgerSummary()
 ) {
     val isActiveHall: Boolean
         get() = activityState == GuildHallActivityState.ACTIVE
@@ -623,12 +751,18 @@ object GuildHallSceneResolver {
                 achievements = resolveAchievements(
                     guild = null,
                     resolvedMembers = emptyList(),
+                    rosterMembers = emptyList(),
+                    coreAnchors = emptyList(),
                     totalMemberCount = 0,
                     maxLevelCount = 0,
                     latestConfirmedLevelUp = null,
                     lastCheckedMs = null
                 ),
-                syncEventToken = null
+                syncEventToken = null,
+                ledgerSummary = GuildLedgerSummary(
+                    totalPrimaryProfessionCount = CLASSIC_PRIMARY_PROFESSIONS.size,
+                    nowMs = nowMs
+                )
             )
         }
 
@@ -811,10 +945,19 @@ object GuildHallSceneResolver {
         val achievements = resolveAchievements(
             guild = guild,
             resolvedMembers = resolvedMembers,
+            rosterMembers = rosterMembers,
+            coreAnchors = selected,
             totalMemberCount = totalMemberCount,
             maxLevelCount = maxLevelCount,
             latestConfirmedLevelUp = latestConfirmedLevelUp,
             lastCheckedMs = lastCheckedMs
+        )
+        val ledgerSummary = resolveLedgerSummary(
+            guild = guild,
+            resolvedMembers = resolvedMembers,
+            totalMemberCount = totalMemberCount,
+            lastCheckedMs = lastCheckedMs,
+            nowMs = nowMs
         )
         val syncEventToken = if (guild.syncCount >= 1 || (lastCheckedMs != null && lastCheckedMs > 0L)) {
             "${guild.guildKey}|${guild.syncCount}|${lastCheckedMs ?: 0L}"
@@ -842,26 +985,42 @@ object GuildHallSceneResolver {
             isFreshLevelUpForCelebration = isFreshLevelUpForCelebration,
             hasPendingLevelUpCelebration = hasPendingLevelUpCelebration,
             achievements = achievements,
-            syncEventToken = syncEventToken
+            syncEventToken = syncEventToken,
+            ledgerSummary = ledgerSummary
         )
     }
 
     internal fun resolveAchievements(
         guild: FollowedGuildRecord?,
         resolvedMembers: List<ResolvedGuildMember>,
+        rosterMembers: List<GuildRosterMemberSnapshot> = resolvedMembers.map { it.member },
+        coreAnchors: List<GuildHallAnchorMember> = emptyList(),
         totalMemberCount: Int,
         maxLevelCount: Int,
         latestConfirmedLevelUp: GuildLevelUpEvent?,
         lastCheckedMs: Long?
     ): List<GuildHallAchievement> {
+        val latestObservedEpochMs = guild?.latest?.observedAtEpochMs?.takeIf { it > 0L }
+            ?: lastCheckedMs?.takeIf { it > 0L }
+
         // 1. First Ledger Sync (wired to real guild sync history)
         val hasSynced = guild != null && (guild.syncCount >= 1 || (lastCheckedMs != null && lastCheckedMs > 0L))
         val syncsLogged = if (hasSynced) maxOf(guild?.syncCount ?: 0, 1) else 0
+        val firstSyncEpochMs = if (hasSynced) {
+            guild?.baseline?.observedAtEpochMs?.takeIf { it > 0L }
+                ?: guild?.followedAtEpochMs?.takeIf { it > 0L }
+                ?: lastCheckedMs?.takeIf { it > 0L }
+        } else {
+            null
+        }
         val firstLedgerSync = GuildHallAchievement(
             id = GuildHallAchievementId.FIRST_LEDGER_SYNC,
             isUnlocked = hasSynced,
             statusLabel = if (hasSynced) "Unlocked" else "Locked",
             progressLabel = if (hasSynced) "$syncsLogged sync${if (syncsLogged == 1) "" else "s"} logged" else "0 / 1 sync",
+            progressCurrent = if (hasSynced) 1 else 0,
+            progressTarget = 1,
+            unlockedAtEpochMs = firstSyncEpochMs,
             detailText = if (hasSynced) {
                 "Wax-sealed ledger placed on the war table after $syncsLogged verified guild sync${if (syncsLogged == 1) "" else "s"}."
             } else {
@@ -876,6 +1035,9 @@ object GuildHallSceneResolver {
             isUnlocked = hasFoundingPack,
             statusLabel = if (hasFoundingPack) "Unlocked" else "Locked",
             progressLabel = if (hasFoundingPack) "$totalMemberCount members" else "$totalMemberCount / 3 members",
+            progressCurrent = totalMemberCount.coerceIn(0, 3),
+            progressTarget = 3,
+            unlockedAtEpochMs = if (hasFoundingPack) latestObservedEpochMs else null,
             detailText = if (hasFoundingPack) {
                 "$totalMemberCount guildmates gathered beneath the hanging hall pennant."
             } else {
@@ -887,18 +1049,27 @@ object GuildHallSceneResolver {
         val maxedProfessions = mutableListOf<Pair<String, String>>()
         val maxedPrimaryNames = mutableSetOf<String>()
         var highestSkill = 0
+        var latestCrafterCheckedMs: Long? = null
         resolvedMembers.forEach { resolved ->
             val memberName = resolved.member.name.trim().ifBlank { resolved.member.normalizedSlug }
+            var memberHasMaxed = false
             resolved.professions.forEach { prof ->
                 val canon = GuildPlanning.canonicalProfessionName(prof.name).ifBlank { prof.name.trim() }
                 if (prof.skillPoints > highestSkill) {
                     highestSkill = prof.skillPoints
                 }
                 if (prof.skillPoints >= 300 && canon.isNotBlank()) {
+                    memberHasMaxed = true
                     maxedProfessions += memberName to canon
                     if (canon in CLASSIC_PRIMARY_PROFESSIONS) {
                         maxedPrimaryNames += canon
                     }
+                }
+            }
+            if (memberHasMaxed) {
+                val ts = resolved.profileLastCheckedAtEpochMs?.takeIf { it > 0L }
+                if (ts != null && (latestCrafterCheckedMs == null || ts > latestCrafterCheckedMs!!)) {
+                    latestCrafterCheckedMs = ts
                 }
             }
         }
@@ -909,10 +1080,13 @@ object GuildHallSceneResolver {
             isUnlocked = hasMasterCrafter,
             statusLabel = if (hasMasterCrafter) "Unlocked" else "Locked",
             progressLabel = if (hasMasterCrafter) "${sortedMaxed.size} at 300/300" else "$highestSkill / 300 max",
+            progressCurrent = if (hasMasterCrafter) 300 else highestSkill.coerceIn(0, 300),
+            progressTarget = 300,
+            unlockedAtEpochMs = if (hasMasterCrafter) (latestCrafterCheckedMs ?: lastCheckedMs?.takeIf { it > 0L }) else null,
             detailText = if (hasMasterCrafter) {
                 val (crafterName, profName) = sortedMaxed.first()
                 if (sortedMaxed.size == 1) {
-                    "$crafterName reached 300/300 $profName, placing the glowing flask on the table edge."
+                    "$crafterName reached 300/300 $profName, placing the glowing flask on the desk."
                 } else {
                     "${sortedMaxed.size} guild professions at 300/300 (led by $crafterName's $profName)."
                 }
@@ -926,6 +1100,8 @@ object GuildHallSceneResolver {
             it.kind == GuildMilestoneKind.LEVEL_UP || it.kind == GuildMilestoneKind.HIT_MAX_LEVEL
         }
         val hasFirstMilestone = latestConfirmedLevelUp != null || anyLevelUpMilestone != null
+        val firstMilestoneEpochMs = latestConfirmedLevelUp?.observedAtEpochMs?.takeIf { it > 0L }
+            ?: anyLevelUpMilestone?.effectiveDetectedAtMillis(guild?.lastMilestonesObservedAtEpochMs ?: lastCheckedMs)
         val firstMilestone = GuildHallAchievement(
             id = GuildHallAchievementId.FIRST_MILESTONE,
             isUnlocked = hasFirstMilestone,
@@ -935,6 +1111,9 @@ object GuildHallSceneResolver {
                 anyLevelUpMilestone != null -> "Level-up logged"
                 else -> "0 / 1 level-up"
             },
+            progressCurrent = if (hasFirstMilestone) 1 else 0,
+            progressTarget = 1,
+            unlockedAtEpochMs = if (hasFirstMilestone) firstMilestoneEpochMs else null,
             detailText = when {
                 latestConfirmedLevelUp != null -> "Hearth candle lit for ${latestConfirmedLevelUp.memberName} (${latestConfirmedLevelUp.levelChangeLabel})."
                 anyLevelUpMilestone != null -> "Hearth candle lit: ${anyLevelUpMilestone.headline}."
@@ -942,35 +1121,184 @@ object GuildHallSceneResolver {
             }
         )
 
-        // 5–8. Near / Far future milestones (scaffolded & locked for now, showing helpful real progress)
-        val coveredRolesAt45Plus = mutableSetOf<GuildPlanningRole>()
-        resolvedMembers.forEach { resolved ->
-            val level = resolved.member.level
-            if (level >= 45) {
-                resolved.localUsualRole?.let { coveredRolesAt45Plus += it }
-                resolved.localSecondaryRole?.let { coveredRolesAt45Plus += it }
-                resolved.sourceRole?.let { coveredRolesAt45Plus += it }
-                resolved.inferredRole?.let { coveredRolesAt45Plus += it }
+        // Core 3 crew members (top 3 distinct-class hall anchors, or top 3 verified roster members)
+        val coreCrew: List<Pair<String, Int>> = if (coreAnchors.isNotEmpty()) {
+            coreAnchors.take(MAX_ANCHORS).map { anchor ->
+                anchor.shortName to anchor.verifiedLevel.coerceIn(0, 60)
             }
+        } else {
+            rosterMembers
+                .filter { it.hasVerifiedLevel }
+                .sortedWith(
+                    compareByDescending<GuildRosterMemberSnapshot> { it.level }
+                        .thenBy { it.name.trim().lowercase(Locale.ROOT) }
+                )
+                .take(MAX_ANCHORS)
+                .map { m ->
+                    (m.name.trim().substringBefore(' ').ifBlank { m.name }) to m.level.coerceIn(0, 60)
+                }
         }
-        val dungeonCrew = GuildHallAchievement(
-            id = GuildHallAchievementId.DUNGEON_CREW,
-            isUnlocked = false,
-            isFutureMilestone = true,
-            statusLabel = "Locked · Upcoming",
-            progressLabel = "${coveredRolesAt45Plus.size} / 3 roles at Lv 45+",
-            detailText = "Cover Tank, Healer, and DPS at Lv 45+ across your guild to pin the dungeon bounty notice."
+        val coreCrewSummary = if (coreCrew.isNotEmpty()) {
+            coreCrew.joinToString(" · ") { (name, level) -> "$name Lv $level" }
+        } else {
+            null
+        }
+
+        // 5. Core at Lv 20 (all 3 core roles Lv 20+)
+        val coreAt20Count = coreCrew.count { it.second >= 20 }.coerceIn(0, MAX_ANCHORS)
+        val hasCoreAt20 = coreCrew.size >= MAX_ANCHORS && coreAt20Count >= MAX_ANCHORS
+        val coreLevel20 = GuildHallAchievement(
+            id = GuildHallAchievementId.CORE_LEVEL_20,
+            isUnlocked = hasCoreAt20,
+            statusLabel = if (hasCoreAt20) "Unlocked" else "Locked",
+            progressLabel = "$coreAt20Count / 3 at Lv 20+",
+            progressCurrent = coreAt20Count,
+            progressTarget = MAX_ANCHORS,
+            progressDetail = coreCrewSummary,
+            unlockedAtEpochMs = if (hasCoreAt20) latestObservedEpochMs else null,
+            detailText = if (hasCoreAt20) {
+                "All 3 core crew members reached Lv 20+ (${coreCrewSummary ?: "3 / 3 ready"})."
+            } else {
+                "Bring all 3 core crew members to Lv 20+ to earn the early-dungeon hearth charm."
+            }
         )
 
+        // 6. Core at Lv 40 (all 3 core roles Lv 40+ — mounts / mid-tier dungeons)
+        val coreAt40Count = coreCrew.count { it.second >= 40 }.coerceIn(0, MAX_ANCHORS)
+        val hasCoreAt40 = coreCrew.size >= MAX_ANCHORS && coreAt40Count >= MAX_ANCHORS
+        val coreLevel40 = GuildHallAchievement(
+            id = GuildHallAchievementId.CORE_LEVEL_40,
+            isUnlocked = hasCoreAt40,
+            statusLabel = if (hasCoreAt40) "Unlocked" else "Locked",
+            progressLabel = "$coreAt40Count / 3 at Lv 40+",
+            progressCurrent = coreAt40Count,
+            progressTarget = MAX_ANCHORS,
+            progressDetail = coreCrewSummary,
+            unlockedAtEpochMs = if (hasCoreAt40) latestObservedEpochMs else null,
+            detailText = if (hasCoreAt40) {
+                "All 3 core crew members reached Lv 40+ for mounts and mid-tier dungeons (${coreCrewSummary ?: "3 / 3 ready"})."
+            } else {
+                "Bring all 3 core crew members to Lv 40+ for mounts and mid-tier dungeons."
+            }
+        )
+
+        // 7. Level 60 Trailblazer (first member hits Lv 60)
+        val highestLevelMember = rosterMembers
+            .filter { it.hasVerifiedLevel }
+            .maxByOrNull { it.level }
+        val highestMemberLevel = highestLevelMember?.level ?: 0
+        val hasTrailblazer = maxLevelCount >= 1
         val level60Trailblazer = GuildHallAchievement(
             id = GuildHallAchievementId.LEVEL_60_TRAILBLAZER,
-            isUnlocked = false,
-            isFutureMilestone = true,
-            statusLabel = "Locked · Upcoming",
-            progressLabel = if (maxLevelCount > 0) "$maxLevelCount Lv 60 ready" else "0 / 1 Lv 60",
-            detailText = "Celebrate your guild's first Level 60 member to mount crossed blades above the hearth."
+            isUnlocked = hasTrailblazer,
+            statusLabel = if (hasTrailblazer) "Unlocked" else "Locked",
+            progressLabel = if (hasTrailblazer) {
+                "$maxLevelCount Lv 60"
+            } else if (highestMemberLevel > 0) {
+                "Top Lv $highestMemberLevel / 60"
+            } else {
+                "0 / 1 Lv 60"
+            },
+            progressCurrent = if (hasTrailblazer) 60 else highestMemberLevel.coerceIn(0, 60),
+            progressTarget = 60,
+            progressDetail = when {
+                hasTrailblazer -> "$maxLevelCount guildmate${if (maxLevelCount == 1) "" else "s"} at Level 60"
+                highestLevelMember != null -> "Closest: ${highestLevelMember.name} (Lv ${highestLevelMember.level} / 60)"
+                else -> null
+            },
+            unlockedAtEpochMs = if (hasTrailblazer) latestObservedEpochMs else null,
+            detailText = if (hasTrailblazer) {
+                "First Level 60 guildmate reached max level, mounting crossed blades in the hall."
+            } else {
+                "Celebrate your guild's first Level 60 member to mount crossed blades on the archway pillar."
+            }
         )
 
+        // 8. Core at Lv 60 (all 3 core roles Lv 60+)
+        val coreAt60Count = coreCrew.count { it.second >= 60 }.coerceIn(0, MAX_ANCHORS)
+        val hasCoreAt60 = coreCrew.size >= MAX_ANCHORS && coreAt60Count >= MAX_ANCHORS
+        val coreLevel60 = GuildHallAchievement(
+            id = GuildHallAchievementId.CORE_LEVEL_60,
+            isUnlocked = hasCoreAt60,
+            statusLabel = if (hasCoreAt60) "Unlocked" else "Locked",
+            progressLabel = "$coreAt60Count / 3 at Lv 60+",
+            progressCurrent = coreAt60Count,
+            progressTarget = MAX_ANCHORS,
+            progressDetail = coreCrewSummary,
+            unlockedAtEpochMs = if (hasCoreAt60) latestObservedEpochMs else null,
+            detailText = if (hasCoreAt60) {
+                "All 3 core crew members hit Level 60 (${coreCrewSummary ?: "3 / 3 at 60"})."
+            } else {
+                "Bring all 3 core crew members to Level 60 to hang the war-host crest beneath the arch."
+            }
+        )
+
+        // 9. Full Roster Synced (all known roster profiles with professions synced)
+        val rosterProfileTarget = maxOf(totalMemberCount, resolvedMembers.size)
+        val syncedProfileMembers = resolvedMembers.filter { it.hasProfileData && it.professions.isNotEmpty() }
+        val syncedProfileCount = syncedProfileMembers.size.coerceAtMost(rosterProfileTarget)
+        val hasFullRosterSynced = rosterProfileTarget > 0 && syncedProfileCount >= rosterProfileTarget
+        val missingProfileNames = resolvedMembers
+            .filterNot { it.hasProfileData && it.professions.isNotEmpty() }
+            .map { it.member.name.trim().substringBefore(' ').ifBlank { it.member.name } }
+        val latestProfileSyncMs = syncedProfileMembers
+            .mapNotNull { it.profileLastCheckedAtEpochMs?.takeIf { ts -> ts > 0L } }
+            .maxOrNull()
+        val fullRosterSynced = GuildHallAchievement(
+            id = GuildHallAchievementId.FULL_ROSTER_SYNCED,
+            isUnlocked = hasFullRosterSynced,
+            statusLabel = if (hasFullRosterSynced) "Unlocked" else "Locked",
+            progressLabel = if (rosterProfileTarget > 0) {
+                "$syncedProfileCount / $rosterProfileTarget profiles synced"
+            } else {
+                "0 / 0 profiles synced"
+            },
+            progressCurrent = syncedProfileCount,
+            progressTarget = rosterProfileTarget.coerceAtLeast(1),
+            progressDetail = when {
+                hasFullRosterSynced -> "All $rosterProfileTarget member profiles synced with professions"
+                missingProfileNames.isNotEmpty() -> {
+                    val preview = missingProfileNames.take(3).joinToString(", ")
+                    val suffix = if (missingProfileNames.size > 3) " +${missingProfileNames.size - 3} more" else ""
+                    "Pending professions: $preview$suffix"
+                }
+                rosterProfileTarget > 0 -> "Refresh member Armory profiles to sync professions"
+                else -> null
+            },
+            unlockedAtEpochMs = if (hasFullRosterSynced) (latestProfileSyncMs ?: latestObservedEpochMs) else null,
+            detailText = if (hasFullRosterSynced) {
+                "All $rosterProfileTarget guild profiles have synced professions in the ledger."
+            } else {
+                "Sync Armory profiles with professions for every member in your guild roster."
+            }
+        )
+
+        // 10. Guild Century (combined level of the 3 core members reaches 150)
+        val centuryTarget = 150
+        val combinedCoreLevels = coreCrew.sumOf { it.second }
+        val hasGuildCentury = combinedCoreLevels >= centuryTarget
+        val centuryBreakdown = if (coreCrew.isNotEmpty()) {
+            coreCrew.joinToString(" + ") { (name, level) -> "$name $level" }
+        } else {
+            null
+        }
+        val guildCentury = GuildHallAchievement(
+            id = GuildHallAchievementId.GUILD_CENTURY,
+            isUnlocked = hasGuildCentury,
+            statusLabel = if (hasGuildCentury) "Unlocked" else "Locked",
+            progressLabel = "$combinedCoreLevels / $centuryTarget combined levels",
+            progressCurrent = combinedCoreLevels.coerceIn(0, centuryTarget),
+            progressTarget = centuryTarget,
+            progressDetail = centuryBreakdown,
+            unlockedAtEpochMs = if (hasGuildCentury) latestObservedEpochMs else null,
+            detailText = if (hasGuildCentury) {
+                "Your 3 core members reached $combinedCoreLevels combined levels ($centuryBreakdown)."
+            } else {
+                "Reach $centuryTarget combined levels across your 3 core crew members to place the century hourglass."
+            }
+        )
+
+        // 11. Healthy Coffers (kept scaffolded/locked until a concrete gold/craft threshold is configured)
         val healthyCoffers = GuildHallAchievement(
             id = GuildHallAchievementId.HEALTHY_COFFERS,
             isUnlocked = false,
@@ -980,13 +1308,27 @@ object GuildHallSceneResolver {
             detailText = "Reach a shared guild gold or crafting milestone to place the stacked coin pouch on the bench."
         )
 
+        // 12. Artisan Guild (all 9 Classic primary professions at 300/300)
+        val sortedMaxedPrimary = maxedPrimaryNames.sorted()
+        val hasArtisanGuild = maxedPrimaryNames.size >= CLASSIC_PRIMARY_PROFESSIONS.size
         val artisanGuild = GuildHallAchievement(
             id = GuildHallAchievementId.ARTISAN_GUILD,
-            isUnlocked = false,
-            isFutureMilestone = true,
-            statusLabel = "Locked · Upcoming",
+            isUnlocked = hasArtisanGuild,
+            statusLabel = if (hasArtisanGuild) "Unlocked" else "Locked",
             progressLabel = "${maxedPrimaryNames.size} / ${CLASSIC_PRIMARY_PROFESSIONS.size} primary at 300",
-            detailText = "Reach 300/300 across all 9 Classic primary professions as a guild to place the jeweled chalice."
+            progressCurrent = maxedPrimaryNames.size.coerceIn(0, CLASSIC_PRIMARY_PROFESSIONS.size),
+            progressTarget = CLASSIC_PRIMARY_PROFESSIONS.size,
+            progressDetail = if (sortedMaxedPrimary.isNotEmpty()) {
+                "At 300/300: ${sortedMaxedPrimary.joinToString(", ")}"
+            } else {
+                null
+            },
+            unlockedAtEpochMs = if (hasArtisanGuild) (latestCrafterCheckedMs ?: latestObservedEpochMs) else null,
+            detailText = if (hasArtisanGuild) {
+                "All ${CLASSIC_PRIMARY_PROFESSIONS.size} Classic primary professions mastered at 300/300 across the guild."
+            } else {
+                "Reach 300/300 across all ${CLASSIC_PRIMARY_PROFESSIONS.size} Classic primary professions as a guild to place the jeweled chalice."
+            }
         )
 
         return listOf(
@@ -994,10 +1336,157 @@ object GuildHallSceneResolver {
             foundingPack,
             masterCrafter,
             firstMilestone,
-            dungeonCrew,
+            coreLevel20,
+            coreLevel40,
             level60Trailblazer,
+            coreLevel60,
+            fullRosterSynced,
+            guildCentury,
             healthyCoffers,
             artisanGuild
+        )
+    }
+
+    private fun resolveLedgerSummary(
+        guild: FollowedGuildRecord,
+        resolvedMembers: List<ResolvedGuildMember>,
+        totalMemberCount: Int,
+        lastCheckedMs: Long?,
+        nowMs: Long
+    ): GuildLedgerSummary {
+        val realmMetaLine = buildList {
+            add(guild.region.code)
+            guild.faction?.label?.let { add(it) }
+            guild.ruleset?.apiName?.let { add(it) }
+            if (totalMemberCount > 0) {
+                add("$totalMemberCount member${if (totalMemberCount == 1) "" else "s"}")
+            }
+        }.joinToString(" · ").takeIf { it.isNotBlank() }
+
+        val maxedPrimaryNames = mutableSetOf<String>()
+        val professionEntries = mutableListOf<GuildLedgerEntry>()
+        resolvedMembers.forEach { resolved ->
+            val memberName = resolved.member.name.trim().ifBlank { resolved.member.normalizedSlug }
+            val checkedTs = resolved.profileLastCheckedAtEpochMs?.takeIf { it > 0L }
+                ?: lastCheckedMs?.takeIf { it > 0L }
+            resolved.professions.forEach { prof ->
+                if (prof.skillPoints >= 300) {
+                    val canon = GuildPlanning.canonicalProfessionName(prof.name).ifBlank { prof.name.trim() }
+                    if (canon.isNotBlank()) {
+                        if (canon in CLASSIC_PRIMARY_PROFESSIONS) {
+                            maxedPrimaryNames += canon
+                        }
+                        val entrySlug = "${resolved.member.normalizedSlug}_${canon.lowercase(Locale.ROOT).replace(" ", "_")}"
+                        professionEntries += GuildLedgerEntry(
+                            id = "prof_$entrySlug",
+                            kind = GuildLedgerEntryKind.PROFESSION_MASTERY,
+                            title = "$memberName · $canon ${prof.skillPoints}/${prof.maxSkillPoints.coerceAtLeast(300)}",
+                            subtitle = "Artisan mastery confirmed on Armory",
+                            badgeLabel = "Profession",
+                            timestampEpochMs = checkedTs
+                        )
+                    }
+                }
+            }
+        }
+
+        val fallbackMilestoneTs = guild.lastMilestonesObservedAtEpochMs?.takeIf { it > 0L }
+            ?: lastCheckedMs?.takeIf { it > 0L }
+            ?: guild.latest?.observedAtEpochMs?.takeIf { it > 0L }
+
+        val milestoneEntries = guild.lastMilestones
+            .mapIndexed { idx, milestone ->
+                val ts = milestone.effectiveDetectedAtMillis(fallbackMilestoneTs)
+                val kind = when (milestone.kind) {
+                    GuildMilestoneKind.HIT_MAX_LEVEL -> GuildLedgerEntryKind.HIT_MAX_LEVEL
+                    GuildMilestoneKind.LEVEL_UP -> GuildLedgerEntryKind.LEVEL_UP
+                    GuildMilestoneKind.RANK_CHANGE -> GuildLedgerEntryKind.RANK_CHANGE
+                    GuildMilestoneKind.JOINED -> GuildLedgerEntryKind.JOINED
+                    GuildMilestoneKind.LEFT -> GuildLedgerEntryKind.LEFT
+                    GuildMilestoneKind.ROSTER_COUNT -> GuildLedgerEntryKind.ROSTER_COUNT
+                }
+                val badge = when (milestone.kind) {
+                    GuildMilestoneKind.HIT_MAX_LEVEL -> "Lv 60"
+                    GuildMilestoneKind.LEVEL_UP -> "Level-up"
+                    GuildMilestoneKind.RANK_CHANGE -> "Rank"
+                    GuildMilestoneKind.JOINED -> "Joined"
+                    GuildMilestoneKind.LEFT -> "Departed"
+                    GuildMilestoneKind.ROSTER_COUNT -> "Roster"
+                }
+                val title = if (
+                    (milestone.kind == GuildMilestoneKind.LEVEL_UP || milestone.kind == GuildMilestoneKind.HIT_MAX_LEVEL) &&
+                    !milestone.memberName.isNullOrBlank() &&
+                    milestone.fromLevel != null &&
+                    milestone.toLevel != null
+                ) {
+                    "${milestone.memberName} · ${milestone.fromLevel} → ${milestone.toLevel}"
+                } else {
+                    milestone.headline
+                }
+                val slugPart = milestone.characterSlug?.takeIf { it.isNotBlank() } ?: idx.toString()
+                GuildLedgerEntry(
+                    id = "milestone_${milestone.kind.name.lowercase(Locale.ROOT)}_${slugPart}_$idx",
+                    kind = kind,
+                    title = title,
+                    subtitle = milestone.detail.ifBlank { milestone.headline },
+                    badgeLabel = badge,
+                    timestampEpochMs = ts
+                )
+            }
+            .sortedByDescending { it.timestampEpochMs ?: 0L }
+            .take(8)
+
+        val syncEntry = if (lastCheckedMs != null && lastCheckedMs > 0L) {
+            val syncsLogged = maxOf(guild.syncCount, 1)
+            listOf(
+                GuildLedgerEntry(
+                    id = "sync_latest",
+                    kind = GuildLedgerEntryKind.SYNC,
+                    title = "Guild ledger synced",
+                    subtitle = "$totalMemberCount member${if (totalMemberCount == 1) "" else "s"} checked · $syncsLogged sync${if (syncsLogged == 1) "" else "s"} logged",
+                    badgeLabel = "Sync",
+                    timestampEpochMs = lastCheckedMs
+                )
+            )
+        } else {
+            emptyList()
+        }
+
+        val sortedProfEntries = professionEntries
+            .sortedWith(
+                compareByDescending<GuildLedgerEntry> { it.timestampEpochMs ?: 0L }
+                    .thenBy { it.title.lowercase(Locale.ROOT) }
+            )
+            .take(4)
+
+        val combinedEntries = (milestoneEntries + sortedProfEntries + syncEntry)
+            .sortedWith(
+                compareByDescending<GuildLedgerEntry> { it.timestampEpochMs ?: 0L }
+                    .thenBy { entry ->
+                        when (entry.kind) {
+                            GuildLedgerEntryKind.HIT_MAX_LEVEL -> 0
+                            GuildLedgerEntryKind.LEVEL_UP -> 1
+                            GuildLedgerEntryKind.RANK_CHANGE,
+                            GuildLedgerEntryKind.JOINED,
+                            GuildLedgerEntryKind.LEFT,
+                            GuildLedgerEntryKind.ROSTER_COUNT -> 2
+                            GuildLedgerEntryKind.PROFESSION_MASTERY -> 3
+                            GuildLedgerEntryKind.SYNC -> 4
+                        }
+                    }
+            )
+            .take(12)
+
+        return GuildLedgerSummary(
+            guildName = guild.name,
+            realmMetaLine = realmMetaLine,
+            lastSyncedAtEpochMs = lastCheckedMs?.takeIf { it > 0L },
+            syncCount = guild.syncCount,
+            maxedProfessionCount = professionEntries.size,
+            coveredPrimaryProfessionCount = maxedPrimaryNames.size,
+            totalPrimaryProfessionCount = CLASSIC_PRIMARY_PROFESSIONS.size,
+            nowMs = nowMs,
+            recentEntries = combinedEntries
         )
     }
 

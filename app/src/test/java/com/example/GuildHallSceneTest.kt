@@ -61,6 +61,7 @@ import com.example.ui.components.LocalReducedMotion
 import com.example.ui.components.isAnimatorDurationScaleDisabled
 import com.example.ui.components.resolveGuildHallSceneDrawableRes
 import com.example.ui.components.resolveHearthAmbientParticles
+import com.example.ui.components.resolveOptionalGuildPropDrawableRes
 import com.example.ui.screens.GuildScreen
 import com.example.ui.theme.MaruTheme
 import org.junit.Assert.assertEquals
@@ -1335,6 +1336,293 @@ class GuildHallSceneTest {
 
     @Test
     fun guildHallScene_trophyPillShowsUnlockedCountAndOpensAchievementsBreakdownSheet() {
+        val drug = member("Drug", 56, WowClass.SHAMAN, rankId = 0, avgIlvl = 54)
+        val gloria = member("Gloria", 45, WowClass.HUNTER, rankId = 1, avgIlvl = 44)
+        val wita = member("Wita", 20, WowClass.PRIEST, rankId = 2, avgIlvl = 22)
+        val tusk = member("Tusk", 18, WowClass.WARRIOR, rankId = 3, avgIlvl = 18)
+        val bramble = member("Bramble", 12, WowClass.DRUID, rankId = 4, avgIlvl = 12)
+        val resolvedMembers = listOf(
+            ResolvedGuildMember(
+                member = drug,
+                memberKey = "eu:drug",
+                isOwnActiveCharacter = true,
+                hasProfileData = true,
+                verifiedSpec = "Enhancement",
+                isSpecAmbiguous = false,
+                specSplitLabel = null,
+                inferredRole = GuildPlanningRole.TANK,
+                planningNote = null,
+                professions = listOf(
+                    ArmoryProfessionSnapshot("Alchemy", 300, 300, isPrimary = true),
+                    ArmoryProfessionSnapshot("Herbalism", 300, 300, isPrimary = true)
+                ),
+                blizzardLastUpdatedIso = null,
+                profileLastCheckedAtEpochMs = baseNowMs,
+                lastObservedChangeMs = null
+            ),
+            ResolvedGuildMember(
+                member = gloria,
+                memberKey = "eu:gloria",
+                isOwnActiveCharacter = false,
+                hasProfileData = true,
+                verifiedSpec = "Beast Mastery",
+                isSpecAmbiguous = false,
+                specSplitLabel = null,
+                inferredRole = GuildPlanningRole.DAMAGE,
+                planningNote = null,
+                professions = listOf(ArmoryProfessionSnapshot("Skinning", 240, 300, isPrimary = true)),
+                blizzardLastUpdatedIso = null,
+                profileLastCheckedAtEpochMs = baseNowMs,
+                lastObservedChangeMs = null
+            ),
+            ResolvedGuildMember(
+                member = wita,
+                memberKey = "eu:wita",
+                isOwnActiveCharacter = false,
+                hasProfileData = true,
+                verifiedSpec = "Holy",
+                isSpecAmbiguous = false,
+                specSplitLabel = null,
+                inferredRole = GuildPlanningRole.HEALER,
+                planningNote = null,
+                professions = listOf(ArmoryProfessionSnapshot("Tailoring", 125, 150, isPrimary = true)),
+                blizzardLastUpdatedIso = null,
+                profileLastCheckedAtEpochMs = baseNowMs,
+                lastObservedChangeMs = null
+            ),
+            ResolvedGuildMember(
+                member = tusk,
+                memberKey = "eu:tusk",
+                isOwnActiveCharacter = false,
+                hasProfileData = true,
+                verifiedSpec = "Arms",
+                isSpecAmbiguous = false,
+                specSplitLabel = null,
+                inferredRole = GuildPlanningRole.TANK,
+                planningNote = null,
+                professions = listOf(ArmoryProfessionSnapshot("Mining", 75, 150, isPrimary = true)),
+                blizzardLastUpdatedIso = null,
+                profileLastCheckedAtEpochMs = baseNowMs,
+                lastObservedChangeMs = null
+            ),
+            ResolvedGuildMember(
+                member = bramble,
+                memberKey = "eu:bramble",
+                isOwnActiveCharacter = false,
+                hasProfileData = false,
+                verifiedSpec = null,
+                isSpecAmbiguous = false,
+                specSplitLabel = null,
+                inferredRole = GuildPlanningRole.FLEX,
+                planningNote = null,
+                professions = emptyList(),
+                blizzardLastUpdatedIso = null,
+                profileLastCheckedAtEpochMs = null,
+                lastObservedChangeMs = null
+            )
+        )
+        val levelUpMilestone = GuildMilestone(
+            kind = GuildMilestoneKind.LEVEL_UP,
+            headline = "Gloria reached Lv 45 (+1)",
+            detail = "Up from Lv 44 · Hunter",
+            characterSlug = "gloria",
+            memberName = "Gloria",
+            fromLevel = 44,
+            toLevel = 45,
+            detectedAtMillis = baseNowMs - 3 * 24 * 60 * 60_000L
+        )
+        val state = GuildHallSceneResolver.resolve(
+            guild = guildRecord(
+                members = listOf(drug, gloria, wita, tusk, bramble),
+                lastCheckedMs = baseNowMs - 5 * 60_000L,
+                milestones = listOf(levelUpMilestone)
+            ),
+            resolvedMembers = resolvedMembers,
+            nowMs = baseNowMs,
+            activeCharacterName = "Drug"
+        )
+
+        // All 12 guild milestones resolve with 5 unlocked (incl. Core at Lv 20) + 7 locked
+        assertEquals(GuildHallAchievementId.entries.size, state.achievements.size)
+        assertEquals(12, state.achievements.size)
+        assertEquals(5, state.unlockedAchievementCount)
+        val byId = state.achievements.associateBy { it.id }
+
+        assertTrue(byId.getValue(GuildHallAchievementId.FIRST_LEDGER_SYNC).isUnlocked)
+        assertTrue(byId.getValue(GuildHallAchievementId.FOUNDING_PACK).isUnlocked)
+        assertTrue(byId.getValue(GuildHallAchievementId.MASTER_CRAFTER).isUnlocked)
+        assertTrue(byId.getValue(GuildHallAchievementId.FIRST_MILESTONE).isUnlocked)
+        assertTrue(byId.getValue(GuildHallAchievementId.CORE_LEVEL_20).isUnlocked)
+        assertEquals("3 / 3 at Lv 20+", byId.getValue(GuildHallAchievementId.CORE_LEVEL_20).progressLabel)
+
+        val core40 = byId.getValue(GuildHallAchievementId.CORE_LEVEL_40)
+        assertFalse(core40.isUnlocked)
+        assertEquals("2 / 3 at Lv 40+", core40.progressLabel)
+        assertEquals("Drug Lv 56 · Gloria Lv 45 · Wita Lv 20", core40.progressDetail)
+
+        val trailblazer = byId.getValue(GuildHallAchievementId.LEVEL_60_TRAILBLAZER)
+        assertFalse(trailblazer.isUnlocked)
+        assertEquals("Top Lv 56 / 60", trailblazer.progressLabel)
+        assertEquals("Closest: Drug (Lv 56 / 60)", trailblazer.progressDetail)
+
+        val core60 = byId.getValue(GuildHallAchievementId.CORE_LEVEL_60)
+        assertFalse(core60.isUnlocked)
+        assertEquals("0 / 3 at Lv 60+", core60.progressLabel)
+
+        val fullRoster = byId.getValue(GuildHallAchievementId.FULL_ROSTER_SYNCED)
+        assertFalse(fullRoster.isUnlocked)
+        assertEquals("4 / 5 profiles synced", fullRoster.progressLabel)
+        assertEquals("Pending professions: Bramble", fullRoster.progressDetail)
+
+        val century = byId.getValue(GuildHallAchievementId.GUILD_CENTURY)
+        assertFalse(century.isUnlocked)
+        assertEquals("121 / 150 combined levels", century.progressLabel)
+        assertEquals("Drug 56 + Gloria 45 + Wita 20", century.progressDetail)
+
+        val coffers = byId.getValue(GuildHallAchievementId.HEALTHY_COFFERS)
+        assertFalse(coffers.isUnlocked)
+        assertTrue(coffers.isFutureMilestone)
+        assertEquals("Locked · Upcoming", coffers.statusLabel)
+
+        val artisan = byId.getValue(GuildHallAchievementId.ARTISAN_GUILD)
+        assertFalse(artisan.isUnlocked)
+        assertEquals("2 / 9 primary at 300", artisan.progressLabel)
+        assertEquals("At 300/300: Alchemy, Herbalism", artisan.progressDetail)
+
+        // Every achievement carries a diegetic guild_prop_* asset name & bounded room anchor
+        state.achievements.forEach { achievement ->
+            assertTrue(
+                "Expected guild_prop_* drawableName for ${achievement.id}",
+                achievement.drawableName?.startsWith("guild_prop_") == true
+            )
+            assertTrue(achievement.anchorX in 0f..1f)
+            assertTrue(achievement.anchorY in 0f..1f)
+        }
+
+        composeRule.setContent {
+            MaruTheme(darkTheme = true) {
+                GuildHallSceneCard(sceneState = state, reducedMotion = true)
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Zero floating circular hotspot badges or diegetic prop placeholders render when guild_prop_* drawables are absent
+        composeRule.onAllNodesWithTag("guild_hall_achievement_props_overlay", useUnmergedTree = true).assertCountEquals(0)
+        composeRule.onAllNodesWithTag("guild_hall_diegetic_props_layer", useUnmergedTree = true).assertCountEquals(0)
+        GuildHallAchievementId.entries.forEach { id ->
+            composeRule.onAllNodesWithTag("guild_hall_prop_${id.name.lowercase()}", useUnmergedTree = true)
+                .assertCountEquals(0)
+            composeRule.onAllNodesWithTag("guild_hall_diegetic_prop_${id.name.lowercase()}", useUnmergedTree = true)
+                .assertCountEquals(0)
+        }
+
+        // Single compact ledger pill shows unlocked/total count and opens the Guild Ledger sheet
+        val ledgerPill = composeRule.onNodeWithTag("guild_hall_trophy_pill")
+        ledgerPill.assertIsDisplayed()
+        ledgerPill.assertTextContains("5/12")
+        ledgerPill.assertContentDescriptionContains("Guild Ledger", substring = true)
+        ledgerPill.performClick()
+        composeRule.waitForIdle()
+
+        // 1. Header & Snapshot
+        composeRule.onNodeWithTag("guild_hall_achievements_sheet").assertIsDisplayed()
+        composeRule.onNodeWithText("Guild Ledger").assertIsDisplayed()
+        composeRule.onNodeWithTag("guild_ledger_snapshot_card").assertIsDisplayed()
+        composeRule.onNodeWithText("Iron Hearth").assertIsDisplayed()
+        composeRule.onNodeWithText("EU · Horde · Normal · 5 members").assertIsDisplayed()
+        composeRule.onNodeWithText("5 / 12 unlocked").assertIsDisplayed()
+        composeRule.onAllNodesWithText("Unlocked").assertCountEquals(5)
+        composeRule.onAllNodesWithText("Locked").assertCountEquals(6)
+        composeRule.onAllNodesWithText("Locked · Upcoming").assertCountEquals(1)
+
+        // 2. Unlocked Milestones (Chronicle)
+        composeRule.onNodeWithTag("guild_ledger_chronicle_section")
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule.onNodeWithText("Chronicle · Unlocked Milestones").assertIsDisplayed()
+        composeRule.onNodeWithTag("guild_hall_achievement_row_master_crafter")
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule.onNodeWithText("Master Crafter").assertIsDisplayed()
+        composeRule.onNodeWithText("2 at 300/300").assertIsDisplayed()
+        composeRule.onNodeWithText("led by Drug's Alchemy", substring = true).assertIsDisplayed()
+
+        composeRule.onNodeWithTag("guild_hall_achievement_row_core_level_20")
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule.onNodeWithText("Core at Lv 20").assertIsDisplayed()
+        composeRule.onNodeWithText("3 / 3 at Lv 20+").assertIsDisplayed()
+
+        // 3. Upcoming Goals (Next Pages) with live progress bars & breakdowns
+        composeRule.onNodeWithTag("guild_ledger_next_pages_section")
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule.onNodeWithText("Next Pages · Upcoming Goals").assertIsDisplayed()
+        composeRule.onNodeWithTag("guild_hall_achievement_row_core_level_40")
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule.onNodeWithText("Core at Lv 40").assertIsDisplayed()
+        composeRule.onNodeWithText("2 / 3 at Lv 40+").assertIsDisplayed()
+        composeRule.onNodeWithTag("guild_ledger_progress_core_level_40").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("guild_hall_achievement_row_level_60_trailblazer")
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule.onNodeWithText("Top Lv 56 / 60").assertIsDisplayed()
+        composeRule.onNodeWithText("Closest: Drug (Lv 56 / 60)").assertIsDisplayed()
+        composeRule.onNodeWithTag("guild_ledger_progress_level_60_trailblazer").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("guild_hall_achievement_row_core_level_60")
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule.onNodeWithText("0 / 3 at Lv 60+").assertIsDisplayed()
+        composeRule.onNodeWithTag("guild_ledger_progress_core_level_60").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("guild_hall_achievement_row_full_roster_synced")
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule.onNodeWithText("4 / 5 profiles synced").assertIsDisplayed()
+        composeRule.onNodeWithText("Pending professions: Bramble").assertIsDisplayed()
+        composeRule.onNodeWithTag("guild_ledger_progress_full_roster_synced").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("guild_hall_achievement_row_guild_century")
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule.onNodeWithText("121 / 150 combined levels").assertIsDisplayed()
+        composeRule.onNodeWithText("Drug 56 + Gloria 45 + Wita 20").assertIsDisplayed()
+        composeRule.onNodeWithTag("guild_ledger_progress_guild_century").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("guild_hall_achievement_row_artisan_guild")
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule.onNodeWithText("At 300/300: Alchemy, Herbalism").assertIsDisplayed()
+        composeRule.onNodeWithTag("guild_ledger_progress_artisan_guild").assertIsDisplayed()
+
+        // 4. Recent Ledger Entries (living timeline of milestones, professions & syncs)
+        composeRule.onNodeWithTag("guild_ledger_entries_section")
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule.onNodeWithText("Recent Ledger Entries").assertIsDisplayed()
+        composeRule.onNodeWithText("Gloria · 44 → 45")
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule.onNodeWithText("Drug · Alchemy 300/300")
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule.onNodeWithText("Guild ledger synced")
+            .performScrollTo()
+            .assertIsDisplayed()
+
+        // Dismissing returns cleanly without triggering the background scene surface reaction
+        composeRule.onNodeWithTag("guild_hall_achievements_sheet_close").performClick()
+        composeRule.waitForIdle()
+        composeRule.onAllNodesWithTag("guild_hall_achievements_sheet").assertCountEquals(0)
+        composeRule.onNodeWithTag("guild_hall_scene_card")
+            .assert(diagnosticsContains("reactions:0"))
+    }
+
+    @Test
+    fun guildHallScene_highLevelProgressionAndOptInDiegeticPropsRenderOnlyWhenUnlockedAndPresent() {
         val korga = member("Korga", 60, WowClass.WARRIOR, rankId = 0, avgIlvl = 67)
         val wita = member("Wita", 56, WowClass.PRIEST, rankId = 1, avgIlvl = 58)
         val drug = member("Drug", 54, WowClass.SHAMAN, rankId = 2, avgIlvl = 52)
@@ -1385,90 +1673,80 @@ class GuildHallSceneTest {
                 lastObservedChangeMs = null
             )
         )
-        val levelUpMilestone = GuildMilestone(
-            kind = GuildMilestoneKind.LEVEL_UP,
-            headline = "Wita reached Lv 56 (+1)",
-            detail = "Up from Lv 55 · Priest",
-            characterSlug = "wita",
-            memberName = "Wita",
-            fromLevel = 55,
-            toLevel = 56,
-            detectedAtMillis = baseNowMs - 3 * 24 * 60 * 60_000L
-        )
         val state = GuildHallSceneResolver.resolve(
             guild = guildRecord(
                 members = listOf(korga, wita, drug),
-                lastCheckedMs = baseNowMs - 5 * 60_000L,
-                milestones = listOf(levelUpMilestone)
+                lastCheckedMs = baseNowMs - 5 * 60_000L
             ),
             resolvedMembers = resolvedMembers,
             nowMs = baseNowMs,
             activeCharacterName = "Drug"
         )
-
-        // All 8 guild achievements resolve with 4 live unlocked + 4 upcoming locked
-        assertEquals(GuildHallAchievementId.entries.size, state.achievements.size)
-        assertEquals(4, state.unlockedAchievementCount)
         val byId = state.achievements.associateBy { it.id }
 
-        assertTrue(byId.getValue(GuildHallAchievementId.FIRST_LEDGER_SYNC).isUnlocked)
-        assertTrue(byId.getValue(GuildHallAchievementId.FOUNDING_PACK).isUnlocked)
-        assertTrue(byId.getValue(GuildHallAchievementId.MASTER_CRAFTER).isUnlocked)
-        assertTrue(byId.getValue(GuildHallAchievementId.FIRST_MILESTONE).isUnlocked)
+        // Core at Lv 20, Core at Lv 40, Level 60 Trailblazer, Full Roster Synced, and Guild Century all unlock live
+        assertTrue(byId.getValue(GuildHallAchievementId.CORE_LEVEL_20).isUnlocked)
+        assertTrue(byId.getValue(GuildHallAchievementId.CORE_LEVEL_40).isUnlocked)
+        assertEquals("3 / 3 at Lv 40+", byId.getValue(GuildHallAchievementId.CORE_LEVEL_40).progressLabel)
+        assertTrue(byId.getValue(GuildHallAchievementId.LEVEL_60_TRAILBLAZER).isUnlocked)
+        assertEquals("1 Lv 60", byId.getValue(GuildHallAchievementId.LEVEL_60_TRAILBLAZER).progressLabel)
+        assertTrue(byId.getValue(GuildHallAchievementId.FULL_ROSTER_SYNCED).isUnlocked)
+        assertEquals("3 / 3 profiles synced", byId.getValue(GuildHallAchievementId.FULL_ROSTER_SYNCED).progressLabel)
+        assertTrue(byId.getValue(GuildHallAchievementId.GUILD_CENTURY).isUnlocked)
+        assertEquals("170 / 150 combined levels", byId.getValue(GuildHallAchievementId.GUILD_CENTURY).progressLabel)
 
-        listOf(
-            GuildHallAchievementId.DUNGEON_CREW,
-            GuildHallAchievementId.LEVEL_60_TRAILBLAZER,
-            GuildHallAchievementId.HEALTHY_COFFERS,
-            GuildHallAchievementId.ARTISAN_GUILD
-        ).forEach { id ->
-            assertFalse("Future achievement $id should remain locked for now", byId.getValue(id).isUnlocked)
-            assertTrue(byId.getValue(id).isFutureMilestone)
-        }
+        // Core at Lv 60 remains locked at 1/3 until all 3 core members hit 60
+        assertFalse(byId.getValue(GuildHallAchievementId.CORE_LEVEL_60).isUnlocked)
+        assertEquals("1 / 3 at Lv 60+", byId.getValue(GuildHallAchievementId.CORE_LEVEL_60).progressLabel)
 
+        // All-60 core unlocks Core at Lv 60 cleanly
+        val allSixtyState = GuildHallSceneResolver.resolve(
+            guild = guildRecord(
+                members = listOf(
+                    korga,
+                    member("Wita", 60, WowClass.PRIEST, rankId = 1, avgIlvl = 64),
+                    member("Drug", 60, WowClass.SHAMAN, rankId = 2, avgIlvl = 63)
+                ),
+                lastCheckedMs = baseNowMs - 5 * 60_000L
+            ),
+            resolvedMembers = emptyList(),
+            nowMs = baseNowMs
+        )
+        assertTrue(
+            allSixtyState.achievements.first { it.id == GuildHallAchievementId.CORE_LEVEL_60 }.isUnlocked
+        )
+
+        // Helper returns 0 cleanly for null, blank, or missing drawables
+        assertEquals(0, resolveOptionalGuildPropDrawableRes(null) { R.drawable.guild_hall_idle })
+        assertEquals(0, resolveOptionalGuildPropDrawableRes("   ") { R.drawable.guild_hall_idle })
+        assertEquals(0, resolveOptionalGuildPropDrawableRes("guild_prop_missing") { 0 })
+
+        // Opt-in diegetic prop layer renders ONLY unlocked achievements whose drawable exists
         composeRule.setContent {
             MaruTheme(darkTheme = true) {
-                GuildHallSceneCard(sceneState = state, reducedMotion = true)
+                GuildHallSceneCard(
+                    sceneState = state,
+                    reducedMotion = true,
+                    propDrawableResolver = { name ->
+                        when (name) {
+                            // Unlocked achievement -> MUST render purely visually
+                            GuildHallAchievementId.CORE_LEVEL_40.drawableName -> R.drawable.guild_hall_idle
+                            // Locked achievement -> MUST NOT render even though drawable exists
+                            GuildHallAchievementId.CORE_LEVEL_60.drawableName -> R.drawable.guild_hall_idle
+                            else -> 0
+                        }
+                    }
+                )
             }
         }
         composeRule.waitForIdle()
 
-        // No floating circular hotspot overlay or per-prop dots appear on the illustration
-        composeRule.onAllNodesWithTag("guild_hall_achievement_props_overlay", useUnmergedTree = true).assertCountEquals(0)
-        composeRule.onAllNodesWithTag("guild_hall_prop_master_crafter", useUnmergedTree = true).assertCountEquals(0)
-
-        // Single compact trophy pill shows unlocked/total count and opens the breakdown sheet
-        val trophyPill = composeRule.onNodeWithTag("guild_hall_trophy_pill")
-        trophyPill.assertIsDisplayed()
-        trophyPill.assertTextContains("4/8")
-        trophyPill.performClick()
-        composeRule.waitForIdle()
-
-        composeRule.onNodeWithTag("guild_hall_achievements_sheet").assertIsDisplayed()
-        composeRule.onNodeWithText("Guild Hall Achievements").assertIsDisplayed()
-        composeRule.onNodeWithText("4 of 8 unlocked").assertIsDisplayed()
-        composeRule.onAllNodesWithText("Unlocked").assertCountEquals(4)
-        composeRule.onAllNodesWithText("Locked · Upcoming").assertCountEquals(4)
-
-        composeRule.onNodeWithTag("guild_hall_achievement_row_master_crafter")
-            .performScrollTo()
-            .assertIsDisplayed()
-        composeRule.onNodeWithText("Master Crafter").assertIsDisplayed()
-        composeRule.onNodeWithText("2 at 300/300").assertIsDisplayed()
-        composeRule.onNodeWithText("Herbalism", substring = true).assertIsDisplayed()
-
-        composeRule.onNodeWithTag("guild_hall_achievement_row_dungeon_crew")
-            .performScrollTo()
-            .assertIsDisplayed()
-        composeRule.onNodeWithText("Dungeon Crew").assertIsDisplayed()
-        composeRule.onNodeWithText("3 / 3 roles at Lv 45+").assertIsDisplayed()
-
-        // Dismissing returns cleanly without triggering the background scene surface reaction
-        composeRule.onNodeWithTag("guild_hall_achievements_sheet_close").performClick()
-        composeRule.waitForIdle()
-        composeRule.onAllNodesWithTag("guild_hall_achievements_sheet").assertCountEquals(0)
-        composeRule.onNodeWithTag("guild_hall_scene_card")
-            .assert(diagnosticsContains("reactions:0"))
+        composeRule.onNodeWithTag("guild_hall_diegetic_props_layer", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("guild_hall_diegetic_prop_core_level_40", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onAllNodesWithTag("guild_hall_diegetic_prop_core_level_60", useUnmergedTree = true)
+            .assertCountEquals(0)
+        composeRule.onAllNodesWithTag("guild_hall_diegetic_prop_first_ledger_sync", useUnmergedTree = true)
+            .assertCountEquals(0)
     }
 
     @Test
