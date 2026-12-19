@@ -7,25 +7,15 @@ import android.net.NetworkCapabilities
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -72,7 +62,6 @@ import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -98,8 +87,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
@@ -116,7 +103,6 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
-import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
@@ -168,7 +154,6 @@ import com.example.ui.components.HearthHeroReactionState
 import com.example.ui.components.HearthItemSummaryRow
 import com.example.ui.components.HearthMetaPill
 import com.example.ui.components.HearthPropMemoryNote
-import com.example.ui.components.HearthScanProgressArc
 import com.example.ui.components.HearthSceneProp
 import com.example.ui.components.LocalMaruMascot
 import com.example.ui.components.MaruItemDetailSheet
@@ -177,6 +162,8 @@ import com.example.ui.components.MaruMascotContext
 import com.example.ui.components.MaruMascotResolver
 import com.example.ui.components.MaruMascotScene
 import com.example.ui.components.MaruSketchbookSheet
+import com.example.ui.components.MaruSyncActionButton
+import com.example.ui.components.MaruSyncButtonSize
 import com.example.ui.components.WarmHearthAmber
 import com.example.ui.components.buildEquippedItemSheetData
 import com.example.ui.components.buildImmutableSketchComparisonSheetData
@@ -187,8 +174,6 @@ import com.example.ui.components.rememberReducedMotion
 import com.example.ui.components.rememberHearthHeroReactionState
 import com.example.ui.components.resolveHearthPropMemoryNote
 import com.example.ui.theme.AmberHighlight
-import com.example.ui.theme.DealEmerald
-import com.example.ui.theme.ShibaGingerGold
 import com.example.ui.theme.maruTabularFontFamily
 import com.example.ui.theme.maruColors
 import com.example.ui.theme.wowClassBorderAccent
@@ -931,6 +916,7 @@ fun CampfireScreen(
                                 if (activeHero != null) {
                                     CampfireSyncAllPillButton(
                                         busySyncing = busySyncing,
+                                        activeClass = activeHero.wowClass,
                                         reducedMotion = reducedMotion,
                                         syncScopeLabel = syncScopeLabel,
                                         showSuccessOnComplete = !isOffline,
@@ -956,6 +942,7 @@ fun CampfireScreen(
                                 if (activeHero != null) {
                                     CampfireSyncAllPillButton(
                                         busySyncing = busySyncing,
+                                        activeClass = activeHero.wowClass,
                                         reducedMotion = reducedMotion,
                                         syncScopeLabel = syncScopeLabel,
                                         showSuccessOnComplete = !isOffline,
@@ -980,9 +967,9 @@ fun CampfireScreen(
                                     verticalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
                                     Surface(
-                                        shape = RoundedCornerShape(12.dp),
-                                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.36f),
-                                        border = BorderStroke(1.dp, MaterialTheme.maruColors.cardBorder.copy(alpha = 0.55f)),
+                                        shape = RoundedCornerShape(14.dp),
+                                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.44f),
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.32f)),
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .testTag("campfire_quiet_greeting")
@@ -990,7 +977,7 @@ fun CampfireScreen(
                                         Row(
                                             modifier = Modifier
                                                 .fillMaxWidth()
-                                                .padding(start = 12.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                                                .padding(start = 12.dp, end = 8.dp, top = 7.dp, bottom = 7.dp),
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                                         ) {
@@ -1005,19 +992,37 @@ fun CampfireScreen(
                                                     .padding(vertical = 3.dp)
                                                     .testTag("campfire_quiet_greeting_text")
                                             )
-                                            TextButton(
+                                            Surface(
                                                 onClick = {
                                                     unseenKeepsakesAtSheetOpen = unseenKeepsakeIds
                                                     sketchbookOpen = true
                                                 },
-                                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                                                modifier = Modifier.testTag("campfire_quiet_open_sketchbook")
+                                                shape = RoundedCornerShape(10.dp),
+                                                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.40f)),
+                                                modifier = Modifier
+                                                    .heightIn(min = 34.dp)
+                                                    .testTag("campfire_quiet_open_sketchbook")
                                             ) {
-                                                Text(
-                                                    text = "Open Sketchbook",
-                                                    style = MaterialTheme.typography.labelMedium,
-                                                    maxLines = 1
-                                                )
+                                                Row(
+                                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Filled.AutoStories,
+                                                        contentDescription = null,
+                                                        tint = MaterialTheme.colorScheme.primary,
+                                                        modifier = Modifier.size(14.dp)
+                                                    )
+                                                    Text(
+                                                        text = "Open Sketchbook",
+                                                        style = MaterialTheme.typography.labelMedium,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        color = MaterialTheme.colorScheme.primary,
+                                                        maxLines = 1
+                                                    )
+                                                }
                                             }
                                         }
                                     }
@@ -1390,6 +1395,7 @@ fun CampfireScreen(
                                 selected = sketchbookOpen,
                                 badgeText = sketchBadge,
                                 badgeTag = "campfire_sketchbook_new_badge",
+                                isChronicleAccent = true,
                                 onClick = openSketchbookAction,
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -1436,6 +1442,7 @@ fun CampfireScreen(
                                     selected = sketchbookOpen,
                                     badgeText = sketchBadge,
                                     badgeTag = "campfire_sketchbook_new_badge",
+                                    isChronicleAccent = true,
                                     onClick = openSketchbookAction,
                                     modifier = Modifier
                                         .weight(1f)
@@ -1480,6 +1487,7 @@ fun CampfireScreen(
                                     selected = sketchbookOpen,
                                     badgeText = sketchBadge,
                                     badgeTag = "campfire_sketchbook_new_badge",
+                                    isChronicleAccent = true,
                                     onClick = openSketchbookAction,
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -1532,6 +1540,7 @@ fun CampfireScreen(
                                     selected = sketchbookOpen,
                                     badgeText = sketchBadge,
                                     badgeTag = "campfire_sketchbook_new_badge",
+                                    isChronicleAccent = true,
                                     onClick = openSketchbookAction,
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -2021,15 +2030,24 @@ private fun HearthPromptButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     badgeText: String? = null,
-    badgeTag: String? = null
+    badgeTag: String? = null,
+    isChronicleAccent: Boolean = false
 ) {
     Surface(
         onClick = onClick,
         shape = RoundedCornerShape(14.dp),
-        color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
+        color = when {
+            selected -> MaterialTheme.colorScheme.primaryContainer
+            isChronicleAccent -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.44f)
+            else -> MaterialTheme.colorScheme.surface
+        },
         border = BorderStroke(
             width = if (selected) 1.5.dp else 1.dp,
-            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.maruColors.cardBorder
+            color = when {
+                selected -> MaterialTheme.colorScheme.primary
+                isChronicleAccent -> MaterialTheme.colorScheme.primary.copy(alpha = 0.38f)
+                else -> MaterialTheme.maruColors.cardBorder
+            }
         ),
         modifier = modifier.heightIn(min = 48.dp)
     ) {
@@ -2862,15 +2880,10 @@ private fun CampfireGuildCaughtUpPill(
     }
 }
 
-private enum class CampfireSyncButtonPhase {
-    IDLE,
-    SYNCING,
-    DONE
-}
-
 @Composable
 private fun CampfireSyncAllPillButton(
     busySyncing: Boolean,
+    activeClass: com.example.domain.WowClass?,
     reducedMotion: Boolean,
     syncScopeLabel: String,
     onClick: () -> Unit,
@@ -2879,283 +2892,27 @@ private fun CampfireSyncAllPillButton(
     heroKey: String? = null,
     fillMaxWidth: Boolean = false
 ) {
-    val isInspection = LocalInspectionMode.current
-    val effectiveReducedMotion = reducedMotion || isInspection
-    val isDarkSurface = MaterialTheme.colorScheme.surface.luminance() <= 0.5f
-
-    var wasSyncing by remember(heroKey) { mutableStateOf(busySyncing) }
-    var showDoneConfirmation by remember(heroKey) { mutableStateOf(false) }
-
-    LaunchedEffect(busySyncing, showSuccessOnComplete, heroKey) {
-        if (busySyncing) {
-            wasSyncing = true
-            showDoneConfirmation = false
-        } else if (wasSyncing) {
-            wasSyncing = false
-            if (showSuccessOnComplete) {
-                showDoneConfirmation = true
-                delay(2_200L)
-                showDoneConfirmation = false
-            }
-        }
-    }
-
-    val phase = when {
-        busySyncing -> CampfireSyncButtonPhase.SYNCING
-        showDoneConfirmation -> CampfireSyncButtonPhase.DONE
-        else -> CampfireSyncButtonPhase.IDLE
-    }
-
-    // Subtle ember pulse & firelight sheen while actively scouting (suppressed under Reduced Motion)
-    val syncPulse = if (phase == CampfireSyncButtonPhase.SYNCING && !effectiveReducedMotion) {
-        val transition = rememberInfiniteTransition(label = "campfire_sync_ember_pulse")
-        val pulse by transition.animateFloat(
-            initialValue = 0f,
-            targetValue = 1f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 1200, easing = FastOutSlowInEasing),
-                repeatMode = RepeatMode.Reverse
-            ),
-            label = "campfire_sync_ember_alpha"
-        )
-        pulse
-    } else {
-        0.5f
-    }
-
-    // Brief tactile settle pop when sync completes (suppressed under Reduced Motion)
-    val doneSettleScale = remember(heroKey) { Animatable(1f) }
-    LaunchedEffect(phase, effectiveReducedMotion) {
-        if (phase == CampfireSyncButtonPhase.DONE && !effectiveReducedMotion) {
-            doneSettleScale.snapTo(1.04f)
-            doneSettleScale.animateTo(
-                targetValue = 1f,
-                animationSpec = spring(
-                    dampingRatio = 0.62f,
-                    stiffness = Spring.StiffnessMedium
-                )
-            )
-        } else {
-            doneSettleScale.snapTo(1f)
-        }
-    }
-
-    val shape = RoundedCornerShape(16.dp)
-
-    val gradientColors = when (phase) {
-        CampfireSyncButtonPhase.IDLE -> if (isDarkSurface) {
-            listOf(Color(0xFF6A3D15), Color(0xFF512C0D), Color(0xFF3A1E08))
-        } else {
-            listOf(Color(0xFFFFEBD0), Color(0xFFFAD8AA), Color(0xFFF3C68B))
-        }
-        CampfireSyncButtonPhase.SYNCING -> if (isDarkSurface) {
-            listOf(Color(0xFF573111), Color(0xFF42240B), Color(0xFF301A08))
-        } else {
-            listOf(Color(0xFFFAE3C3), Color(0xFFF5D5A8), Color(0xFFEFCA95))
-        }
-        CampfireSyncButtonPhase.DONE -> if (isDarkSurface) {
-            listOf(Color(0xFF204C35), Color(0xFF173A28), Color(0xFF122E1F))
-        } else {
-            listOf(Color(0xFFE3F8EC), Color(0xFFD2F2E1), Color(0xFFC4ECD7))
-        }
-    }
-
-    val borderBrush = when (phase) {
-        CampfireSyncButtonPhase.IDLE -> if (isDarkSurface) {
-            Brush.verticalGradient(
-                listOf(AmberHighlight.copy(alpha = 0.78f), ShibaGingerGold.copy(alpha = 0.45f))
-            )
-        } else {
-            Brush.verticalGradient(
-                listOf(Color(0xFFD98A36), Color(0xFFB5641A))
-            )
-        }
-        CampfireSyncButtonPhase.SYNCING -> {
-            val alpha = if (effectiveReducedMotion) 0.65f else (0.44f + 0.42f * syncPulse)
-            val base = if (isDarkSurface) AmberHighlight else Color(0xFFC26E1B)
-            Brush.verticalGradient(listOf(base.copy(alpha = alpha), base.copy(alpha = alpha * 0.65f)))
-        }
-        CampfireSyncButtonPhase.DONE -> {
-            val base = if (isDarkSurface) DealEmerald else Color(0xFF1A8452)
-            Brush.verticalGradient(listOf(base.copy(alpha = 0.75f), base.copy(alpha = 0.48f)))
-        }
-    }
-
-    val topSheenColor = when (phase) {
-        CampfireSyncButtonPhase.DONE -> if (isDarkSurface) DealEmerald.copy(alpha = 0.18f) else Color.White.copy(alpha = 0.50f)
-        else -> if (isDarkSurface) AmberHighlight.copy(alpha = 0.20f) else Color.White.copy(alpha = 0.58f)
-    }
-
-    val contentColor = when (phase) {
-        CampfireSyncButtonPhase.IDLE -> if (isDarkSurface) Color(0xFFFFEED6) else Color(0xFF3B1A03)
-        CampfireSyncButtonPhase.SYNCING -> if (isDarkSurface) Color(0xFFFCE4C0) else Color(0xFF4A2307)
-        CampfireSyncButtonPhase.DONE -> if (isDarkSurface) Color(0xFFDFFAEA) else Color(0xFF0A3D25)
-    }
-
-    val iconTint = when (phase) {
-        CampfireSyncButtonPhase.IDLE -> if (isDarkSurface) AmberHighlight else Color(0xFF9E4B0A)
-        CampfireSyncButtonPhase.SYNCING -> if (isDarkSurface) AmberHighlight else Color(0xFF9E4B0A)
-        CampfireSyncButtonPhase.DONE -> if (isDarkSurface) DealEmerald else Color(0xFF157A4B)
-    }
-
-    val medallionBg = iconTint.copy(alpha = if (isDarkSurface) 0.17f else 0.14f)
-    val medallionBorder = iconTint.copy(alpha = if (isDarkSurface) 0.34f else 0.28f)
-
-    val labelText = when (phase) {
-        CampfireSyncButtonPhase.IDLE -> "Gather Latest"
-        CampfireSyncButtonPhase.SYNCING -> "Scouting Realm…"
-        CampfireSyncButtonPhase.DONE -> "Up to Date"
-    }
-
-    val shadowElevation = when (phase) {
-        CampfireSyncButtonPhase.IDLE -> if (isDarkSurface) 4.dp else 2.dp
-        CampfireSyncButtonPhase.SYNCING -> 1.dp
-        CampfireSyncButtonPhase.DONE -> if (isDarkSurface) 3.dp else 2.dp
-    }
-
-    Surface(
+    MaruSyncActionButton(
+        idleLabel = "Gather Latest",
+        syncingLabel = "Scouting Realm…",
+        doneLabel = "Up to Date",
+        isSyncing = busySyncing,
+        enabled = true,
+        activeClass = activeClass,
+        reducedMotion = reducedMotion,
+        buttonSize = MaruSyncButtonSize.HERO,
+        showSuccessOnComplete = showSuccessOnComplete,
+        stateResetKey = heroKey,
+        fillMaxWidth = fillMaxWidth,
+        idleContentDescription = "Gather latest for $syncScopeLabel",
+        syncingContentDescription = "Scouting realm, syncing $syncScopeLabel",
+        doneContentDescription = "Up to date, $syncScopeLabel synced",
+        idleIconTag = "campfire_sync_icon_idle",
+        syncingIconTag = "campfire_sync_icon_syncing",
+        doneIconTag = "campfire_sync_icon_done",
         onClick = onClick,
-        enabled = !busySyncing,
-        shape = shape,
-        color = gradientColors[1],
-        shadowElevation = shadowElevation,
-        border = BorderStroke(1.1.dp, borderBrush),
         modifier = modifier
-            .heightIn(min = 48.dp)
-            .graphicsLayer {
-                val s = doneSettleScale.value
-                scaleX = s
-                scaleY = s
-            }
-            .semantics {
-                role = Role.Button
-                if (busySyncing) disabled()
-                contentDescription = when (phase) {
-                    CampfireSyncButtonPhase.SYNCING -> "Scouting realm, syncing $syncScopeLabel"
-                    CampfireSyncButtonPhase.DONE -> "Up to date, $syncScopeLabel synced"
-                    CampfireSyncButtonPhase.IDLE -> "Gather latest for $syncScopeLabel"
-                }
-                stateDescription = when (phase) {
-                    CampfireSyncButtonPhase.SYNCING -> "Syncing"
-                    CampfireSyncButtonPhase.DONE -> "Up to date"
-                    CampfireSyncButtonPhase.IDLE -> "Ready"
-                }
-            }
-    ) {
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier = Modifier
-                .then(if (fillMaxWidth) Modifier.fillMaxWidth() else Modifier)
-                .background(Brush.verticalGradient(gradientColors), shape)
-                .drawWithContent {
-                    val cornerPx = 16.dp.toPx()
-                    drawRoundRect(
-                        brush = Brush.verticalGradient(
-                            colors = listOf(topSheenColor, Color.Transparent),
-                            startY = 0f,
-                            endY = size.height * 0.48f
-                        ),
-                        cornerRadius = CornerRadius(cornerPx, cornerPx)
-                    )
-                    if (phase == CampfireSyncButtonPhase.SYNCING && !effectiveReducedMotion) {
-                        val glowX = size.width * (0.18f + 0.64f * syncPulse)
-                        drawCircle(
-                            brush = Brush.radialGradient(
-                                colors = listOf(
-                                    AmberHighlight.copy(alpha = if (isDarkSurface) 0.14f else 0.18f),
-                                    Color.Transparent
-                                ),
-                                center = Offset(glowX, size.height * 0.5f),
-                                radius = size.width * 0.45f
-                            ),
-                            radius = size.width * 0.45f,
-                            center = Offset(glowX, size.height * 0.5f)
-                        )
-                    }
-                    drawContent()
-                }
-        ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 13.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)
-            ) {
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .size(26.dp)
-                        .clip(CircleShape)
-                        .background(medallionBg)
-                        .border(0.75.dp, medallionBorder, CircleShape)
-                ) {
-                    val renderLeadingIcon: @Composable (CampfireSyncButtonPhase) -> Unit = { targetPhase ->
-                        when (targetPhase) {
-                            CampfireSyncButtonPhase.IDLE -> Icon(
-                                imageVector = Icons.Filled.Refresh,
-                                contentDescription = null,
-                                tint = iconTint,
-                                modifier = Modifier
-                                    .size(16.dp)
-                                    .testTag("campfire_sync_icon_idle")
-                            )
-                            CampfireSyncButtonPhase.SYNCING -> HearthScanProgressArc(
-                                color = iconTint,
-                                strokeWidth = 2.dp,
-                                size = 16.dp,
-                                reducedMotion = effectiveReducedMotion,
-                                modifier = Modifier.testTag("campfire_sync_icon_syncing")
-                            )
-                            CampfireSyncButtonPhase.DONE -> Icon(
-                                imageVector = Icons.Filled.CheckCircle,
-                                contentDescription = null,
-                                tint = iconTint,
-                                modifier = Modifier
-                                    .size(16.dp)
-                                    .testTag("campfire_sync_icon_done")
-                            )
-                        }
-                    }
-                    if (effectiveReducedMotion) {
-                        renderLeadingIcon(phase)
-                    } else {
-                        AnimatedContent(
-                            targetState = phase,
-                            transitionSpec = {
-                                fadeIn(tween(180)) togetherWith fadeOut(tween(130))
-                            },
-                            label = "campfire_sync_icon"
-                        ) { targetPhase ->
-                            renderLeadingIcon(targetPhase)
-                        }
-                    }
-                }
-                val renderLabel: @Composable (String) -> Unit = { text ->
-                    Text(
-                        text = text,
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.SemiBold,
-                        color = contentColor,
-                        maxLines = 1,
-                        softWrap = false,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                if (effectiveReducedMotion) {
-                    renderLabel(labelText)
-                } else {
-                    AnimatedContent(
-                        targetState = labelText,
-                        transitionSpec = {
-                            fadeIn(tween(180)) togetherWith fadeOut(tween(130))
-                        },
-                        label = "campfire_sync_label"
-                    ) { text ->
-                        renderLabel(text)
-                    }
-                }
-            }
-        }
-    }
+    )
 }
 
 @Composable

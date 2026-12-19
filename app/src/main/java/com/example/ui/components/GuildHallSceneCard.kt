@@ -34,7 +34,6 @@ import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.AutoStories
 import androidx.compose.material.icons.filled.Bookmark
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Science
 import androidx.compose.material.icons.filled.Star
@@ -46,7 +45,6 @@ import androidx.compose.material.icons.rounded.Whatshot
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -990,46 +988,14 @@ private fun GuildLedgerSheet(
             .testTag("guild_hall_achievements_sheet"),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        // Sheet header matching MaruSketchbookSheet
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.weight(1f)
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.AutoStories,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary
-                )
-                Column {
-                    Text(
-                        text = "Guild Ledger",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Text(
-                        text = "Shared chronicle & upcoming pages",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-            IconButton(
-                onClick = onDismiss,
-                modifier = Modifier.testTag("guild_hall_achievements_sheet_close")
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.Close,
-                    contentDescription = "Close guild ledger"
-                )
-            }
-        }
+        // Shared Chronicle header (sibling to MaruSketchbookSheet)
+        HearthChronicleSheetHeader(
+            title = "Guild Ledger",
+            subtitle = "Shared chronicle & upcoming pages",
+            closeContentDescription = "Close guild ledger",
+            closeButtonTag = "guild_hall_achievements_sheet_close",
+            onDismiss = onDismiss
+        )
 
         Column(
             modifier = Modifier
@@ -1040,82 +1006,31 @@ private fun GuildLedgerSheet(
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             // 1. Header & Snapshot
-            Surface(
-                shape = RoundedCornerShape(16.dp),
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.44f),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.42f)),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("guild_ledger_snapshot_card")
-            ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = ledgerSummary.guildName ?: "Followed Guild",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier
-                                .weight(1f, fill = false)
-                                .padding(end = 8.dp)
-                        )
-                        HearthMetaPill(
-                            text = "$unlockedCount / $totalAchievements unlocked",
-                            tint = MaterialTheme.colorScheme.primary
-                        )
+            val syncCaption = buildString {
+                val syncedAt = ledgerSummary.lastSyncedAtEpochMs
+                if (syncedAt != null && syncedAt > 0L) {
+                    append("Last synced ${HearthCompanion.formatHearthDate(syncedAt)}")
+                    if (ledgerSummary.nowMs > 0L) {
+                        append(" · ${formatRelativeAge(syncedAt, ledgerSummary.nowMs)}")
                     }
-
-                    ledgerSummary.realmMetaLine?.let { meta ->
-                        Text(
-                            text = meta,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-
-                    LinearProgressIndicator(
-                        progress = { overallProgress },
-                        color = MaterialTheme.colorScheme.primary,
-                        trackColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.72f),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(5.dp)
-                            .clip(RoundedCornerShape(999.dp))
-                    )
-
-                    val syncCaption = buildString {
-                        val syncedAt = ledgerSummary.lastSyncedAtEpochMs
-                        if (syncedAt != null && syncedAt > 0L) {
-                            append("Last synced ${HearthCompanion.formatHearthDate(syncedAt)}")
-                            if (ledgerSummary.nowMs > 0L) {
-                                append(" · ${formatRelativeAge(syncedAt, ledgerSummary.nowMs)}")
-                            }
-                        } else {
-                            append("Not synced yet · Sync your guild to record the first page")
-                        }
-                        if (ledgerSummary.maxedProfessionCount > 0) {
-                            append(" · ${ledgerSummary.maxedProfessionCount} at 300/300")
-                        }
-                    }
-                    Text(
-                        text = syncCaption,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.maruColors.mutedText
-                    )
+                } else {
+                    append("Not synced yet · Sync your guild to record the first page")
+                }
+                if (ledgerSummary.maxedProfessionCount > 0) {
+                    append(" · ${ledgerSummary.maxedProfessionCount} at 300/300")
                 }
             }
+            HearthChronicleSnapshotCard(
+                title = ledgerSummary.guildName ?: "Followed Guild",
+                badgeText = "$unlockedCount / $totalAchievements unlocked",
+                progressFraction = overallProgress,
+                subtitle = ledgerSummary.realmMetaLine,
+                footerCaption = syncCaption,
+                modifier = Modifier.testTag("guild_ledger_snapshot_card")
+            )
 
             // 2. Unlocked Milestones (Chronicle)
-            GuildLedgerSectionHeader(
+            HearthChronicleSectionHeader(
                 title = "Chronicle · Unlocked Milestones",
                 subtitle = "Shared guild keepsakes earned together in the hall",
                 trailingCount = "${unlockedAchievements.size} / $totalAchievements",
@@ -1123,7 +1038,7 @@ private fun GuildLedgerSheet(
             )
 
             if (unlockedAchievements.isEmpty()) {
-                GuildLedgerEmptyCard(
+                HearthChronicleEmptyCard(
                     title = "Blank chronicle pages waiting for your guild",
                     body = "Sync your followed guild roster to ink the first milestone in the ledger."
                 )
@@ -1138,7 +1053,7 @@ private fun GuildLedgerSheet(
 
             // 3. Upcoming Goals (Next Pages)
             if (lockedAchievements.isNotEmpty()) {
-                GuildLedgerSectionHeader(
+                HearthChronicleSectionHeader(
                     title = "Next Pages · Upcoming Goals",
                     subtitle = "Live guild progress toward upcoming hall milestones",
                     trailingCount = "${lockedAchievements.size} remaining",
@@ -1154,7 +1069,7 @@ private fun GuildLedgerSheet(
             }
 
             // 4. Recent Ledger Entries
-            GuildLedgerSectionHeader(
+            HearthChronicleSectionHeader(
                 title = "Recent Ledger Entries",
                 subtitle = "Confirmed level-ups, profession masteries, and ledger syncs",
                 trailingPillText = "${ledgerSummary.recentEntries.size} logged",
@@ -1162,7 +1077,7 @@ private fun GuildLedgerSheet(
             )
 
             if (ledgerSummary.recentEntries.isEmpty()) {
-                GuildLedgerEmptyCard(
+                HearthChronicleEmptyCard(
                     title = "No ledger entries recorded yet",
                     body = "Sync your guild roster regularly to log level-ups, joins, and craft milestones."
                 )
@@ -1176,89 +1091,6 @@ private fun GuildLedgerSheet(
             }
 
             Spacer(modifier = Modifier.height(10.dp))
-        }
-    }
-}
-
-@Composable
-private fun GuildLedgerSectionHeader(
-    title: String,
-    subtitle: String,
-    trailingCount: String? = null,
-    trailingPillText: String? = null,
-    modifier: Modifier = Modifier
-) {
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(top = 4.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp)
-    ) {
-        HorizontalDivider(
-            modifier = Modifier.padding(bottom = 4.dp),
-            color = MaterialTheme.maruColors.cardBorder
-        )
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier
-                    .weight(1f, fill = false)
-                    .padding(end = 8.dp)
-            )
-            when {
-                trailingPillText != null -> HearthMetaPill(
-                    text = trailingPillText,
-                    tint = MaterialTheme.colorScheme.primary
-                )
-                trailingCount != null -> Text(
-                    text = trailingCount,
-                    style = MaterialTheme.typography.labelSmall,
-                    fontFamily = maruTabularFontFamily(),
-                    color = MaterialTheme.maruColors.mutedText
-                )
-            }
-        }
-        Text(
-            text = subtitle,
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-    }
-}
-
-@Composable
-private fun GuildLedgerEmptyCard(
-    title: String,
-    body: String
-) {
-    Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.34f),
-        border = BorderStroke(1.dp, MaterialTheme.maruColors.cardBorder),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-            Text(
-                text = body,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
         }
     }
 }

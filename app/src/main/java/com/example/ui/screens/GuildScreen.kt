@@ -40,7 +40,6 @@ import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Handshake
 import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material3.AlertDialog
@@ -102,12 +101,15 @@ import com.example.data.GuildProfessionDirectory
 import com.example.data.GuildProfessionGroup
 import com.example.data.GuildRosterMemberSnapshot
 import com.example.data.ResolvedGuildMember
+import com.example.domain.WowClass
 import com.example.domain.WowRegion
 import com.example.domain.formatRelativeAge
 import com.example.ui.MaruUiState
 import com.example.ui.components.GuildHallSceneCard
 import com.example.ui.components.HearthInkStampBadge
 import com.example.ui.components.MaruMascotResolver
+import com.example.ui.components.MaruSyncActionButton
+import com.example.ui.components.MaruSyncButtonSize
 import com.example.ui.components.rememberReducedMotion
 import com.example.ui.theme.maruTabularFontFamily
 import com.example.ui.theme.maruColors
@@ -373,6 +375,7 @@ fun GuildScreen(
                 selection = selection,
                 guild = reconciledGuild,
                 guildHallSceneState = guildHallSceneState,
+                activeCharacterClass = activeHero?.wowClass,
                 reducedMotion = reducedMotion,
                 isSceneVisible = isHeaderVisible,
                 onMarkLevelUpSeen = onAcknowledgeGuildHallEvent,
@@ -1470,6 +1473,7 @@ private fun GuildScreenHeaderCard(
     selection: ActiveGuildSelection,
     guild: FollowedGuildRecord?,
     guildHallSceneState: GuildHallSceneState,
+    activeCharacterClass: WowClass?,
     reducedMotion: Boolean,
     isSceneVisible: Boolean = true,
     onMarkLevelUpSeen: (String) -> Unit = {},
@@ -1657,58 +1661,24 @@ private fun GuildScreenHeaderCard(
                                 modifier = Modifier.testTag("guild_last_checked")
                             )
                         }
-                        Surface(
+                        MaruSyncActionButton(
+                            idleLabel = "Sync guild",
+                            syncingLabel = "Syncing…",
+                            doneLabel = "Synced",
+                            isSyncing = isSyncingGuild,
+                            enabled = !isOffline,
+                            activeClass = activeCharacterClass,
+                            reducedMotion = reducedMotion,
+                            buttonSize = MaruSyncButtonSize.COMPACT,
+                            showSuccessOnComplete = false,
+                            stateResetKey = guild.guildKey,
+                            idleContentDescription = "Sync ${guild.name} guild roster",
+                            syncingContentDescription = "Syncing ${guild.name} guild roster",
+                            idleIconTag = "guild_sync_icon_idle",
+                            syncingIconTag = "guild_sync_icon_syncing",
                             onClick = onRefreshGuild,
-                            enabled = !isOffline && !isSyncingGuild,
-                            shape = RoundedCornerShape(999.dp),
-                            color = if (!isOffline && !isSyncingGuild) {
-                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)
-                            } else {
-                                MaterialTheme.colorScheme.surfaceContainerLow
-                            },
-                            border = BorderStroke(
-                                1.dp,
-                                if (!isOffline && !isSyncingGuild) MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)
-                                else MaterialTheme.maruColors.cardBorder
-                            ),
-                            modifier = Modifier
-                                .heightIn(min = 38.dp)
-                                .testTag("guild_header_refresh_btn")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp)
-                            ) {
-                                if (isSyncingGuild) {
-                                    CircularProgressIndicator(
-                                        strokeWidth = 2.dp,
-                                        modifier = Modifier.size(14.dp)
-                                    )
-                                    Text(
-                                        text = "Syncing…",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1
-                                    )
-                                } else {
-                                    Icon(
-                                        imageVector = Icons.Filled.Refresh,
-                                        contentDescription = null,
-                                        tint = if (isOffline) MaterialTheme.maruColors.mutedText else MaterialTheme.colorScheme.onPrimaryContainer,
-                                        modifier = Modifier.size(15.dp)
-                                    )
-                                    Text(
-                                        text = "Sync guild",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = if (isOffline) MaterialTheme.maruColors.mutedText else MaterialTheme.colorScheme.onPrimaryContainer,
-                                        maxLines = 1
-                                    )
-                                }
-                            }
-                        }
+                            modifier = Modifier.testTag("guild_header_refresh_btn")
+                        )
                     }
 
                     if (followedGuilds.size > 1 || (selection.isManuallySelected && selection.verifiedGuildName != null)) {

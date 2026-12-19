@@ -6,6 +6,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.Snapshot
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
@@ -33,6 +35,8 @@ import com.example.data.GuildSnapshot
 import com.example.data.HearthKeepsakeKind
 import com.example.data.HearthKeepsakeRecord
 import com.example.data.SavedArmoryProfileRecord
+import com.example.data.SketchbookMemoryKind
+import com.example.data.SketchbookMemoryRecord
 import com.example.domain.CharacterProfessionEntry
 import com.example.domain.CharacterProfessionProfile
 import com.example.domain.CharacterSourceType
@@ -71,6 +75,9 @@ import com.example.ui.components.ItemPriceHistorySection
 import com.example.ui.components.LocalMaruMascot
 import com.example.ui.components.MarketRadarCard
 import com.example.ui.components.MaruMascotContext
+import com.example.ui.components.MaruSketchbookSheet
+import com.example.ui.components.MaruSyncButtonPhase
+import com.example.ui.components.MaruSyncButtonSemantics
 import com.example.ui.components.deriveCampfireMaruMood
 import com.example.ui.components.deriveGuildFreshnessIntensity
 import com.example.ui.components.hasActiveDealOrSpike
@@ -78,12 +85,14 @@ import com.example.ui.components.isCraftRecipeMaterialsReady
 import com.example.ui.components.isGearSlotRecentlyUpdated
 import com.example.ui.components.isLateNightHour
 import com.example.ui.components.resolveHearthPropMemoryNote
+import com.example.ui.components.resolveMaruSyncButtonPalette
 import com.example.ui.screens.CampfireScreen
 import com.example.ui.screens.GuildScreen
 import com.example.ui.screens.MakeGoldScreen
 import com.example.ui.theme.MaruTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -850,5 +859,234 @@ class MaruVisualPolishTest {
         } finally {
             composeRule.mainClock.autoAdvance = true
         }
+    }
+
+    @Test
+    fun maruSyncButtonPalette_resolvesDistinctClassColorsAndStates() {
+        for (darkTheme in listOf(true, false)) {
+            val shaman = resolveMaruSyncButtonPalette(
+                activeClass = WowClass.SHAMAN,
+                darkTheme = darkTheme,
+                phase = MaruSyncButtonPhase.IDLE,
+                enabled = true
+            )
+            val hunter = resolveMaruSyncButtonPalette(
+                activeClass = WowClass.HUNTER,
+                darkTheme = darkTheme,
+                phase = MaruSyncButtonPhase.IDLE,
+                enabled = true
+            )
+            val priest = resolveMaruSyncButtonPalette(
+                activeClass = WowClass.PRIEST,
+                darkTheme = darkTheme,
+                phase = MaruSyncButtonPhase.IDLE,
+                enabled = true
+            )
+            val fallback = resolveMaruSyncButtonPalette(
+                activeClass = null,
+                darkTheme = darkTheme,
+                phase = MaruSyncButtonPhase.IDLE,
+                enabled = true
+            )
+            val done = resolveMaruSyncButtonPalette(
+                activeClass = WowClass.SHAMAN,
+                darkTheme = darkTheme,
+                phase = MaruSyncButtonPhase.DONE,
+                enabled = true
+            )
+            val disabled = resolveMaruSyncButtonPalette(
+                activeClass = WowClass.SHAMAN,
+                darkTheme = darkTheme,
+                phase = MaruSyncButtonPhase.IDLE,
+                enabled = false
+            )
+
+            assertNotEquals("Shaman and Hunter buttons should differ in dark=$darkTheme", shaman.borderColors, hunter.borderColors)
+            assertNotEquals("Shaman and Priest buttons should differ in dark=$darkTheme", shaman.gradientColors, priest.gradientColors)
+            assertNotEquals("Class-tinted button should differ from hearth fallback in dark=$darkTheme", shaman.borderColors, fallback.borderColors)
+            assertNotEquals("Done state should use semantic emerald rather than class border in dark=$darkTheme", shaman.borderColors, done.borderColors)
+            assertNotEquals("Disabled state should mute class fill in dark=$darkTheme", shaman.gradientColors, disabled.gradientColors)
+
+            // Every WoW class resolves a complete 3-stop fill and 2-stop border
+            WowClass.entries.forEach { wowClass ->
+                val palette = resolveMaruSyncButtonPalette(
+                    activeClass = wowClass,
+                    darkTheme = darkTheme,
+                    phase = MaruSyncButtonPhase.IDLE,
+                    enabled = true
+                )
+                assertEquals(3, palette.gradientColors.size)
+                assertEquals(2, palette.borderColors.size)
+                assertNotEquals(palette.gradientColors[1], palette.contentColor)
+            }
+        }
+    }
+
+    @Test
+    fun unifiedSyncButton_usesActiveClassAccentOnCampfire() {
+        val drug = sampleHero()
+        val wita = drug.copy(id = "hero_wita", name = "Wita", wowClass = WowClass.PRIEST, spec = "Holy", level = 20)
+        var activeHero by mutableStateOf(drug)
+
+        composeRule.setContent {
+            MaruTheme(darkTheme = true, activeClass = activeHero.wowClass, useClassColor = true) {
+                CompositionLocalProvider(LocalMaruMascot provides MaruMascotContext(activeHero.wowClass, true)) {
+                    CampfireScreen(
+                        uiState = MaruUiState(
+                            activeCharacter = activeHero,
+                            characters = listOf(drug, wita),
+                            campfireMemory = CampfireMemory(activeHero, null, anchorMs - 2L * hourMs, null)
+                        ),
+                        onNavigateTab = {},
+                        onOpenGold = {},
+                        onPreviewFixInSim = { _, _ -> },
+                        onInspectMarketItem = {},
+                        onOpenQuickPriceCheck = {},
+                        onSync = {},
+                        reducedMotionOverride = true,
+                        isOfflineOverride = false,
+                        nowMs = anchorMs
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("campfire_header_sync_all")
+            .assert(SemanticsMatcher.expectValue(MaruSyncButtonSemantics.classAccent, "shaman"))
+
+        composeRule.runOnIdle { activeHero = wita }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("campfire_header_sync_all")
+            .assert(SemanticsMatcher.expectValue(MaruSyncButtonSemantics.classAccent, "priest"))
+    }
+
+    @Test
+    fun unifiedSyncButton_usesActiveClassAccentOnGuildAndRespectsOfflineState() {
+        val drug = sampleHero()
+        val wita = drug.copy(id = "hero_wita", name = "Wita", wowClass = WowClass.PRIEST, spec = "Holy", level = 20)
+        var activeHero by mutableStateOf(wita)
+        var offline by mutableStateOf(false)
+
+        val guildSlug = "people-centered-violence"
+        val guildKey = GuildLedger.guildKey(WowRegion.EU, guildSlug)
+        val guildProfile = SavedArmoryProfileRecord(
+            armoryUrl = GuildLedger.canonicalCharacterUrl(WowRegion.EU, "wita"),
+            locale = "en-us",
+            characterId = wita.id,
+            cachedCharacter = wita,
+            guildName = "People Centered Violence"
+        )
+        val guildSnap = GuildSnapshot(
+            guildKey = guildKey,
+            slug = guildSlug,
+            name = "People Centered Violence",
+            region = WowRegion.EU,
+            faction = WowFaction.HORDE,
+            ruleset = WowRuleset.Normal,
+            memberCount = 2,
+            members = listOf(
+                GuildRosterMemberSnapshot("drug", "Drug", 56, WowClass.SHAMAN, 0, "Leader", lastSeenEpochMs = anchorMs - hourMs),
+                GuildRosterMemberSnapshot("wita", "Wita", 20, WowClass.PRIEST, 2, "Member", lastSeenEpochMs = anchorMs - hourMs)
+            ),
+            observedAtEpochMs = anchorMs - hourMs,
+            guildUrl = GuildLedger.canonicalGuildUrl(WowRegion.EU, guildSlug)
+        )
+        val guildRecord = GuildLedger.recordSync(null, guildSnap).copy(lastCheckedAtEpochMs = anchorMs - hourMs)
+
+        composeRule.setContent {
+            MaruTheme(darkTheme = true, activeClass = activeHero.wowClass, useClassColor = true) {
+                GuildScreen(
+                    uiState = MaruUiState(
+                        activeCharacter = activeHero,
+                        characters = listOf(drug, wita),
+                        savedArmoryProfile = guildProfile,
+                        followedGuilds = listOf(guildRecord)
+                    ),
+                    searchQuery = "",
+                    onSearchQueryChange = {},
+                    nearLevelOnly = false,
+                    onNearLevelOnlyChange = {},
+                    onFollowGuild = { _, _, _ -> },
+                    onSyncGuild = {},
+                    onSelectManualGuild = {},
+                    onInspectGuildmate = { _, _, _ -> },
+                    onOpenArmory = {},
+                    isOfflineOverride = offline,
+                    nowMs = anchorMs
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("guild_header_refresh_btn")
+            .assertIsDisplayed()
+            .assertIsEnabled()
+            .assertTextContains("Sync guild", substring = true)
+            .assert(SemanticsMatcher.expectValue(MaruSyncButtonSemantics.classAccent, "priest"))
+        composeRule.onNodeWithTag("guild_sync_icon_idle", useUnmergedTree = true).assertIsDisplayed()
+
+        composeRule.runOnIdle { activeHero = drug }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("guild_header_refresh_btn")
+            .assert(SemanticsMatcher.expectValue(MaruSyncButtonSemantics.classAccent, "shaman"))
+
+        composeRule.runOnIdle { offline = true }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("guild_header_refresh_btn").assertIsNotEnabled()
+    }
+
+    @Test
+    fun sketchbookSheet_sharesChronicleSnapshotAndHeaderStylingWithGuildLedger() {
+        val drug = sampleHero()
+        val memory = SketchbookMemoryRecord(
+            id = "mem_level_42",
+            characterId = drug.id,
+            characterKey = CampfireMemory.key(drug),
+            characterName = drug.name,
+            wowClass = drug.wowClass,
+            observedAtEpochMs = anchorMs - hourMs,
+            kind = SketchbookMemoryKind.LEVEL_UP,
+            headline = "Drug reached Level 42",
+            caption = "Steady progress across the wilds."
+        )
+        val keepsake = HearthKeepsakeRecord(
+            id = "ks_mount_40",
+            kind = HearthKeepsakeKind.LEVEL_40_BRIDLE,
+            title = "Road-Worn Bridle",
+            story = "First mount earned at level 40.",
+            characterId = drug.id,
+            characterName = drug.name,
+            earnedAtEpochMs = anchorMs - dayMs
+        )
+
+        composeRule.setContent {
+            MaruTheme(darkTheme = true, activeClass = drug.wowClass, useClassColor = true) {
+                MaruSketchbookSheet(
+                    memories = listOf(memory),
+                    activeCharacter = drug,
+                    marketItems = emptyMap(),
+                    marketPoolLabel = "EU Normal · Horde",
+                    nowMs = anchorMs,
+                    reducedMotion = true,
+                    onInspectGearSketch = {},
+                    keepsakes = listOf(keepsake),
+                    onDismiss = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("sketchbook_sheet").assertIsDisplayed()
+        composeRule.onNodeWithTag("sketchbook_close_btn").assertIsDisplayed()
+        composeRule.onNodeWithTag("sketchbook_snapshot_card")
+            .assertIsDisplayed()
+            .assertTextContains("1 / ${HearthKeepsakeKind.entries.size} keepsakes", substring = true)
+        composeRule.onNodeWithTag("sketchbook_lazy_list")
+            .performScrollToNode(hasTestTag("hearth_table_keepsakes_header"))
+        composeRule.onNodeWithTag("hearth_table_keepsakes_header")
+            .assertIsDisplayed()
+            .assertTextContains("1 / ${HearthKeepsakeKind.entries.size} unlocked", substring = true)
     }
 }

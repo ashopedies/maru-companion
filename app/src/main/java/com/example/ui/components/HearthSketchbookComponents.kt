@@ -10,6 +10,8 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -42,6 +44,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -58,8 +61,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.HearthCompanion
 import com.example.data.HearthKeepsakeCategory
@@ -172,6 +177,241 @@ internal fun keepsakeUnlockTriggerLabel(keepsake: HearthKeepsakeRecord): String 
 }
 
 /**
+ * Shared Chronicle sheet header used by both Campfire's [MaruSketchbookSheet] and Guild's
+ * [GuildLedgerSheet] so both tabs share one cohesive visual system.
+ */
+@Composable
+internal fun HearthChronicleSheetHeader(
+    title: String,
+    subtitle: String,
+    closeContentDescription: String,
+    closeButtonTag: String,
+    onDismiss: () -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier.weight(1f)
+        ) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f))
+                    .border(
+                        width = 1.dp,
+                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.36f),
+                        shape = RoundedCornerShape(10.dp)
+                    )
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.AutoStories,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(19.dp)
+                )
+            }
+            Column {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+        IconButton(
+            onClick = onDismiss,
+            modifier = Modifier.testTag(closeButtonTag)
+        ) {
+            Icon(
+                imageVector = Icons.Filled.Close,
+                contentDescription = closeContentDescription
+            )
+        }
+    }
+}
+
+/**
+ * Shared top snapshot card used by both [GuildLedgerSheet] and [MaruSketchbookSheet] to give
+ * consistent surface warmth, primary-tinted borders, header pill badge, and progress bar rhythm.
+ */
+@Composable
+internal fun HearthChronicleSnapshotCard(
+    title: String,
+    badgeText: String,
+    progressFraction: Float,
+    modifier: Modifier = Modifier,
+    subtitle: String? = null,
+    footerCaption: String? = null,
+    compact: Boolean = false
+) {
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.44f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.42f)),
+        modifier = modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(
+                horizontal = if (compact) 14.dp else 16.dp,
+                vertical = if (compact) 10.dp else 16.dp
+            ),
+            verticalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = title,
+                    style = if (compact) MaterialTheme.typography.titleSmall else MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .weight(1f, fill = false)
+                        .padding(end = 8.dp)
+                )
+                HearthMetaPill(
+                    text = badgeText,
+                    tint = MaterialTheme.colorScheme.primary
+                )
+            }
+
+            subtitle?.takeIf { it.isNotBlank() }?.let { meta ->
+                Text(
+                    text = meta,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            LinearProgressIndicator(
+                progress = { progressFraction.coerceIn(0f, 1f) },
+                color = MaterialTheme.colorScheme.primary,
+                trackColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.72f),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(5.dp)
+                    .clip(RoundedCornerShape(999.dp))
+            )
+
+            footerCaption?.takeIf { it.isNotBlank() }?.let { caption ->
+                Text(
+                    text = caption,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.maruColors.mutedText
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Shared section divider + heading rhythm used by both [GuildLedgerSheet] and [MaruSketchbookSheet].
+ */
+@Composable
+internal fun HearthChronicleSectionHeader(
+    title: String,
+    subtitle: String,
+    trailingCount: String? = null,
+    trailingPillText: String? = null,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(top = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        HorizontalDivider(
+            modifier = Modifier.padding(bottom = 4.dp),
+            color = MaterialTheme.maruColors.cardBorder
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier
+                    .weight(1f, fill = false)
+                    .padding(end = 8.dp)
+            )
+            when {
+                trailingPillText != null -> HearthMetaPill(
+                    text = trailingPillText,
+                    tint = MaterialTheme.colorScheme.primary
+                )
+                trailingCount != null -> Text(
+                    text = trailingCount,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontFamily = maruTabularFontFamily(),
+                    color = MaterialTheme.maruColors.mutedText
+                )
+            }
+        }
+        Text(
+            text = subtitle,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+}
+
+/**
+ * Shared warm empty-page card for [GuildLedgerSheet] and [MaruSketchbookSheet].
+ */
+@Composable
+internal fun HearthChronicleEmptyCard(
+    title: String,
+    body: String,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.34f),
+        border = BorderStroke(1.dp, MaterialTheme.maruColors.cardBorder),
+        modifier = modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Text(
+                text = body,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+/**
  * Maru's automatic Sketchbook sheet: displays dated pages from the shared hearth while attributing
  * each sketch to the exact character, profession, or vault that produced it, alongside unlocked
  * Hearth Table Keepsakes and why each keepsake unlocked.
@@ -262,41 +502,13 @@ fun MaruSketchbookSheet(
                 .testTag("maru_sketchbook_sheet"),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.AutoStories,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary
-                    )
-                    Column {
-                        Text(
-                            text = "Maru's Sketchbook",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = "Automatic pages & hearth keepsakes",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-                IconButton(
-                    onClick = onDismiss,
-                    modifier = Modifier.testTag("close_sketchbook_sheet")
-                ) {
-                    Icon(Icons.Filled.Close, contentDescription = "Close sketchbook")
-                }
-            }
+            HearthChronicleSheetHeader(
+                title = "Maru's Sketchbook",
+                subtitle = "Automatic pages & hearth keepsakes",
+                closeContentDescription = "Close sketchbook",
+                closeButtonTag = "close_sketchbook_sheet",
+                onDismiss = onDismiss
+            )
 
             if (memories.isNotEmpty() || keepsakes.isNotEmpty()) {
                 FlowRow(
@@ -339,6 +551,16 @@ fun MaruSketchbookSheet(
                 }
             }
 
+            val unlockedByKind = remember(visibleKeepsakes) {
+                visibleKeepsakes.associateBy { it.kind }
+            }
+            val totalKinds = HearthKeepsakeKind.entries.size
+            val keepsakeProgress = if (totalKinds > 0) {
+                unlockedByKind.size.toFloat() / totalKinds.toFloat()
+            } else {
+                0f
+            }
+
             LazyColumn(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -347,32 +569,31 @@ fun MaruSketchbookSheet(
                 contentPadding = PaddingValues(bottom = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
+                item(key = "sketchbook_snapshot_card") {
+                    val snapshotTitle = if (filterByActiveHero && activeCharacter != null) {
+                        activeCharacter.name
+                    } else {
+                        activeCharacter?.let { "${it.name} · Shared Hearth" } ?: "Shared Hearth"
+                    }
+                    val pagesLabel = "${visibleMemories.size} sketch page${if (visibleMemories.size == 1) "" else "s"}"
+                    val keepsakesLabel = "${visibleKeepsakes.size} keepsake${if (visibleKeepsakes.size == 1) "" else "s"} logged"
+                    HearthChronicleSnapshotCard(
+                        title = snapshotTitle,
+                        badgeText = "${unlockedByKind.size} / $totalKinds keepsakes",
+                        progressFraction = keepsakeProgress,
+                        footerCaption = "$pagesLabel · $keepsakesLabel",
+                        compact = true,
+                        modifier = Modifier.testTag("sketchbook_snapshot_card")
+                    )
+                }
+
                 if (visibleMemories.isEmpty() && visibleKeepsakes.isEmpty()) {
                     item(key = "sketchbook_empty") {
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f),
-                            border = BorderStroke(1.dp, MaterialTheme.maruColors.cardBorder),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("sketchbook_empty")
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(16.dp),
-                                verticalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                Text(
-                                    text = "Blank pages waiting for your next session",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                                Text(
-                                    text = "Maru automatically sketches gear swaps, level-ups, profession milestones, keepsakes, and fresh vault snapshots here.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
+                        HearthChronicleEmptyCard(
+                            title = "Blank pages waiting for your next session",
+                            body = "Maru automatically sketches gear swaps, level-ups, profession milestones, keepsakes, and fresh vault snapshots here.",
+                            modifier = Modifier.testTag("sketchbook_empty")
+                        )
                     }
                 } else if (visibleMemories.isNotEmpty() && !showAllPages && currentMemory != null) {
                     item(key = "sketchbook_pager_controls") {
@@ -708,43 +929,15 @@ fun MaruSketchbookSheet(
                     }
                 }
 
-                val unlockedByKind = visibleKeepsakes.associateBy { it.kind }
-                val totalKinds = HearthKeepsakeKind.entries.size
-
                 item(key = "hearth_table_keepsakes_header") {
-                    Column(
+                    HearthChronicleSectionHeader(
+                        title = "Hearth Keepsakes",
+                        subtitle = "Permanent relics unlocked by Level 20/40/60, 300/300 professions, and Epic gear",
+                        trailingPillText = "${unlockedByKind.size} / $totalKinds unlocked",
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = if (visibleMemories.isNotEmpty() || visibleKeepsakes.isEmpty()) 6.dp else 0.dp)
-                            .testTag("sketchbook_keepsakes_section"),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        HorizontalDivider(
-                            modifier = Modifier.padding(bottom = 6.dp),
-                            color = MaterialTheme.maruColors.cardBorder
-                        )
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = "Hearth Keepsakes",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            HearthMetaPill(
-                                text = "${unlockedByKind.size} / $totalKinds unlocked",
-                                tint = MaterialTheme.colorScheme.primary
-                            )
-                        }
-                        Text(
-                            text = "Permanent relics unlocked by Level 20/40/60, 300/300 professions, and Epic gear",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
+                            .padding(top = if (visibleMemories.isNotEmpty() || visibleKeepsakes.isEmpty()) 4.dp else 0.dp)
+                            .testTag("sketchbook_keepsakes_section")
+                    )
                 }
 
                 HearthKeepsakeCategory.entries.forEach { category ->
@@ -803,7 +996,7 @@ fun MaruSketchbookSheet(
                                 width = if (isNew) 1.25.dp else 1.dp,
                                 color = when {
                                     isNew -> MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)
-                                    isUnlocked -> MaterialTheme.maruColors.cardBorder
+                                    isUnlocked -> MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
                                     else -> MaterialTheme.maruColors.cardBorder.copy(alpha = 0.55f)
                                 }
                             ),
