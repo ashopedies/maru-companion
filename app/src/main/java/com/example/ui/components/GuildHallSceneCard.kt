@@ -819,7 +819,8 @@ fun GuildHallSceneCard(
         ModalBottomSheet(
             onDismissRequest = { showAchievementsSheet = false },
             sheetState = sheetState,
-            containerColor = MaterialTheme.colorScheme.surface
+            containerColor = MaterialTheme.colorScheme.surface,
+            tonalElevation = 0.dp
         ) {
             GuildLedgerSheet(
                 ledgerSummary = sceneState.ledgerSummary,
@@ -906,19 +907,21 @@ private fun GuildHallTrophyPill(
     totalCount: Int,
     onClick: () -> Unit
 ) {
+    val palette = rememberHearthChroniclePalette()
     val hasUnlocked = unlockedCount > 0
-    val pillShape = RoundedCornerShape(10.dp)
-    Surface(
-        shape = pillShape,
-        color = GuildHallUmberDark.copy(alpha = 0.80f),
-        border = BorderStroke(
-            width = 0.85.dp,
-            color = if (hasUnlocked) {
-                GuildHallGoldRim.copy(alpha = 0.58f)
-            } else {
-                Color.White.copy(alpha = 0.18f)
-            }
-        ),
+    val pillShape = RoundedCornerShape(ChronicleBadgeCornerRadius)
+    HearthChronicleBadgeChip(
+        text = "$unlockedCount/$totalCount",
+        leadingIcon = Icons.Filled.AutoStories,
+        leadingIconTint = if (hasUnlocked) palette.accentText else Color(0xFFB5A38C),
+        tint = if (hasUnlocked) palette.accentText else Color(0xFFD8C8B2),
+        containerColor = GuildHallUmberDark.copy(alpha = 0.86f),
+        borderColor = if (hasUnlocked) {
+            palette.pillBorder
+        } else {
+            Color.White.copy(alpha = 0.18f)
+        },
+        tabular = true,
         modifier = Modifier
             .clip(pillShape)
             .clickable(
@@ -931,29 +934,7 @@ private fun GuildHallTrophyPill(
                 contentDescription = "Guild Ledger: $unlockedCount of $totalCount unlocked"
             }
             .testTag("guild_hall_trophy_pill")
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.5.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp)
-        ) {
-            Icon(
-                imageVector = Icons.Filled.AutoStories,
-                contentDescription = null,
-                tint = if (hasUnlocked) GuildHallLanternCore else Color(0xFFB5A38C),
-                modifier = Modifier.size(13.dp)
-            )
-            Text(
-                text = "$unlockedCount/$totalCount",
-                style = MaterialTheme.typography.labelSmall.copy(
-                    fontFamily = maruTabularFontFamily()
-                ),
-                color = if (hasUnlocked) GuildHallLanternCore else Color(0xFFD8C8B2),
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1
-            )
-        }
-    }
+    )
 }
 
 /**
@@ -1200,6 +1181,8 @@ private fun GuildLedgerEntryRow(
         shape = RoundedCornerShape(14.dp),
         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.36f),
         border = BorderStroke(1.dp, MaterialTheme.maruColors.cardBorder),
+        tonalElevation = 0.dp,
+        shadowElevation = 0.dp,
         modifier = Modifier
             .fillMaxWidth()
             .testTag("guild_ledger_entry_${entry.id}")
@@ -1213,7 +1196,7 @@ private fun GuildLedgerEntryRow(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                HearthMetaPill(
+                HearthChronicleBadgeChip(
                     text = entry.badgeLabel,
                     tint = badgeTint,
                     containerColor = badgeContainer,

@@ -66,6 +66,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsPropertyKey
 import androidx.compose.ui.semantics.semantics
@@ -229,14 +230,17 @@ internal val ChronicleSheetHorizontalPadding = 20.dp
 internal val ChronicleSheetTopPadding = 6.dp
 internal val ChronicleSheetSectionSpacing = 10.dp
 internal val ChronicleSheetBottomPadding = 16.dp
+internal val ChronicleBadgeCornerRadius = 8.dp
+internal val ChronicleBadgeBorderWidth = 1.dp
 
 /**
  * Test-only semantics keys verifying that Campfire's Sketchbook and Guild's Ledger
- * share the exact same Chronicle book token system and trigger styling.
+ * share the exact same Chronicle book token system, badge chip primitive, and trigger styling.
  */
 internal object HearthChronicleSemantics {
     val bookChrome = SemanticsPropertyKey<String>("hearthChronicleBookChrome")
     val triggerStyle = SemanticsPropertyKey<String>("hearthChronicleTriggerStyle")
+    val badgeStyle = SemanticsPropertyKey<String>("hearthChronicleBadgeStyle")
 }
 
 @Immutable
@@ -260,8 +264,8 @@ internal data class HearthChroniclePalette(
 
 /**
  * Resolves the unified warm Hearth Chronicle amber-gold palette shared across:
- * - [MaruSketchbookSheet] & [GuildLedgerSheet] (header emblem, snapshot card, bordered pills, milestone rows)
- * - Campfire's `Sketchbook` trigger bar & Guild's `5/12` ledger pill
+ * - [MaruSketchbookSheet] & [GuildLedgerSheet] (header emblem, snapshot card, bordered chips, milestone rows)
+ * - Campfire's `Sketchbook` trigger bar & `New` badge chip + Guild's `5/12` ledger badge chip
  */
 @Composable
 internal fun rememberHearthChroniclePalette(): HearthChroniclePalette {
@@ -275,18 +279,18 @@ internal fun rememberHearthChroniclePalette(): HearthChroniclePalette {
             HearthChroniclePalette(
                 accent = goldRim,
                 accentText = lanternGold,
-                iconBadgeContainer = Color(0xFF281F15),
-                iconBadgeBorder = goldRim.copy(alpha = 0.52f),
-                pillContainer = Color(0xFF2A2016),
-                pillBorder = goldRim.copy(alpha = 0.50f),
+                iconBadgeContainer = Color(0xFF241C14),
+                iconBadgeBorder = goldRim.copy(alpha = 0.48f),
+                pillContainer = Color(0xFF231B13),
+                pillBorder = goldRim.copy(alpha = 0.46f),
                 mutedPillContainer = mutedText.copy(alpha = 0.12f),
                 mutedPillBorder = cardBorder.copy(alpha = 0.72f),
                 snapshotBorder = goldRim.copy(alpha = 0.44f),
                 unlockedCardBorder = goldRim.copy(alpha = 0.36f),
                 newCardBorder = goldRim.copy(alpha = 0.72f),
                 lockedCardBorder = cardBorder.copy(alpha = 0.58f),
-                triggerContainer = Color(0xFF1F1914),
-                triggerBorder = goldRim.copy(alpha = 0.48f),
+                triggerContainer = Color(0xFF1D1712),
+                triggerBorder = goldRim.copy(alpha = 0.44f),
                 dividerColor = cardBorder.copy(alpha = 0.72f)
             )
         } else {
@@ -308,6 +312,62 @@ internal fun rememberHearthChroniclePalette(): HearthChroniclePalette {
                 triggerContainer = Color(0xFFF9F2E7),
                 triggerBorder = bronzeGold.copy(alpha = 0.44f),
                 dividerColor = cardBorder.copy(alpha = 0.78f)
+            )
+        }
+    }
+}
+
+/**
+ * Unified Chronicle badge/chip primitive (`8.dp` corner radius, `1.dp` border, `labelSmall` SemiBold,
+ * muted warm surface tint) shared across Campfire's `New` badge, Guild's `5/12` ledger pill,
+ * and every count/status badge inside [MaruSketchbookSheet] and [GuildLedgerSheet].
+ */
+@Composable
+internal fun HearthChronicleBadgeChip(
+    text: String,
+    tint: Color,
+    containerColor: Color,
+    borderColor: Color,
+    modifier: Modifier = Modifier,
+    leadingIcon: ImageVector? = null,
+    leadingIconTint: Color = tint,
+    tabular: Boolean = false
+) {
+    val chipShape = RoundedCornerShape(ChronicleBadgeCornerRadius)
+    Surface(
+        shape = chipShape,
+        color = containerColor,
+        border = BorderStroke(ChronicleBadgeBorderWidth, borderColor),
+        tonalElevation = 0.dp,
+        shadowElevation = 0.dp,
+        modifier = modifier.semantics {
+            this[HearthChronicleSemantics.badgeStyle] = "chronicle_chip_v1"
+        }
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            if (leadingIcon != null) {
+                Icon(
+                    imageVector = leadingIcon,
+                    contentDescription = null,
+                    tint = leadingIconTint,
+                    modifier = Modifier.size(13.dp)
+                )
+            }
+            Text(
+                text = text,
+                style = if (tabular) {
+                    MaterialTheme.typography.labelSmall.copy(fontFamily = maruTabularFontFamily())
+                } else {
+                    MaterialTheme.typography.labelSmall
+                },
+                color = tint,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
     }
@@ -409,6 +469,8 @@ internal fun HearthChronicleSnapshotCard(
         shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.44f),
         border = BorderStroke(1.dp, palette.snapshotBorder),
+        tonalElevation = 0.dp,
+        shadowElevation = 0.dp,
         modifier = modifier.fillMaxWidth()
     ) {
         Column(
@@ -431,7 +493,7 @@ internal fun HearthChronicleSnapshotCard(
                         .weight(1f, fill = false)
                         .padding(end = 8.dp)
                 )
-                HearthMetaPill(
+                HearthChronicleBadgeChip(
                     text = badgeText,
                     tint = palette.accentText,
                     containerColor = palette.pillContainer,
@@ -509,14 +571,14 @@ internal fun HearthChronicleSectionHeader(
                     .padding(end = 8.dp)
             )
             when {
-                trailingPillText != null -> HearthMetaPill(
+                trailingPillText != null -> HearthChronicleBadgeChip(
                     text = trailingPillText,
                     tint = palette.accentText,
                     containerColor = palette.pillContainer,
                     borderColor = palette.pillBorder,
                     tabular = true
                 )
-                trailingCount != null -> HearthMetaPill(
+                trailingCount != null -> HearthChronicleBadgeChip(
                     text = trailingCount,
                     tint = MaterialTheme.maruColors.mutedText,
                     containerColor = palette.mutedPillContainer,
@@ -552,6 +614,7 @@ internal fun HearthChronicleMilestoneCard(
     isNew: Boolean = false,
     statusPillTag: String? = null,
     primaryMetaTag: String? = null,
+    primaryMetaMuted: Boolean = false,
     secondaryProgressLabel: String? = null,
     secondaryProgressLabelTag: String? = null,
     secondaryProgressMuted: Boolean = false,
@@ -616,7 +679,7 @@ internal fun HearthChronicleMilestoneCard(
                             .weight(1f)
                             .padding(end = 6.dp)
                     )
-                    HearthMetaPill(
+                    HearthChronicleBadgeChip(
                         text = statusLabel,
                         tint = if (isUnlocked || isNew) palette.accentText else MaterialTheme.maruColors.mutedText,
                         containerColor = if (isUnlocked || isNew) palette.pillContainer else palette.mutedPillContainer,
@@ -632,12 +695,10 @@ internal fun HearthChronicleMilestoneCard(
                             fontFamily = maruTabularFontFamily()
                         ),
                         fontWeight = FontWeight.SemiBold,
-                        color = if (isUnlocked) {
-                            palette.accentText
-                        } else if (secondaryProgressLabel != null) {
-                            MaterialTheme.maruColors.mutedText
-                        } else {
-                            MaterialTheme.colorScheme.onSurface
+                        color = when {
+                            isUnlocked -> palette.accentText
+                            primaryMetaMuted || secondaryProgressLabel != null -> MaterialTheme.maruColors.mutedText
+                            else -> MaterialTheme.colorScheme.onSurface
                         },
                         modifier = if (primaryMetaTag != null) Modifier.testTag(primaryMetaTag) else Modifier
                     )
@@ -710,6 +771,8 @@ internal fun HearthChronicleMilestoneCard(
             shape = RoundedCornerShape(14.dp),
             color = cardColor,
             border = cardBorder,
+            tonalElevation = 0.dp,
+            shadowElevation = 0.dp,
             modifier = modifier.fillMaxWidth()
         ) {
             rowBody()
@@ -719,6 +782,8 @@ internal fun HearthChronicleMilestoneCard(
             shape = RoundedCornerShape(14.dp),
             color = cardColor,
             border = cardBorder,
+            tonalElevation = 0.dp,
+            shadowElevation = 0.dp,
             modifier = modifier.fillMaxWidth()
         ) {
             rowBody()
@@ -739,6 +804,8 @@ internal fun HearthChronicleEmptyCard(
         shape = RoundedCornerShape(14.dp),
         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.34f),
         border = BorderStroke(1.dp, MaterialTheme.maruColors.cardBorder),
+        tonalElevation = 0.dp,
+        shadowElevation = 0.dp,
         modifier = modifier.fillMaxWidth()
     ) {
         Column(
@@ -850,7 +917,8 @@ fun MaruSketchbookSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = MaterialTheme.colorScheme.surface
+        containerColor = MaterialTheme.colorScheme.surface,
+        tonalElevation = 0.dp
     ) {
         Column(
             modifier = Modifier
@@ -870,74 +938,6 @@ fun MaruSketchbookSheet(
                 closeButtonTag = "close_sketchbook_sheet",
                 onDismiss = onDismiss
             )
-
-            if (memories.isNotEmpty() || keepsakes.isNotEmpty()) {
-                FlowRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    if (activeCharacter != null) {
-                        val totalAll = memories.size + keepsakes.size
-                        FilterChip(
-                            selected = !filterByActiveHero,
-                            onClick = { filterByActiveHero = false },
-                            label = { Text("All hearth ($totalAll)") },
-                            colors = chronicleChipColors,
-                            border = FilterChipDefaults.filterChipBorder(
-                                enabled = true,
-                                selected = !filterByActiveHero,
-                                borderColor = MaterialTheme.maruColors.cardBorder,
-                                selectedBorderColor = chroniclePalette.pillBorder,
-                                borderWidth = 1.dp,
-                                selectedBorderWidth = 1.dp
-                            ),
-                            modifier = Modifier.testTag("sketchbook_filter_all")
-                        )
-                        val heroCount = memories.count { it.characterId == activeCharacter.id } +
-                            keepsakes.count { it.characterId == activeCharacter.id }
-                        FilterChip(
-                            selected = filterByActiveHero,
-                            onClick = { filterByActiveHero = true },
-                            label = { Text("${activeCharacter.name} ($heroCount)") },
-                            colors = chronicleChipColors,
-                            border = FilterChipDefaults.filterChipBorder(
-                                enabled = true,
-                                selected = filterByActiveHero,
-                                borderColor = MaterialTheme.maruColors.cardBorder,
-                                selectedBorderColor = chroniclePalette.pillBorder,
-                                borderWidth = 1.dp,
-                                selectedBorderWidth = 1.dp
-                            ),
-                            modifier = Modifier.testTag("sketchbook_filter_hero")
-                        )
-                    }
-                    if (memories.isNotEmpty()) {
-                        FilterChip(
-                            selected = showAllPages,
-                            onClick = { showAllPages = !showAllPages },
-                            leadingIcon = {
-                                Icon(
-                                    imageVector = Icons.Filled.ViewAgenda,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(15.dp)
-                                )
-                            },
-                            label = { Text(if (showAllPages) "Single page" else "All pages") },
-                            colors = chronicleChipColors,
-                            border = FilterChipDefaults.filterChipBorder(
-                                enabled = true,
-                                selected = showAllPages,
-                                borderColor = MaterialTheme.maruColors.cardBorder,
-                                selectedBorderColor = chroniclePalette.pillBorder,
-                                borderWidth = 1.dp,
-                                selectedBorderWidth = 1.dp
-                            ),
-                            modifier = Modifier.testTag("sketchbook_view_mode_toggle")
-                        )
-                    }
-                }
-            }
 
             val unlockedByKind = remember(visibleKeepsakes) {
                 visibleKeepsakes.associateBy { it.kind }
@@ -979,6 +979,80 @@ fun MaruSketchbookSheet(
                         footerCaption = "$pagesLabel · $keepsakesLabel",
                         modifier = Modifier.testTag("sketchbook_snapshot_card")
                     )
+                }
+
+                if (memories.isNotEmpty() || keepsakes.isNotEmpty()) {
+                    item(key = "sketchbook_filter_controls") {
+                        val chipShape = RoundedCornerShape(ChronicleBadgeCornerRadius)
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            if (activeCharacter != null) {
+                                val totalAll = memories.size + keepsakes.size
+                                FilterChip(
+                                    selected = !filterByActiveHero,
+                                    onClick = { filterByActiveHero = false },
+                                    shape = chipShape,
+                                    label = { Text("All hearth ($totalAll)") },
+                                    colors = chronicleChipColors,
+                                    border = FilterChipDefaults.filterChipBorder(
+                                        enabled = true,
+                                        selected = !filterByActiveHero,
+                                        borderColor = MaterialTheme.maruColors.cardBorder,
+                                        selectedBorderColor = chroniclePalette.pillBorder,
+                                        borderWidth = ChronicleBadgeBorderWidth,
+                                        selectedBorderWidth = ChronicleBadgeBorderWidth
+                                    ),
+                                    modifier = Modifier.testTag("sketchbook_filter_all")
+                                )
+                                val heroCount = memories.count { it.characterId == activeCharacter.id } +
+                                    keepsakes.count { it.characterId == activeCharacter.id }
+                                FilterChip(
+                                    selected = filterByActiveHero,
+                                    onClick = { filterByActiveHero = true },
+                                    shape = chipShape,
+                                    label = { Text("${activeCharacter.name} ($heroCount)") },
+                                    colors = chronicleChipColors,
+                                    border = FilterChipDefaults.filterChipBorder(
+                                        enabled = true,
+                                        selected = filterByActiveHero,
+                                        borderColor = MaterialTheme.maruColors.cardBorder,
+                                        selectedBorderColor = chroniclePalette.pillBorder,
+                                        borderWidth = ChronicleBadgeBorderWidth,
+                                        selectedBorderWidth = ChronicleBadgeBorderWidth
+                                    ),
+                                    modifier = Modifier.testTag("sketchbook_filter_hero")
+                                )
+                            }
+                            if (memories.isNotEmpty()) {
+                                FilterChip(
+                                    selected = showAllPages,
+                                    onClick = { showAllPages = !showAllPages },
+                                    shape = chipShape,
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Filled.ViewAgenda,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(15.dp)
+                                        )
+                                    },
+                                    label = { Text(if (showAllPages) "Single page" else "All pages") },
+                                    colors = chronicleChipColors,
+                                    border = FilterChipDefaults.filterChipBorder(
+                                        enabled = true,
+                                        selected = showAllPages,
+                                        borderColor = MaterialTheme.maruColors.cardBorder,
+                                        selectedBorderColor = chroniclePalette.pillBorder,
+                                        borderWidth = ChronicleBadgeBorderWidth,
+                                        selectedBorderWidth = ChronicleBadgeBorderWidth
+                                    ),
+                                    modifier = Modifier.testTag("sketchbook_view_mode_toggle")
+                                )
+                            }
+                        }
+                    }
                 }
 
                 if (visibleMemories.isEmpty() && visibleKeepsakes.isEmpty()) {
@@ -1096,6 +1170,8 @@ fun MaruSketchbookSheet(
                                         MaterialTheme.maruColors.cardBorder
                                     }
                                 ),
+                                tonalElevation = 0.dp,
+                                shadowElevation = 0.dp,
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .testTag("sketchbook_memory_${mem.id}")
@@ -1109,7 +1185,7 @@ fun MaruSketchbookSheet(
                                         horizontalArrangement = Arrangement.SpaceBetween,
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        HearthMetaPill(
+                                        HearthChronicleBadgeChip(
                                             text = mem.characterName,
                                             tint = chroniclePalette.accentText,
                                             containerColor = chroniclePalette.pillContainer,
@@ -1286,6 +1362,8 @@ fun MaruSketchbookSheet(
                                     MaterialTheme.maruColors.cardBorder
                                 }
                             ),
+                            tonalElevation = 0.dp,
+                            shadowElevation = 0.dp,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("sketchbook_index_${mem.id}")
@@ -1299,7 +1377,7 @@ fun MaruSketchbookSheet(
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    HearthMetaPill(
+                                    HearthChronicleBadgeChip(
                                         text = mem.characterName,
                                         tint = chroniclePalette.accentText,
                                         containerColor = chroniclePalette.pillContainer,
@@ -1355,7 +1433,7 @@ fun MaruSketchbookSheet(
                                 fontWeight = FontWeight.Bold,
                                 color = chroniclePalette.accentText
                             )
-                            HearthMetaPill(
+                            HearthChronicleBadgeChip(
                                 text = "$categoryUnlockedCount / ${categoryKinds.size}",
                                 tint = if (categoryUnlockedCount > 0) chroniclePalette.accentText else MaterialTheme.maruColors.mutedText,
                                 containerColor = if (categoryUnlockedCount > 0) chroniclePalette.pillContainer else chroniclePalette.mutedPillContainer,
@@ -1402,15 +1480,13 @@ fun MaruSketchbookSheet(
                             isUnlocked = isUnlocked,
                             isNew = isNew,
                             statusPillTag = if (isNew && ks != null) "sketchbook_keepsake_new_${ks.id}" else null,
-                            primaryMeta = if (ks != null) keepsakeUnlockTriggerLabel(ks) else kind.unlockRequirement,
-                            primaryMetaTag = ks?.let { "sketchbook_keepsake_trigger_${it.id}" },
-                            secondaryProgressLabel = if (!isUnlocked) progress.label else null,
-                            secondaryProgressLabelTag = if (!isUnlocked) {
-                                "sketchbook_keepsake_progress_label_${kind.name.lowercase()}"
+                            primaryMeta = if (ks != null) keepsakeUnlockTriggerLabel(ks) else progress.label,
+                            primaryMetaTag = if (ks != null) {
+                                "sketchbook_keepsake_trigger_${ks.id}"
                             } else {
-                                null
+                                "sketchbook_keepsake_progress_label_${kind.name.lowercase()}"
                             },
-                            secondaryProgressMuted = progress.isFutureGoal,
+                            primaryMetaMuted = !isUnlocked && progress.isFutureGoal,
                             progressFraction = if (!isUnlocked && !progress.isFutureGoal) progress.fraction else null,
                             progressBarTag = if (!isUnlocked && !progress.isFutureGoal) {
                                 "sketchbook_keepsake_progress_${kind.name.lowercase()}"
@@ -1418,7 +1494,7 @@ fun MaruSketchbookSheet(
                                 null
                             },
                             progressDetail = if (!isUnlocked) progress.detail else null,
-                            description = ks?.story?.takeIf { it.isNotBlank() } ?: kind.flavorText,
+                            description = ks?.story?.takeIf { it.isNotBlank() } ?: kind.unlockRequirement,
                             descriptionTag = ks?.let { "sketchbook_keepsake_story_${it.id}" },
                             footerMeta = footerText,
                             leadingContent = {

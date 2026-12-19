@@ -1040,6 +1040,7 @@ class MaruVisualPolishTest {
         composeRule.onNodeWithTag("guild_hall_trophy_pill")
             .assertIsDisplayed()
             .assert(SemanticsMatcher.expectValue(HearthChronicleSemantics.triggerStyle, "chronicle_gold"))
+            .assert(SemanticsMatcher.expectValue(HearthChronicleSemantics.badgeStyle, "chronicle_chip_v1"))
 
         composeRule.runOnIdle { activeHero = drug }
         composeRule.waitForIdle()
@@ -1151,5 +1152,6 @@ class MaruVisualPolishTest {
             .assert(SemanticsMatcher.expectValue(HearthChronicleSemantics.triggerStyle, "chronicle_gold"))
         composeRule.onNodeWithTag("campfire_sketchbook_new_badge", useUnmergedTree = true)
             .assertIsDisplayed()
+            .assert(SemanticsMatcher.expectValue(HearthChronicleSemantics.badgeStyle, "chronicle_chip_v1"))
     }
 }
