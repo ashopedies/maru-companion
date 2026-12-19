@@ -538,10 +538,11 @@ fun GuildHallSceneCard(
         Column(modifier = Modifier.fillMaxWidth()) {
             // 1. Unified ~16:9 Guild Hall Scene (IDLE <-> EVENT_AWAKE) + HearthAmbientOverlay
             BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                val containerWidth = maxWidth
                 val resolvedArtworkHeight = artworkHeight ?: if (embedded) {
-                    minOf(202.dp, (maxWidth / 1.72f).coerceAtLeast(174.dp))
+                    minOf(202.dp, (containerWidth / 1.72f).coerceAtLeast(174.dp))
                 } else {
-                    minOf(208.dp, (maxWidth / 1.70f).coerceAtLeast(178.dp))
+                    minOf(208.dp, (containerWidth / 1.70f).coerceAtLeast(178.dp))
                 }
 
                 Box(
@@ -601,7 +602,7 @@ fun GuildHallSceneCard(
                     if (resolvedDiegeticProps.isNotEmpty()) {
                         GuildHallDiegeticPropsLayer(
                             props = resolvedDiegeticProps,
-                            containerWidth = maxWidth,
+                            containerWidth = containerWidth,
                             containerHeight = resolvedArtworkHeight
                         )
                     }
