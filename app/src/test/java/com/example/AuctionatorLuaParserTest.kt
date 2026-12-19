@@ -4,9 +4,11 @@ import com.example.data.AuctionatorItemMeta
 import com.example.data.AuctionatorLuaParser
 import com.example.data.AuctionatorPriceEntry
 import com.example.data.AuctionatorPriceMerge
+import com.example.data.ContentResolverSavedVariablesReader
 import com.example.data.SavedVariablesFormat
 import com.example.data.SavedVariablesImportResult
 import com.example.data.SavedVariablesImportRouter
+import com.example.data.SavedVariablesReadResult
 import com.example.domain.ItemRarity
 import com.example.domain.MarketItemSnapshot
 import com.example.domain.QuoteProvenance
@@ -20,6 +22,11 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.ByteArrayInputStream
+import java.io.InputStream
+import java.io.SequenceInputStream
+import java.io.StringReader
+import java.util.Collections
 
 class AuctionatorLuaParserTest {
 
@@ -248,5 +255,172 @@ class AuctionatorLuaParserTest {
             nowMs = 0L
         )
         assertSame(items, merged)
+    }
+
+    @Test
+    fun `streaming reader parses legacy id entries and out-of-order savedvars scan time`() {
+        val lua = """
+            AUCTIONATOR_CONFIG = {
+                ["nested"] = { ["a"] = "ignored", ["b"] = { 1, 2, 3 } },
+            }
+            AUCTIONATOR_PRICE_DATABASE = {
+                ["__dbversion"] = 8,
+                ["Realm_Horde"] = {
+                    ["Copper Ore"] = { mr = 150, id = "2770:0:0" },
+                    ["gr:15243:of the Bear"] = 9000,
+                },
+            }
+            AUCTIONATOR_SAVEDVARS = {
+                true,
+                TimeOfLastBrowseScan = 1700000900,
+            }
+        """.trimIndent()
+
+        val result = AuctionatorLuaParser.parse(StringReader(lua))
+
+        assertEquals(8, result.dbVersion)
+        assertEquals(1_700_000_900_000L, result.lastScanEpochMs)
+        assertEquals(150L, result.prices.getValue("2770").unitCopper)
+        assertEquals(1_700_000_900_000L, result.prices.getValue("2770").observedAtEpochMs)
+        assertEquals(9000L, result.prices.getValue("gr:15243:of the Bear").unitCopper)
+        assertEquals(1_700_000_900_000L, result.prices.getValue("gr:15243:of the Bear").observedAtEpochMs)
+    }
+
+    @Test
+    fun `document reader accepts Auctionator lua over 5 MB via streaming`() {
+        val sixMbBlobBytes = 6 * 1024 * 1024
+        val prefix = "AUCTIONATOR_PRICE_DATABASE = {\n  [\"__dbversion\"] = 8,\n  \"".toByteArray(Charsets.UTF_8)
+        val suffix = "\",\n  [\"serialized\"] = true,\n}\n$postingHistoryLua\n".toByteArray(Charsets.UTF_8)
+        val stream = SequenceInputStream(
+            Collections.enumeration(
+                listOf(
+                    ByteArrayInputStream(prefix),
+                    RepeatingAsciiStream('A'.code, sixMbBlobBytes.toLong()),
+                    ByteArrayInputStream(suffix)
+                )
+            )
+        )
+
+        val outcome = ContentResolverSavedVariablesReader.readStreamToSnapshot(
+            inputStream = stream,
+            resolvedName = "Auctionator.lua",
+            lastModifiedEpochMs = 123_456L
+        )
+
+        assertTrue(outcome is SavedVariablesReadResult.Success)
+        val snap = (outcome as SavedVariablesReadResult.Success).snapshot
+        assertEquals("Auctionator.lua", snap.displayName)
+        assertEquals(123_456L, snap.lastModifiedEpochMs)
+        // Stream-parsed Auctionator files should not materialize a multi-MB content String.
+        assertEquals("", snap.content)
+        assertEquals(64, snap.contentSha256.length)
+        val parsed = snap.preParsedAuctionator
+        assertNotNull(parsed)
+        assertTrue(parsed!!.serializedPriceDatabaseDetected)
+        assertEquals(8, parsed.dbVersion)
+        assertEquals(45000L, parsed.prices.getValue("gr:15243:of the Channeler").unitCopper)
+        assertEquals(8000L, parsed.prices.getValue("gr:9969:51").unitCopper)
+    }
+
+    @Test
+    fun `document reader accepts over 5 MB Auctionator lua even when filename is opaque`() {
+        val sixMbPadding = 6 * 1024 * 1024
+        val prefix = "AUCTIONATOR_CONFIG = { [\"blob\"] = \"".toByteArray(Charsets.UTF_8)
+        val suffix = "\" }\n$postingHistoryLua\n".toByteArray(Charsets.UTF_8)
+        val stream = SequenceInputStream(
+            Collections.enumeration(
+                listOf(
+                    ByteArrayInputStream(prefix),
+                    RepeatingAsciiStream('x'.code, sixMbPadding.toLong()),
+                    ByteArrayInputStream(suffix)
+                )
+            )
+        )
+
+        val outcome = ContentResolverSavedVariablesReader.readStreamToSnapshot(
+            inputStream = stream,
+            resolvedName = "document:9912",
+            lastModifiedEpochMs = null
+        )
+
+        assertTrue(outcome is SavedVariablesReadResult.Success)
+        val snap = (outcome as SavedVariablesReadResult.Success).snapshot
+        assertEquals("", snap.content)
+        assertEquals(4, snap.preParsedAuctionator?.prices?.size)
+    }
+
+    @Test
+    fun `document reader still rejects non-Auctionator files over 5 MB`() {
+        val overFiveMb = (ContentResolverSavedVariablesReader.MAX_LUA_FILE_BYTES + 64 * 1024).toLong()
+        val prefix = "SYNDICATOR_DATA = {\n  [\"blob\"] = \"".toByteArray(Charsets.UTF_8)
+        val suffix = "\"\n}\n".toByteArray(Charsets.UTF_8)
+        val stream = SequenceInputStream(
+            Collections.enumeration(
+                listOf(
+                    ByteArrayInputStream(prefix),
+                    RepeatingAsciiStream('z'.code, overFiveMb),
+                    ByteArrayInputStream(suffix)
+                )
+            )
+        )
+
+        val outcome = ContentResolverSavedVariablesReader.readStreamToSnapshot(
+            inputStream = stream,
+            resolvedName = "Syndicator.lua",
+            lastModifiedEpochMs = null
+        )
+
+        assertTrue(outcome is SavedVariablesReadResult.Unavailable)
+        assertEquals(
+            ContentResolverSavedVariablesReader.MAX_LUA_FILE_LIMIT_ERROR,
+            (outcome as SavedVariablesReadResult.Unavailable).reason
+        )
+    }
+
+    @Test
+    fun `document reader rejects Auctionator lua over 30 MB`() {
+        val overThirtyMb = (ContentResolverSavedVariablesReader.MAX_AUCTIONATOR_LUA_FILE_BYTES + 64 * 1024).toLong()
+        val prefix = "AUCTIONATOR_PRICE_DATABASE = {\n  \"".toByteArray(Charsets.UTF_8)
+        val suffix = "\",\n  [\"serialized\"] = true,\n}\n".toByteArray(Charsets.UTF_8)
+        val stream = SequenceInputStream(
+            Collections.enumeration(
+                listOf(
+                    ByteArrayInputStream(prefix),
+                    RepeatingAsciiStream('B'.code, overThirtyMb),
+                    ByteArrayInputStream(suffix)
+                )
+            )
+        )
+
+        val outcome = ContentResolverSavedVariablesReader.readStreamToSnapshot(
+            inputStream = stream,
+            resolvedName = "Auctionator.lua",
+            lastModifiedEpochMs = null
+        )
+
+        assertTrue(outcome is SavedVariablesReadResult.Unavailable)
+        assertEquals(
+            ContentResolverSavedVariablesReader.MAX_AUCTIONATOR_LUA_FILE_LIMIT_ERROR,
+            (outcome as SavedVariablesReadResult.Unavailable).reason
+        )
+    }
+
+    private class RepeatingAsciiStream(
+        private val byteVal: Int,
+        private var remaining: Long
+    ) : InputStream() {
+        override fun read(): Int {
+            if (remaining <= 0L) return -1
+            remaining--
+            return byteVal
+        }
+
+        override fun read(b: ByteArray, off: Int, len: Int): Int {
+            if (remaining <= 0L) return -1
+            val toWrite = minOf(len.toLong(), remaining).toInt()
+            b.fill(byteVal.toByte(), off, off + toWrite)
+            remaining -= toWrite
+            return toWrite
+        }
     }
 }

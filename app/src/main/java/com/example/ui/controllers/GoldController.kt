@@ -1045,8 +1045,17 @@ internal class GoldController(
                     is SavedVariablesReadResult.Success -> {
                         val snap = read.snapshot
                         val name = snap.displayName.takeIf { it.isNotBlank() } ?: file.displayName
-                        val detectedFormat = SavedVariablesImportRouter.detectFormat(snap.content)
-                        val (imported, syncNote) = importSavedVariablesLuaWithNote(snap.content, silent = true)
+                        val preParsedAuctionator = snap.preParsedAuctionator
+                        val detectedFormat = if (preParsedAuctionator != null) {
+                            SavedVariablesFormat.AUCTIONATOR
+                        } else {
+                            SavedVariablesImportRouter.detectFormat(snap.content)
+                        }
+                        val (imported, syncNote) = if (preParsedAuctionator != null) {
+                            importAuctionatorLua(preParsedAuctionator, silent = true) to null
+                        } else {
+                            importSavedVariablesLuaWithNote(snap.content, silent = true)
+                        }
                         val resolvedKind = if (detectedFormat != SavedVariablesFormat.UNKNOWN) {
                             detectedFormat.displayName
                         } else {

@@ -1,5 +1,7 @@
 package com.example.data
 
+import java.io.StringReader
+
 enum class SavedVariablesFormat(val displayName: String) {
     SYNDICATOR("Syndicator"),
     TRAINER_SPELLS("TrainerSpells"),
@@ -65,10 +67,24 @@ object SavedVariablesImportRouter {
     private val SUPPORTED_TOP_LEVEL_REGEX = Regex(
         """(?m)^\s*(?:local\s+)?(SYNDICATOR_DATA|SYNDICATOR_SUMMARIES|TrainerSpells_Global|TrainerSpells_Data|TrainerSpells_ProfessionData|PoiseDB|JOURNALATOR_STATISTICS|AUCTIONATOR_PRICE_DATABASE|AUCTIONATOR_POSTING_HISTORY)\s*="""
     )
+    private val NON_AUCTIONATOR_SUPPORTED_REGEX = Regex(
+        """(?m)^\s*(?:local\s+)?(SYNDICATOR_DATA|SYNDICATOR_SUMMARIES|TrainerSpells_Global|TrainerSpells_Data|TrainerSpells_ProfessionData|PoiseDB|JOURNALATOR_STATISTICS)\s*="""
+    )
+    private val AUCTIONATOR_TOP_LEVEL_REGEX = Regex(
+        """(?m)^\s*(?:local\s+)?(AUCTIONATOR_PRICE_DATABASE|AUCTIONATOR_POSTING_HISTORY)\s*="""
+    )
 
     fun detectFormat(rawLua: String): SavedVariablesFormat {
         if (rawLua.isBlank()) return SavedVariablesFormat.UNKNOWN
         if (isIgnoredJournalatorArchiveOnly(rawLua)) return SavedVariablesFormat.UNKNOWN
+        if (isAuctionatorOnlyCandidate(rawLua)) {
+            val outcome = runCatching {
+                AuctionatorLuaParser.parseStreamWithMeta(StringReader(rawLua))
+            }.getOrNull()
+            if (outcome?.recognizedAuctionatorKey == true) {
+                return SavedVariablesFormat.AUCTIONATOR
+            }
+        }
         val assignments = runCatching {
             LuaTableReader(rawLua).parseTopLevelAssignments()
         }.getOrElse { return SavedVariablesFormat.UNKNOWN }
@@ -83,6 +99,14 @@ object SavedVariablesImportRouter {
                 detectedTopLevelKeys = archiveKeys,
                 isIgnoredJournalatorArchive = true
             )
+        }
+        if (isAuctionatorOnlyCandidate(rawLua)) {
+            val outcome = runCatching {
+                AuctionatorLuaParser.parseStreamWithMeta(StringReader(rawLua))
+            }.getOrNull()
+            if (outcome?.recognizedAuctionatorKey == true) {
+                return SavedVariablesImportResult.Auctionator(outcome.result)
+            }
         }
         val assignments = runCatching {
             LuaTableReader(rawLua).parseTopLevelAssignments()
@@ -128,6 +152,10 @@ object SavedVariablesImportRouter {
     private fun isIgnoredJournalatorArchiveOnly(rawLua: String): Boolean =
         JournalatorStatisticsLuaParser.detectIgnoredArchiveKeys(rawLua).isNotEmpty() &&
             !SUPPORTED_TOP_LEVEL_REGEX.containsMatchIn(rawLua)
+
+    private fun isAuctionatorOnlyCandidate(rawLua: String): Boolean =
+        AUCTIONATOR_TOP_LEVEL_REGEX.containsMatchIn(rawLua) &&
+            !NON_AUCTIONATOR_SUPPORTED_REGEX.containsMatchIn(rawLua)
 
     private fun detectFormatFromKeys(keys: Set<String>): SavedVariablesFormat = when {
         keys.any { it in SYNDICATOR_KEYS } -> SavedVariablesFormat.SYNDICATOR
