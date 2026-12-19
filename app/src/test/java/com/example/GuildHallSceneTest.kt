@@ -1413,7 +1413,7 @@ class GuildHallSceneTest {
                 verifiedSpec = null,
                 isSpecAmbiguous = false,
                 specSplitLabel = null,
-                inferredRole = GuildPlanningRole.FLEX,
+                inferredRole = null,
                 planningNote = null,
                 professions = emptyList(),
                 blizzardLastUpdatedIso = null,
