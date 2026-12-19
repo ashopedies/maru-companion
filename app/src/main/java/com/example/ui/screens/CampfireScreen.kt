@@ -152,6 +152,7 @@ import com.example.ui.components.CampfireHearthPropTouchLayer
 import com.example.ui.components.CampfireMaruMood
 import com.example.ui.components.HearthAmbientOverlay
 import com.example.ui.components.HearthAmbientStyle
+import com.example.ui.components.HearthChronicleSemantics
 import com.example.ui.components.HearthHeroReactionState
 import com.example.ui.components.HearthItemSummaryRow
 import com.example.ui.components.HearthMetaPill
@@ -171,6 +172,7 @@ import com.example.ui.components.buildEquippedItemSheetData
 import com.example.ui.components.buildImmutableSketchComparisonSheetData
 import com.example.ui.components.buildUpgradeOfferSheetData
 import com.example.ui.components.deriveCampfireMaruMood
+import com.example.ui.components.rememberHearthChroniclePalette
 import com.example.ui.components.rememberHearthFlareStrength
 import com.example.ui.components.rememberReducedMotion
 import com.example.ui.components.rememberHearthHeroReactionState
@@ -1058,16 +1060,20 @@ fun CampfireScreen(
                                                     .padding(vertical = 3.dp)
                                                     .testTag("campfire_quiet_greeting_text")
                                             )
+                                            val quietChronicle = rememberHearthChroniclePalette()
                                             Surface(
                                                 onClick = {
                                                     unseenKeepsakesAtSheetOpen = unseenKeepsakeIds
                                                     sketchbookOpen = true
                                                 },
                                                 shape = RoundedCornerShape(10.dp),
-                                                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
-                                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.40f)),
+                                                color = quietChronicle.pillContainer,
+                                                border = BorderStroke(0.85.dp, quietChronicle.pillBorder),
                                                 modifier = Modifier
                                                     .heightIn(min = 34.dp)
+                                                    .semantics {
+                                                        this[HearthChronicleSemantics.triggerStyle] = "chronicle_gold"
+                                                    }
                                                     .testTag("campfire_quiet_open_sketchbook")
                                             ) {
                                                 Row(
@@ -1078,14 +1084,14 @@ fun CampfireScreen(
                                                     Icon(
                                                         imageVector = Icons.Filled.AutoStories,
                                                         contentDescription = null,
-                                                        tint = MaterialTheme.colorScheme.primary,
+                                                        tint = quietChronicle.accentText,
                                                         modifier = Modifier.size(14.dp)
                                                     )
                                                     Text(
                                                         text = "Open Sketchbook",
                                                         style = MaterialTheme.typography.labelMedium,
                                                         fontWeight = FontWeight.SemiBold,
-                                                        color = MaterialTheme.colorScheme.primary,
+                                                        color = quietChronicle.accentText,
                                                         maxLines = 1
                                                     )
                                                 }
@@ -2099,60 +2105,113 @@ private fun HearthPromptButton(
     badgeTag: String? = null,
     isChronicleAccent: Boolean = false
 ) {
+    val chronicle = if (isChronicleAccent) rememberHearthChroniclePalette() else null
     Surface(
         onClick = onClick,
         shape = RoundedCornerShape(14.dp),
         color = when {
+            isChronicleAccent && selected -> chronicle!!.pillContainer
+            isChronicleAccent -> chronicle!!.triggerContainer
             selected -> MaterialTheme.colorScheme.primaryContainer
-            isChronicleAccent -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.44f)
             else -> MaterialTheme.colorScheme.surface
         },
         border = BorderStroke(
             width = if (selected) 1.5.dp else 1.dp,
             color = when {
+                isChronicleAccent && selected -> chronicle!!.accent
+                isChronicleAccent -> chronicle!!.triggerBorder
                 selected -> MaterialTheme.colorScheme.primary
-                isChronicleAccent -> MaterialTheme.colorScheme.primary.copy(alpha = 0.38f)
                 else -> MaterialTheme.maruColors.cardBorder
             }
         ),
-        modifier = modifier.heightIn(min = 48.dp)
+        modifier = modifier
+            .heightIn(min = 48.dp)
+            .then(
+                if (isChronicleAccent) {
+                    Modifier.semantics {
+                        this[HearthChronicleSemantics.triggerStyle] = "chronicle_gold"
+                    }
+                } else {
+                    Modifier
+                }
+            )
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 12.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)
+            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)
         ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(16.dp)
-            )
+            if (isChronicleAccent && chronicle != null) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(24.dp)
+                        .clip(RoundedCornerShape(7.dp))
+                        .background(chronicle.iconBadgeContainer)
+                        .border(
+                            width = 0.85.dp,
+                            color = chronicle.iconBadgeBorder,
+                            shape = RoundedCornerShape(7.dp)
+                        )
+                ) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = chronicle.accentText,
+                        modifier = Modifier.size(14.dp)
+                    )
+                }
+            } else {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
             Text(
                 text = label,
-                style = MaterialTheme.typography.labelMedium,
-                color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
+                style = if (isChronicleAccent) {
+                    MaterialTheme.typography.labelMedium.copy(fontFamily = maruTabularFontFamily())
+                } else {
+                    MaterialTheme.typography.labelMedium
+                },
+                color = when {
+                    isChronicleAccent && selected -> chronicle!!.accentText
+                    isChronicleAccent -> MaterialTheme.colorScheme.onSurface
+                    selected -> MaterialTheme.colorScheme.onPrimaryContainer
+                    else -> MaterialTheme.colorScheme.onSurface
+                },
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 2,
                 softWrap = true,
                 overflow = TextOverflow.Ellipsis
             )
             if (!badgeText.isNullOrBlank()) {
-                Surface(
-                    shape = RoundedCornerShape(999.dp),
-                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
-                    modifier = if (badgeTag != null) Modifier.testTag(badgeTag) else Modifier
-                ) {
-                    Text(
-                        text = badgeText,
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                    )
+                val badgeTint = if (isChronicleAccent && chronicle != null) {
+                    chronicle.accentText
+                } else {
+                    MaterialTheme.colorScheme.primary
                 }
+                val badgeContainer = if (isChronicleAccent && chronicle != null) {
+                    chronicle.pillContainer
+                } else {
+                    MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
+                }
+                val badgeBorder = if (isChronicleAccent && chronicle != null) {
+                    chronicle.pillBorder
+                } else {
+                    MaterialTheme.colorScheme.primary.copy(alpha = 0.36f)
+                }
+                HearthMetaPill(
+                    text = badgeText,
+                    tint = badgeTint,
+                    containerColor = badgeContainer,
+                    borderColor = badgeBorder,
+                    modifier = if (badgeTag != null) Modifier.testTag(badgeTag) else Modifier
+                )
             }
         }
     }

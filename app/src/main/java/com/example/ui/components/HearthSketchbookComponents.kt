@@ -41,6 +41,7 @@ import androidx.compose.material.icons.filled.ViewAgenda
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -53,6 +54,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -62,7 +64,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsPropertyKey
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -219,9 +225,97 @@ internal fun keepsakeUnlockTriggerLabel(keepsake: HearthKeepsakeRecord): String 
     }
 }
 
+internal val ChronicleSheetHorizontalPadding = 20.dp
+internal val ChronicleSheetTopPadding = 6.dp
+internal val ChronicleSheetSectionSpacing = 10.dp
+internal val ChronicleSheetBottomPadding = 16.dp
+
+/**
+ * Test-only semantics keys verifying that Campfire's Sketchbook and Guild's Ledger
+ * share the exact same Chronicle book token system and trigger styling.
+ */
+internal object HearthChronicleSemantics {
+    val bookChrome = SemanticsPropertyKey<String>("hearthChronicleBookChrome")
+    val triggerStyle = SemanticsPropertyKey<String>("hearthChronicleTriggerStyle")
+}
+
+@Immutable
+internal data class HearthChroniclePalette(
+    val accent: Color,
+    val accentText: Color,
+    val iconBadgeContainer: Color,
+    val iconBadgeBorder: Color,
+    val pillContainer: Color,
+    val pillBorder: Color,
+    val mutedPillContainer: Color,
+    val mutedPillBorder: Color,
+    val snapshotBorder: Color,
+    val unlockedCardBorder: Color,
+    val newCardBorder: Color,
+    val lockedCardBorder: Color,
+    val triggerContainer: Color,
+    val triggerBorder: Color,
+    val dividerColor: Color
+)
+
+/**
+ * Resolves the unified warm Hearth Chronicle amber-gold palette shared across:
+ * - [MaruSketchbookSheet] & [GuildLedgerSheet] (header emblem, snapshot card, bordered pills, milestone rows)
+ * - Campfire's `Sketchbook` trigger bar & Guild's `5/12` ledger pill
+ */
+@Composable
+internal fun rememberHearthChroniclePalette(): HearthChroniclePalette {
+    val isDark = MaterialTheme.colorScheme.surface.luminance() <= 0.5f
+    val mutedText = MaterialTheme.maruColors.mutedText
+    val cardBorder = MaterialTheme.maruColors.cardBorder
+    return remember(isDark, mutedText, cardBorder) {
+        if (isDark) {
+            val goldRim = Color(0xFFE8A44C)
+            val lanternGold = Color(0xFFFFE4A4)
+            HearthChroniclePalette(
+                accent = goldRim,
+                accentText = lanternGold,
+                iconBadgeContainer = Color(0xFF281F15),
+                iconBadgeBorder = goldRim.copy(alpha = 0.52f),
+                pillContainer = Color(0xFF2A2016),
+                pillBorder = goldRim.copy(alpha = 0.50f),
+                mutedPillContainer = mutedText.copy(alpha = 0.12f),
+                mutedPillBorder = cardBorder.copy(alpha = 0.72f),
+                snapshotBorder = goldRim.copy(alpha = 0.44f),
+                unlockedCardBorder = goldRim.copy(alpha = 0.36f),
+                newCardBorder = goldRim.copy(alpha = 0.72f),
+                lockedCardBorder = cardBorder.copy(alpha = 0.58f),
+                triggerContainer = Color(0xFF1F1914),
+                triggerBorder = goldRim.copy(alpha = 0.48f),
+                dividerColor = cardBorder.copy(alpha = 0.72f)
+            )
+        } else {
+            val bronzeGold = Color(0xFF9A5B14)
+            val deepBronze = Color(0xFF7A440A)
+            HearthChroniclePalette(
+                accent = bronzeGold,
+                accentText = deepBronze,
+                iconBadgeContainer = bronzeGold.copy(alpha = 0.12f),
+                iconBadgeBorder = bronzeGold.copy(alpha = 0.42f),
+                pillContainer = bronzeGold.copy(alpha = 0.11f),
+                pillBorder = bronzeGold.copy(alpha = 0.38f),
+                mutedPillContainer = mutedText.copy(alpha = 0.10f),
+                mutedPillBorder = cardBorder.copy(alpha = 0.80f),
+                snapshotBorder = bronzeGold.copy(alpha = 0.38f),
+                unlockedCardBorder = bronzeGold.copy(alpha = 0.32f),
+                newCardBorder = bronzeGold.copy(alpha = 0.68f),
+                lockedCardBorder = cardBorder.copy(alpha = 0.70f),
+                triggerContainer = Color(0xFFF9F2E7),
+                triggerBorder = bronzeGold.copy(alpha = 0.44f),
+                dividerColor = cardBorder.copy(alpha = 0.78f)
+            )
+        }
+    }
+}
+
 /**
  * Shared Chronicle sheet header used by both Campfire's [MaruSketchbookSheet] and Guild's
- * [GuildLedgerSheet] so both tabs share one cohesive visual system.
+ * [GuildLedgerSheet] so both tabs open into the exact same book chrome and divider cadence.
  */
 @Composable
 internal fun HearthChronicleSheetHeader(
@@ -231,64 +325,75 @@ internal fun HearthChronicleSheetHeader(
     closeButtonTag: String,
     onDismiss: () -> Unit
 ) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
+    val palette = rememberHearthChroniclePalette()
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .semantics {
+                this[HearthChronicleSemantics.bookChrome] = "hearth_chronicle_v2"
+            },
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            modifier = Modifier.weight(1f)
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier
-                    .size(36.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f))
-                    .border(
-                        width = 1.dp,
-                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.36f),
-                        shape = RoundedCornerShape(10.dp)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.weight(1f)
+            ) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(palette.iconBadgeContainer)
+                        .border(
+                            width = 1.dp,
+                            color = palette.iconBadgeBorder,
+                            shape = RoundedCornerShape(10.dp)
+                        )
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.AutoStories,
+                        contentDescription = null,
+                        tint = palette.accentText,
+                        modifier = Modifier.size(19.dp)
                     )
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+            IconButton(
+                onClick = onDismiss,
+                modifier = Modifier.testTag(closeButtonTag)
             ) {
                 Icon(
-                    imageVector = Icons.Filled.AutoStories,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(19.dp)
-                )
-            }
-            Column {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    imageVector = Icons.Filled.Close,
+                    contentDescription = closeContentDescription
                 )
             }
         }
-        IconButton(
-            onClick = onDismiss,
-            modifier = Modifier.testTag(closeButtonTag)
-        ) {
-            Icon(
-                imageVector = Icons.Filled.Close,
-                contentDescription = closeContentDescription
-            )
-        }
+        HorizontalDivider(color = palette.dividerColor)
     }
 }
 
 /**
- * Shared top snapshot card used by both [GuildLedgerSheet] and [MaruSketchbookSheet] to give
- * consistent surface warmth, primary-tinted borders, header pill badge, and progress bar rhythm.
+ * Shared top snapshot card used by both [GuildLedgerSheet] and [MaruSketchbookSheet] with
+ * identical padding, bordered tabular count pill, subtitle rhythm, and progress bar geometry.
  */
 @Composable
 internal fun HearthChronicleSnapshotCard(
@@ -297,21 +402,18 @@ internal fun HearthChronicleSnapshotCard(
     progressFraction: Float,
     modifier: Modifier = Modifier,
     subtitle: String? = null,
-    footerCaption: String? = null,
-    compact: Boolean = false
+    footerCaption: String? = null
 ) {
+    val palette = rememberHearthChroniclePalette()
     Surface(
         shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.44f),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.42f)),
+        border = BorderStroke(1.dp, palette.snapshotBorder),
         modifier = modifier.fillMaxWidth()
     ) {
         Column(
-            modifier = Modifier.padding(
-                horizontal = if (compact) 14.dp else 16.dp,
-                vertical = if (compact) 10.dp else 16.dp
-            ),
-            verticalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 8.dp)
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -320,7 +422,7 @@ internal fun HearthChronicleSnapshotCard(
             ) {
                 Text(
                     text = title,
-                    style = if (compact) MaterialTheme.typography.titleSmall else MaterialTheme.typography.titleMedium,
+                    style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
@@ -331,7 +433,10 @@ internal fun HearthChronicleSnapshotCard(
                 )
                 HearthMetaPill(
                     text = badgeText,
-                    tint = MaterialTheme.colorScheme.primary
+                    tint = palette.accentText,
+                    containerColor = palette.pillContainer,
+                    borderColor = palette.pillBorder,
+                    tabular = true
                 )
             }
 
@@ -339,13 +444,15 @@ internal fun HearthChronicleSnapshotCard(
                 Text(
                     text = meta,
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
 
             LinearProgressIndicator(
                 progress = { progressFraction.coerceIn(0f, 1f) },
-                color = MaterialTheme.colorScheme.primary,
+                color = palette.accent,
                 trackColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.72f),
                 modifier = Modifier
                     .fillMaxWidth()
@@ -365,7 +472,8 @@ internal fun HearthChronicleSnapshotCard(
 }
 
 /**
- * Shared section divider + heading rhythm used by both [GuildLedgerSheet] and [MaruSketchbookSheet].
+ * Shared section divider + heading + bordered count pill rhythm used by both
+ * [GuildLedgerSheet] and [MaruSketchbookSheet].
  */
 @Composable
 internal fun HearthChronicleSectionHeader(
@@ -375,15 +483,16 @@ internal fun HearthChronicleSectionHeader(
     trailingPillText: String? = null,
     modifier: Modifier = Modifier
 ) {
+    val palette = rememberHearthChroniclePalette()
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .padding(top = 4.dp),
+            .padding(top = 6.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
         HorizontalDivider(
             modifier = Modifier.padding(bottom = 4.dp),
-            color = MaterialTheme.maruColors.cardBorder
+            color = palette.dividerColor
         )
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -402,13 +511,17 @@ internal fun HearthChronicleSectionHeader(
             when {
                 trailingPillText != null -> HearthMetaPill(
                     text = trailingPillText,
-                    tint = MaterialTheme.colorScheme.primary
+                    tint = palette.accentText,
+                    containerColor = palette.pillContainer,
+                    borderColor = palette.pillBorder,
+                    tabular = true
                 )
-                trailingCount != null -> Text(
+                trailingCount != null -> HearthMetaPill(
                     text = trailingCount,
-                    style = MaterialTheme.typography.labelSmall,
-                    fontFamily = maruTabularFontFamily(),
-                    color = MaterialTheme.maruColors.mutedText
+                    tint = MaterialTheme.maruColors.mutedText,
+                    containerColor = palette.mutedPillContainer,
+                    borderColor = palette.mutedPillBorder,
+                    tabular = true
                 )
             }
         }
@@ -417,6 +530,199 @@ internal fun HearthChronicleSectionHeader(
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
+    }
+}
+
+/**
+ * Shared locked/unlocked milestone row card used by both [GuildLedgerSheet] and
+ * [MaruSketchbookSheet] so both books share identical row padding, 44dp leading badge slot,
+ * bordered status pill, progress bar geometry, and vertical line density.
+ */
+@Composable
+internal fun HearthChronicleMilestoneCard(
+    title: String,
+    statusLabel: String,
+    isUnlocked: Boolean,
+    primaryMeta: String?,
+    description: String,
+    footerMeta: String,
+    leadingContent: @Composable () -> Unit,
+    modifier: Modifier = Modifier,
+    rowContentTag: String? = null,
+    isNew: Boolean = false,
+    statusPillTag: String? = null,
+    primaryMetaTag: String? = null,
+    secondaryProgressLabel: String? = null,
+    secondaryProgressLabelTag: String? = null,
+    secondaryProgressMuted: Boolean = false,
+    progressFraction: Float? = null,
+    progressBarTag: String? = null,
+    progressDetail: String? = null,
+    descriptionTag: String? = null,
+    onClick: (() -> Unit)? = null
+) {
+    val palette = rememberHearthChroniclePalette()
+    val cardColor = if (isUnlocked) {
+        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.44f)
+    } else {
+        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.22f)
+    }
+    val cardBorder = BorderStroke(
+        width = if (isNew) 1.25.dp else 1.dp,
+        color = when {
+            isNew -> palette.newCardBorder
+            isUnlocked -> palette.unlockedCardBorder
+            else -> palette.lockedCardBorder
+        }
+    )
+
+    val rowBody: @Composable () -> Unit = {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(12.dp)
+                .then(if (rowContentTag != null) Modifier.testTag(rowContentTag) else Modifier),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.Top
+        ) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier.size(44.dp)
+            ) {
+                leadingContent()
+            }
+
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(3.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = if (isUnlocked) {
+                            MaterialTheme.colorScheme.onSurface
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = 6.dp)
+                    )
+                    HearthMetaPill(
+                        text = statusLabel,
+                        tint = if (isUnlocked || isNew) palette.accentText else MaterialTheme.maruColors.mutedText,
+                        containerColor = if (isUnlocked || isNew) palette.pillContainer else palette.mutedPillContainer,
+                        borderColor = if (isUnlocked || isNew) palette.pillBorder else palette.mutedPillBorder,
+                        modifier = if (statusPillTag != null) Modifier.testTag(statusPillTag) else Modifier
+                    )
+                }
+
+                primaryMeta?.takeIf { it.isNotBlank() }?.let { meta ->
+                    Text(
+                        text = meta,
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            fontFamily = maruTabularFontFamily()
+                        ),
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (isUnlocked) {
+                            palette.accentText
+                        } else if (secondaryProgressLabel != null) {
+                            MaterialTheme.maruColors.mutedText
+                        } else {
+                            MaterialTheme.colorScheme.onSurface
+                        },
+                        modifier = if (primaryMetaTag != null) Modifier.testTag(primaryMetaTag) else Modifier
+                    )
+                }
+
+                if (!isUnlocked) {
+                    secondaryProgressLabel?.takeIf { it.isNotBlank() }?.let { progText ->
+                        Text(
+                            text = progText,
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontFamily = maruTabularFontFamily()
+                            ),
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (secondaryProgressMuted) {
+                                MaterialTheme.maruColors.mutedText
+                            } else {
+                                MaterialTheme.colorScheme.onSurface
+                            },
+                            modifier = if (secondaryProgressLabelTag != null) {
+                                Modifier.testTag(secondaryProgressLabelTag)
+                            } else {
+                                Modifier
+                            }
+                        )
+                    }
+                    progressFraction?.let { fraction ->
+                        LinearProgressIndicator(
+                            progress = { fraction.coerceIn(0f, 1f) },
+                            color = palette.accent.copy(alpha = 0.88f),
+                            trackColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.72f),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 1.dp, bottom = 2.dp)
+                                .height(5.dp)
+                                .clip(RoundedCornerShape(999.dp))
+                                .then(if (progressBarTag != null) Modifier.testTag(progressBarTag) else Modifier)
+                        )
+                    }
+                    progressDetail?.takeIf { it.isNotBlank() }?.let { detailText ->
+                        Text(
+                            text = detailText,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontFamily = maruTabularFontFamily()
+                            ),
+                            color = palette.accentText.copy(alpha = 0.88f)
+                        )
+                    }
+                }
+
+                Text(
+                    text = description,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = if (descriptionTag != null) Modifier.testTag(descriptionTag) else Modifier
+                )
+
+                Text(
+                    text = footerMeta,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.maruColors.mutedText
+                )
+            }
+        }
+    }
+
+    if (onClick != null) {
+        Surface(
+            onClick = onClick,
+            enabled = isUnlocked,
+            shape = RoundedCornerShape(14.dp),
+            color = cardColor,
+            border = cardBorder,
+            modifier = modifier.fillMaxWidth()
+        ) {
+            rowBody()
+        }
+    } else {
+        Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = cardColor,
+            border = cardBorder,
+            modifier = modifier.fillMaxWidth()
+        ) {
+            rowBody()
+        }
     }
 }
 
@@ -534,6 +840,13 @@ fun MaruSketchbookSheet(
         )
     }
 
+    val chroniclePalette = rememberHearthChroniclePalette()
+    val chronicleChipColors = FilterChipDefaults.filterChipColors(
+        selectedContainerColor = chroniclePalette.pillContainer,
+        selectedLabelColor = chroniclePalette.accentText,
+        selectedLeadingIconColor = chroniclePalette.accentText
+    )
+
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
@@ -543,9 +856,12 @@ fun MaruSketchbookSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
-                .padding(horizontal = 20.dp, vertical = 6.dp)
+                .padding(
+                    horizontal = ChronicleSheetHorizontalPadding,
+                    vertical = ChronicleSheetTopPadding
+                )
                 .testTag("maru_sketchbook_sheet"),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            verticalArrangement = Arrangement.spacedBy(ChronicleSheetSectionSpacing)
         ) {
             HearthChronicleSheetHeader(
                 title = "Maru's Sketchbook",
@@ -567,6 +883,15 @@ fun MaruSketchbookSheet(
                             selected = !filterByActiveHero,
                             onClick = { filterByActiveHero = false },
                             label = { Text("All hearth ($totalAll)") },
+                            colors = chronicleChipColors,
+                            border = FilterChipDefaults.filterChipBorder(
+                                enabled = true,
+                                selected = !filterByActiveHero,
+                                borderColor = MaterialTheme.maruColors.cardBorder,
+                                selectedBorderColor = chroniclePalette.pillBorder,
+                                borderWidth = 1.dp,
+                                selectedBorderWidth = 1.dp
+                            ),
                             modifier = Modifier.testTag("sketchbook_filter_all")
                         )
                         val heroCount = memories.count { it.characterId == activeCharacter.id } +
@@ -575,6 +900,15 @@ fun MaruSketchbookSheet(
                             selected = filterByActiveHero,
                             onClick = { filterByActiveHero = true },
                             label = { Text("${activeCharacter.name} ($heroCount)") },
+                            colors = chronicleChipColors,
+                            border = FilterChipDefaults.filterChipBorder(
+                                enabled = true,
+                                selected = filterByActiveHero,
+                                borderColor = MaterialTheme.maruColors.cardBorder,
+                                selectedBorderColor = chroniclePalette.pillBorder,
+                                borderWidth = 1.dp,
+                                selectedBorderWidth = 1.dp
+                            ),
                             modifier = Modifier.testTag("sketchbook_filter_hero")
                         )
                     }
@@ -590,6 +924,15 @@ fun MaruSketchbookSheet(
                                 )
                             },
                             label = { Text(if (showAllPages) "Single page" else "All pages") },
+                            colors = chronicleChipColors,
+                            border = FilterChipDefaults.filterChipBorder(
+                                enabled = true,
+                                selected = showAllPages,
+                                borderColor = MaterialTheme.maruColors.cardBorder,
+                                selectedBorderColor = chroniclePalette.pillBorder,
+                                borderWidth = 1.dp,
+                                selectedBorderWidth = 1.dp
+                            ),
                             modifier = Modifier.testTag("sketchbook_view_mode_toggle")
                         )
                     }
@@ -611,8 +954,8 @@ fun MaruSketchbookSheet(
                     .fillMaxWidth()
                     .weight(1f, fill = false)
                     .testTag("sketchbook_lazy_list"),
-                contentPadding = PaddingValues(bottom = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                contentPadding = PaddingValues(bottom = ChronicleSheetBottomPadding),
+                verticalArrangement = Arrangement.spacedBy(ChronicleSheetSectionSpacing)
             ) {
                 item(key = "sketchbook_snapshot_card") {
                     val snapshotTitle = if (filterByActiveHero && activeCharacter != null) {
@@ -620,14 +963,20 @@ fun MaruSketchbookSheet(
                     } else {
                         activeCharacter?.let { "${it.name} · Shared Hearth" } ?: "Shared Hearth"
                     }
+                    val snapshotSubtitle = activeCharacter?.let { hero ->
+                        listOfNotNull(
+                            "Lv ${hero.level} ${hero.wowClass.displayName}",
+                            marketPoolLabel.takeIf { it.isNotBlank() }
+                        ).joinToString(" · ")
+                    } ?: marketPoolLabel.takeIf { it.isNotBlank() }
                     val pagesLabel = "${visibleMemories.size} sketch page${if (visibleMemories.size == 1) "" else "s"}"
                     val keepsakesLabel = "${visibleKeepsakes.size} keepsake${if (visibleKeepsakes.size == 1) "" else "s"} logged"
                     HearthChronicleSnapshotCard(
                         title = snapshotTitle,
                         badgeText = "${unlockedByKind.size} / $totalKinds keepsakes",
                         progressFraction = keepsakeProgress,
+                        subtitle = snapshotSubtitle,
                         footerCaption = "$pagesLabel · $keepsakesLabel",
-                        compact = true,
                         modifier = Modifier.testTag("sketchbook_snapshot_card")
                     )
                 }
@@ -742,7 +1091,7 @@ fun MaruSketchbookSheet(
                                 border = BorderStroke(
                                     width = 1.dp,
                                     color = if (hasGearCompare) {
-                                        MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+                                        chroniclePalette.unlockedCardBorder
                                     } else {
                                         MaterialTheme.maruColors.cardBorder
                                     }
@@ -762,7 +1111,9 @@ fun MaruSketchbookSheet(
                                     ) {
                                         HearthMetaPill(
                                             text = mem.characterName,
-                                            tint = MaterialTheme.colorScheme.primary
+                                            tint = chroniclePalette.accentText,
+                                            containerColor = chroniclePalette.pillContainer,
+                                            borderColor = chroniclePalette.pillBorder
                                         )
                                         Text(
                                             text = "${HearthCompanion.formatHearthDate(mem.observedAtEpochMs)} · ${formatRelativeAge(mem.observedAtEpochMs, nowMs)}",
@@ -784,7 +1135,7 @@ fun MaruSketchbookSheet(
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
 
-                                    HorizontalDivider(color = MaterialTheme.maruColors.cardBorder)
+                                    HorizontalDivider(color = chroniclePalette.dividerColor)
 
                                     when (mem.kind) {
                                         SketchbookMemoryKind.GEAR_CHANGE -> {
@@ -930,7 +1281,7 @@ fun MaruSketchbookSheet(
                             border = BorderStroke(
                                 width = 1.dp,
                                 color = if (mem.id == currentMemory?.id) {
-                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
+                                    chroniclePalette.pillBorder
                                 } else {
                                     MaterialTheme.maruColors.cardBorder
                                 }
@@ -941,7 +1292,7 @@ fun MaruSketchbookSheet(
                         ) {
                             Column(
                                 modifier = Modifier.padding(14.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                                verticalArrangement = Arrangement.spacedBy(5.dp)
                             ) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
@@ -950,7 +1301,9 @@ fun MaruSketchbookSheet(
                                 ) {
                                     HearthMetaPill(
                                         text = mem.characterName,
-                                        tint = MaterialTheme.colorScheme.primary
+                                        tint = chroniclePalette.accentText,
+                                        containerColor = chroniclePalette.pillContainer,
+                                        borderColor = chroniclePalette.pillBorder
                                     )
                                     Text(
                                         text = "${HearthCompanion.formatHearthDate(mem.observedAtEpochMs)} · ${formatRelativeAge(mem.observedAtEpochMs, nowMs)}",
@@ -979,9 +1332,7 @@ fun MaruSketchbookSheet(
                         title = "Hearth Keepsakes",
                         subtitle = "Permanent relics unlocked by leveling, crafting, economy, and daily Hearth habits",
                         trailingPillText = "${unlockedByKind.size} / $totalKinds unlocked",
-                        modifier = Modifier
-                            .padding(top = if (visibleMemories.isNotEmpty() || visibleKeepsakes.isEmpty()) 4.dp else 0.dp)
-                            .testTag("sketchbook_keepsakes_section")
+                        modifier = Modifier.testTag("sketchbook_keepsakes_section")
                     )
                 }
 
@@ -1002,13 +1353,14 @@ fun MaruSketchbookSheet(
                                 text = category.displayTitle,
                                 style = MaterialTheme.typography.labelLarge,
                                 fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.primary
+                                color = chroniclePalette.accentText
                             )
-                            Text(
+                            HearthMetaPill(
                                 text = "$categoryUnlockedCount / ${categoryKinds.size}",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontFamily = maruTabularFontFamily(),
-                                color = MaterialTheme.maruColors.mutedText
+                                tint = if (categoryUnlockedCount > 0) chroniclePalette.accentText else MaterialTheme.maruColors.mutedText,
+                                containerColor = if (categoryUnlockedCount > 0) chroniclePalette.pillContainer else chroniclePalette.mutedPillContainer,
+                                borderColor = if (categoryUnlockedCount > 0) chroniclePalette.pillBorder else chroniclePalette.mutedPillBorder,
+                                tabular = true
                             )
                         }
                     }
@@ -1033,177 +1385,64 @@ fun MaruSketchbookSheet(
                                 nowMs = nowMs
                             )
                         }
-                        Surface(
+                        val statusText = when {
+                            isNew -> "New"
+                            isUnlocked -> "Unlocked"
+                            progress.isFutureGoal -> "Upcoming"
+                            else -> "Locked"
+                        }
+                        val footerText = if (ks != null) {
+                            "${ks.characterName} · ${HearthCompanion.formatHearthDate(ks.earnedAtEpochMs)} · ${kind.placementLabel}"
+                        } else {
+                            "Hearth spot · ${kind.placementLabel}"
+                        }
+                        HearthChronicleMilestoneCard(
+                            title = ks?.title ?: kind.defaultTitle,
+                            statusLabel = statusText,
+                            isUnlocked = isUnlocked,
+                            isNew = isNew,
+                            statusPillTag = if (isNew && ks != null) "sketchbook_keepsake_new_${ks.id}" else null,
+                            primaryMeta = if (ks != null) keepsakeUnlockTriggerLabel(ks) else kind.unlockRequirement,
+                            primaryMetaTag = ks?.let { "sketchbook_keepsake_trigger_${it.id}" },
+                            secondaryProgressLabel = if (!isUnlocked) progress.label else null,
+                            secondaryProgressLabelTag = if (!isUnlocked) {
+                                "sketchbook_keepsake_progress_label_${kind.name.lowercase()}"
+                            } else {
+                                null
+                            },
+                            secondaryProgressMuted = progress.isFutureGoal,
+                            progressFraction = if (!isUnlocked && !progress.isFutureGoal) progress.fraction else null,
+                            progressBarTag = if (!isUnlocked && !progress.isFutureGoal) {
+                                "sketchbook_keepsake_progress_${kind.name.lowercase()}"
+                            } else {
+                                null
+                            },
+                            progressDetail = if (!isUnlocked) progress.detail else null,
+                            description = ks?.story?.takeIf { it.isNotBlank() } ?: kind.flavorText,
+                            descriptionTag = ks?.let { "sketchbook_keepsake_story_${it.id}" },
+                            footerMeta = footerText,
+                            leadingContent = {
+                                SketchbookKeepsakeThumbnail(
+                                    kind = kind,
+                                    isUnlocked = isUnlocked,
+                                    modifier = Modifier.size(44.dp)
+                                )
+                            },
+                            rowContentTag = "sketchbook_keepsake_kind_${kind.name.lowercase()}",
                             onClick = {
                                 if (ks != null) {
                                     inspectedKeepsake = ks
                                     onInspectKeepsake?.invoke(ks)
                                 }
                             },
-                            enabled = isUnlocked,
-                            shape = RoundedCornerShape(14.dp),
-                            color = if (isUnlocked) {
-                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.44f)
-                            } else {
-                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.22f)
-                            },
-                            border = BorderStroke(
-                                width = if (isNew) 1.25.dp else 1.dp,
-                                color = when {
-                                    isNew -> MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)
-                                    isUnlocked -> MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
-                                    else -> MaterialTheme.maruColors.cardBorder.copy(alpha = 0.55f)
-                                }
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag(
-                                    if (ks != null) "sketchbook_keepsake_${ks.id}"
-                                    else "sketchbook_keepsake_slot_${kind.name.lowercase()}"
-                                )
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(12.dp)
-                                    .testTag("sketchbook_keepsake_kind_${kind.name.lowercase()}"),
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                verticalAlignment = Alignment.Top
-                            ) {
-                                SketchbookKeepsakeThumbnail(
-                                    kind = kind,
-                                    isUnlocked = isUnlocked,
-                                    modifier = Modifier.size(46.dp)
-                                )
-                                Column(
-                                    modifier = Modifier.weight(1f),
-                                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Text(
-                                            text = ks?.title ?: kind.defaultTitle,
-                                            style = MaterialTheme.typography.titleSmall,
-                                            fontWeight = FontWeight.Bold,
-                                            color = if (isUnlocked) {
-                                                MaterialTheme.colorScheme.onSurface
-                                            } else {
-                                                MaterialTheme.colorScheme.onSurfaceVariant
-                                            },
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .padding(end = 6.dp)
-                                        )
-                                        if (ks != null && ks.id in unseenKeepsakeIds) {
-                                            HearthMetaPill(
-                                                text = "New",
-                                                tint = MaterialTheme.colorScheme.primary,
-                                                modifier = Modifier.testTag("sketchbook_keepsake_new_${ks.id}")
-                                            )
-                                        } else {
-                                            HearthMetaPill(
-                                                text = when {
-                                                    isUnlocked -> "Unlocked"
-                                                    progress.isFutureGoal -> "Upcoming"
-                                                    else -> "Locked"
-                                                },
-                                                tint = if (isUnlocked) {
-                                                    MaterialTheme.colorScheme.primary
-                                                } else {
-                                                    MaterialTheme.maruColors.mutedText
-                                                }
-                                            )
-                                        }
-                                    }
-                                    Text(
-                                        text = if (ks != null) keepsakeUnlockTriggerLabel(ks) else kind.unlockRequirement,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = if (isUnlocked) {
-                                            MaterialTheme.colorScheme.primary
-                                        } else {
-                                            MaterialTheme.maruColors.mutedText
-                                        },
-                                        modifier = if (ks != null) {
-                                            Modifier.testTag("sketchbook_keepsake_trigger_${ks.id}")
-                                        } else {
-                                            Modifier
-                                        }
-                                    )
-                                    if (!isUnlocked) {
-                                        Text(
-                                            text = progress.label,
-                                            style = MaterialTheme.typography.labelMedium.copy(
-                                                fontFamily = maruTabularFontFamily()
-                                            ),
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = if (progress.isFutureGoal) {
-                                                MaterialTheme.maruColors.mutedText
-                                            } else {
-                                                MaterialTheme.colorScheme.onSurface
-                                            },
-                                            modifier = Modifier.testTag(
-                                                "sketchbook_keepsake_progress_label_${kind.name.lowercase()}"
-                                            )
-                                        )
-                                        if (!progress.isFutureGoal) {
-                                            LinearProgressIndicator(
-                                                progress = { progress.fraction },
-                                                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.85f),
-                                                trackColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.72f),
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .padding(top = 1.dp, bottom = 2.dp)
-                                                    .height(5.dp)
-                                                    .clip(RoundedCornerShape(999.dp))
-                                                    .testTag("sketchbook_keepsake_progress_${kind.name.lowercase()}")
-                                            )
-                                        }
-                                        progress.detail?.takeIf { it.isNotBlank() }?.let { detailText ->
-                                            Text(
-                                                text = detailText,
-                                                style = MaterialTheme.typography.labelSmall.copy(
-                                                    fontFamily = maruTabularFontFamily()
-                                                ),
-                                                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.88f)
-                                            )
-                                        }
-                                    }
-                                    Text(
-                                        text = kind.flavorText,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                    if (ks != null) {
-                                        Text(
-                                            text = ks.story,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.testTag("sketchbook_keepsake_story_${ks.id}")
-                                        )
-                                        Text(
-                                            text = "${ks.characterName} · ${HearthCompanion.formatHearthDate(ks.earnedAtEpochMs)} · ${kind.placementLabel}",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.maruColors.mutedText
-                                        )
-                                    } else {
-                                        Text(
-                                            text = "Hearth spot · ${kind.placementLabel}",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.maruColors.mutedText
-                                        )
-                                    }
-                                }
-                            }
-                        }
+                            modifier = Modifier.testTag(
+                                if (ks != null) "sketchbook_keepsake_${ks.id}"
+                                else "sketchbook_keepsake_slot_${kind.name.lowercase()}"
+                            )
+                        )
                     }
                 }
             }
-
-            Spacer(modifier = Modifier.height(6.dp))
         }
     }
 }

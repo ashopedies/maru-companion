@@ -666,18 +666,26 @@ internal fun HearthMetaPill(
     text: String,
     tint: Color,
     containerColor: Color = tint.copy(alpha = 0.12f),
+    borderColor: Color? = tint.copy(alpha = 0.34f),
+    tabular: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     Surface(
         shape = RoundedCornerShape(999.dp),
         color = containerColor,
+        border = borderColor?.let { BorderStroke(0.85.dp, it) },
         modifier = modifier
     ) {
         Text(
             text = text,
-            style = MaterialTheme.typography.labelSmall,
+            style = if (tabular) {
+                MaterialTheme.typography.labelSmall.copy(fontFamily = maruTabularFontFamily())
+            } else {
+                MaterialTheme.typography.labelSmall
+            },
             color = tint,
             fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
         )
     }

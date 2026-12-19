@@ -73,6 +73,7 @@ import com.example.domain.WowRegion
 import com.example.domain.WowRuleset
 import com.example.ui.MaruUiState
 import com.example.ui.components.CampfireMaruMood
+import com.example.ui.components.HearthChronicleSemantics
 import com.example.ui.components.HearthSceneProp
 import com.example.ui.components.ItemPriceHistorySection
 import com.example.ui.components.LocalMaruMascot
@@ -1036,6 +1037,9 @@ class MaruVisualPolishTest {
             .assertTextContains("Sync guild", substring = true)
             .assert(SemanticsMatcher.expectValue(MaruSyncButtonSemantics.classAccent, "priest"))
         composeRule.onNodeWithTag("guild_sync_icon_idle", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("guild_hall_trophy_pill")
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.expectValue(HearthChronicleSemantics.triggerStyle, "chronicle_gold"))
 
         composeRule.runOnIdle { activeHero = drug }
         composeRule.waitForIdle()
@@ -1090,13 +1094,62 @@ class MaruVisualPolishTest {
 
         composeRule.onNodeWithTag("maru_sketchbook_sheet").assertIsDisplayed()
         composeRule.onNodeWithTag("close_sketchbook_sheet").assertIsDisplayed()
+        composeRule.onNode(
+            SemanticsMatcher.expectValue(HearthChronicleSemantics.bookChrome, "hearth_chronicle_v2"),
+            useUnmergedTree = true
+        ).assertIsDisplayed()
         composeRule.onNodeWithTag("sketchbook_snapshot_card", useUnmergedTree = true)
             .assertIsDisplayed()
             .assert(hasAnyDescendant(hasText("1 / ${HearthKeepsakeKind.entries.size} keepsakes", substring = true)))
+            .assert(hasAnyDescendant(hasText("Lv 42 Shaman · EU Normal · Horde", substring = true)))
         composeRule.onNodeWithTag("sketchbook_lazy_list")
             .performScrollToKey("hearth_table_keepsakes_header")
         composeRule.onNodeWithTag("sketchbook_keepsakes_section", useUnmergedTree = true)
             .assertIsDisplayed()
             .assert(hasAnyDescendant(hasText("1 / ${HearthKeepsakeKind.entries.size} unlocked", substring = true)))
+    }
+
+    @Test
+    fun chronicleTriggers_shareChronicleGoldStylingAcrossCampfireAndGuild() {
+        val drug = sampleHero()
+        val keepsake = HearthKeepsakeRecord(
+            id = "ks_mount_40",
+            kind = HearthKeepsakeKind.LEVEL_40_BRIDLE,
+            title = "Road-Worn Bridle",
+            story = "First mount earned at level 40.",
+            characterId = drug.id,
+            characterName = drug.name,
+            earnedAtEpochMs = anchorMs - dayMs
+        )
+        composeRule.setContent {
+            MaruTheme(darkTheme = true, activeClass = drug.wowClass, useClassColor = true) {
+                CompositionLocalProvider(LocalMaruMascot provides MaruMascotContext(drug.wowClass, true)) {
+                    CampfireScreen(
+                        uiState = MaruUiState(
+                            activeCharacter = drug,
+                            characters = listOf(drug),
+                            campfireMemory = CampfireMemory(drug, null, anchorMs - 2L * hourMs, null),
+                            hearthKeepsakes = mapOf(keepsake.id to keepsake)
+                        ),
+                        onNavigateTab = {},
+                        onOpenGold = {},
+                        onPreviewFixInSim = { _, _ -> },
+                        onInspectMarketItem = {},
+                        onOpenQuickPriceCheck = {},
+                        reducedMotionOverride = true,
+                        isOfflineOverride = false,
+                        nowMs = anchorMs
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("campfire_list").performScrollToKey("campfire_prompt_controls")
+        composeRule.onNodeWithTag("campfire_sketchbook_btn")
+            .assertIsDisplayed()
+            .assert(SemanticsMatcher.expectValue(HearthChronicleSemantics.triggerStyle, "chronicle_gold"))
+        composeRule.onNodeWithTag("campfire_sketchbook_new_badge", useUnmergedTree = true)
+            .assertIsDisplayed()
     }
 }

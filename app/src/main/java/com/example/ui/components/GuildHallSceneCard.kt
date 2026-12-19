@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -45,7 +44,6 @@ import androidx.compose.material.icons.rounded.Whatshot
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
@@ -909,11 +907,12 @@ private fun GuildHallTrophyPill(
     onClick: () -> Unit
 ) {
     val hasUnlocked = unlockedCount > 0
+    val pillShape = RoundedCornerShape(10.dp)
     Surface(
-        shape = RoundedCornerShape(8.dp),
-        color = GuildHallUmberDark.copy(alpha = 0.78f),
+        shape = pillShape,
+        color = GuildHallUmberDark.copy(alpha = 0.80f),
         border = BorderStroke(
-            width = 0.75.dp,
+            width = 0.85.dp,
             color = if (hasUnlocked) {
                 GuildHallGoldRim.copy(alpha = 0.58f)
             } else {
@@ -921,21 +920,22 @@ private fun GuildHallTrophyPill(
             }
         ),
         modifier = Modifier
-            .clip(RoundedCornerShape(8.dp))
+            .clip(pillShape)
             .clickable(
                 role = Role.Button,
                 onClickLabel = "Open Guild Ledger ($unlockedCount of $totalCount unlocked)",
                 onClick = onClick
             )
             .semantics {
+                this[HearthChronicleSemantics.triggerStyle] = "chronicle_gold"
                 contentDescription = "Guild Ledger: $unlockedCount of $totalCount unlocked"
             }
             .testTag("guild_hall_trophy_pill")
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.5.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
         ) {
             Icon(
                 imageVector = Icons.Filled.AutoStories,
@@ -984,9 +984,12 @@ private fun GuildLedgerSheet(
         modifier = Modifier
             .fillMaxWidth()
             .navigationBarsPadding()
-            .padding(horizontal = 20.dp, vertical = 6.dp)
+            .padding(
+                horizontal = ChronicleSheetHorizontalPadding,
+                vertical = ChronicleSheetTopPadding
+            )
             .testTag("guild_hall_achievements_sheet"),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+        verticalArrangement = Arrangement.spacedBy(ChronicleSheetSectionSpacing)
     ) {
         // Shared Chronicle header (sibling to MaruSketchbookSheet)
         HearthChronicleSheetHeader(
@@ -1002,8 +1005,9 @@ private fun GuildLedgerSheet(
                 .fillMaxWidth()
                 .weight(1f, fill = false)
                 .verticalScroll(rememberScrollState())
+                .padding(bottom = ChronicleSheetBottomPadding)
                 .testTag("guild_ledger_scroll_body"),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            verticalArrangement = Arrangement.spacedBy(ChronicleSheetSectionSpacing)
         ) {
             // 1. Header & Snapshot
             val syncCaption = buildString {
@@ -1033,7 +1037,7 @@ private fun GuildLedgerSheet(
             HearthChronicleSectionHeader(
                 title = "Chronicle · Unlocked Milestones",
                 subtitle = "Shared guild keepsakes earned together in the hall",
-                trailingCount = "${unlockedAchievements.size} / $totalAchievements",
+                trailingPillText = "${unlockedAchievements.size} / $totalAchievements",
                 modifier = Modifier.testTag("guild_ledger_chronicle_section")
             )
 
@@ -1089,8 +1093,6 @@ private fun GuildLedgerSheet(
                     )
                 }
             }
-
-            Spacer(modifier = Modifier.height(10.dp))
         }
     }
 }
@@ -1100,41 +1102,41 @@ private fun GuildLedgerMilestoneCard(
     achievement: GuildHallAchievement,
     nowMs: Long
 ) {
+    val palette = rememberHearthChroniclePalette()
     val isUnlocked = achievement.isUnlocked
-    Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = if (isUnlocked) {
-            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.44f)
+    val footerMeta = if (isUnlocked) {
+        val datePart = achievement.unlockedAtEpochMs?.takeIf { it > 0L }?.let { ts ->
+            val date = HearthCompanion.formatHearthDate(ts)
+            if (nowMs > 0L) "$date · ${formatRelativeAge(ts, nowMs)}" else date
+        }
+        if (datePart != null) {
+            "${achievement.propName} · $datePart"
         } else {
-            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.22f)
-        },
-        border = BorderStroke(
-            width = 1.dp,
-            color = if (isUnlocked) {
-                MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
-            } else {
-                MaterialTheme.maruColors.cardBorder.copy(alpha = 0.55f)
-            }
-        ),
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("guild_hall_achievement_row_${achievement.id.name.lowercase()}")
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(12.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalAlignment = Alignment.Top
-        ) {
+            "${achievement.propName} · ${achievement.roomSpot}"
+        }
+    } else {
+        "Hall spot · ${achievement.propName} (${achievement.roomSpot})"
+    }
+
+    HearthChronicleMilestoneCard(
+        title = achievement.title,
+        statusLabel = achievement.statusLabel,
+        isUnlocked = isUnlocked,
+        primaryMeta = achievement.progressLabel,
+        progressFraction = if (!isUnlocked) achievement.progressFraction else null,
+        progressBarTag = if (!isUnlocked) "guild_ledger_progress_${achievement.id.name.lowercase()}" else null,
+        progressDetail = if (!isUnlocked) achievement.progressDetail else null,
+        description = achievement.detailText,
+        footerMeta = footerMeta,
+        leadingContent = {
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
-                    .size(42.dp)
+                    .size(44.dp)
                     .clip(RoundedCornerShape(11.dp))
                     .background(
                         if (isUnlocked) {
-                            MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                            palette.iconBadgeContainer
                         } else {
                             MaterialTheme.colorScheme.surface.copy(alpha = 0.65f)
                         }
@@ -1142,7 +1144,7 @@ private fun GuildLedgerMilestoneCard(
                     .border(
                         width = 1.dp,
                         color = if (isUnlocked) {
-                            MaterialTheme.colorScheme.primary.copy(alpha = 0.42f)
+                            palette.iconBadgeBorder
                         } else {
                             MaterialTheme.maruColors.cardBorder
                         },
@@ -1153,113 +1155,16 @@ private fun GuildLedgerMilestoneCard(
                     imageVector = resolveGuildAchievementIcon(achievement.id),
                     contentDescription = null,
                     tint = if (isUnlocked) {
-                        MaterialTheme.colorScheme.primary
+                        palette.accentText
                     } else {
                         MaterialTheme.maruColors.mutedText
                     },
                     modifier = Modifier.size(20.dp)
                 )
             }
-
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = achievement.title,
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = if (isUnlocked) {
-                            MaterialTheme.colorScheme.onSurface
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                        modifier = Modifier
-                            .weight(1f)
-                            .padding(end = 6.dp)
-                    )
-                    HearthMetaPill(
-                        text = achievement.statusLabel,
-                        tint = if (isUnlocked) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            MaterialTheme.maruColors.mutedText
-                        }
-                    )
-                }
-
-                achievement.progressLabel?.takeIf { it.isNotBlank() }?.let { progress ->
-                    Text(
-                        text = progress,
-                        style = MaterialTheme.typography.labelMedium.copy(
-                            fontFamily = maruTabularFontFamily()
-                        ),
-                        fontWeight = FontWeight.SemiBold,
-                        color = if (isUnlocked) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            MaterialTheme.colorScheme.onSurface
-                        }
-                    )
-                }
-
-                if (!isUnlocked) {
-                    achievement.progressFraction?.let { fraction ->
-                        LinearProgressIndicator(
-                            progress = { fraction },
-                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.85f),
-                            trackColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.72f),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(top = 2.dp, bottom = 2.dp)
-                                .height(5.dp)
-                                .clip(RoundedCornerShape(999.dp))
-                                .testTag("guild_ledger_progress_${achievement.id.name.lowercase()}")
-                        )
-                    }
-                    achievement.progressDetail?.takeIf { it.isNotBlank() }?.let { breakdown ->
-                        Text(
-                            text = breakdown,
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontFamily = maruTabularFontFamily()
-                            ),
-                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.88f)
-                        )
-                    }
-                }
-
-                Text(
-                    text = achievement.detailText,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-
-                val footerMeta = if (isUnlocked) {
-                    val datePart = achievement.unlockedAtEpochMs?.takeIf { it > 0L }?.let { ts ->
-                        val date = HearthCompanion.formatHearthDate(ts)
-                        if (nowMs > 0L) "$date · ${formatRelativeAge(ts, nowMs)}" else date
-                    }
-                    if (datePart != null) {
-                        "${achievement.propName} · $datePart"
-                    } else {
-                        "${achievement.propName} · ${achievement.roomSpot}"
-                    }
-                } else {
-                    "Hall spot · ${achievement.propName} (${achievement.roomSpot})"
-                }
-                Text(
-                    text = footerMeta,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.maruColors.mutedText
-                )
-            }
-        }
-    }
+        },
+        modifier = Modifier.testTag("guild_hall_achievement_row_${achievement.id.name.lowercase()}")
+    )
 }
 
 @Composable
@@ -1267,15 +1172,28 @@ private fun GuildLedgerEntryRow(
     entry: GuildLedgerEntry,
     nowMs: Long
 ) {
+    val palette = rememberHearthChroniclePalette()
     val badgeTint = when (entry.kind) {
         GuildLedgerEntryKind.HIT_MAX_LEVEL,
         GuildLedgerEntryKind.LEVEL_UP,
-        GuildLedgerEntryKind.PROFESSION_MASTERY -> MaterialTheme.colorScheme.primary
+        GuildLedgerEntryKind.PROFESSION_MASTERY -> palette.accentText
         GuildLedgerEntryKind.JOINED,
         GuildLedgerEntryKind.RANK_CHANGE -> MaterialTheme.maruColors.dealGreen
         GuildLedgerEntryKind.LEFT,
         GuildLedgerEntryKind.ROSTER_COUNT,
         GuildLedgerEntryKind.SYNC -> MaterialTheme.maruColors.mutedText
+    }
+    val badgeContainer = when (entry.kind) {
+        GuildLedgerEntryKind.HIT_MAX_LEVEL,
+        GuildLedgerEntryKind.LEVEL_UP,
+        GuildLedgerEntryKind.PROFESSION_MASTERY -> palette.pillContainer
+        else -> badgeTint.copy(alpha = 0.12f)
+    }
+    val badgeBorder = when (entry.kind) {
+        GuildLedgerEntryKind.HIT_MAX_LEVEL,
+        GuildLedgerEntryKind.LEVEL_UP,
+        GuildLedgerEntryKind.PROFESSION_MASTERY -> palette.pillBorder
+        else -> badgeTint.copy(alpha = 0.34f)
     }
 
     Surface(
@@ -1297,7 +1215,9 @@ private fun GuildLedgerEntryRow(
             ) {
                 HearthMetaPill(
                     text = entry.badgeLabel,
-                    tint = badgeTint
+                    tint = badgeTint,
+                    containerColor = badgeContainer,
+                    borderColor = badgeBorder
                 )
                 entry.timestampEpochMs?.takeIf { it > 0L }?.let { ts ->
                     val timeLabel = if (nowMs > 0L) {
