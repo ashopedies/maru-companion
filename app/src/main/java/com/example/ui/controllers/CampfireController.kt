@@ -12,9 +12,11 @@ import com.example.data.GearChangeEvaluation
 import com.example.data.GuildLedger
 import com.example.data.GuildPlanning
 import com.example.data.HearthCompanion
+import com.example.data.HearthKeepsakeEvalContext
 import com.example.data.MarketFetchBundle
 import com.example.data.MaruGreetingTrigger
 import com.example.data.MaruRepository
+import com.example.data.PersonalLocalState
 import com.example.data.PersonalStore
 import com.example.data.SavedArmoryProfileRecord
 import com.example.data.talentFingerprintOf
@@ -173,6 +175,83 @@ internal class CampfireController(
         )
     }
 
+    private fun buildKeepsakeEvalContext(
+        hero: ForeverCharacter,
+        personal: PersonalLocalState,
+        ui: MaruUiState
+    ): HearthKeepsakeEvalContext {
+        val charKey = CampfireMemory.key(hero)
+        val profProfile = personal.professionProfiles[hero.id]
+        val knownRecipeCount = profProfile?.let { profile ->
+            maxOf(
+                profile.knownRecipeIds.size,
+                profile.scannedRecipes.values.sumOf { it.learnedCount }
+            )
+        } ?: 0
+        val syncRecord = personal.syncs[charKey]
+        val hasProfitableCraftVerdict = (
+            ui.activeCharacter?.id == hero.id && ui.craftGoldOpportunities.any { opp ->
+                opp.isEligibleForPersonalSuggestion ||
+                    (opp.isRecipeConfirmedKnown && (opp.estimatedEconomicMarginCopper ?: 0L) > 0L)
+            }
+            ) || personal.materialVerdictMemory.entries.any { (k, obs) ->
+            k.startsWith("${hero.id}|") &&
+                obs.verdictName.equals("KEEP", ignoreCase = true) &&
+                (obs.markedGainCopper ?: 0L) > 0L
+        } || (syncRecord?.destinationRecipeGain ?: 0L) > 0L
+
+        val verifiedAhDealCount = if (ui.activeCharacter?.id == hero.id) {
+            ui.campfireGearFinds.size
+        } else {
+            0
+        }
+        val characterGoldCopper = personal.syndicatorSnapshots[hero.id]?.moneyCopper ?: 0L
+        val hasSuccessfulLuaImport = personal.linkedLuaFiles.any {
+            it.lastSyncedAtMs != null && it.lastError.isNullOrBlank()
+        } || personal.syndicatorSnapshots[hero.id] != null ||
+            personal.poiseSnapshots[hero.id] != null ||
+            personal.journalatorStatsSnapshot != null
+
+        val savedArmory = personal.armoryProfileFor(hero)
+        val characterSyncMs = maxOf(
+            savedArmory?.lastSuccessfulImportMs ?: 0L,
+            syncRecord?.gearObserved ?: 0L,
+            personal.campfire[charKey]?.observed ?: 0L
+        ).takeIf { it > 0L }
+
+        val guildSelection = GuildLedger.resolveActiveGuildSelection(
+            activeCharacter = hero,
+            savedArmoryProfile = savedArmory,
+            followedGuilds = personal.followedGuilds.values.toList(),
+            fallbackRegion = hero.region,
+            manualSelectedGuildKey = ui.selectedManualGuildKey
+        )
+        val guildSyncMs = guildSelection.resolvedGuild?.lastCheckedAtEpochMs?.takeIf { it > 0L }
+        val luaSyncMs = personal.linkedLuaFiles
+            .mapNotNull { it.lastSyncedAtMs }
+            .maxOrNull()
+            ?.takeIf { it > 0L }
+        val ahSyncMs = maxOf(
+            if (ui.activeCharacter?.id == hero.id) (ui.ahUpgradeScan?.observed ?: 0L) else 0L,
+            if (ui.activeCharacter?.id == hero.id) ui.marketLastSyncedMs else 0L,
+            syncRecord?.marketTime ?: 0L
+        ).takeIf { it > 0L }
+
+        return HearthKeepsakeEvalContext(
+            knownRecipeCount = knownRecipeCount,
+            hasProfitableCraftVerdict = hasProfitableCraftVerdict,
+            verifiedAhDealCount = verifiedAhDealCount,
+            characterGoldCopper = characterGoldCopper,
+            hasSuffixPriceMatch = false,
+            hasSuccessfulLuaImport = hasSuccessfulLuaImport,
+            lastCharacterSyncMs = characterSyncMs,
+            lastGuildSyncMs = guildSyncMs,
+            lastLuaSyncMs = luaSyncMs,
+            lastAhSyncMs = ahSyncMs,
+            hearthVisitDays = personal.hearthVisitDays
+        )
+    }
+
     private fun evaluateAndPersistCharacterKeepsakes(
         hero: ForeverCharacter,
         professions: List<CharacterProfessionEntry>,
@@ -182,6 +261,7 @@ internal class CampfireController(
         nowMs: Long = clockMillis()
     ) {
         val personal = personalStore.state.value
+        val evalContext = buildKeepsakeEvalContext(hero, personal, uiStateProvider())
         val evaluated = HearthCompanion.evaluateCharacterKeepsakes(
             hero = hero,
             professions = professions,
@@ -189,7 +269,8 @@ internal class CampfireController(
             previousLevel = previousLevel,
             previousEquippedItems = previousEquippedItems,
             previousProfessionSkills = previousProfessionSkills,
-            nowMs = nowMs
+            nowMs = nowMs,
+            context = evalContext
         )
         if (evaluated.isNotEmpty()) {
             personalStore.recordHearthKeepsakes(evaluated)
@@ -860,6 +941,18 @@ internal class CampfireController(
                         marketOutcome = marketOutcome,
                         luaOutcome = luaOutcome
                     )
+                )
+                val syncedHero = nextGear ?: hero
+                val syncedProfessions = personalStore.state.value.professionProfiles[syncedHero.id]?.professions
+                    ?: personalStore.state.value.armoryProfileFor(syncedHero)?.professions
+                        ?.map { CharacterProfessionEntry(it.name, it.skillPoints) }
+                        .orEmpty()
+                evaluateAndPersistCharacterKeepsakes(
+                    hero = syncedHero,
+                    professions = syncedProfessions,
+                    previousLevel = priorGearBaseline?.level,
+                    previousEquippedItems = priorGearBaseline?.equippedItems,
+                    nowMs = nowMs
                 )
                 val canEmitQuietSyncToken = !hasNewResult &&
                     armoryOutcome != SyncSourceOutcome.FAILED &&

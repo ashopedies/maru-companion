@@ -36,6 +36,8 @@ import com.example.data.CharacterHearthBaseline
 import com.example.data.HearthArrivalKind
 import com.example.data.HearthCompanion
 import com.example.data.HearthDogPose
+import com.example.data.HearthKeepsakeCategory
+import com.example.data.HearthKeepsakeEvalContext
 import com.example.data.HearthKeepsakeKind
 import com.example.data.HearthKeepsakeRecord
 import com.example.data.InMemoryPersonalStore
@@ -797,7 +799,7 @@ class HearthCompanionRedesignTest {
             composeRule.onAllNodesWithTag("campfire_ambient_effects_frozen", useUnmergedTree = true).assertCountEquals(0)
 
             composeRule.onAllNodesWithTag("hearth_keepsake_shelf", useUnmergedTree = true).assertCountEquals(0)
-            assertEquals(16, HearthKeepsakeKind.entries.size)
+            assertEquals(33, HearthKeepsakeKind.entries.size)
             val kindsWithPaintedRaster = setOf(
                 HearthKeepsakeKind.LEVEL_40_BRIDLE,
                 HearthKeepsakeKind.LEVEL_60_CREST,
@@ -1188,17 +1190,17 @@ class HearthCompanionRedesignTest {
         composeRule.onNodeWithText("Sketchbook (5)", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithTag("campfire_sketchbook_new_badge", useUnmergedTree = true).assertIsDisplayed()
 
-        // Open Sketchbook -> displays Hearth Keepsakes section & all 3 category headers
+        // Open Sketchbook -> displays Hearth Keepsakes section & all 5 category headers
         composeRule.onNodeWithTag("campfire_sketchbook_btn").performClick()
         composeRule.onNodeWithTag("maru_sketchbook_sheet").assertIsDisplayed()
         composeRule.onNodeWithTag("sketchbook_lazy_list").performScrollToKey("hearth_table_keepsakes_header")
         composeRule.onNodeWithTag("sketchbook_keepsakes_section", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithText("Hearth Keepsakes", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNodeWithText("4 / 16 unlocked", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("4 / ${HearthKeepsakeKind.entries.size} unlocked", useUnmergedTree = true).assertIsDisplayed()
 
-        // Category 1: Level Milestones (20 / 40 / 60)
+        // Category 1: Level Milestones (10 – 60)
         composeRule.onNodeWithTag("sketchbook_lazy_list").performScrollToKey("keepsake_category_level_milestones")
-        composeRule.onNodeWithText("Level Milestones (20 / 40 / 60)", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText(HearthKeepsakeCategory.LEVEL_MILESTONES.displayTitle, useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithTag("sketchbook_lazy_list").performScrollToKey("keepsake_k1")
         composeRule.onNodeWithTag("sketchbook_keepsake_k1", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithTag("sketchbook_keepsake_new_k1", useUnmergedTree = true).assertIsDisplayed()
@@ -1208,23 +1210,30 @@ class HearthCompanionRedesignTest {
         composeRule.onNodeWithTag("sketchbook_keepsake_k3", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithText("Reached Level 40", substring = true, useUnmergedTree = true).assertIsDisplayed()
 
-        // Locked Level 60 keepsake is visible in the catalog as Locked
+        // Locked Level 60 keepsake is visible in the catalog with live progress
         composeRule.onNodeWithTag("sketchbook_lazy_list").performScrollToKey("keepsake_slot_level_60_crest")
         composeRule.onNodeWithTag("sketchbook_keepsake_slot_level_60_crest", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("sketchbook_keepsake_progress_level_60_crest", useUnmergedTree = true).assertIsDisplayed()
 
-        // Category 2: Profession Mastery (300/300)
+        // Category 2: Professions & Crafting
         composeRule.onNodeWithTag("sketchbook_lazy_list").performScrollToKey("keepsake_category_profession_mastery")
-        composeRule.onNodeWithText("Profession Mastery (300/300)", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText(HearthKeepsakeCategory.PROFESSION_MASTERY.displayTitle, useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithTag("sketchbook_lazy_list").performScrollToKey("keepsake_k2")
         composeRule.onNodeWithTag("sketchbook_keepsake_k2", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithText("Unlocked · Alchemy 300/300 mastery", useUnmergedTree = true).assertIsDisplayed()
 
         // Category 3: Epic Gear
         composeRule.onNodeWithTag("sketchbook_lazy_list").performScrollToKey("keepsake_category_epic_gear")
-        composeRule.onNodeWithText("Epic Gear", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText(HearthKeepsakeCategory.EPIC_GEAR.displayTitle, useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithTag("sketchbook_lazy_list").performScrollToKey("keepsake_k4")
         composeRule.onNodeWithTag("sketchbook_keepsake_k4", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithText("First Epic equipped", substring = true, useUnmergedTree = true).assertIsDisplayed()
+
+        // Categories 4 & 5: Economy & Auction House + Habits & Hearth Syncs
+        composeRule.onNodeWithTag("sketchbook_lazy_list").performScrollToKey("keepsake_category_economy_ah")
+        composeRule.onNodeWithText(HearthKeepsakeCategory.ECONOMY_AH.displayTitle, useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("sketchbook_lazy_list").performScrollToKey("keepsake_category_habits_syncs")
+        composeRule.onNodeWithText(HearthKeepsakeCategory.HABITS_SYNCS.displayTitle, useUnmergedTree = true).assertIsDisplayed()
 
         // Tapping an unlocked keepsake opens its story dialog cleanly
         composeRule.onNodeWithTag("sketchbook_lazy_list").performScrollToKey("keepsake_k1")
@@ -1264,7 +1273,24 @@ class HearthCompanionRedesignTest {
             "Skinning", "Cooking", "Fishing", "First Aid"
         ).map { CharacterProfessionEntry(it, 300) }
 
-        // Evaluate all 16 rules from a single full sync
+        val sevenConsecutiveDays = (0L..6L).map { offsetDays ->
+            HearthCompanion.formatUtcDayStamp(sampleNowMs - offsetDays * 86_400_000L)
+        }.toSet()
+        val fullContext = HearthKeepsakeEvalContext(
+            knownRecipeCount = 12,
+            hasProfitableCraftVerdict = true,
+            verifiedAhDealCount = 2,
+            characterGoldCopper = 1_250L * 10_000L,
+            hasSuffixPriceMatch = true,
+            hasSuccessfulLuaImport = true,
+            lastCharacterSyncMs = sampleNowMs - 60_000L,
+            lastGuildSyncMs = sampleNowMs - 120_000L,
+            lastLuaSyncMs = sampleNowMs - 180_000L,
+            lastAhSyncMs = sampleNowMs - 240_000L,
+            hearthVisitDays = sevenConsecutiveDays
+        )
+
+        // Evaluate all 33 rules from a single full sync + context
         val earned = HearthCompanion.evaluateCharacterKeepsakes(
             hero = fullHero,
             professions = all12Professions,
@@ -1272,15 +1298,16 @@ class HearthCompanionRedesignTest {
             previousLevel = 59,
             previousEquippedItems = emptyList(),
             previousProfessionSkills = all12Professions.associate { it.name to 299 },
-            nowMs = sampleNowMs
+            nowMs = sampleNowMs,
+            context = fullContext
         )
-        assertEquals(16, earned.size)
+        assertEquals(33, earned.size)
         assertEquals(HearthKeepsakeKind.entries.toSet(), earned.map { it.kind }.toSet())
         assertFalse(earned.first { it.kind == HearthKeepsakeKind.LEVEL_60_CREST }.isBaselineSighting)
         assertFalse(earned.first { it.kind == HearthKeepsakeKind.EPIC_GEAR_TOME }.isBaselineSighting)
         assertFalse(earned.first { it.kind == HearthKeepsakeKind.PROF_ENGINEERING_300 }.isBaselineSighting)
 
-        // Partial sync omitting professions and epic items must NEVER remove already-unlocked keepsakes
+        // Partial sync omitting professions, epic items, and context must NEVER remove already-unlocked keepsakes
         val store = InMemoryPersonalStore()
         store.recordHearthKeepsakes(earned)
         val partialHero = fullHero.copy(equippedItems = emptyList())
@@ -1291,7 +1318,7 @@ class HearthCompanionRedesignTest {
             nowMs = sampleNowMs + 60_000L
         )
         assertTrue(afterPartial.isEmpty())
-        assertEquals(16, store.state.value.hearthKeepsakes.size)
+        assertEquals(33, store.state.value.hearthKeepsakes.size)
 
         // Strict painter's z-order: BACKGROUND -> MIDGROUND -> FOREGROUND
         val orderedLayers = HearthKeepsakeKind.painterOrdered.map { it.layer.ordinal }
@@ -1779,5 +1806,80 @@ class HearthCompanionRedesignTest {
         assertEquals(0f, reduced.rotationDeg, 0.0001f)
         assertEquals(0f, reduced.translationYDp, 0.0001f)
         assertTrue("Reduced motion keeps a calm static glow envelope", reduced.lightEnvelope > 0f)
+    }
+
+    @Test
+    fun expanded_keepsakes_compute_live_progress_streaks_and_persist_visit_days() {
+        val hero = drugHero().copy(level = 45)
+        val professions = listOf(
+            CharacterProfessionEntry("Alchemy", 300),
+            CharacterProfessionEntry("Herbalism", 240)
+        )
+        val dayMs = 86_400_000L
+        val fourDayRun = setOf(
+            HearthCompanion.formatUtcDayStamp(sampleNowMs - 3 * dayMs),
+            HearthCompanion.formatUtcDayStamp(sampleNowMs - 2 * dayMs),
+            HearthCompanion.formatUtcDayStamp(sampleNowMs - 1 * dayMs),
+            HearthCompanion.formatUtcDayStamp(sampleNowMs)
+        )
+        val context = HearthKeepsakeEvalContext(
+            knownRecipeCount = 4,
+            hasProfitableCraftVerdict = false,
+            verifiedAhDealCount = 0,
+            characterGoldCopper = 250L * 10_000L,
+            hasSuffixPriceMatch = false,
+            hasSuccessfulLuaImport = true,
+            lastCharacterSyncMs = sampleNowMs - 60_000L,
+            lastGuildSyncMs = null,
+            lastLuaSyncMs = sampleNowMs - 120_000L,
+            lastAhSyncMs = sampleNowMs - 180_000L,
+            hearthVisitDays = fourDayRun
+        )
+
+        assertEquals("Lv 45 / 50", HearthCompanion.resolveKeepsakeProgress(HearthKeepsakeKind.LEVEL_50_ASTROLABE, hero, professions, context, nowMs = sampleNowMs).label)
+        assertEquals("1 / 2 primary at 300", HearthCompanion.resolveKeepsakeProgress(HearthKeepsakeKind.PROF_DUAL_300, hero, professions, context, nowMs = sampleNowMs).label)
+        assertEquals("4 / 10 recipes", HearthCompanion.resolveKeepsakeProgress(HearthKeepsakeKind.RECIPE_COLLECTOR_10, hero, professions, context, nowMs = sampleNowMs).label)
+        assertEquals("250g / 500g", HearthCompanion.resolveKeepsakeProgress(HearthKeepsakeKind.COFFERS_500G, hero, professions, context, nowMs = sampleNowMs).label)
+
+        val fullKitProgress = HearthCompanion.resolveKeepsakeProgress(HearthKeepsakeKind.FULL_KIT_FRESH, hero, professions, context, nowMs = sampleNowMs)
+        assertEquals("3 / 4 fresh (<24h)", fullKitProgress.label)
+        assertEquals("Waiting on: Guild", fullKitProgress.detail)
+
+        val suffixProgress = HearthCompanion.resolveKeepsakeProgress(HearthKeepsakeKind.SUFFIX_SCAVENGER, hero, professions, context, nowMs = sampleNowMs)
+        assertTrue(suffixProgress.isFutureGoal)
+        assertEquals("Upcoming · Auctionator suffix data", suffixProgress.label)
+
+        val streakProgress = HearthCompanion.resolveKeepsakeProgress(HearthKeepsakeKind.HEARTH_STREAK_7D, hero, professions, context, nowMs = sampleNowMs)
+        assertEquals(4, streakProgress.current)
+        assertEquals("4 / 7 days", streakProgress.label)
+
+        // Streak calculation ignores gaps and same-day duplicates
+        val gappedDays = setOf("2026-12-01", "2026-12-02", "2026-12-05", "2026-12-06", "2026-12-07")
+        assertEquals(3, HearthCompanion.computeMaxHearthVisitStreakDays(gappedDays))
+
+        // SharedPreferences + PhoneTransferCodec preserve hearthVisitDays across reload & transfer
+        val appContext = ApplicationProvider.getApplicationContext<Context>()
+        val prefsName = "hearth_visit_days_${System.nanoTime()}"
+        val store1 = SharedPreferencesPersonalStore(appContext, prefsName)
+        store1.markAppOpened(sampleNowMs - 2 * dayMs)
+        store1.markAppOpened(sampleNowMs - 2 * dayMs + 3_600_000L) // same UTC day -> no duplicate
+        store1.markAppOpened(sampleNowMs - dayMs)
+        store1.markAppOpened(sampleNowMs)
+        assertEquals(3, store1.state.value.hearthVisitDays.size)
+
+        val reloaded = SharedPreferencesPersonalStore(appContext, prefsName)
+        assertEquals(store1.state.value.hearthVisitDays, reloaded.state.value.hearthVisitDays)
+
+        val encoded = PhoneTransferCodec.encodeBundle(
+            MaruTransferBundle(
+                exportedAtEpochMs = sampleNowMs,
+                preferences = null,
+                characters = listOf(hero),
+                simProfiles = emptyList(),
+                personalState = reloaded.state.value
+            )
+        )
+        val decoded = PhoneTransferCodec.decodeBundle(encoded).getOrThrow()
+        assertEquals(reloaded.state.value.hearthVisitDays, decoded.personalState.hearthVisitDays)
     }
 }

@@ -165,6 +165,7 @@ data class MaruUiState(
     val lastSeenGuildEventKey: String? = null,
     val lastAppOpenEpochMs: Long? = null,
     val previousSessionOpenEpochMs: Long? = null,
+    val hearthVisitDays: Set<String> = emptySet(),
     val maruGreetingHistory: com.example.data.MaruGreetingMemory = com.example.data.MaruGreetingMemory(),
     val deliberateQuietSyncToken: String? = null,
     val pinnedCampfireGreeting: CampfirePinnedGreeting? = null,

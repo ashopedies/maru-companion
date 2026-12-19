@@ -381,6 +381,7 @@ object PhoneTransferCodec {
             .put("acknowledgedArrivalKeys", JSONArray(state.acknowledgedArrivalKeys.sorted()))
             .put("lastSeenGuildEventKey", state.lastSeenGuildEventKey ?: JSONObject.NULL)
             .put("lastAppOpenEpochMs", state.lastAppOpenEpochMs ?: JSONObject.NULL)
+            .put("hearthVisitDays", JSONArray(state.hearthVisitDays.sorted()))
             .put("maruGreetingHistory", encodeMaruGreetingMemoryJson(state.maruGreetingHistory))
     }
 
@@ -627,6 +628,12 @@ object PhoneTransferCodec {
         }
 
         val lastOpen = if (obj.isNull("lastAppOpenEpochMs")) null else obj.optLong("lastAppOpenEpochMs", 0L).takeIf { it > 0L }
+        val visitDays = mutableSetOf<String>()
+        obj.optJSONArray("hearthVisitDays")?.let { arr ->
+            for (i in 0 until arr.length()) {
+                arr.optString(i).takeIf { it.isNotBlank() }?.let { visitDays += it }
+            }
+        }
         val greetingHistory = decodeMaruGreetingMemoryJson(obj.optJSONObject("maruGreetingHistory"))
 
         val decodedRadar = obj.optJSONObject("marketRadar")?.let { rObj ->
@@ -691,6 +698,7 @@ object PhoneTransferCodec {
             acknowledgedArrivalKeys = ackKeys,
             lastSeenGuildEventKey = optNullableString(obj, "lastSeenGuildEventKey"),
             lastAppOpenEpochMs = lastOpen,
+            hearthVisitDays = visitDays,
             maruGreetingHistory = greetingHistory,
             campfire = campfire,
             syncs = syncs,

@@ -620,6 +620,7 @@ class MaruViewModel(
             lastSeenGuildEventKey = personal.lastSeenGuildEventKey,
             lastAppOpenEpochMs = personal.lastAppOpenEpochMs,
             previousSessionOpenEpochMs = previousAppOpenEpochMs,
+            hearthVisitDays = personal.hearthVisitDays,
             maruGreetingHistory = personal.maruGreetingHistory,
             followedGuilds = personal.followedGuilds.values
                 .sortedWith(compareBy<FollowedGuildRecord> { it.followedAtEpochMs }.thenBy { it.name.lowercase() }),
@@ -791,6 +792,7 @@ class MaruViewModel(
                 lastSeenGuildEventKey = personalStore.state.value.lastSeenGuildEventKey,
                 lastAppOpenEpochMs = personalStore.state.value.lastAppOpenEpochMs,
                 previousSessionOpenEpochMs = previousAppOpenEpochMs,
+                hearthVisitDays = personalStore.state.value.hearthVisitDays,
                 maruGreetingHistory = personalStore.state.value.maruGreetingHistory,
                 signedInGoogleUid = initialSignedInUid?.takeIf { it.isNotBlank() },
                 cloudBackupMetadata = personalStore.state.value.cloudBackup,

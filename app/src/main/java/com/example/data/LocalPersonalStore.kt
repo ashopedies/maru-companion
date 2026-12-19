@@ -111,6 +111,7 @@ data class PersonalLocalState(
     val acknowledgedArrivalKeys: Set<String> = emptySet(),
     val lastSeenGuildEventKey: String? = null,
     val lastAppOpenEpochMs: Long? = null,
+    val hearthVisitDays: Set<String> = emptySet(),
     val maruGreetingHistory: MaruGreetingMemory = MaruGreetingMemory(),
     val cloudBackup: CloudBackupMetadata = CloudBackupMetadata(),
     val linkedLuaFiles: List<LinkedLuaFile> = emptyList(),
@@ -615,9 +616,16 @@ class InMemoryPersonalStore(
 
     override fun markAppOpened(epochMs: Long) {
         if (epochMs <= 0L) return
-        val prev = _state.value.lastAppOpenEpochMs ?: 0L
-        if (epochMs > prev) {
-            _state.update { cur -> cur.copy(lastAppOpenEpochMs = epochMs) }
+        val dayStamp = HearthCompanion.formatUtcDayStamp(epochMs)
+        _state.update { cur ->
+            val prev = cur.lastAppOpenEpochMs ?: 0L
+            val nextLastOpen = if (epochMs > prev) epochMs else cur.lastAppOpenEpochMs
+            val nextDays = if (dayStamp.isNotBlank() && dayStamp !in cur.hearthVisitDays) {
+                (cur.hearthVisitDays + dayStamp).sorted().takeLast(60).toSet()
+            } else {
+                cur.hearthVisitDays
+            }
+            cur.copy(lastAppOpenEpochMs = nextLastOpen, hearthVisitDays = nextDays)
         }
     }
 
@@ -1116,10 +1124,23 @@ class SharedPreferencesPersonalStore(
 
     override fun markAppOpened(epochMs: Long) {
         if (epochMs <= 0L) return
-        val prev = _state.value.lastAppOpenEpochMs ?: 0L
-        if (epochMs <= prev) return
-        _state.update { cur -> cur.copy(lastAppOpenEpochMs = epochMs) }
-        prefs.edit().putLong(KEY_LAST_APP_OPEN_MS, epochMs).apply()
+        val dayStamp = HearthCompanion.formatUtcDayStamp(epochMs)
+        val cur = _state.value
+        val prev = cur.lastAppOpenEpochMs ?: 0L
+        val lastOpenChanged = epochMs > prev
+        val daysChanged = dayStamp.isNotBlank() && dayStamp !in cur.hearthVisitDays
+        if (!lastOpenChanged && !daysChanged) return
+        val nextDays = if (daysChanged) {
+            (cur.hearthVisitDays + dayStamp).sorted().takeLast(60).toSet()
+        } else {
+            cur.hearthVisitDays
+        }
+        val nextLastOpen = if (lastOpenChanged) epochMs else cur.lastAppOpenEpochMs
+        _state.update { it.copy(lastAppOpenEpochMs = nextLastOpen, hearthVisitDays = nextDays) }
+        val editor = prefs.edit()
+        if (lastOpenChanged) editor.putLong(KEY_LAST_APP_OPEN_MS, epochMs)
+        if (daysChanged) editor.putString(KEY_HEARTH_VISIT_DAYS, JSONArray(nextDays.sorted()).toString())
+        editor.apply()
     }
 
     override fun recordMaruGreeting(
@@ -1220,6 +1241,7 @@ class SharedPreferencesPersonalStore(
         if (state.lastSeenGuildEventKey.isNullOrBlank()) editor.remove(KEY_LAST_SEEN_GUILD_EVENT_KEY)
         else editor.putString(KEY_LAST_SEEN_GUILD_EVENT_KEY, state.lastSeenGuildEventKey)
         state.lastAppOpenEpochMs?.let { editor.putLong(KEY_LAST_APP_OPEN_MS, it) }
+        editor.putString(KEY_HEARTH_VISIT_DAYS, JSONArray(state.hearthVisitDays.sorted()).toString())
         editor.putString(KEY_MARU_GREETING_HISTORY, encodeMaruGreetingMemoryJson(state.maruGreetingHistory).toString())
         editor.putString(KEY_MARKET_RADAR_PREFS, encodeMarketRadarPreferences(state.marketRadar))
         editor.putString(KEY_WATCHED_ITEMS, encodeWatchedItemsJson(state.watchedItems))
@@ -1580,6 +1602,14 @@ class SharedPreferencesPersonalStore(
         }.getOrDefault(emptySet())
         val lastSeenGuildEvent = prefs.getString(KEY_LAST_SEEN_GUILD_EVENT_KEY, null)?.takeIf { it.isNotBlank() }
         val lastOpen = prefs.getLong(KEY_LAST_APP_OPEN_MS, 0L).takeIf { it > 0L }
+        val visitDays = runCatching {
+            val raw = prefs.getString(KEY_HEARTH_VISIT_DAYS, null)
+            if (raw.isNullOrBlank()) emptySet()
+            else {
+                val arr = JSONArray(raw)
+                (0 until arr.length()).mapNotNull { arr.optString(it).takeIf { s -> s.isNotBlank() } }.toSet()
+            }
+        }.getOrDefault(emptySet())
         val greetingHistory = runCatching {
             prefs.getString(KEY_MARU_GREETING_HISTORY, null)?.takeIf { it.isNotBlank() }?.let { raw ->
                 decodeMaruGreetingMemoryJson(JSONObject(raw))
@@ -1632,6 +1662,7 @@ class SharedPreferencesPersonalStore(
             acknowledgedArrivalKeys = ackArrivals,
             lastSeenGuildEventKey = lastSeenGuildEvent,
             lastAppOpenEpochMs = lastOpen,
+            hearthVisitDays = visitDays,
             maruGreetingHistory = greetingHistory,
             appearance = appearance,
             professionProfiles = decodeProfessionProfiles(prefs.getString(KEY_PROFESSION_PROFILES, null)),
@@ -2611,6 +2642,7 @@ class SharedPreferencesPersonalStore(
         private const val KEY_ACK_ARRIVALS = "hearth_ack_arrivals_json"
         private const val KEY_LAST_SEEN_GUILD_EVENT_KEY = "last_seen_guild_event_key"
         private const val KEY_LAST_APP_OPEN_MS = "hearth_last_app_open_epoch_ms"
+        private const val KEY_HEARTH_VISIT_DAYS = "hearth_visit_days_json"
         private const val KEY_MARU_GREETING_HISTORY = "hearth_maru_greeting_history_json"
     }
 }
@@ -2961,6 +2993,7 @@ internal fun mergePersonalStateIdempotent(
     val mergedKeepsakes = mergeHearthKeepsakes(current.hearthKeepsakes, incoming.hearthKeepsakes)
     val mergedAcks = (current.acknowledgedArrivalKeys + incoming.acknowledgedArrivalKeys).toList().takeLast(200).toSet()
     val mergedLastOpen = maxOfNotNull(current.lastAppOpenEpochMs, incoming.lastAppOpenEpochMs)
+    val mergedVisitDays = (current.hearthVisitDays + incoming.hearthVisitDays).sorted().takeLast(60).toSet()
     val mergedGreetingHistory = mergeMaruGreetingMemory(current.maruGreetingHistory, incoming.maruGreetingHistory)
 
     return current.copy(
@@ -2984,6 +3017,7 @@ internal fun mergePersonalStateIdempotent(
         acknowledgedArrivalKeys = mergedAcks,
         lastSeenGuildEventKey = incoming.lastSeenGuildEventKey ?: current.lastSeenGuildEventKey,
         lastAppOpenEpochMs = mergedLastOpen,
+        hearthVisitDays = mergedVisitDays,
         maruGreetingHistory = mergedGreetingHistory,
         campfire = mergedCampfire,
         syncs = mergedSyncs,

@@ -23,6 +23,8 @@ import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Storefront
+import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
@@ -366,6 +368,8 @@ fun SketchbookKeepsakeThumbnail(
                 !isUnlocked -> Icons.Filled.Lock
                 kind.category == HearthKeepsakeCategory.LEVEL_MILESTONES -> Icons.Filled.EmojiEvents
                 kind.category == HearthKeepsakeCategory.PROFESSION_MASTERY -> Icons.Filled.Build
+                kind.category == HearthKeepsakeCategory.ECONOMY_AH -> Icons.Filled.Storefront
+                kind.category == HearthKeepsakeCategory.HABITS_SYNCS -> Icons.Filled.Sync
                 else -> Icons.Filled.AutoAwesome
             }
             Icon(

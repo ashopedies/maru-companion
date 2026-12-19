@@ -87,16 +87,24 @@ enum class HearthKeepsakeCategory(
     val subtitle: String
 ) {
     LEVEL_MILESTONES(
-        displayTitle = "Level Milestones (20 / 40 / 60)",
-        subtitle = "Earned as your hero crosses Classic's iconic leveling landmarks"
+        displayTitle = "Level Milestones (10 – 60)",
+        subtitle = "Earned as your hero climbs Classic's iconic leveling landmarks"
     ),
     PROFESSION_MASTERY(
-        displayTitle = "Profession Mastery (300/300)",
-        subtitle = "Awarded for reaching 300/300 in any primary or secondary profession"
+        displayTitle = "Professions & Crafting",
+        subtitle = "Skill tiers, learned recipes, craft verdicts, and 300/300 masteries"
     ),
     EPIC_GEAR(
         displayTitle = "Epic Gear",
         subtitle = "Claimed upon equipping your first purple-quality relic"
+    ),
+    ECONOMY_AH(
+        displayTitle = "Economy & Auction House",
+        subtitle = "Verified AH deals, gold coffers, and auction discoveries"
+    ),
+    HABITS_SYNCS(
+        displayTitle = "Habits & Hearth Syncs",
+        subtitle = "SavedVariables imports, full-kit freshness, and daily Hearth visits"
     )
 }
 
@@ -107,8 +115,9 @@ enum class HearthKeepsakeLayer(val zIndex: Int) {
 }
 
 /**
- * Hearth keepsake progression milestones (16 total: Level 20/40/60, 300/300 across all 12 Classic
- * primary & secondary professions, and First Epic Equipped).
+ * Hearth keepsake progression milestones (33 total across 5 categories: Leveling 10–60,
+ * Professions & Crafting including 150/225/dual-300/recipes/verdicts + all 12 Classic 300/300
+ * masteries, First Epic Equipped, Economy & AH, and Habits & Hearth Syncs).
  *
  * ## Painterly WebP Sprite Asset Checklist (`app/src/main/res/drawable-nodpi/`)
  * Drop matching transparent-background hand-painted WebP cutouts matching `img_maru_campfire_quiet_sleep.webp`
@@ -148,8 +157,22 @@ enum class HearthKeepsakeKind(
     val unlockRequirement: String,
     val placementLabel: String,
     val flavorText: String,
-    val professionCanonicalName: String? = null
+    val professionCanonicalName: String? = null,
+    val isFutureGoal: Boolean = false
 ) {
+    LEVEL_10_SIGNPOST(
+        defaultTitle = "Trailblazer's Road Signpost",
+        spriteDrawableName = "keepsake_level_10_signpost",
+        category = HearthKeepsakeCategory.LEVEL_MILESTONES,
+        layer = HearthKeepsakeLayer.BACKGROUND,
+        xFraction = 0.21f,
+        yFraction = 0.34f,
+        sizeScale = 0.90f,
+        hasGroundContactShadow = false,
+        unlockRequirement = "Reach Level 10",
+        placementLabel = "Hanging by the left tavern beam",
+        flavorText = "Carved wood from your first crossroads beyond the starting valley."
+    ),
     LEVEL_20_SATCHEL(
         defaultTitle = "Adventurer's Satchel & Bronze Compass",
         spriteDrawableName = "keepsake_level_20_satchel",
@@ -162,6 +185,19 @@ enum class HearthKeepsakeKind(
         unlockRequirement = "Reach Level 20",
         placementLabel = "Stone hearth edge beside the woven rug",
         flavorText = "Weathered leather and a steady bronze needle that always points back to the inn."
+    ),
+    LEVEL_30_LANTERN(
+        defaultTitle = "Wayfarer's Brass Lantern",
+        spriteDrawableName = "keepsake_level_30_lantern",
+        category = HearthKeepsakeCategory.LEVEL_MILESTONES,
+        layer = HearthKeepsakeLayer.MIDGROUND,
+        xFraction = 0.52f,
+        yFraction = 0.54f,
+        sizeScale = 0.92f,
+        hasGroundContactShadow = true,
+        unlockRequirement = "Reach Level 30",
+        placementLabel = "Resting near the hearthstone bench",
+        flavorText = "Warm amber glass carried through Stranglethorn dusk and Arathi rain."
     ),
     LEVEL_40_BRIDLE(
         defaultTitle = "Braided Leather Bridle & Brass Stirrup",
@@ -176,6 +212,32 @@ enum class HearthKeepsakeKind(
         placementLabel = "Peg on the wooden pillar left of the fireplace",
         flavorText = "Hung on a sturdy peg after your first swift ride across Azeroth."
     ),
+    LEVEL_50_ASTROLABE(
+        defaultTitle = "Veteran's Sunken Astrolabe",
+        spriteDrawableName = "keepsake_level_50_astrolabe",
+        category = HearthKeepsakeCategory.LEVEL_MILESTONES,
+        layer = HearthKeepsakeLayer.FOREGROUND,
+        xFraction = 0.72f,
+        yFraction = 0.58f,
+        sizeScale = 0.94f,
+        hasGroundContactShadow = true,
+        unlockRequirement = "Reach Level 50",
+        placementLabel = "Rear edge of the tavern map table",
+        flavorText = "Brass rings etched for expeditions into Tanaris, Felwood, and the Sunken Temple."
+    ),
+    LEVEL_55_PENNANT(
+        defaultTitle = "Blackrock Vanguard Pennant",
+        spriteDrawableName = "keepsake_level_55_pennant",
+        category = HearthKeepsakeCategory.LEVEL_MILESTONES,
+        layer = HearthKeepsakeLayer.BACKGROUND,
+        xFraction = 0.34f,
+        yFraction = 0.18f,
+        sizeScale = 0.96f,
+        hasGroundContactShadow = false,
+        unlockRequirement = "Reach Level 55",
+        placementLabel = "Pinned beside the stone chimney mantel",
+        flavorText = "Ember-singed cloth marking the final march toward endgame dungeons."
+    ),
     LEVEL_60_CREST(
         defaultTitle = "Gilded Dragonkin Crest",
         spriteDrawableName = "keepsake_level_60_crest",
@@ -188,6 +250,71 @@ enum class HearthKeepsakeKind(
         unlockRequirement = "Reach Level 60",
         placementLabel = "Centered above the stone fireplace mantel",
         flavorText = "Burnished gold hammered for veterans of Blackrock Spire and beyond."
+    ),
+    PROF_SKILL_150(
+        defaultTitle = "Journeyman's Brass Calipers",
+        spriteDrawableName = "keepsake_prof_skill_150",
+        category = HearthKeepsakeCategory.PROFESSION_MASTERY,
+        layer = HearthKeepsakeLayer.FOREGROUND,
+        xFraction = 0.67f,
+        yFraction = 0.68f,
+        sizeScale = 0.88f,
+        hasGroundContactShadow = true,
+        unlockRequirement = "Reach 150 skill in any profession",
+        placementLabel = "Beside the rolled parchment on the table",
+        flavorText = "Steady iron calipers marking your graduation from apprentice benches."
+    ),
+    PROF_SKILL_225(
+        defaultTitle = "Artisan's Stamped Guild Seal",
+        spriteDrawableName = "keepsake_prof_skill_225",
+        category = HearthKeepsakeCategory.PROFESSION_MASTERY,
+        layer = HearthKeepsakeLayer.FOREGROUND,
+        xFraction = 0.71f,
+        yFraction = 0.74f,
+        sizeScale = 0.88f,
+        hasGroundContactShadow = true,
+        unlockRequirement = "Reach 225 skill in any profession",
+        placementLabel = "Next to the leather journal clasp",
+        flavorText = "Heavy wax-and-bronze mark stamped only for seasoned artisans."
+    ),
+    PROF_DUAL_300(
+        defaultTitle = "Twin Masterwork Seals",
+        spriteDrawableName = "keepsake_prof_dual_300",
+        category = HearthKeepsakeCategory.PROFESSION_MASTERY,
+        layer = HearthKeepsakeLayer.BACKGROUND,
+        xFraction = 0.49f,
+        yFraction = 0.16f,
+        sizeScale = 0.96f,
+        hasGroundContactShadow = false,
+        unlockRequirement = "Master 2+ primary professions to 300/300",
+        placementLabel = "Mantel ledge right of the fireplace crest",
+        flavorText = "Paired guild ribbons honoring mastery across two full Classic crafts."
+    ),
+    RECIPE_COLLECTOR_10(
+        defaultTitle = "Bound Recipe Folio",
+        spriteDrawableName = "keepsake_recipe_collector_10",
+        category = HearthKeepsakeCategory.PROFESSION_MASTERY,
+        layer = HearthKeepsakeLayer.FOREGROUND,
+        xFraction = 0.78f,
+        yFraction = 0.64f,
+        sizeScale = 0.94f,
+        hasGroundContactShadow = true,
+        unlockRequirement = "Learn 10+ synced crafting recipes",
+        placementLabel = "Stacked neatly behind the hearth ledger",
+        flavorText = "Dog-eared parchment pages filled with formulas gathered across Azeroth."
+    ),
+    CRAFT_TRACKER_FIRST(
+        defaultTitle = "Apothecary's Balance Scale",
+        spriteDrawableName = "keepsake_craft_tracker_first",
+        category = HearthKeepsakeCategory.PROFESSION_MASTERY,
+        layer = HearthKeepsakeLayer.FOREGROUND,
+        xFraction = 0.60f,
+        yFraction = 0.65f,
+        sizeScale = 0.92f,
+        hasGroundContactShadow = true,
+        unlockRequirement = "Record a profitable craft verdict",
+        placementLabel = "Center-left edge of the wooden map table",
+        flavorText = "Balanced brass pans confirming when crafting beats selling raw reagents."
     ),
     PROF_ALCHEMY_300(
         defaultTitle = "Ornate Crystal Alembic & Golden Flask",
@@ -369,6 +496,111 @@ enum class HearthKeepsakeKind(
         unlockRequirement = "Equip your first Epic item",
         placementLabel = "Wooden desk beside the candle",
         flavorText = "Bound in arcane violet ink to mark your first true epic treasure."
+    ),
+    FIRST_VERIFIED_AH_DEAL(
+        defaultTitle = "Auctioneer's Wax Stamp",
+        spriteDrawableName = "keepsake_first_verified_ah_deal",
+        category = HearthKeepsakeCategory.ECONOMY_AH,
+        layer = HearthKeepsakeLayer.FOREGROUND,
+        xFraction = 0.75f,
+        yFraction = 0.82f,
+        sizeScale = 0.88f,
+        hasGroundContactShadow = true,
+        unlockRequirement = "Spot your first verified AH upgrade deal",
+        placementLabel = "Front corner of the wooden desk",
+        flavorText = "Warm red wax marking a genuine bargain spotted before the auction closed."
+    ),
+    COFFERS_100G(
+        defaultTitle = "Stitched Purse of 100 Gold",
+        spriteDrawableName = "keepsake_coffers_100g",
+        category = HearthKeepsakeCategory.ECONOMY_AH,
+        layer = HearthKeepsakeLayer.FOREGROUND,
+        xFraction = 0.89f,
+        yFraction = 0.82f,
+        sizeScale = 0.90f,
+        hasGroundContactShadow = true,
+        unlockRequirement = "Hold 100g+ in character coffers",
+        placementLabel = "Beside the candle saucer on the table",
+        flavorText = "Heavy enough to buy your first mount and still leave coin for reagents."
+    ),
+    COFFERS_500G(
+        defaultTitle = "Iron-Banded Merchant Strongbox",
+        spriteDrawableName = "keepsake_coffers_500g",
+        category = HearthKeepsakeCategory.ECONOMY_AH,
+        layer = HearthKeepsakeLayer.MIDGROUND,
+        xFraction = 0.68f,
+        yFraction = 0.44f,
+        sizeScale = 0.96f,
+        hasGroundContactShadow = true,
+        unlockRequirement = "Hold 500g+ in character coffers",
+        placementLabel = "Under the rear tavern bench",
+        flavorText = "Riveted dark iron holding steady auction profits and dungeon spoils."
+    ),
+    COFFERS_1000G(
+        defaultTitle = "Epic Riding Coffer (1,000g)",
+        spriteDrawableName = "keepsake_coffers_1000g",
+        category = HearthKeepsakeCategory.ECONOMY_AH,
+        layer = HearthKeepsakeLayer.MIDGROUND,
+        xFraction = 0.74f,
+        yFraction = 0.47f,
+        sizeScale = 1.02f,
+        hasGroundContactShadow = true,
+        unlockRequirement = "Hold 1,000g+ in character coffers",
+        placementLabel = "Guarded alcove beside the tavern shelves",
+        flavorText = "Gilded trim and a brass padlock—enough gold for an epic steed."
+    ),
+    SUFFIX_SCAVENGER(
+        defaultTitle = "Appraiser's Brass Loupe",
+        spriteDrawableName = "keepsake_suffix_scavenger",
+        category = HearthKeepsakeCategory.ECONOMY_AH,
+        layer = HearthKeepsakeLayer.FOREGROUND,
+        xFraction = 0.56f,
+        yFraction = 0.76f,
+        sizeScale = 0.86f,
+        hasGroundContactShadow = true,
+        unlockRequirement = "Match an Auctionator random-suffix price",
+        placementLabel = "Resting on the corner of the map scroll",
+        flavorText = "Fine magnifying glass for spotting prized 'of the Monkey' and 'of Healing' rolls.",
+        isFutureGoal = true
+    ),
+    FIRST_LUA_IMPORT(
+        defaultTitle = "Wax-Sealed SavedVariables Scroll",
+        spriteDrawableName = "keepsake_first_lua_import",
+        category = HearthKeepsakeCategory.HABITS_SYNCS,
+        layer = HearthKeepsakeLayer.FOREGROUND,
+        xFraction = 0.58f,
+        yFraction = 0.70f,
+        sizeScale = 0.90f,
+        hasGroundContactShadow = true,
+        unlockRequirement = "Import your first SavedVariables Lua file",
+        placementLabel = "Tucked beside the unrolled map",
+        flavorText = "Direct dispatches from your bags, bank, and addon ledger."
+    ),
+    FULL_KIT_FRESH(
+        defaultTitle = "Four-Seal Hearth Chronometer",
+        spriteDrawableName = "keepsake_full_kit_fresh",
+        category = HearthKeepsakeCategory.HABITS_SYNCS,
+        layer = HearthKeepsakeLayer.BACKGROUND,
+        xFraction = 0.76f,
+        yFraction = 0.30f,
+        sizeScale = 0.92f,
+        hasGroundContactShadow = false,
+        unlockRequirement = "Sync Character, Guild, Lua & AH within 24h",
+        placementLabel = "Timber wall beside the hanging brass lantern",
+        flavorText = "All four companion dials ticking together in warm evening harmony."
+    ),
+    HEARTH_STREAK_7D(
+        defaultTitle = "Seven-Notch Hearth Tally",
+        spriteDrawableName = "keepsake_hearth_streak_7d",
+        category = HearthKeepsakeCategory.HABITS_SYNCS,
+        layer = HearthKeepsakeLayer.BACKGROUND,
+        xFraction = 0.29f,
+        yFraction = 0.25f,
+        sizeScale = 0.90f,
+        hasGroundContactShadow = false,
+        unlockRequirement = "Visit the Hearth 7 days in a row",
+        placementLabel = "Notched into the left hearth mantel post",
+        flavorText = "Seven quiet evenings by the fire—Maru keeps your spot warm."
     );
 
     companion object {
@@ -378,6 +610,38 @@ enum class HearthKeepsakeKind(
         fun forProfession(canonicalName: String): HearthKeepsakeKind? =
             entries.firstOrNull { it.professionCanonicalName.equals(canonicalName, ignoreCase = true) }
     }
+}
+
+/**
+ * Additional personal progression signals already tracked by Maru used to evaluate and render
+ * live progress for expanded Campfire keepsakes (crafting, economy, AH, and sync habits).
+ */
+data class HearthKeepsakeEvalContext(
+    val knownRecipeCount: Int = 0,
+    val hasProfitableCraftVerdict: Boolean = false,
+    val verifiedAhDealCount: Int = 0,
+    val characterGoldCopper: Long = 0L,
+    val hasSuffixPriceMatch: Boolean = false,
+    val hasSuccessfulLuaImport: Boolean = false,
+    val lastCharacterSyncMs: Long? = null,
+    val lastGuildSyncMs: Long? = null,
+    val lastLuaSyncMs: Long? = null,
+    val lastAhSyncMs: Long? = null,
+    val hearthVisitDays: Set<String> = emptySet()
+)
+
+/**
+ * Structured live progress for displaying counts and progress bars inside `MaruSketchbookSheet`.
+ */
+data class HearthKeepsakeProgress(
+    val current: Int,
+    val target: Int,
+    val label: String,
+    val detail: String? = null,
+    val isFutureGoal: Boolean = false
+) {
+    val fraction: Float
+        get() = if (target <= 0) 0f else (current.toFloat() / target.toFloat()).coerceIn(0f, 1f)
 }
 
 /**
@@ -489,10 +753,64 @@ object HearthCompanion {
     fun keepsakeId(kind: HearthKeepsakeKind, charKey: String): String =
         "keepsake|${kind.name.lowercase(Locale.ROOT)}|$charKey"
 
+    private const val FULL_KIT_FRESH_WINDOW_MS: Long = 24L * 60L * 60L * 1000L
+    private const val ONE_DAY_MS: Long = 24L * 60L * 60L * 1000L
+    private const val GOLD_COPPER: Long = 10_000L
+    private val SECONDARY_PROFESSION_NAMES = setOf("Cooking", "Fishing", "First Aid")
+
     /**
-     * Evaluates all 16 Hearth progression milestones (Level 20/40/60, 300/300 primary & secondary
-     * professions, and First Epic Equipped) from a character's synced Armory/profile state.
-     * Already-persisted keepsakes in [existingKeepsakes] are never revoked on partial syncs.
+     * Converts an epoch timestamp into a stable UTC calendar day stamp (`yyyy-MM-dd`) for
+     * lightweight daily Hearth visit streak tracking.
+     */
+    fun formatUtcDayStamp(epochMs: Long): String {
+        if (epochMs <= 0L) return ""
+        val fmt = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply {
+            timeZone = TimeZone.getTimeZone("UTC")
+        }
+        return fmt.format(Date(epochMs))
+    }
+
+    private fun parseUtcDayOrdinal(dayStamp: String): Long? {
+        if (dayStamp.length != 10) return null
+        return runCatching {
+            val fmt = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply {
+                timeZone = TimeZone.getTimeZone("UTC")
+                isLenient = false
+            }
+            val parsed = fmt.parse(dayStamp) ?: return null
+            parsed.time / ONE_DAY_MS
+        }.getOrNull()
+    }
+
+    /**
+     * Returns the longest consecutive-day Hearth visit run across [visitDays] (including today if
+     * [nowMs] is provided and positive). Never double-counts multiple visits on the same day.
+     */
+    fun computeMaxHearthVisitStreakDays(visitDays: Set<String>, nowMs: Long = 0L): Int {
+        val ordinals = buildSet {
+            visitDays.forEach { stamp -> parseUtcDayOrdinal(stamp)?.let(::add) }
+            if (nowMs > 0L && visitDays.isNotEmpty()) {
+                parseUtcDayOrdinal(formatUtcDayStamp(nowMs))?.let(::add)
+            }
+        }.sorted()
+        if (ordinals.isEmpty()) return 0
+        var best = 1
+        var current = 1
+        for (i in 1 until ordinals.size) {
+            if (ordinals[i] == ordinals[i - 1] + 1L) {
+                current += 1
+                if (current > best) best = current
+            } else {
+                current = 1
+            }
+        }
+        return best
+    }
+
+    /**
+     * Evaluates all Hearth keepsake progression milestones (Leveling 10–60, Professions & Crafting,
+     * Epic Gear, Economy & AH, and Habits & Syncs) from a character's synced state and optional
+     * [context]. Already-persisted keepsakes in [existingKeepsakes] are never revoked on partial syncs.
      */
     fun evaluateCharacterKeepsakes(
         hero: ForeverCharacter,
@@ -501,7 +819,8 @@ object HearthCompanion {
         previousLevel: Int? = null,
         previousEquippedItems: List<EquippedSlotItem>? = null,
         previousProfessionSkills: Map<String, Int>? = null,
-        nowMs: Long
+        nowMs: Long,
+        context: HearthKeepsakeEvalContext = HearthKeepsakeEvalContext()
     ): List<HearthKeepsakeRecord> {
         val charKey = CampfireMemory.key(hero)
         val earned = mutableListOf<HearthKeepsakeRecord>()
@@ -532,10 +851,14 @@ object HearthCompanion {
             )
         }
 
-        // 1. Level Milestones: 20, 40, 60
+        // 1. Level Milestones: 10, 20, 30, 40, 50, 55, 60
         listOf(
+            10 to HearthKeepsakeKind.LEVEL_10_SIGNPOST,
             20 to HearthKeepsakeKind.LEVEL_20_SATCHEL,
+            30 to HearthKeepsakeKind.LEVEL_30_LANTERN,
             40 to HearthKeepsakeKind.LEVEL_40_BRIDLE,
+            50 to HearthKeepsakeKind.LEVEL_50_ASTROLABE,
+            55 to HearthKeepsakeKind.LEVEL_55_PENNANT,
             60 to HearthKeepsakeKind.LEVEL_60_CREST
         ).forEach { (threshold, kind) ->
             if (hero.level >= threshold) {
@@ -554,11 +877,59 @@ object HearthCompanion {
             }
         }
 
-        // 2. Profession Mastery: 300/300 for any Classic primary or secondary profession
-        professions.forEach { entry ->
+        // 2. Profession Skill Tiers (150 / 225), Dual 300/300, and Individual 300/300 Masteries
+        val normalizedProfs = professions.mapNotNull { entry ->
             val canonical = GuildPlanning.canonicalProfessionName(entry.name)
             val skill = entry.skillLevel.coerceAtLeast(0)
-            if (canonical.isBlank() || skill < 300) return@forEach
+            if (canonical.isBlank()) null else canonical to skill
+        }
+        val highestProf = normalizedProfs.maxByOrNull { it.second }
+        val priorHighestSkill = previousProfessionSkills?.values?.maxOrNull()
+
+        listOf(
+            150 to HearthKeepsakeKind.PROF_SKILL_150,
+            225 to HearthKeepsakeKind.PROF_SKILL_225
+        ).forEach { (threshold, kind) ->
+            if (highestProf != null && highestProf.second >= threshold) {
+                val crossed = priorHighestSkill != null && priorHighestSkill < threshold
+                val story = if (crossed) {
+                    "${hero.name} reached ${highestProf.first} ${highestProf.second}/300 on $dateText."
+                } else {
+                    "Maru noted ${hero.name} at ${highestProf.first} ${highestProf.second}/300 on $dateText."
+                }
+                maybeAdd(
+                    kind = kind,
+                    isCrossing = crossed,
+                    story = story,
+                    professionName = highestProf.first,
+                    observedValue = highestProf.second
+                )
+            }
+        }
+
+        val primaryMaxed = normalizedProfs
+            .filter { (name, skill) -> name !in SECONDARY_PROFESSION_NAMES && skill >= 300 }
+            .distinctBy { it.first }
+        if (primaryMaxed.size >= 2) {
+            val priorPrimaryMaxed = previousProfessionSkills
+                ?.count { (name, skill) -> name !in SECONDARY_PROFESSION_NAMES && skill >= 300 }
+            val crossed = priorPrimaryMaxed != null && priorPrimaryMaxed < 2
+            val names = primaryMaxed.take(2).joinToString(" & ") { it.first }
+            val story = if (crossed) {
+                "${hero.name} reached 300/300 in $names on $dateText."
+            } else {
+                "Maru noted ${hero.name} holding 300/300 in $names on $dateText."
+            }
+            maybeAdd(
+                kind = HearthKeepsakeKind.PROF_DUAL_300,
+                isCrossing = crossed,
+                story = story,
+                observedValue = primaryMaxed.size
+            )
+        }
+
+        normalizedProfs.forEach { (canonical, skill) ->
+            if (skill < 300) return@forEach
             val kind = HearthKeepsakeKind.forProfession(canonical) ?: return@forEach
             val priorSkill = previousProfessionSkills?.get(canonical)
             val crossed = priorSkill != null && priorSkill < 300
@@ -573,6 +944,23 @@ object HearthCompanion {
                 story = story,
                 professionName = canonical,
                 observedValue = skill
+            )
+        }
+
+        if (context.knownRecipeCount >= 10) {
+            maybeAdd(
+                kind = HearthKeepsakeKind.RECIPE_COLLECTOR_10,
+                isCrossing = false,
+                story = "${hero.name} has ${context.knownRecipeCount} crafting recipes recorded as of $dateText.",
+                observedValue = context.knownRecipeCount
+            )
+        }
+
+        if (context.hasProfitableCraftVerdict) {
+            maybeAdd(
+                kind = HearthKeepsakeKind.CRAFT_TRACKER_FIRST,
+                isCrossing = false,
+                story = "Maru logged a profitable craft verdict for ${hero.name} on $dateText."
             )
         }
 
@@ -595,7 +983,251 @@ object HearthCompanion {
             )
         }
 
+        // 4. Economy & Auction House
+        if (context.verifiedAhDealCount > 0) {
+            maybeAdd(
+                kind = HearthKeepsakeKind.FIRST_VERIFIED_AH_DEAL,
+                isCrossing = false,
+                story = "Maru spotted ${context.verifiedAhDealCount} verified AH upgrade deal${if (context.verifiedAhDealCount == 1) "" else "s"} for ${hero.name} on $dateText.",
+                observedValue = context.verifiedAhDealCount
+            )
+        }
+
+        val wholeGold = (context.characterGoldCopper.coerceAtLeast(0L) / GOLD_COPPER).toInt()
+        listOf(
+            100 to HearthKeepsakeKind.COFFERS_100G,
+            500 to HearthKeepsakeKind.COFFERS_500G,
+            1000 to HearthKeepsakeKind.COFFERS_1000G
+        ).forEach { (goldTarget, kind) ->
+            if (wholeGold >= goldTarget) {
+                maybeAdd(
+                    kind = kind,
+                    isCrossing = false,
+                    story = "${hero.name} held ${formatGoldCompact(context.characterGoldCopper)} in synced coffers on $dateText.",
+                    observedValue = wholeGold
+                )
+            }
+        }
+
+        if (context.hasSuffixPriceMatch) {
+            maybeAdd(
+                kind = HearthKeepsakeKind.SUFFIX_SCAVENGER,
+                isCrossing = false,
+                story = "Maru matched an Auctionator random-suffix price for ${hero.name} on $dateText."
+            )
+        }
+
+        // 5. Habits & Hearth Syncs
+        if (context.hasSuccessfulLuaImport) {
+            maybeAdd(
+                kind = HearthKeepsakeKind.FIRST_LUA_IMPORT,
+                isCrossing = false,
+                story = "Linked SavedVariables Lua data synced cleanly for ${hero.name} on $dateText."
+            )
+        }
+
+        val freshSourcesCount = listOf(
+            context.lastCharacterSyncMs,
+            context.lastGuildSyncMs,
+            context.lastLuaSyncMs,
+            context.lastAhSyncMs
+        ).count { ts -> ts != null && ts > 0L && (nowMs - ts) in 0L..FULL_KIT_FRESH_WINDOW_MS }
+        if (freshSourcesCount >= 4) {
+            maybeAdd(
+                kind = HearthKeepsakeKind.FULL_KIT_FRESH,
+                isCrossing = false,
+                story = "Character, Guild, Lua, and AH all synced fresh within 24h on $dateText.",
+                observedValue = 4
+            )
+        }
+
+        val maxStreakDays = computeMaxHearthVisitStreakDays(context.hearthVisitDays, nowMs)
+        if (maxStreakDays >= 7) {
+            maybeAdd(
+                kind = HearthKeepsakeKind.HEARTH_STREAK_7D,
+                isCrossing = false,
+                story = "Visited the Hearth $maxStreakDays days in a row by $dateText.",
+                observedValue = maxStreakDays
+            )
+        }
+
         return earned
+    }
+
+    /**
+     * Computes live numeric progress and human-readable status text for any [HearthKeepsakeKind]
+     * so `MaruSketchbookSheet` can show progress counts and bars on every upcoming keepsake.
+     */
+    fun resolveKeepsakeProgress(
+        kind: HearthKeepsakeKind,
+        hero: ForeverCharacter?,
+        professions: List<CharacterProfessionEntry> = emptyList(),
+        context: HearthKeepsakeEvalContext = HearthKeepsakeEvalContext(),
+        unlockedRecord: HearthKeepsakeRecord? = null,
+        nowMs: Long = 0L
+    ): HearthKeepsakeProgress {
+        if (unlockedRecord != null) {
+            return HearthKeepsakeProgress(
+                current = 1,
+                target = 1,
+                label = "Unlocked",
+                isFutureGoal = false
+            )
+        }
+        val level = hero?.level ?: 0
+        val normalizedProfs = professions.mapNotNull { entry ->
+            val canonical = GuildPlanning.canonicalProfessionName(entry.name)
+            if (canonical.isBlank()) null else canonical to entry.skillLevel.coerceAtLeast(0)
+        }
+        val highestSkill = normalizedProfs.maxOfOrNull { it.second } ?: 0
+        val wholeGold = (context.characterGoldCopper.coerceAtLeast(0L) / GOLD_COPPER).toInt()
+
+        return when (kind) {
+            HearthKeepsakeKind.LEVEL_10_SIGNPOST -> HearthKeepsakeProgress(
+                current = level.coerceAtMost(10),
+                target = 10,
+                label = "Lv $level / 10"
+            )
+            HearthKeepsakeKind.LEVEL_20_SATCHEL -> HearthKeepsakeProgress(
+                current = level.coerceAtMost(20),
+                target = 20,
+                label = "Lv $level / 20"
+            )
+            HearthKeepsakeKind.LEVEL_30_LANTERN -> HearthKeepsakeProgress(
+                current = level.coerceAtMost(30),
+                target = 30,
+                label = "Lv $level / 30"
+            )
+            HearthKeepsakeKind.LEVEL_40_BRIDLE -> HearthKeepsakeProgress(
+                current = level.coerceAtMost(40),
+                target = 40,
+                label = "Lv $level / 40"
+            )
+            HearthKeepsakeKind.LEVEL_50_ASTROLABE -> HearthKeepsakeProgress(
+                current = level.coerceAtMost(50),
+                target = 50,
+                label = "Lv $level / 50"
+            )
+            HearthKeepsakeKind.LEVEL_55_PENNANT -> HearthKeepsakeProgress(
+                current = level.coerceAtMost(55),
+                target = 55,
+                label = "Lv $level / 55"
+            )
+            HearthKeepsakeKind.LEVEL_60_CREST -> HearthKeepsakeProgress(
+                current = level.coerceAtMost(60),
+                target = 60,
+                label = "Lv $level / 60"
+            )
+            HearthKeepsakeKind.PROF_SKILL_150 -> HearthKeepsakeProgress(
+                current = highestSkill.coerceAtMost(150),
+                target = 150,
+                label = "$highestSkill / 150 skill"
+            )
+            HearthKeepsakeKind.PROF_SKILL_225 -> HearthKeepsakeProgress(
+                current = highestSkill.coerceAtMost(225),
+                target = 225,
+                label = "$highestSkill / 225 skill"
+            )
+            HearthKeepsakeKind.PROF_DUAL_300 -> {
+                val primaryCount = normalizedProfs
+                    .filter { (name, skill) -> name !in SECONDARY_PROFESSION_NAMES && skill >= 300 }
+                    .distinctBy { it.first }
+                    .size
+                HearthKeepsakeProgress(
+                    current = primaryCount.coerceAtMost(2),
+                    target = 2,
+                    label = "$primaryCount / 2 primary at 300"
+                )
+            }
+            HearthKeepsakeKind.RECIPE_COLLECTOR_10 -> HearthKeepsakeProgress(
+                current = context.knownRecipeCount.coerceAtMost(10),
+                target = 10,
+                label = "${context.knownRecipeCount} / 10 recipes"
+            )
+            HearthKeepsakeKind.CRAFT_TRACKER_FIRST -> HearthKeepsakeProgress(
+                current = if (context.hasProfitableCraftVerdict) 1 else 0,
+                target = 1,
+                label = if (context.hasProfitableCraftVerdict) "1 / 1 recorded" else "0 / 1 verdict"
+            )
+            HearthKeepsakeKind.EPIC_GEAR_TOME -> {
+                val epicCount = hero?.equippedItems?.count { it.rarity == ItemRarity.EPIC } ?: 0
+                HearthKeepsakeProgress(
+                    current = epicCount.coerceAtMost(1),
+                    target = 1,
+                    label = "$epicCount / 1 Epic equipped"
+                )
+            }
+            HearthKeepsakeKind.FIRST_VERIFIED_AH_DEAL -> HearthKeepsakeProgress(
+                current = context.verifiedAhDealCount.coerceAtMost(1),
+                target = 1,
+                label = if (context.verifiedAhDealCount > 0) "1 / 1 spotted" else "0 / 1 deal"
+            )
+            HearthKeepsakeKind.COFFERS_100G -> HearthKeepsakeProgress(
+                current = wholeGold.coerceAtMost(100),
+                target = 100,
+                label = "${wholeGold}g / 100g"
+            )
+            HearthKeepsakeKind.COFFERS_500G -> HearthKeepsakeProgress(
+                current = wholeGold.coerceAtMost(500),
+                target = 500,
+                label = "${wholeGold}g / 500g"
+            )
+            HearthKeepsakeKind.COFFERS_1000G -> HearthKeepsakeProgress(
+                current = wholeGold.coerceAtMost(1000),
+                target = 1000,
+                label = "${wholeGold}g / 1,000g"
+            )
+            HearthKeepsakeKind.SUFFIX_SCAVENGER -> HearthKeepsakeProgress(
+                current = if (context.hasSuffixPriceMatch) 1 else 0,
+                target = 1,
+                label = if (context.hasSuffixPriceMatch) "1 / 1 matched" else "Upcoming · Auctionator suffix data",
+                isFutureGoal = !context.hasSuffixPriceMatch
+            )
+            HearthKeepsakeKind.FIRST_LUA_IMPORT -> HearthKeepsakeProgress(
+                current = if (context.hasSuccessfulLuaImport) 1 else 0,
+                target = 1,
+                label = if (context.hasSuccessfulLuaImport) "1 / 1 imported" else "0 / 1 Lua file"
+            )
+            HearthKeepsakeKind.FULL_KIT_FRESH -> {
+                val fresh = listOf(
+                    "Char" to context.lastCharacterSyncMs,
+                    "Guild" to context.lastGuildSyncMs,
+                    "Lua" to context.lastLuaSyncMs,
+                    "AH" to context.lastAhSyncMs
+                )
+                val ready = fresh.filter { (_, ts) ->
+                    ts != null && ts > 0L && (nowMs <= 0L || (nowMs - ts) in 0L..FULL_KIT_FRESH_WINDOW_MS)
+                }
+                val missingNames = fresh
+                    .filterNot { pair -> pair in ready }
+                    .joinToString(", ") { it.first }
+                HearthKeepsakeProgress(
+                    current = ready.size,
+                    target = 4,
+                    label = "${ready.size} / 4 fresh (<24h)",
+                    detail = missingNames.takeIf { it.isNotBlank() }?.let { "Waiting on: $it" }
+                )
+            }
+            HearthKeepsakeKind.HEARTH_STREAK_7D -> {
+                val streak = computeMaxHearthVisitStreakDays(context.hearthVisitDays, nowMs)
+                HearthKeepsakeProgress(
+                    current = streak.coerceAtMost(7),
+                    target = 7,
+                    label = "$streak / 7 days"
+                )
+            }
+            else -> {
+                val canonical = kind.professionCanonicalName
+                val skill = canonical?.let { name ->
+                    normalizedProfs.firstOrNull { it.first.equals(name, ignoreCase = true) }?.second
+                } ?: 0
+                HearthKeepsakeProgress(
+                    current = skill.coerceAtMost(300),
+                    target = 300,
+                    label = "$skill / 300"
+                )
+            }
+        }
     }
 
     /**
@@ -840,44 +1472,28 @@ object HearthCompanion {
                 newLevel = newLv,
                 isMilestoneCrossing = isLv20Crossing || isMountCrossing || isCapCrossing
             )
-            if (isLv20Crossing) {
-                keepsakes += HearthKeepsakeRecord(
-                    id = keepsakeId(HearthKeepsakeKind.LEVEL_20_SATCHEL, charKey),
-                    kind = HearthKeepsakeKind.LEVEL_20_SATCHEL,
-                    title = HearthKeepsakeKind.LEVEL_20_SATCHEL.defaultTitle,
-                    story = "${hero.name} reached Level 20 ($oldLv → $newLv) on ${formatHearthDate(gearMemory.observed)}.",
-                    characterId = hero.id,
-                    characterName = hero.name,
-                    observedValue = newLv,
-                    earnedAtEpochMs = gearMemory.observed,
-                    isBaselineSighting = false
-                )
-            }
-            if (isMountCrossing) {
-                keepsakes += HearthKeepsakeRecord(
-                    id = keepsakeId(HearthKeepsakeKind.LEVEL_40_BRIDLE, charKey),
-                    kind = HearthKeepsakeKind.LEVEL_40_BRIDLE,
-                    title = HearthKeepsakeKind.LEVEL_40_BRIDLE.defaultTitle,
-                    story = "${hero.name} reached Level 40 ($oldLv → $newLv) on ${formatHearthDate(gearMemory.observed)}.",
-                    characterId = hero.id,
-                    characterName = hero.name,
-                    observedValue = newLv,
-                    earnedAtEpochMs = gearMemory.observed,
-                    isBaselineSighting = false
-                )
-            }
-            if (isCapCrossing) {
-                keepsakes += HearthKeepsakeRecord(
-                    id = keepsakeId(HearthKeepsakeKind.LEVEL_60_CREST, charKey),
-                    kind = HearthKeepsakeKind.LEVEL_60_CREST,
-                    title = HearthKeepsakeKind.LEVEL_60_CREST.defaultTitle,
-                    story = "${hero.name} reached Level 60 ($oldLv → $newLv) on ${formatHearthDate(gearMemory.observed)}.",
-                    characterId = hero.id,
-                    characterName = hero.name,
-                    observedValue = newLv,
-                    earnedAtEpochMs = gearMemory.observed,
-                    isBaselineSighting = false
-                )
+            listOf(
+                10 to HearthKeepsakeKind.LEVEL_10_SIGNPOST,
+                20 to HearthKeepsakeKind.LEVEL_20_SATCHEL,
+                30 to HearthKeepsakeKind.LEVEL_30_LANTERN,
+                40 to HearthKeepsakeKind.LEVEL_40_BRIDLE,
+                50 to HearthKeepsakeKind.LEVEL_50_ASTROLABE,
+                55 to HearthKeepsakeKind.LEVEL_55_PENNANT,
+                60 to HearthKeepsakeKind.LEVEL_60_CREST
+            ).forEach { (threshold, kind) ->
+                if (oldLv < threshold && newLv >= threshold) {
+                    keepsakes += HearthKeepsakeRecord(
+                        id = keepsakeId(kind, charKey),
+                        kind = kind,
+                        title = kind.defaultTitle,
+                        story = "${hero.name} reached Level $threshold ($oldLv → $newLv) on ${formatHearthDate(gearMemory.observed)}.",
+                        characterId = hero.id,
+                        characterName = hero.name,
+                        observedValue = newLv,
+                        earnedAtEpochMs = gearMemory.observed,
+                        isBaselineSighting = false
+                    )
+                }
             }
         }
 

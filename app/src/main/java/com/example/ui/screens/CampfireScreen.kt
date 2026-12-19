@@ -118,6 +118,7 @@ import com.example.data.GuildLedger
 import com.example.data.HearthArrivalKind
 import com.example.data.HearthCompanion
 import com.example.data.HearthDogPose
+import com.example.data.HearthKeepsakeEvalContext
 import com.example.data.HearthKeepsakeKind
 import com.example.data.JournalatorItemMilestone
 import com.example.data.JournalatorStatsSnapshot
@@ -130,6 +131,7 @@ import com.example.data.filterCampfireGearFinds
 import com.example.data.gearScoreFor
 import com.example.data.matchingScoreProfile
 import com.example.domain.CatalogItem
+import com.example.domain.CharacterProfessionEntry
 import com.example.domain.EquippedSlotItem
 import com.example.domain.ForeverCharacter
 import com.example.domain.GearScore
@@ -664,6 +666,68 @@ fun CampfireScreen(
     val marketShortLabel = "${uiState.region.code} ${uiState.ruleset.apiName}"
     val marketFullLabel = "$marketShortLabel · ${uiState.faction.label}"
 
+    val activeHeroProfessions = remember(uiState.activeProfessionProfile, linkedArmoryForHero) {
+        uiState.activeProfessionProfile?.professions?.takeIf { it.isNotEmpty() }
+            ?: linkedArmoryForHero?.professions?.map {
+                CharacterProfessionEntry(name = it.name, skillLevel = it.skillPoints)
+            }.orEmpty()
+    }
+    val sketchbookKeepsakeEvalContext = remember(
+        activeHero?.id,
+        uiState.activeProfessionProfile,
+        uiState.craftGoldOpportunities,
+        uiState.materialVerdictMemory,
+        summary?.destinationRecipeGain,
+        uiState.campfireGearFinds.size,
+        uiState.activeSyndicatorSnapshot,
+        uiState.activePoiseSnapshot,
+        uiState.journalatorStatsSnapshot,
+        uiState.linkedLuaFiles,
+        characterSyncObservedMs,
+        guildSyncObservedMs,
+        luaSyncObservedMs,
+        ahSyncObservedMs,
+        uiState.hearthVisitDays
+    ) {
+        val profProfile = uiState.activeProfessionProfile
+        val knownRecipeCount = profProfile?.let { profile ->
+            maxOf(
+                profile.knownRecipeIds.size,
+                profile.scannedRecipes.values.sumOf { it.learnedCount }
+            )
+        } ?: 0
+        val heroIdPrefix = activeHero?.id?.let { "$it|" }
+        val hasProfitableCraftVerdict = uiState.craftGoldOpportunities.any { opp ->
+            opp.isEligibleForPersonalSuggestion ||
+                (opp.isRecipeConfirmedKnown && (opp.estimatedEconomicMarginCopper ?: 0L) > 0L)
+        } || (
+            heroIdPrefix != null && uiState.materialVerdictMemory.entries.any { (k, obs) ->
+                k.startsWith(heroIdPrefix) &&
+                    obs.verdictName.equals("KEEP", ignoreCase = true) &&
+                    (obs.markedGainCopper ?: 0L) > 0L
+            }
+            ) || (summary?.destinationRecipeGain ?: 0L) > 0L
+        val hasSuccessfulLuaImport = uiState.linkedLuaFiles.any {
+            it.lastSyncedAtMs != null && it.lastError.isNullOrBlank()
+        } || uiState.activeSyndicatorSnapshot != null ||
+            uiState.activePoiseSnapshot != null ||
+            uiState.journalatorStatsSnapshot != null
+
+        HearthKeepsakeEvalContext(
+            knownRecipeCount = knownRecipeCount,
+            hasProfitableCraftVerdict = hasProfitableCraftVerdict,
+            verifiedAhDealCount = uiState.campfireGearFinds.size,
+            characterGoldCopper = uiState.activeSyndicatorSnapshot?.moneyCopper ?: 0L,
+            hasSuffixPriceMatch = false,
+            hasSuccessfulLuaImport = hasSuccessfulLuaImport,
+            lastCharacterSyncMs = characterSyncObservedMs,
+            lastGuildSyncMs = guildSyncObservedMs,
+            lastLuaSyncMs = luaSyncObservedMs,
+            lastAhSyncMs = ahSyncObservedMs,
+            hearthVisitDays = uiState.hearthVisitDays
+        )
+    }
+
     if (sketchbookOpen) {
         MaruSketchbookSheet(
             memories = uiState.sketchbookMemories,
@@ -692,6 +756,8 @@ fun CampfireScreen(
                 onAcknowledgeArrival("keepsake_seen|${ks.id}")
             },
             campfireMemoriesByKey = uiState.campfireMemoriesByKey,
+            keepsakeEvalContext = sketchbookKeepsakeEvalContext,
+            activeProfessions = activeHeroProfessions,
             onDismiss = {
                 reopenSketchbookAfterDetailDismiss = false
                 markOpenKeepsakesSeen()

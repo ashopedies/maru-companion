@@ -68,10 +68,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.HearthCompanion
 import com.example.data.HearthKeepsakeCategory
+import com.example.data.HearthKeepsakeEvalContext
 import com.example.data.HearthKeepsakeKind
 import com.example.data.HearthKeepsakeRecord
 import com.example.data.SketchbookMemoryKind
 import com.example.data.SketchbookMemoryRecord
+import com.example.domain.CharacterProfessionEntry
 import com.example.domain.CharacterStats
 import com.example.domain.ForeverCharacter
 import com.example.domain.ItemDisplayResolver
@@ -161,18 +163,59 @@ internal fun keepsakeUnlockTriggerLabel(keepsake: HearthKeepsakeRecord): String 
     val prefix = if (keepsake.isBaselineSighting) "Baseline" else "Unlocked"
     return when (keepsake.kind.category) {
         HearthKeepsakeCategory.LEVEL_MILESTONES -> when (keepsake.kind) {
+            HearthKeepsakeKind.LEVEL_10_SIGNPOST -> "$prefix · Reached Level 10"
             HearthKeepsakeKind.LEVEL_20_SATCHEL -> "$prefix · Reached Level 20"
+            HearthKeepsakeKind.LEVEL_30_LANTERN -> "$prefix · Reached Level 30"
             HearthKeepsakeKind.LEVEL_40_BRIDLE -> "$prefix · Reached Level 40 (Mount)"
+            HearthKeepsakeKind.LEVEL_50_ASTROLABE -> "$prefix · Reached Level 50"
+            HearthKeepsakeKind.LEVEL_55_PENNANT -> "$prefix · Reached Level 55"
             HearthKeepsakeKind.LEVEL_60_CREST -> "$prefix · Reached Level 60"
             else -> "$prefix · ${keepsake.kind.unlockRequirement}"
         }
-        HearthKeepsakeCategory.PROFESSION_MASTERY -> {
-            val prof = keepsake.professionName ?: keepsake.kind.professionCanonicalName ?: "Profession"
-            val skill = keepsake.observedValue ?: 300
-            "$prefix · $prof $skill/300 mastery"
+        HearthKeepsakeCategory.PROFESSION_MASTERY -> when (keepsake.kind) {
+            HearthKeepsakeKind.PROF_SKILL_150 -> {
+                val prof = keepsake.professionName ?: "Profession"
+                val skill = keepsake.observedValue ?: 150
+                "$prefix · $prof $skill/300 (150+ tier)"
+            }
+            HearthKeepsakeKind.PROF_SKILL_225 -> {
+                val prof = keepsake.professionName ?: "Profession"
+                val skill = keepsake.observedValue ?: 225
+                "$prefix · $prof $skill/300 (225+ tier)"
+            }
+            HearthKeepsakeKind.PROF_DUAL_300 ->
+                "$prefix · 2 primary professions at 300/300"
+            HearthKeepsakeKind.RECIPE_COLLECTOR_10 -> {
+                val count = keepsake.observedValue ?: 10
+                "$prefix · $count learned recipes"
+            }
+            HearthKeepsakeKind.CRAFT_TRACKER_FIRST ->
+                "$prefix · Profitable craft verdict logged"
+            else -> {
+                val prof = keepsake.professionName ?: keepsake.kind.professionCanonicalName ?: "Profession"
+                val skill = keepsake.observedValue ?: 300
+                "$prefix · $prof $skill/300 mastery"
+            }
         }
         HearthKeepsakeCategory.EPIC_GEAR ->
             "$prefix · First Epic equipped"
+        HearthKeepsakeCategory.ECONOMY_AH -> when (keepsake.kind) {
+            HearthKeepsakeKind.FIRST_VERIFIED_AH_DEAL -> "$prefix · Verified AH deal spotted"
+            HearthKeepsakeKind.COFFERS_100G -> "$prefix · Reached 100g coffers"
+            HearthKeepsakeKind.COFFERS_500G -> "$prefix · Reached 500g coffers"
+            HearthKeepsakeKind.COFFERS_1000G -> "$prefix · Reached 1,000g coffers"
+            HearthKeepsakeKind.SUFFIX_SCAVENGER -> "$prefix · Auctionator suffix price matched"
+            else -> "$prefix · ${keepsake.kind.unlockRequirement}"
+        }
+        HearthKeepsakeCategory.HABITS_SYNCS -> when (keepsake.kind) {
+            HearthKeepsakeKind.FIRST_LUA_IMPORT -> "$prefix · SavedVariables Lua imported"
+            HearthKeepsakeKind.FULL_KIT_FRESH -> "$prefix · All 4 sources fresh (<24h)"
+            HearthKeepsakeKind.HEARTH_STREAK_7D -> {
+                val days = keepsake.observedValue ?: 7
+                "$prefix · $days-day Hearth streak"
+            }
+            else -> "$prefix · ${keepsake.kind.unlockRequirement}"
+        }
     }
 }
 
@@ -433,6 +476,8 @@ fun MaruSketchbookSheet(
     unseenKeepsakeIds: Set<String> = emptySet(),
     onInspectKeepsake: ((HearthKeepsakeRecord) -> Unit)? = null,
     campfireMemoriesByKey: Map<String, com.example.data.CampfireMemory> = emptyMap(),
+    keepsakeEvalContext: HearthKeepsakeEvalContext = HearthKeepsakeEvalContext(),
+    activeProfessions: List<CharacterProfessionEntry> = emptyList(),
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -932,7 +977,7 @@ fun MaruSketchbookSheet(
                 item(key = "hearth_table_keepsakes_header") {
                     HearthChronicleSectionHeader(
                         title = "Hearth Keepsakes",
-                        subtitle = "Permanent relics unlocked by Level 20/40/60, 300/300 professions, and Epic gear",
+                        subtitle = "Permanent relics unlocked by leveling, crafting, economy, and daily Hearth habits",
                         trailingPillText = "${unlockedByKind.size} / $totalKinds unlocked",
                         modifier = Modifier
                             .padding(top = if (visibleMemories.isNotEmpty() || visibleKeepsakes.isEmpty()) 4.dp else 0.dp)
@@ -978,6 +1023,16 @@ fun MaruSketchbookSheet(
                         val ks = unlockedByKind[kind]
                         val isUnlocked = ks != null
                         val isNew = ks != null && ks.id in unseenKeepsakeIds
+                        val progress = remember(kind, activeCharacter, activeProfessions, keepsakeEvalContext, ks, nowMs) {
+                            HearthCompanion.resolveKeepsakeProgress(
+                                kind = kind,
+                                hero = activeCharacter,
+                                professions = activeProfessions,
+                                context = keepsakeEvalContext,
+                                unlockedRecord = ks,
+                                nowMs = nowMs
+                            )
+                        }
                         Surface(
                             onClick = {
                                 if (ks != null) {
@@ -1038,7 +1093,9 @@ fun MaruSketchbookSheet(
                                             } else {
                                                 MaterialTheme.colorScheme.onSurfaceVariant
                                             },
-                                            modifier = Modifier.weight(1f)
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .padding(end = 6.dp)
                                         )
                                         if (ks != null && ks.id in unseenKeepsakeIds) {
                                             HearthMetaPill(
@@ -1048,7 +1105,11 @@ fun MaruSketchbookSheet(
                                             )
                                         } else {
                                             HearthMetaPill(
-                                                text = if (isUnlocked) "Unlocked" else "Locked",
+                                                text = when {
+                                                    isUnlocked -> "Unlocked"
+                                                    progress.isFutureGoal -> "Upcoming"
+                                                    else -> "Locked"
+                                                },
                                                 tint = if (isUnlocked) {
                                                     MaterialTheme.colorScheme.primary
                                                 } else {
@@ -1072,6 +1133,45 @@ fun MaruSketchbookSheet(
                                             Modifier
                                         }
                                     )
+                                    if (!isUnlocked) {
+                                        Text(
+                                            text = progress.label,
+                                            style = MaterialTheme.typography.labelMedium.copy(
+                                                fontFamily = maruTabularFontFamily()
+                                            ),
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = if (progress.isFutureGoal) {
+                                                MaterialTheme.maruColors.mutedText
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurface
+                                            },
+                                            modifier = Modifier.testTag(
+                                                "sketchbook_keepsake_progress_label_${kind.name.lowercase()}"
+                                            )
+                                        )
+                                        if (!progress.isFutureGoal) {
+                                            LinearProgressIndicator(
+                                                progress = { progress.fraction },
+                                                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.85f),
+                                                trackColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.72f),
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(top = 1.dp, bottom = 2.dp)
+                                                    .height(5.dp)
+                                                    .clip(RoundedCornerShape(999.dp))
+                                                    .testTag("sketchbook_keepsake_progress_${kind.name.lowercase()}")
+                                            )
+                                        }
+                                        progress.detail?.takeIf { it.isNotBlank() }?.let { detailText ->
+                                            Text(
+                                                text = detailText,
+                                                style = MaterialTheme.typography.labelSmall.copy(
+                                                    fontFamily = maruTabularFontFamily()
+                                                ),
+                                                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.88f)
+                                            )
+                                        }
+                                    }
                                     Text(
                                         text = kind.flavorText,
                                         style = MaterialTheme.typography.bodySmall,
