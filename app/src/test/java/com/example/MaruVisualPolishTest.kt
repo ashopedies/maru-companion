@@ -16,12 +16,15 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToKey
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTouchInput
 import com.example.data.CampfireMemory
@@ -971,11 +974,18 @@ class MaruVisualPolishTest {
 
         val guildSlug = "people-centered-violence"
         val guildKey = GuildLedger.guildKey(WowRegion.EU, guildSlug)
-        val guildProfile = SavedArmoryProfileRecord(
+        val witaProfile = SavedArmoryProfileRecord(
             armoryUrl = GuildLedger.canonicalCharacterUrl(WowRegion.EU, "wita"),
             locale = "en-us",
             characterId = wita.id,
             cachedCharacter = wita,
+            guildName = "People Centered Violence"
+        )
+        val drugProfile = SavedArmoryProfileRecord(
+            armoryUrl = GuildLedger.canonicalCharacterUrl(WowRegion.EU, "drug"),
+            locale = "en-us",
+            characterId = drug.id,
+            cachedCharacter = drug,
             guildName = "People Centered Violence"
         )
         val guildSnap = GuildSnapshot(
@@ -1001,7 +1011,7 @@ class MaruVisualPolishTest {
                     uiState = MaruUiState(
                         activeCharacter = activeHero,
                         characters = listOf(drug, wita),
-                        savedArmoryProfile = guildProfile,
+                        savedArmoryProfile = if (activeHero.id == wita.id) witaProfile else drugProfile,
                         followedGuilds = listOf(guildRecord)
                     ),
                     searchQuery = "",
@@ -1078,15 +1088,15 @@ class MaruVisualPolishTest {
         }
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithTag("sketchbook_sheet").assertIsDisplayed()
-        composeRule.onNodeWithTag("sketchbook_close_btn").assertIsDisplayed()
-        composeRule.onNodeWithTag("sketchbook_snapshot_card")
+        composeRule.onNodeWithTag("maru_sketchbook_sheet").assertIsDisplayed()
+        composeRule.onNodeWithTag("close_sketchbook_sheet").assertIsDisplayed()
+        composeRule.onNodeWithTag("sketchbook_snapshot_card", useUnmergedTree = true)
             .assertIsDisplayed()
-            .assertTextContains("1 / ${HearthKeepsakeKind.entries.size} keepsakes", substring = true)
+            .assert(hasAnyDescendant(hasText("1 / ${HearthKeepsakeKind.entries.size} keepsakes", substring = true)))
         composeRule.onNodeWithTag("sketchbook_lazy_list")
-            .performScrollToNode(hasTestTag("hearth_table_keepsakes_header"))
-        composeRule.onNodeWithTag("hearth_table_keepsakes_header")
+            .performScrollToKey("hearth_table_keepsakes_header")
+        composeRule.onNodeWithTag("sketchbook_keepsakes_section", useUnmergedTree = true)
             .assertIsDisplayed()
-            .assertTextContains("1 / ${HearthKeepsakeKind.entries.size} unlocked", substring = true)
+            .assert(hasAnyDescendant(hasText("1 / ${HearthKeepsakeKind.entries.size} unlocked", substring = true)))
     }
 }
