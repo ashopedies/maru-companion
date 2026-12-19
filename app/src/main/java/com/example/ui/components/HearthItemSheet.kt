@@ -1411,6 +1411,17 @@ private fun RecipeContextCard(
                     RecipeLearningLink(recipe.spec.name)
                 }
 
+                recipe.effectSummary?.takeIf { it.isNotBlank() }?.let { effect ->
+                    Text(
+                        text = effect,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.maruColors.mutedText,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.testTag("item_sheet_recipe_effect_${recipe.spec.finishedItemId}")
+                    )
+                }
+
                 val profitText = when {
                     recipe.markedGain != null -> {
                         val sign = if (recipe.markedGain > 0L) "+" else ""

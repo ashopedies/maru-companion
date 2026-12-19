@@ -318,7 +318,8 @@ data class CraftGoldOpportunity(
     val cachedFallbackAgeLabel: String? = null,
     val isScannedFromAddon: Boolean = false,
     val isScannedUnlearned: Boolean = false,
-    val usesCachedFallbackPrice: Boolean = false
+    val usesCachedFallbackPrice: Boolean = false,
+    val effectSummary: String? = ConsumableEffectCatalog.summaryFor(spec.finishedItemId, spec.name)
 ) {
     val isEligibleForPersonalSuggestion: Boolean
         get() = isRecipeConfirmedKnown &&

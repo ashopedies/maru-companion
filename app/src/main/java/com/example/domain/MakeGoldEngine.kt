@@ -1426,7 +1426,8 @@ object MakeGoldEngine {
                 cachedFallbackAgeLabel = cachedFallbackAgeLabel,
                 isScannedFromAddon = isScannedFromAddon,
                 isScannedUnlearned = isScannedUnlearned,
-                usesCachedFallbackPrice = actuallyUsedCachedFallback
+                usesCachedFallbackPrice = actuallyUsedCachedFallback,
+                effectSummary = ConsumableEffectCatalog.summaryFor(spec.finishedItemId, spec.name)
             )
         }
     }
