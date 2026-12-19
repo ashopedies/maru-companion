@@ -153,7 +153,6 @@ import com.example.ui.MaruTab
 import com.example.ui.MaruUiState
 import com.example.ui.components.CampfireHearthPropTouchLayer
 import com.example.ui.components.CampfireMaruMood
-import com.example.ui.components.ChronicleBadgeBorderWidth
 import com.example.ui.components.ChronicleBadgeCornerRadius
 import com.example.ui.components.HearthAmbientOverlay
 import com.example.ui.components.HearthAmbientStyle
@@ -1042,8 +1041,10 @@ fun CampfireScreen(
                                 ) {
                                     Surface(
                                         shape = RoundedCornerShape(14.dp),
-                                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.44f),
-                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.32f)),
+                                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.36f),
+                                        border = BorderStroke(1.dp, MaterialTheme.maruColors.cardBorder),
+                                        tonalElevation = 0.dp,
+                                        shadowElevation = 0.dp,
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .testTag("campfire_quiet_greeting")
@@ -1051,7 +1052,7 @@ fun CampfireScreen(
                                         Row(
                                             modifier = Modifier
                                                 .fillMaxWidth()
-                                                .padding(start = 12.dp, end = 8.dp, top = 7.dp, bottom = 7.dp),
+                                                .padding(start = 12.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                                         ) {
@@ -1066,44 +1067,36 @@ fun CampfireScreen(
                                                     .padding(vertical = 3.dp)
                                                     .testTag("campfire_quiet_greeting_text")
                                             )
-                                            val quietChronicle = rememberHearthChroniclePalette()
-                                            Surface(
-                                                onClick = {
-                                                    unseenKeepsakesAtSheetOpen = unseenKeepsakeIds
-                                                    sketchbookOpen = true
-                                                },
-                                                shape = RoundedCornerShape(ChronicleBadgeCornerRadius),
-                                                color = quietChronicle.pillContainer,
-                                                border = BorderStroke(ChronicleBadgeBorderWidth, quietChronicle.pillBorder),
-                                                tonalElevation = 0.dp,
-                                                shadowElevation = 0.dp,
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(2.dp),
                                                 modifier = Modifier
-                                                    .heightIn(min = 34.dp)
-                                                    .semantics {
-                                                        this[HearthChronicleSemantics.triggerStyle] = "chronicle_gold"
-                                                        this[HearthChronicleSemantics.badgeStyle] = "chronicle_chip_v1"
-                                                    }
+                                                    .clip(RoundedCornerShape(ChronicleBadgeCornerRadius))
+                                                    .clickable(
+                                                        role = Role.Button,
+                                                        onClickLabel = "Open Sketchbook",
+                                                        onClick = {
+                                                            unseenKeepsakesAtSheetOpen = unseenKeepsakeIds
+                                                            sketchbookOpen = true
+                                                        }
+                                                    )
+                                                    .heightIn(min = 36.dp)
+                                                    .padding(horizontal = 6.dp, vertical = 4.dp)
                                                     .testTag("campfire_quiet_open_sketchbook")
                                             ) {
-                                                Row(
-                                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
-                                                    verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                                                ) {
-                                                    Icon(
-                                                        imageVector = Icons.Filled.AutoStories,
-                                                        contentDescription = null,
-                                                        tint = quietChronicle.accentText,
-                                                        modifier = Modifier.size(14.dp)
-                                                    )
-                                                    Text(
-                                                        text = "Open Sketchbook",
-                                                        style = MaterialTheme.typography.labelMedium,
-                                                        fontWeight = FontWeight.SemiBold,
-                                                        color = quietChronicle.accentText,
-                                                        maxLines = 1
-                                                    )
-                                                }
+                                                Text(
+                                                    text = "Sketchbook",
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    fontWeight = FontWeight.Medium,
+                                                    color = MaterialTheme.maruColors.mutedText,
+                                                    maxLines = 1
+                                                )
+                                                Icon(
+                                                    imageVector = Icons.Filled.ChevronRight,
+                                                    contentDescription = null,
+                                                    tint = MaterialTheme.maruColors.mutedText,
+                                                    modifier = Modifier.size(15.dp)
+                                                )
                                             }
                                         }
                                     }
@@ -1452,12 +1445,16 @@ fun CampfireScreen(
             }
         }
 
-        // 3. Interactive Hearth Prompts: responsive action group with no awkward gap beside Sketchbook
+        // 3. Interactive Hearth Prompts: responsive action group with unified Chronicle Sketchbook bar
         if (activeHero != null || uiState.sketchbookMemories.isNotEmpty() || hearthKeepsakesList.isNotEmpty()) {
             item(key = "campfire_prompt_controls") {
                 val sketchCount = uiState.sketchbookMemories.size + hearthKeepsakesList.size
                 val sketchLabel = if (sketchCount > 0) "Sketchbook ($sketchCount)" else "Sketchbook"
                 val sketchBadge = if (unseenKeepsakeIds.isNotEmpty()) "New" else null
+                val unlockedKeepsakeKinds = remember(hearthKeepsakesList) {
+                    hearthKeepsakesList.mapTo(mutableSetOf()) { it.kind }.size
+                }
+                val keepsakeCountPill = "$unlockedKeepsakeKinds/${HearthKeepsakeKind.entries.size}"
                 val openSketchbookAction = {
                     unseenKeepsakesAtSheetOpen = unseenKeepsakeIds
                     sketchbookOpen = true
@@ -1476,6 +1473,9 @@ fun CampfireScreen(
                                 selected = sketchbookOpen,
                                 badgeText = sketchBadge,
                                 badgeTag = "campfire_sketchbook_new_badge",
+                                chronicleCountPill = keepsakeCountPill,
+                                chronicleCountPillTag = "campfire_sketchbook_keepsake_pill",
+                                useSplitChronicleLayout = true,
                                 isChronicleAccent = true,
                                 onClick = openSketchbookAction,
                                 modifier = Modifier
@@ -1523,6 +1523,9 @@ fun CampfireScreen(
                                     selected = sketchbookOpen,
                                     badgeText = sketchBadge,
                                     badgeTag = "campfire_sketchbook_new_badge",
+                                    chronicleCountPill = keepsakeCountPill,
+                                    chronicleCountPillTag = "campfire_sketchbook_keepsake_pill",
+                                    useSplitChronicleLayout = false,
                                     isChronicleAccent = true,
                                     onClick = openSketchbookAction,
                                     modifier = Modifier
@@ -1568,6 +1571,9 @@ fun CampfireScreen(
                                     selected = sketchbookOpen,
                                     badgeText = sketchBadge,
                                     badgeTag = "campfire_sketchbook_new_badge",
+                                    chronicleCountPill = keepsakeCountPill,
+                                    chronicleCountPillTag = "campfire_sketchbook_keepsake_pill",
+                                    useSplitChronicleLayout = true,
                                     isChronicleAccent = true,
                                     onClick = openSketchbookAction,
                                     modifier = Modifier
@@ -1621,6 +1627,9 @@ fun CampfireScreen(
                                     selected = sketchbookOpen,
                                     badgeText = sketchBadge,
                                     badgeTag = "campfire_sketchbook_new_badge",
+                                    chronicleCountPill = keepsakeCountPill,
+                                    chronicleCountPillTag = "campfire_sketchbook_keepsake_pill",
+                                    useSplitChronicleLayout = true,
                                     isChronicleAccent = true,
                                     onClick = openSketchbookAction,
                                     modifier = Modifier
@@ -2112,6 +2121,9 @@ private fun HearthPromptButton(
     modifier: Modifier = Modifier,
     badgeText: String? = null,
     badgeTag: String? = null,
+    chronicleCountPill: String? = null,
+    chronicleCountPillTag: String? = null,
+    useSplitChronicleLayout: Boolean = false,
     isChronicleAccent: Boolean = false
 ) {
     val chronicle = if (isChronicleAccent) rememberHearthChroniclePalette() else null
@@ -2133,6 +2145,8 @@ private fun HearthPromptButton(
                 else -> MaterialTheme.maruColors.cardBorder
             }
         ),
+        tonalElevation = 0.dp,
+        shadowElevation = 0.dp,
         modifier = modifier
             .heightIn(min = 48.dp)
             .then(
@@ -2145,82 +2159,157 @@ private fun HearthPromptButton(
                 }
             )
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = when {
-                    isChronicleAccent && chronicle != null -> chronicle.accentText
-                    selected -> MaterialTheme.colorScheme.onPrimaryContainer
-                    else -> MaterialTheme.colorScheme.primary
-                },
-                modifier = Modifier.size(16.dp)
-            )
-            val labelText = if (isChronicleAccent) {
-                val countStart = label.indexOf(" (")
-                val tabularFamily = maruTabularFontFamily()
-                buildAnnotatedString {
-                    if (countStart > 0) {
-                        append(label.substring(0, countStart))
-                        withStyle(SpanStyle(fontFamily = tabularFamily)) {
-                            append(label.substring(countStart))
-                        }
-                    } else {
-                        append(label)
+        val labelColor = when {
+            isChronicleAccent && selected -> chronicle!!.accentText
+            isChronicleAccent -> MaterialTheme.colorScheme.onSurface
+            selected -> MaterialTheme.colorScheme.onPrimaryContainer
+            else -> MaterialTheme.colorScheme.onSurface
+        }
+        val labelText = if (isChronicleAccent) {
+            val parenStart = label.indexOf('(')
+            val tabularFamily = maruTabularFontFamily()
+            val countTint = MaterialTheme.maruColors.mutedText
+            buildAnnotatedString {
+                if (parenStart > 0) {
+                    // Keep the preceding space in normal sans-serif so tabular digits sit cleanly beside the label
+                    append(label.substring(0, parenStart))
+                    withStyle(SpanStyle(fontFamily = tabularFamily, color = countTint)) {
+                        append(label.substring(parenStart))
                     }
+                } else {
+                    append(label)
                 }
-            } else {
-                null
             }
-            val labelColor = when {
-                isChronicleAccent && selected -> chronicle!!.accentText
-                isChronicleAccent -> MaterialTheme.colorScheme.onSurface
-                selected -> MaterialTheme.colorScheme.onPrimaryContainer
-                else -> MaterialTheme.colorScheme.onSurface
+        } else {
+            null
+        }
+
+        if (isChronicleAccent && chronicle != null && useSplitChronicleLayout) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.weight(1f, fill = false)
+                ) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = chronicle.accentText,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = labelText!!,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = labelColor,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 2,
+                        softWrap = true,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.padding(start = 8.dp)
+                ) {
+                    if (!badgeText.isNullOrBlank()) {
+                        HearthChronicleBadgeChip(
+                            text = badgeText,
+                            tint = chronicle.accentText,
+                            containerColor = chronicle.pillContainer,
+                            borderColor = chronicle.pillBorder,
+                            modifier = if (badgeTag != null) Modifier.testTag(badgeTag) else Modifier
+                        )
+                    }
+                    if (!chronicleCountPill.isNullOrBlank()) {
+                        HearthChronicleBadgeChip(
+                            text = chronicleCountPill,
+                            tint = chronicle.accentText,
+                            containerColor = chronicle.pillContainer,
+                            borderColor = chronicle.pillBorder,
+                            tabular = true,
+                            modifier = if (chronicleCountPillTag != null) Modifier.testTag(chronicleCountPillTag) else Modifier
+                        )
+                    }
+                    Icon(
+                        imageVector = Icons.Filled.ChevronRight,
+                        contentDescription = null,
+                        tint = MaterialTheme.maruColors.mutedText,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
             }
-            if (labelText != null) {
-                Text(
-                    text = labelText,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = labelColor,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 2,
-                    softWrap = true,
-                    overflow = TextOverflow.Ellipsis
+        } else {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = when {
+                        isChronicleAccent && chronicle != null -> chronicle.accentText
+                        selected -> MaterialTheme.colorScheme.onPrimaryContainer
+                        else -> MaterialTheme.colorScheme.primary
+                    },
+                    modifier = Modifier.size(16.dp)
                 )
-            } else {
-                Text(
-                    text = label,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = labelColor,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 2,
-                    softWrap = true,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            if (!badgeText.isNullOrBlank()) {
-                if (isChronicleAccent && chronicle != null) {
+                if (labelText != null) {
+                    Text(
+                        text = labelText,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = labelColor,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 2,
+                        softWrap = true,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                } else {
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = labelColor,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 2,
+                        softWrap = true,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                if (!badgeText.isNullOrBlank()) {
+                    if (isChronicleAccent && chronicle != null) {
+                        HearthChronicleBadgeChip(
+                            text = badgeText,
+                            tint = chronicle.accentText,
+                            containerColor = chronicle.pillContainer,
+                            borderColor = chronicle.pillBorder,
+                            modifier = if (badgeTag != null) Modifier.testTag(badgeTag) else Modifier
+                        )
+                    } else {
+                        HearthMetaPill(
+                            text = badgeText,
+                            tint = MaterialTheme.colorScheme.primary,
+                            containerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
+                            borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.36f),
+                            modifier = if (badgeTag != null) Modifier.testTag(badgeTag) else Modifier
+                        )
+                    }
+                } else if (isChronicleAccent && chronicle != null && !chronicleCountPill.isNullOrBlank()) {
                     HearthChronicleBadgeChip(
-                        text = badgeText,
+                        text = chronicleCountPill,
                         tint = chronicle.accentText,
                         containerColor = chronicle.pillContainer,
                         borderColor = chronicle.pillBorder,
-                        modifier = if (badgeTag != null) Modifier.testTag(badgeTag) else Modifier
-                    )
-                } else {
-                    HearthMetaPill(
-                        text = badgeText,
-                        tint = MaterialTheme.colorScheme.primary,
-                        containerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
-                        borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.36f),
-                        modifier = if (badgeTag != null) Modifier.testTag(badgeTag) else Modifier
+                        tabular = true,
+                        modifier = if (chronicleCountPillTag != null) Modifier.testTag(chronicleCountPillTag) else Modifier
                     )
                 }
             }

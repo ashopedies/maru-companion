@@ -1178,8 +1178,8 @@ private fun GuildLedgerEntryRow(
     }
 
     Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.36f),
+        shape = RoundedCornerShape(ChronicleCardCornerRadius),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = ChronicleEntryCardAlpha),
         border = BorderStroke(1.dp, MaterialTheme.maruColors.cardBorder),
         tonalElevation = 0.dp,
         shadowElevation = 0.dp,

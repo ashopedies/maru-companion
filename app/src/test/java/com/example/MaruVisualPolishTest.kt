@@ -1153,5 +1153,9 @@ class MaruVisualPolishTest {
         composeRule.onNodeWithTag("campfire_sketchbook_new_badge", useUnmergedTree = true)
             .assertIsDisplayed()
             .assert(SemanticsMatcher.expectValue(HearthChronicleSemantics.badgeStyle, "chronicle_chip_v1"))
+        composeRule.onNodeWithTag("campfire_sketchbook_keepsake_pill", useUnmergedTree = true)
+            .assertIsDisplayed()
+            .assertTextEquals("1/${HearthKeepsakeKind.entries.size}")
+            .assert(SemanticsMatcher.expectValue(HearthChronicleSemantics.badgeStyle, "chronicle_chip_v1"))
     }
 }

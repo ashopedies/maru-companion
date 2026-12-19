@@ -230,8 +230,14 @@ internal val ChronicleSheetHorizontalPadding = 20.dp
 internal val ChronicleSheetTopPadding = 6.dp
 internal val ChronicleSheetSectionSpacing = 10.dp
 internal val ChronicleSheetBottomPadding = 16.dp
+internal val ChronicleHeaderMinHeight = 48.dp
+internal val ChronicleSnapshotCornerRadius = 16.dp
+internal val ChronicleCardCornerRadius = 14.dp
 internal val ChronicleBadgeCornerRadius = 8.dp
 internal val ChronicleBadgeBorderWidth = 1.dp
+internal const val ChronicleUnlockedCardAlpha = 0.44f
+internal const val ChronicleEntryCardAlpha = 0.36f
+internal const val ChronicleLockedCardAlpha = 0.22f
 
 /**
  * Test-only semantics keys verifying that Campfire's Sketchbook and Guild's Ledger
@@ -289,8 +295,8 @@ internal fun rememberHearthChroniclePalette(): HearthChroniclePalette {
                 unlockedCardBorder = goldRim.copy(alpha = 0.36f),
                 newCardBorder = goldRim.copy(alpha = 0.72f),
                 lockedCardBorder = cardBorder.copy(alpha = 0.58f),
-                triggerContainer = Color(0xFF1D1712),
-                triggerBorder = goldRim.copy(alpha = 0.44f),
+                triggerContainer = Color(0xFF1A1612),
+                triggerBorder = goldRim.copy(alpha = 0.28f),
                 dividerColor = cardBorder.copy(alpha = 0.72f)
             )
         } else {
@@ -309,8 +315,8 @@ internal fun rememberHearthChroniclePalette(): HearthChroniclePalette {
                 unlockedCardBorder = bronzeGold.copy(alpha = 0.32f),
                 newCardBorder = bronzeGold.copy(alpha = 0.68f),
                 lockedCardBorder = cardBorder.copy(alpha = 0.70f),
-                triggerContainer = Color(0xFFF9F2E7),
-                triggerBorder = bronzeGold.copy(alpha = 0.44f),
+                triggerContainer = Color(0xFFF9F3EA),
+                triggerBorder = bronzeGold.copy(alpha = 0.30f),
                 dividerColor = cardBorder.copy(alpha = 0.78f)
             )
         }
@@ -395,7 +401,9 @@ internal fun HearthChronicleSheetHeader(
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = ChronicleHeaderMinHeight),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -428,12 +436,16 @@ internal fun HearthChronicleSheetHeader(
                         text = title,
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                     Text(
                         text = subtitle,
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
@@ -466,8 +478,8 @@ internal fun HearthChronicleSnapshotCard(
 ) {
     val palette = rememberHearthChroniclePalette()
     Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.44f),
+        shape = RoundedCornerShape(ChronicleSnapshotCornerRadius),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = ChronicleUnlockedCardAlpha),
         border = BorderStroke(1.dp, palette.snapshotBorder),
         tonalElevation = 0.dp,
         shadowElevation = 0.dp,
@@ -626,9 +638,9 @@ internal fun HearthChronicleMilestoneCard(
 ) {
     val palette = rememberHearthChroniclePalette()
     val cardColor = if (isUnlocked) {
-        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.44f)
+        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = ChronicleUnlockedCardAlpha)
     } else {
-        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.22f)
+        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = ChronicleLockedCardAlpha)
     }
     val cardBorder = BorderStroke(
         width = if (isNew) 1.25.dp else 1.dp,
@@ -768,7 +780,7 @@ internal fun HearthChronicleMilestoneCard(
         Surface(
             onClick = onClick,
             enabled = isUnlocked,
-            shape = RoundedCornerShape(14.dp),
+            shape = RoundedCornerShape(ChronicleCardCornerRadius),
             color = cardColor,
             border = cardBorder,
             tonalElevation = 0.dp,
@@ -779,7 +791,7 @@ internal fun HearthChronicleMilestoneCard(
         }
     } else {
         Surface(
-            shape = RoundedCornerShape(14.dp),
+            shape = RoundedCornerShape(ChronicleCardCornerRadius),
             color = cardColor,
             border = cardBorder,
             tonalElevation = 0.dp,
@@ -801,8 +813,8 @@ internal fun HearthChronicleEmptyCard(
     modifier: Modifier = Modifier
 ) {
     Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.34f),
+        shape = RoundedCornerShape(ChronicleCardCornerRadius),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = ChronicleEntryCardAlpha),
         border = BorderStroke(1.dp, MaterialTheme.maruColors.cardBorder),
         tonalElevation = 0.dp,
         shadowElevation = 0.dp,
@@ -984,73 +996,79 @@ fun MaruSketchbookSheet(
                 if (memories.isNotEmpty() || keepsakes.isNotEmpty()) {
                     item(key = "sketchbook_filter_controls") {
                         val chipShape = RoundedCornerShape(ChronicleBadgeCornerRadius)
-                        FlowRow(
+                        Column(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            if (activeCharacter != null) {
-                                val totalAll = memories.size + keepsakes.size
-                                FilterChip(
-                                    selected = !filterByActiveHero,
-                                    onClick = { filterByActiveHero = false },
-                                    shape = chipShape,
-                                    label = { Text("All hearth ($totalAll)") },
-                                    colors = chronicleChipColors,
-                                    border = FilterChipDefaults.filterChipBorder(
-                                        enabled = true,
+                            FlowRow(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                if (activeCharacter != null) {
+                                    val totalAll = memories.size + keepsakes.size
+                                    FilterChip(
                                         selected = !filterByActiveHero,
-                                        borderColor = MaterialTheme.maruColors.cardBorder,
-                                        selectedBorderColor = chroniclePalette.pillBorder,
-                                        borderWidth = ChronicleBadgeBorderWidth,
-                                        selectedBorderWidth = ChronicleBadgeBorderWidth
-                                    ),
-                                    modifier = Modifier.testTag("sketchbook_filter_all")
-                                )
-                                val heroCount = memories.count { it.characterId == activeCharacter.id } +
-                                    keepsakes.count { it.characterId == activeCharacter.id }
-                                FilterChip(
-                                    selected = filterByActiveHero,
-                                    onClick = { filterByActiveHero = true },
-                                    shape = chipShape,
-                                    label = { Text("${activeCharacter.name} ($heroCount)") },
-                                    colors = chronicleChipColors,
-                                    border = FilterChipDefaults.filterChipBorder(
-                                        enabled = true,
+                                        onClick = { filterByActiveHero = false },
+                                        shape = chipShape,
+                                        label = { Text("All hearth ($totalAll)") },
+                                        colors = chronicleChipColors,
+                                        border = FilterChipDefaults.filterChipBorder(
+                                            enabled = true,
+                                            selected = !filterByActiveHero,
+                                            borderColor = MaterialTheme.maruColors.cardBorder,
+                                            selectedBorderColor = chroniclePalette.pillBorder,
+                                            borderWidth = ChronicleBadgeBorderWidth,
+                                            selectedBorderWidth = ChronicleBadgeBorderWidth
+                                        ),
+                                        modifier = Modifier.testTag("sketchbook_filter_all")
+                                    )
+                                    val heroCount = memories.count { it.characterId == activeCharacter.id } +
+                                        keepsakes.count { it.characterId == activeCharacter.id }
+                                    FilterChip(
                                         selected = filterByActiveHero,
-                                        borderColor = MaterialTheme.maruColors.cardBorder,
-                                        selectedBorderColor = chroniclePalette.pillBorder,
-                                        borderWidth = ChronicleBadgeBorderWidth,
-                                        selectedBorderWidth = ChronicleBadgeBorderWidth
-                                    ),
-                                    modifier = Modifier.testTag("sketchbook_filter_hero")
-                                )
-                            }
-                            if (memories.isNotEmpty()) {
-                                FilterChip(
-                                    selected = showAllPages,
-                                    onClick = { showAllPages = !showAllPages },
-                                    shape = chipShape,
-                                    leadingIcon = {
-                                        Icon(
-                                            imageVector = Icons.Filled.ViewAgenda,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(15.dp)
-                                        )
-                                    },
-                                    label = { Text(if (showAllPages) "Single page" else "All pages") },
-                                    colors = chronicleChipColors,
-                                    border = FilterChipDefaults.filterChipBorder(
-                                        enabled = true,
+                                        onClick = { filterByActiveHero = true },
+                                        shape = chipShape,
+                                        label = { Text("${activeCharacter.name} ($heroCount)") },
+                                        colors = chronicleChipColors,
+                                        border = FilterChipDefaults.filterChipBorder(
+                                            enabled = true,
+                                            selected = filterByActiveHero,
+                                            borderColor = MaterialTheme.maruColors.cardBorder,
+                                            selectedBorderColor = chroniclePalette.pillBorder,
+                                            borderWidth = ChronicleBadgeBorderWidth,
+                                            selectedBorderWidth = ChronicleBadgeBorderWidth
+                                        ),
+                                        modifier = Modifier.testTag("sketchbook_filter_hero")
+                                    )
+                                }
+                                if (memories.isNotEmpty()) {
+                                    FilterChip(
                                         selected = showAllPages,
-                                        borderColor = MaterialTheme.maruColors.cardBorder,
-                                        selectedBorderColor = chroniclePalette.pillBorder,
-                                        borderWidth = ChronicleBadgeBorderWidth,
-                                        selectedBorderWidth = ChronicleBadgeBorderWidth
-                                    ),
-                                    modifier = Modifier.testTag("sketchbook_view_mode_toggle")
-                                )
+                                        onClick = { showAllPages = !showAllPages },
+                                        shape = chipShape,
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = Icons.Filled.ViewAgenda,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(15.dp)
+                                            )
+                                        },
+                                        label = { Text(if (showAllPages) "Single page" else "All pages") },
+                                        colors = chronicleChipColors,
+                                        border = FilterChipDefaults.filterChipBorder(
+                                            enabled = true,
+                                            selected = showAllPages,
+                                            borderColor = MaterialTheme.maruColors.cardBorder,
+                                            selectedBorderColor = chroniclePalette.pillBorder,
+                                            borderWidth = ChronicleBadgeBorderWidth,
+                                            selectedBorderWidth = ChronicleBadgeBorderWidth
+                                        ),
+                                        modifier = Modifier.testTag("sketchbook_view_mode_toggle")
+                                    )
+                                }
                             }
+                            HorizontalDivider(color = chroniclePalette.dividerColor)
                         }
                     }
                 }
@@ -1160,8 +1178,8 @@ fun MaruSketchbookSheet(
                             Surface(
                                 onClick = inspectPage,
                                 enabled = hasGearCompare,
-                                shape = RoundedCornerShape(16.dp),
-                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.44f),
+                                shape = RoundedCornerShape(ChronicleCardCornerRadius),
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = ChronicleUnlockedCardAlpha),
                                 border = BorderStroke(
                                     width = 1.dp,
                                     color = if (hasGearCompare) {
@@ -1177,8 +1195,8 @@ fun MaruSketchbookSheet(
                                     .testTag("sketchbook_memory_${mem.id}")
                             ) {
                                 Column(
-                                    modifier = Modifier.padding(16.dp),
-                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                    modifier = Modifier.padding(14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
@@ -1352,8 +1370,8 @@ fun MaruSketchbookSheet(
                                 onSelectedMemoryChange(mem.id)
                                 showAllPages = false
                             },
-                            shape = RoundedCornerShape(14.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.44f),
+                            shape = RoundedCornerShape(ChronicleCardCornerRadius),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = ChronicleEntryCardAlpha),
                             border = BorderStroke(
                                 width = 1.dp,
                                 color = if (mem.id == currentMemory?.id) {
