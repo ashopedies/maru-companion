@@ -2,6 +2,9 @@ package com.example.ui.controllers
 
 import android.net.Uri
 import com.example.data.AhLedgerMarket
+import com.example.data.AuctionatorItemMeta
+import com.example.data.AuctionatorParseResult
+import com.example.data.AuctionatorPriceMerge
 import com.example.data.JournalatorStatisticsParseResult
 import com.example.data.LinkedLuaFile
 import com.example.data.MarketFetchBundle
@@ -576,6 +579,7 @@ internal class GoldController(
             is SavedVariablesImportResult.TrainerSpells -> importTrainerSpellsLua(routed.data, silent) to null
             is SavedVariablesImportResult.Poise -> importPoiseLuaWithNote(routed.data, silent)
             is SavedVariablesImportResult.JournalatorStatistics -> importJournalatorStatisticsLua(routed.data, silent) to null
+            is SavedVariablesImportResult.Auctionator -> importAuctionatorLua(routed.data, silent) to null
             is SavedVariablesImportResult.Unsupported -> {
                 val msg = when {
                     routed.isLegacyMaruBridge ->
@@ -583,7 +587,7 @@ internal class GoldController(
                     routed.isIgnoredJournalatorArchive ->
                         "Journalator.lua archive data is ignored. Link Journalator_Statistics.lua instead."
                     else ->
-                        "No supported SavedVariables data (Syndicator, TrainerSpells, Poise, or Journalator_Statistics) found in that .lua file."
+                        "No supported SavedVariables data (Syndicator, TrainerSpells, Poise, Auctionator, or Journalator_Statistics) found in that .lua file."
                 }
                 if (!silent) {
                     localState.update { it.copy(errorBanner = msg) }
@@ -754,6 +758,66 @@ internal class GoldController(
         }
         if (!silent) localState.update { it.copy(statusMessage = summary, errorBanner = null) }
         return Result.success(summary)
+    }
+
+    private fun importAuctionatorLua(parsed: AuctionatorParseResult, silent: Boolean): Result<String> {
+        if (parsed.prices.isEmpty()) {
+            val msg = if (parsed.serializedPriceDatabaseDetected) {
+                "Auctionator's price database is compressed and its posting history is empty, so no prices could be read."
+            } else {
+                "No Auctionator prices found in that .lua file."
+            }
+            if (!silent) localState.update { it.copy(errorBanner = msg) }
+            return Result.failure(IllegalArgumentException(msg))
+        }
+        personalStore.saveAuctionatorPriceBook(parsed.toPriceBook(clockMillis()))
+        applyAuctionatorGapFillToLiveMarket()
+        val summary = parsed.diagnosticSummary()
+        if (!silent) localState.update { it.copy(statusMessage = summary, errorBanner = null) }
+        return Result.success(summary)
+    }
+
+    /** Fills only market gaps (never overwrites an AHLedger quote) from the stored Auctionator prices. */
+    private fun fillMarketGapsFromAuctionator(
+        region: WowRegion,
+        ruleset: WowRuleset,
+        items: Map<Int, MarketItemSnapshot>
+    ): Map<Int, MarketItemSnapshot> {
+        val book = personalStore.state.value.auctionatorPriceBook ?: return items
+        return AuctionatorPriceMerge.fillMarketGaps(
+            ahLedgerItems = items,
+            book = book,
+            region = region,
+            ruleset = ruleset,
+            nowMs = clockMillis(),
+            metaFor = ::auctionatorItemMeta
+        )
+    }
+
+    private val auctionatorMetaById: Map<Int, AuctionatorItemMeta> by lazy {
+        val out = HashMap<Int, AuctionatorItemMeta>()
+        ForeverCatalog.gearCatalog.forEach { gear ->
+            out[gear.itemId] = AuctionatorItemMeta(gear.name, "Gear", gear.rarity)
+        }
+        ForeverCatalog.trackedMarketItems.forEach { tracked ->
+            out[tracked.itemId] = AuctionatorItemMeta(tracked.name, tracked.category, tracked.rarity)
+        }
+        out
+    }
+
+    private fun auctionatorItemMeta(itemId: Int): AuctionatorItemMeta? = auctionatorMetaById[itemId]
+
+    private fun applyAuctionatorGapFillToLiveMarket() {
+        marketAndNews.update { old ->
+            val pool = old.pool ?: return@update old
+            val filled = fillMarketGapsFromAuctionator(pool.first, pool.second, old.items)
+            if (filled === old.items) {
+                old
+            } else {
+                cachedMarketItemsByPool[pool] = filled
+                old.copy(items = filled)
+            }
+        }
     }
 
     private fun importPoiseLuaWithNote(parsed: PoiseParseResult, silent: Boolean): Pair<Result<String>, String?> {
@@ -1512,7 +1576,7 @@ internal class GoldController(
                 )
             }
         }
-        return working
+        return fillMarketGapsFromAuctionator(region, ruleset, working)
     }
 
     fun refreshMarketAndNews(
