@@ -124,6 +124,38 @@ class AuctionatorLuaParserTest {
     }
 
     @Test
+    fun `price database extracts item-string, pair, alt g, trailing ilvl, and legacy named suffix keys`() {
+        val lua = """
+            AUCTIONATOR_PRICE_DATABASE = {
+                ["__dbversion"] = 8,
+                ["Realm_Horde"] = {
+                    ["4083:1195"] = { m = 12000, time = 1700000100 },
+                    ["item:10222:0:0:0:0:0:-12:54"] = { m = 24000, time = 1700000200 },
+                    ["g:10279:of the Gorilla"] = { m = 31000, time = 1700000300 },
+                    ["g:10280:-15"] = { m = 19000, time = 1700000400 },
+                    ["gr:12446:of the Gorilla:55"] = { m = 52000, time = 1700000500 },
+                    ["Blackforge Gauntlets of the Gorilla"] = { mr = 45000, id = "4083:1195:0", time = 1700000600 },
+                },
+            }
+        """.trimIndent()
+
+        val result = AuctionatorLuaParser.parse(lua)
+
+        assertEquals(45_000L, result.prices.getValue("gr:4083:1195").unitCopper)
+        assertEquals("1195", result.prices.getValue("gr:4083:1195").suffix)
+        assertEquals("of the Gorilla", result.suffixIdLabels["1195"])
+        assertEquals(24_000L, result.prices.getValue("gr:10222:-12").unitCopper)
+        assertEquals("-12", result.prices.getValue("gr:10222:-12").suffix)
+        assertEquals(31_000L, result.prices.getValue("g:10279:of the Gorilla").unitCopper)
+        assertEquals("of the Gorilla", result.prices.getValue("g:10279:of the Gorilla").suffix)
+        assertEquals(19_000L, result.prices.getValue("g:10280:-15").unitCopper)
+        assertEquals("-15", result.prices.getValue("g:10280:-15").suffix)
+        val trailingIlvl = result.prices.getValue("gr:12446:of the Gorilla:55")
+        assertEquals("of the Gorilla", trailingIlvl.suffix)
+        assertEquals(55, trailingIlvl.itemLevel)
+    }
+
+    @Test
     fun `serialized price database is flagged and posting history is still used`() {
         val lua = """
             AUCTIONATOR_PRICE_DATABASE = {

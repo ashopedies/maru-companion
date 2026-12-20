@@ -95,10 +95,41 @@ object GearPriceResolver {
         displayItemName: String? = null
     ): Boolean = offer.isRandomSuffixRollEstimate || resolveOfferSuffix(offer, displayItemName) != null
 
+    private val TRAILING_ILVL_REGEX = Regex("""^(.+?):(\d{1,3})$""")
+
+    /**
+     * Normalizes a raw Auctionator or Gear suffix token into a canonical lowercase label.
+     *
+     * Handles:
+     * - exact labels (`"of the Gorilla"`, `"of gorilla"`, `"des Gorillas"`)
+     * - bare suffix tokens (`"Gorilla"` -> `"of the gorilla"`)
+     * - trailing item-level tails (`"of the Gorilla:44"` -> `"of the gorilla"`)
+     * - observed numeric suffix IDs resolved via [AuctionatorPriceBook.suffixIdLabels]
+     *
+     * Unknown numeric suffix IDs stay as their literal digits and never guess a suffix name.
+     */
+    internal fun canonicalSuffixKey(
+        rawSuffix: String?,
+        book: AuctionatorPriceBook? = null
+    ): String? {
+        val raw = rawSuffix?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        val cleaned = TRAILING_ILVL_REGEX.matchEntire(raw)
+            ?.groupValues?.get(1)?.trim()?.takeIf { it.isNotEmpty() }
+            ?: raw
+        val mappedFromId = book?.resolveSuffixLabel(cleaned)
+        val candidate = mappedFromId ?: cleaned
+        val canonical = RandomSuffixResolver.matchSuffixLabel(candidate)
+            ?: RandomSuffixResolver.matchSuffixLabel("of the $candidate")
+            ?: RandomSuffixResolver.matchSuffixLabel("of $candidate")
+        return (canonical ?: candidate).lowercase(Locale.ROOT)
+    }
+
     /**
      * Finds an exact suffix match in [book] for [itemId] and [suffix]. Matches trimmed
-     * case-insensitive raw strings or canonical suffix labels (e.g. `"of the Gorilla"` vs
-     * `"Gorilla"`), and never collapses to a base entry or a different suffix.
+     * case-insensitive raw strings, canonical suffix labels (including bare tokens like
+     * `"Gorilla"` and trailing `:itemLevel` modifiers), or observed numeric `suffixId` labels
+     * from [AuctionatorPriceBook.suffixIdLabels]. Never collapses to a base entry or guesses an
+     * unknown numeric `suffixId`.
      */
     fun resolveExactSuffixEntry(
         book: AuctionatorPriceBook?,
@@ -109,24 +140,41 @@ object GearPriceResolver {
         val rawWanted = suffix?.trim()?.takeIf { it.isNotEmpty() } ?: return null
         book.suffixEntry(itemId, rawWanted)?.takeIf { it.unitCopper > 0L }?.let { return it }
 
-        val canonicalWanted = RandomSuffixResolver.matchSuffixLabel(rawWanted)
-            ?.lowercase(Locale.ROOT)
-            ?: rawWanted.lowercase(Locale.ROOT)
+        val canonicalWanted = canonicalSuffixKey(rawWanted, book) ?: return null
         return book.entries.values
             .filter { entry ->
                 if (entry.itemId != itemId || !entry.isSuffixVariant || entry.unitCopper <= 0L) {
                     return@filter false
                 }
-                val entrySuffix = entry.suffix?.trim()?.takeIf { it.isNotEmpty() } ?: return@filter false
-                val entryCanonical = RandomSuffixResolver.matchSuffixLabel(entrySuffix)
-                    ?.lowercase(Locale.ROOT)
-                    ?: entrySuffix.lowercase(Locale.ROOT)
-                entryCanonical == canonicalWanted
+                canonicalSuffixKey(entry.suffix, book) == canonicalWanted
             }
             .minWithOrNull(
                 compareByDescending<AuctionatorPriceEntry> { it.observedAtEpochMs ?: 0L }
                     .thenBy { it.unitCopper }
             )
+    }
+
+    /** Returns a human-readable reason when an exact-suffix lookup misses (for diagnostics/tests). */
+    internal fun diagnoseSuffixMiss(
+        book: AuctionatorPriceBook?,
+        itemId: Int,
+        suffix: String?
+    ): String? {
+        if (book == null || book.isEmpty) return "no_auctionator_book"
+        val wanted = canonicalSuffixKey(suffix, book) ?: return "missing_offer_suffix"
+        val variants = book.suffixEntries(itemId)
+        if (variants.isEmpty()) return "no_suffix_entries_for_item:$itemId"
+        if (resolveExactSuffixEntry(book, itemId, suffix) != null) return null
+        val keys = variants.joinToString(",") { it.key }
+        val hasOnlyUnmappedNumeric = variants.all {
+            val s = it.suffix?.trim().orEmpty()
+            s.matches(Regex("""^-?\d+$""")) && book.resolveSuffixLabel(s) == null
+        }
+        return if (hasOnlyUnmappedNumeric) {
+            "unmapped_numeric_suffix_id:$keys"
+        } else {
+            "suffix_mismatch:wanted=$wanted,available=$keys"
+        }
     }
 
     fun resolve(

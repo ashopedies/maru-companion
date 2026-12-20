@@ -2328,10 +2328,17 @@ class SharedPreferencesPersonalStore(
                     .put("origin", e.origin)
             )
         }
+        val suffixLabelsObj = JSONObject()
+        book.suffixIdLabels.forEach { (id, label) ->
+            if (id.isNotBlank() && label.isNotBlank()) {
+                suffixLabelsObj.put(id, label)
+            }
+        }
         return JSONObject()
             .put("syncedAtMs", book.syncedAtMs)
             .put("serializedPriceDatabaseDetected", book.serializedPriceDatabaseDetected)
             .put("entries", entries)
+            .put("suffixIdLabels", suffixLabelsObj)
             .toString()
     }
 
@@ -2356,13 +2363,23 @@ class SharedPreferencesPersonalStore(
                     origin = obj.optString("origin").ifBlank { AuctionatorPriceEntry.ORIGIN_PRICE_DATABASE }
                 )
             }
+            val suffixLabels = LinkedHashMap<String, String>()
+            root.optJSONObject("suffixIdLabels")?.let { obj ->
+                val keys = obj.keys()
+                while (keys.hasNext()) {
+                    val k = keys.next().trim()
+                    val v = obj.optString(k).trim()
+                    if (k.isNotEmpty() && v.isNotEmpty()) suffixLabels[k] = v
+                }
+            }
             if (out.isEmpty()) {
                 null
             } else {
                 AuctionatorPriceBook(
                     entries = out,
                     syncedAtMs = root.optLong("syncedAtMs", 0L).coerceAtLeast(0L),
-                    serializedPriceDatabaseDetected = root.optBoolean("serializedPriceDatabaseDetected", false)
+                    serializedPriceDatabaseDetected = root.optBoolean("serializedPriceDatabaseDetected", false),
+                    suffixIdLabels = suffixLabels
                 )
             }
         }.getOrNull()

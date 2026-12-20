@@ -1,5 +1,6 @@
 package com.example.data
 
+import com.example.domain.RandomSuffixResolver
 import java.io.IOException
 import java.io.Reader
 import java.io.StringReader
@@ -35,7 +36,8 @@ data class AuctionatorPriceEntry(
 data class AuctionatorPriceBook(
     val entries: Map<String, AuctionatorPriceEntry> = emptyMap(),
     val syncedAtMs: Long = 0L,
-    val serializedPriceDatabaseDetected: Boolean = false
+    val serializedPriceDatabaseDetected: Boolean = false,
+    val suffixIdLabels: Map<String, String> = emptyMap()
 ) {
     val isEmpty: Boolean get() = entries.isEmpty()
 
@@ -46,6 +48,12 @@ data class AuctionatorPriceBook(
     /** Every random-suffix variant recorded for [itemId], cheapest first. */
     fun suffixEntries(itemId: Int): List<AuctionatorPriceEntry> =
         entries.values.filter { it.itemId == itemId && it.isSuffixVariant }.sortedBy { it.unitCopper }
+
+    /** Resolves an observed canonical suffix label for a numeric `suffixId` string, if known. */
+    fun resolveSuffixLabel(rawSuffix: String?): String? {
+        val token = rawSuffix?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        return suffixIdLabels[token]
+    }
 
     /** Exact (case-insensitive) suffix lookup, e.g. `suffixEntry(15243, "of the Channeler")`. */
     fun suffixEntry(itemId: Int, suffix: String): AuctionatorPriceEntry? {
@@ -62,7 +70,8 @@ data class AuctionatorParseResult(
     val dbVersion: Int? = null,
     val serializedPriceDatabaseDetected: Boolean = false,
     val skippedRows: Int = 0,
-    val lastScanEpochMs: Long? = null
+    val lastScanEpochMs: Long? = null,
+    val suffixIdLabels: Map<String, String> = emptyMap()
 ) {
     val suffixVariantCount: Int get() = prices.values.count { it.isSuffixVariant }
     val itemLevelVariantCount: Int get() = prices.values.count { it.itemLevel != null && !it.isSuffixVariant }
@@ -71,7 +80,8 @@ data class AuctionatorParseResult(
     fun toPriceBook(syncedAtMs: Long): AuctionatorPriceBook = AuctionatorPriceBook(
         entries = prices,
         syncedAtMs = syncedAtMs,
-        serializedPriceDatabaseDetected = serializedPriceDatabaseDetected
+        serializedPriceDatabaseDetected = serializedPriceDatabaseDetected,
+        suffixIdLabels = suffixIdLabels
     )
 
     fun diagnosticSummary(): String = buildString {
@@ -127,13 +137,20 @@ object AuctionatorLuaParser {
     private val BASE_KEY_REGEX = Regex("""^(\d+)$""")
     private val GEAR_SUFFIX_KEY_REGEX = Regex("""^gr:(\d+):(.+)$""")
     private val GEAR_ITEM_LEVEL_KEY_REGEX = Regex("""^g:(\d+):(\d+)$""")
+    private val GEAR_ALT_SUFFIX_KEY_REGEX = Regex("""^g:(\d+):(.+)$""")
     private val GEAR_BARE_KEY_REGEX = Regex("""^(?:gr|g):(\d+)$""")
+    private val ITEM_ID_SUFFIX_PAIR_REGEX = Regex("""^(\d+):(-?\d+)$""")
+    private val ITEM_STRING_PREFIX_REGEX = Regex("""^item:(.+)$""", RegexOption.IGNORE_CASE)
+    private val SIGNED_INT_REGEX = Regex("""^-?\d+$""")
+    private val TRAILING_ILVL_REGEX = Regex("""^(.+?):(\d{1,3})$""")
 
     internal data class ParsedKey(
         val key: String,
         val itemId: Int,
         val suffix: String? = null,
-        val itemLevel: Int? = null
+        val itemLevel: Int? = null,
+        val observedSuffixId: String? = null,
+        val observedSuffixLabel: String? = null
     )
 
     internal data class StreamParseOutcome(
@@ -176,6 +193,7 @@ object AuctionatorLuaParser {
         val dbVersion = priceDb?.int("__dbversion")
 
         val out = linkedMapOf<String, AuctionatorPriceEntry>()
+        val suffixIdLabels = linkedMapOf<String, String>()
         var skipped = 0
 
         if (priceDb != null && !serialized) {
@@ -184,7 +202,9 @@ object AuctionatorLuaParser {
                 depth = 0,
                 fallbackMs = lastScanMs,
                 origin = AuctionatorPriceEntry.ORIGIN_PRICE_DATABASE,
-                out = out
+                out = out,
+                suffixIdLabels = suffixIdLabels,
+                parentKey = null
             )
         }
         if (history != null) {
@@ -194,7 +214,9 @@ object AuctionatorLuaParser {
                 depth = 0,
                 fallbackMs = lastScanMs,
                 origin = AuctionatorPriceEntry.ORIGIN_POSTING_HISTORY,
-                out = fromHistory
+                out = fromHistory,
+                suffixIdLabels = suffixIdLabels,
+                parentKey = null
             )
             // The price database wins unless the posting-history observation is strictly newer.
             fromHistory.forEach { (key, candidate) ->
@@ -214,7 +236,8 @@ object AuctionatorLuaParser {
             dbVersion = dbVersion,
             serializedPriceDatabaseDetected = serialized,
             skippedRows = skipped,
-            lastScanEpochMs = lastScanMs
+            lastScanEpochMs = lastScanMs,
+            suffixIdLabels = suffixIdLabels
         )
     }
 
@@ -224,7 +247,9 @@ object AuctionatorLuaParser {
         depth: Int,
         fallbackMs: Long?,
         origin: String,
-        out: MutableMap<String, AuctionatorPriceEntry>
+        out: MutableMap<String, AuctionatorPriceEntry>,
+        suffixIdLabels: MutableMap<String, String>,
+        parentKey: String?
     ): Int {
         var skipped = 0
         val positionalCount = container.arrayValues().size
@@ -240,7 +265,7 @@ object AuctionatorLuaParser {
                     skipped++
                     continue
                 }
-                store(out, parsedKey, point, origin)
+                store(out, parsedKey, point, origin, suffixIdLabels)
                 continue
             }
 
@@ -249,16 +274,18 @@ object AuctionatorLuaParser {
                 skipped++
                 continue
             }
-            // Legacy layout: ["Copper Ore"] = { mr = 150, id = "2770:0:0" }
-            val idKey = table.get("id")?.asStringOrNull()?.let(::parseLegacyIdKey)
+            // Legacy layout: ["Blackforge Gauntlets of the Gorilla"] = { mr = 150, id = "4083:1195:0" }
+            val idKey = table.get("id")?.asStringOrNull()?.let { rawId ->
+                parseLegacyIdKey(rawId, parentItemName = keyText)
+            }
             if (idKey != null) {
                 val point = extractPrice(table, fallbackMs)
-                if (point == null) skipped++ else store(out, idKey, point, origin)
+                if (point == null) skipped++ else store(out, idKey, point, origin, suffixIdLabels)
                 continue
             }
             // Realm / faction sub-table.
             if (depth < MAX_REALM_DEPTH) {
-                skipped += collect(table, depth + 1, fallbackMs, origin, out)
+                skipped += collect(table, depth + 1, fallbackMs, origin, out, suffixIdLabels, parentKey = keyText)
             }
         }
         return skipped
@@ -268,8 +295,12 @@ object AuctionatorLuaParser {
         out: MutableMap<String, AuctionatorPriceEntry>,
         parsedKey: ParsedKey,
         point: PricePoint,
-        origin: String
+        origin: String,
+        suffixIdLabels: MutableMap<String, String>
     ) {
+        if (parsedKey.observedSuffixId != null && parsedKey.observedSuffixLabel != null) {
+            suffixIdLabels.putIfAbsent(parsedKey.observedSuffixId, parsedKey.observedSuffixLabel)
+        }
         val candidate = AuctionatorPriceEntry(
             key = parsedKey.key,
             itemId = parsedKey.itemId,
@@ -300,28 +331,140 @@ object AuctionatorLuaParser {
         }
         GEAR_SUFFIX_KEY_REGEX.matchEntire(key)?.let { m ->
             val id = m.groupValues[1].toIntOrNull()?.takeIf { it > 0 } ?: return null
-            val suffix = m.groupValues[2].trim().takeIf { it.isNotEmpty() } ?: return null
-            return ParsedKey(key = "gr:$id:$suffix", itemId = id, suffix = suffix)
+            val rawSuffix = m.groupValues[2].trim().takeIf { it.isNotEmpty() } ?: return null
+            val trailingIlvl = TRAILING_ILVL_REGEX.matchEntire(rawSuffix)
+            val cleanSuffix = trailingIlvl?.groupValues?.get(1)?.trim()?.takeIf { it.isNotEmpty() } ?: rawSuffix
+            val itemLevel = trailingIlvl?.groupValues?.get(2)?.toIntOrNull()?.takeIf { it > 0 }
+            val observedId = cleanSuffix.takeIf { SIGNED_INT_REGEX.matches(it) && it != "0" }
+            return ParsedKey(
+                key = "gr:$id:$rawSuffix",
+                itemId = id,
+                suffix = cleanSuffix,
+                itemLevel = itemLevel,
+                observedSuffixId = observedId
+            )
         }
         GEAR_ITEM_LEVEL_KEY_REGEX.matchEntire(key)?.let { m ->
             val id = m.groupValues[1].toIntOrNull()?.takeIf { it > 0 } ?: return null
             val level = m.groupValues[2].toIntOrNull()?.takeIf { it > 0 } ?: return null
             return ParsedKey(key = "g:$id:$level", itemId = id, itemLevel = level)
         }
+        GEAR_ALT_SUFFIX_KEY_REGEX.matchEntire(key)?.let { m ->
+            val id = m.groupValues[1].toIntOrNull()?.takeIf { it > 0 } ?: return null
+            val rawSuffix = m.groupValues[2].trim().takeIf { it.isNotEmpty() } ?: return null
+            val trailingIlvl = TRAILING_ILVL_REGEX.matchEntire(rawSuffix)
+            val cleanSuffix = trailingIlvl?.groupValues?.get(1)?.trim()?.takeIf { it.isNotEmpty() } ?: rawSuffix
+            val itemLevel = trailingIlvl?.groupValues?.get(2)?.toIntOrNull()?.takeIf { it > 0 }
+            val observedId = cleanSuffix.takeIf { SIGNED_INT_REGEX.matches(it) && it != "0" }
+            return ParsedKey(
+                key = "g:$id:$rawSuffix",
+                itemId = id,
+                suffix = cleanSuffix,
+                itemLevel = itemLevel,
+                observedSuffixId = observedId
+            )
+        }
         GEAR_BARE_KEY_REGEX.matchEntire(key)?.let { m ->
             val id = m.groupValues[1].toIntOrNull()?.takeIf { it > 0 } ?: return null
             return ParsedKey(key = id.toString(), itemId = id)
         }
+        ITEM_ID_SUFFIX_PAIR_REGEX.matchEntire(key)?.let { m ->
+            val id = m.groupValues[1].toIntOrNull()?.takeIf { it > 0 } ?: return null
+            val suffixId = m.groupValues[2].toIntOrNull()?.takeIf { it != 0 }
+            return if (suffixId != null) {
+                ParsedKey(
+                    key = "gr:$id:$suffixId",
+                    itemId = id,
+                    suffix = suffixId.toString(),
+                    observedSuffixId = suffixId.toString()
+                )
+            } else {
+                ParsedKey(key = id.toString(), itemId = id)
+            }
+        }
+        ITEM_STRING_PREFIX_REGEX.matchEntire(key)?.let { m ->
+            return parseWowItemStringPayload(m.groupValues[1], parentItemName = null)
+        }
+        if (key.contains("|Hitem:", ignoreCase = true)) {
+            SavedVariablesIdentity.parseWowItemLink(key)?.let { link ->
+                val suffixId = link.suffixId?.takeIf { it != 0 }
+                val suffixLabel = link.itemName?.let { RandomSuffixResolver.splitBaseNameAndSuffix(it)?.second }
+                return if (suffixId != null) {
+                    ParsedKey(
+                        key = "gr:${link.itemId}:$suffixId",
+                        itemId = link.itemId,
+                        suffix = suffixId.toString(),
+                        observedSuffixId = suffixId.toString(),
+                        observedSuffixLabel = suffixLabel
+                    )
+                } else if (suffixLabel != null) {
+                    ParsedKey(
+                        key = "gr:${link.itemId}:$suffixLabel",
+                        itemId = link.itemId,
+                        suffix = suffixLabel
+                    )
+                } else {
+                    ParsedKey(key = link.itemId.toString(), itemId = link.itemId)
+                }
+            }
+        }
+        if (key.count { it == ':' } >= 6) {
+            parseWowItemStringPayload(key, parentItemName = null)?.let { return it }
+        }
         return null
     }
 
-    /** Legacy `id = "itemId:suffixId:enchantId"` payloads; a non-zero suffix id keeps suffix identity. */
-    private fun parseLegacyIdKey(raw: String): ParsedKey? {
-        val parts = raw.trim().split(':')
-        val id = parts.firstOrNull()?.trim()?.toIntOrNull()?.takeIf { it > 0 } ?: return null
-        val suffixId = parts.getOrNull(1)?.trim()?.toIntOrNull()?.takeIf { it != 0 }
+    /** Standard WoW multi-colon payload: `itemId:enchant:gem1:gem2:gem3:gem4:suffixId[:...]`. */
+    private fun parseWowItemStringPayload(payload: String, parentItemName: String?): ParsedKey? {
+        val parts = payload.trim().split(':')
+        if (parts.size < 7) return null
+        val id = parts[0].trim().toIntOrNull()?.takeIf { it > 0 } ?: return null
+        val suffixId = parts[6].trim().toIntOrNull()?.takeIf { it != 0 }
+        val suffixLabel = parentItemName?.let { RandomSuffixResolver.splitBaseNameAndSuffix(it)?.second }
         return if (suffixId != null) {
-            ParsedKey(key = "gr:$id:$suffixId", itemId = id, suffix = suffixId.toString())
+            ParsedKey(
+                key = "gr:$id:$suffixId",
+                itemId = id,
+                suffix = suffixId.toString(),
+                observedSuffixId = suffixId.toString(),
+                observedSuffixLabel = suffixLabel
+            )
+        } else if (suffixLabel != null) {
+            ParsedKey(
+                key = "gr:$id:$suffixLabel",
+                itemId = id,
+                suffix = suffixLabel
+            )
+        } else {
+            ParsedKey(key = id.toString(), itemId = id)
+        }
+    }
+
+    /** Legacy `id = "itemId:suffixId:enchantId"` payloads; preserves exact suffix text from the Lua table key when present. */
+    private fun parseLegacyIdKey(raw: String, parentItemName: String? = null): ParsedKey? {
+        val trimmed = raw.trim()
+        val parts = trimmed.split(':')
+        val id = parts.firstOrNull()?.trim()?.toIntOrNull()?.takeIf { it > 0 } ?: return null
+        val suffixId = if (parts.size >= 7) {
+            parts.getOrNull(6)?.trim()?.toIntOrNull()?.takeIf { it != 0 }
+        } else {
+            parts.getOrNull(1)?.trim()?.toIntOrNull()?.takeIf { it != 0 }
+        }
+        val suffixLabel = parentItemName?.let { RandomSuffixResolver.splitBaseNameAndSuffix(it)?.second }
+        return if (suffixId != null) {
+            ParsedKey(
+                key = "gr:$id:$suffixId",
+                itemId = id,
+                suffix = suffixId.toString(),
+                observedSuffixId = suffixId.toString(),
+                observedSuffixLabel = suffixLabel
+            )
+        } else if (suffixLabel != null) {
+            ParsedKey(
+                key = "gr:$id:$suffixLabel",
+                itemId = id,
+                suffix = suffixLabel
+            )
         } else {
             ParsedKey(key = id.toString(), itemId = id)
         }
@@ -407,6 +550,7 @@ object AuctionatorLuaParser {
         private var priceDbSkipped = 0
         private val historyEntries = linkedMapOf<String, AuctionatorPriceEntry>()
         private var historySkipped = 0
+        private val suffixIdLabels = linkedMapOf<String, String>()
 
         fun parse(): StreamParseOutcome {
             skipWhitespaceAndComments()
@@ -443,7 +587,8 @@ object AuctionatorLuaParser {
                                     depth = 0,
                                     origin = AuctionatorPriceEntry.ORIGIN_PRICE_DATABASE,
                                     out = priceDbEntries,
-                                    isPriceDbRoot = true
+                                    isPriceDbRoot = true,
+                                    parentKey = null
                                 )
                             } else {
                                 skipValueEnsuringProgress()
@@ -458,7 +603,8 @@ object AuctionatorLuaParser {
                                     depth = 0,
                                     origin = AuctionatorPriceEntry.ORIGIN_POSTING_HISTORY,
                                     out = historyEntries,
-                                    isPriceDbRoot = false
+                                    isPriceDbRoot = false,
+                                    parentKey = null
                                 )
                             } else {
                                 skipValueEnsuringProgress()
@@ -511,7 +657,8 @@ object AuctionatorLuaParser {
                     dbVersion = dbVersion,
                     serializedPriceDatabaseDetected = serialized,
                     skippedRows = priceDbSkipped + historySkipped,
-                    lastScanEpochMs = resolvedLastScanMs
+                    lastScanEpochMs = resolvedLastScanMs,
+                    suffixIdLabels = suffixIdLabels
                 ),
                 recognizedAuctionatorKey = recognizedAuctionatorKey
             )
@@ -551,7 +698,8 @@ object AuctionatorLuaParser {
             depth: Int,
             origin: String,
             out: MutableMap<String, AuctionatorPriceEntry>,
-            isPriceDbRoot: Boolean
+            isPriceDbRoot: Boolean,
+            parentKey: String?
         ): Int {
             if (peek() != '{'.code) return 0
             next() // '{'
@@ -657,7 +805,7 @@ object AuctionatorLuaParser {
                     if (point == null) {
                         localSkipped++
                     } else {
-                        store(out, parsedKey, point, origin)
+                        store(out, parsedKey, point, origin, suffixIdLabels)
                     }
                     consumeOptionalEntrySeparator()
                     continue
@@ -695,20 +843,25 @@ object AuctionatorLuaParser {
                         depth = depth + 1,
                         origin = origin,
                         out = out,
-                        isPriceDbRoot = false
+                        isPriceDbRoot = false,
+                        parentKey = trimmedKey
                     )
                 } else {
-                    childSkipped += streamLegacyLeafOnlyTable(origin = origin, out = out)
+                    childSkipped += streamLegacyLeafOnlyTable(
+                        origin = origin,
+                        out = out,
+                        parentKey = trimmedKey
+                    )
                 }
 
                 consumeOptionalEntrySeparator()
             }
 
             if (!isPriceDbRoot) {
-                val legacyKey = legacyIdStr?.let(::parseLegacyIdKey)
+                val legacyKey = legacyIdStr?.let { parseLegacyIdKey(it, parentItemName = parentKey) }
                 if (legacyKey != null) {
                     return if (bestPriceCopper != null) {
-                        store(out, legacyKey, PricePoint(bestPriceCopper, bestTimeMs ?: lastScanMs), origin)
+                        store(out, legacyKey, PricePoint(bestPriceCopper, bestTimeMs ?: lastScanMs), origin, suffixIdLabels)
                         childSkipped
                     } else {
                         childSkipped + 1
@@ -720,7 +873,8 @@ object AuctionatorLuaParser {
 
         private fun streamLegacyLeafOnlyTable(
             origin: String,
-            out: MutableMap<String, AuctionatorPriceEntry>
+            out: MutableMap<String, AuctionatorPriceEntry>,
+            parentKey: String?
         ): Int {
             if (peek() != '{'.code) return 0
             next() // '{'
@@ -769,9 +923,9 @@ object AuctionatorLuaParser {
                 consumeOptionalEntrySeparator()
             }
 
-            val legacyKey = legacyIdStr?.let(::parseLegacyIdKey) ?: return 0
+            val legacyKey = legacyIdStr?.let { parseLegacyIdKey(it, parentItemName = parentKey) } ?: return 0
             return if (bestPriceCopper != null) {
-                store(out, legacyKey, PricePoint(bestPriceCopper, bestTimeMs ?: lastScanMs), origin)
+                store(out, legacyKey, PricePoint(bestPriceCopper, bestTimeMs ?: lastScanMs), origin, suffixIdLabels)
                 0
             } else {
                 1

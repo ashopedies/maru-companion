@@ -393,6 +393,7 @@ fun SimScreen(
         activeAhOffers.map { offer ->
             val resolved = GearPriceResolver.resolve(
                 offer = offer,
+                displayItemName = ItemDisplayResolver.displayOfferName(offer, uiState.marketItems),
                 marketItems = uiState.marketItems,
                 scanObservedMs = scan?.observed,
                 auctionatorBook = uiState.auctionatorPriceBook

@@ -14,6 +14,7 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performScrollToNode
+import com.example.data.AuctionatorLuaParser
 import com.example.data.AuctionatorPriceBook
 import com.example.data.AuctionatorPriceEntry
 import com.example.data.GearPriceMatchPrecision
@@ -431,5 +432,134 @@ class GearSuffixPriceResolutionTest {
             hasAnyAncestor(hasTestTag("gear_upgrade_card_70001")) and hasText("AHLedger · 30m ago"),
             useUnmergedTree = true
         ).assertIsDisplayed()
+    }
+
+    @Test
+    fun `real AUCTIONATOR_PRICE_DATABASE suffix key shapes resolve to Auctionator suffix with entry age`() {
+        val twoHoursAgoSec = (nowMs - 2L * hourMs) / 1000L
+        val threeDaysAgoSec = (nowMs - 3L * dayMs) / 1000L
+        val lua = """
+            AUCTIONATOR_SAVEDVARS = { TimeOfLastBrowseScan = $threeDaysAgoSec }
+            AUCTIONATOR_PRICE_DATABASE = {
+                ["__dbversion"] = 8,
+                ["Realm_Horde"] = {
+                    ["4083"] = { m = 10000, time = $twoHoursAgoSec },
+                    ["Blackforge Gauntlets of the Gorilla"] = { mr = 45000, id = "4083:1195:0", time = $twoHoursAgoSec },
+                    ["gr:10279:Gorilla"] = { m = 34000, time = $twoHoursAgoSec },
+                    ["g:12446:of the Gorilla:55"] = { m = 52000, time = $twoHoursAgoSec },
+                    ["gr:10222:1195"] = { m = 28000, time = $twoHoursAgoSec },
+                    ["|cff1eff00|Hitem:4084:0:0:0:0:0:-18:0:54|h[Heavy Gauntlets of the Gorilla]|h|r"] = { m = 39000, time = $twoHoursAgoSec },
+                    ["gr:10223:-18"] = { m = 29000 },
+                    ["gr:9999:777"] = { m = 15000, time = $twoHoursAgoSec },
+                    ["70001"] = { m = 40000, time = $twoHoursAgoSec },
+                },
+            }
+        """.trimIndent()
+
+        val parsed = AuctionatorLuaParser.parse(lua)
+        assertEquals("of the Gorilla", parsed.suffixIdLabels["1195"])
+        assertEquals("of the Gorilla", parsed.suffixIdLabels["-18"])
+        val book = parsed.toPriceBook(syncedAtMs = nowMs)
+
+        val market = mapOf(
+            4083 to ahLedgerSnapshot(4083, "Blackforge Gauntlets", 10_000L, nowMs - 15L * minuteMs),
+            10279 to ahLedgerSnapshot(10279, "Bonelink Gauntlets", 11_000L, nowMs - 15L * minuteMs),
+            12446 to ahLedgerSnapshot(12446, "Elegant Circlet", 12_000L, nowMs - 15L * minuteMs),
+            10222 to ahLedgerSnapshot(10222, "Nightshade Boots", 9_000L, nowMs - 15L * minuteMs),
+            10223 to ahLedgerSnapshot(10223, "Bandit Boots", 9_500L, nowMs - 15L * minuteMs),
+            9999 to ahLedgerSnapshot(9999, "Mystery Boots", 8_000L, nowMs - 15L * minuteMs),
+            70001 to ahLedgerSnapshot(70001, "Helm of Valor", 50_000L, nowMs - 15L * minuteMs)
+        )
+
+        fun suffixOffer(id: Int, name: String) = suffixBootsOffer(itemId = id, ahPriceCopper = market.getValue(id).minBuyoutCopper!!).copy(
+            item = suffixBootsOffer().item.copy(itemId = id, name = name),
+            evaluatedSuffixLabel = "of the Gorilla"
+        )
+
+        // Legacy named entry ["Blackforge Gauntlets of the Gorilla"] = { mr = 45000, id = "4083:1195:0" }
+        val legacyResolved = GearPriceResolver.resolve(
+            offer = suffixOffer(4083, "Blackforge Gauntlets"),
+            marketItems = market,
+            scanObservedMs = nowMs - 15L * minuteMs,
+            auctionatorBook = book
+        )!!
+        assertEquals(GearPriceSource.AUCTIONATOR, legacyResolved.source)
+        assertEquals(GearPriceMatchPrecision.SUFFIX, legacyResolved.precision)
+        assertEquals(45_000L, legacyResolved.copper)
+        assertEquals("Auctionator · suffix · 2h ago", legacyResolved.formatMetaLabel(nowMs))
+
+        // Bare suffix token gr:10279:Gorilla
+        val bareResolved = GearPriceResolver.resolve(
+            offer = suffixOffer(10279, "Bonelink Gauntlets"),
+            marketItems = market,
+            scanObservedMs = nowMs - 15L * minuteMs,
+            auctionatorBook = book
+        )!!
+        assertEquals(GearPriceSource.AUCTIONATOR, bareResolved.source)
+        assertEquals(GearPriceMatchPrecision.SUFFIX, bareResolved.precision)
+        assertEquals(34_000L, bareResolved.copper)
+        assertEquals("Auctionator · suffix · 2h ago", bareResolved.formatMetaLabel(nowMs))
+
+        // g: prefix with text suffix and trailing :ilvl modifier
+        val gResolved = GearPriceResolver.resolve(
+            offer = suffixOffer(12446, "Elegant Circlet"),
+            marketItems = market,
+            scanObservedMs = nowMs - 15L * minuteMs,
+            auctionatorBook = book
+        )!!
+        assertEquals(GearPriceSource.AUCTIONATOR, gResolved.source)
+        assertEquals(GearPriceMatchPrecision.SUFFIX, gResolved.precision)
+        assertEquals(52_000L, gResolved.copper)
+        assertEquals("Auctionator · suffix · 2h ago", gResolved.formatMetaLabel(nowMs))
+
+        // Numeric suffixId resolved via observed legacy mapping (1195 -> "of the Gorilla")
+        val numericResolved = GearPriceResolver.resolve(
+            offer = suffixOffer(10222, "Nightshade Boots"),
+            marketItems = market,
+            scanObservedMs = nowMs - 15L * minuteMs,
+            auctionatorBook = book
+        )!!
+        assertEquals(GearPriceSource.AUCTIONATOR, numericResolved.source)
+        assertEquals(GearPriceMatchPrecision.SUFFIX, numericResolved.precision)
+        assertEquals(28_000L, numericResolved.copper)
+        assertEquals("Auctionator · suffix · 2h ago", numericResolved.formatMetaLabel(nowMs))
+
+        // Negative numeric suffixId resolved via observed itemLink mapping (-18 -> "of the Gorilla") with scan-time fallback
+        val negativeNumericResolved = GearPriceResolver.resolve(
+            offer = suffixOffer(10223, "Bandit Boots"),
+            marketItems = market,
+            scanObservedMs = nowMs - 15L * minuteMs,
+            auctionatorBook = book
+        )!!
+        assertEquals(GearPriceSource.AUCTIONATOR, negativeNumericResolved.source)
+        assertEquals(GearPriceMatchPrecision.SUFFIX, negativeNumericResolved.precision)
+        assertEquals(29_000L, negativeNumericResolved.copper)
+        assertEquals("Auctionator · suffix · 3d ago", negativeNumericResolved.formatMetaLabel(nowMs))
+
+        // Unmapped numeric suffixId never guesses: falls back to AHLedger · base with diagnostic reason.
+        val unmappedResolved = GearPriceResolver.resolve(
+            offer = suffixOffer(9999, "Mystery Boots"),
+            marketItems = market,
+            scanObservedMs = nowMs - 15L * minuteMs,
+            auctionatorBook = book
+        )!!
+        assertEquals(GearPriceSource.AHLEDGER, unmappedResolved.source)
+        assertEquals(GearPriceMatchPrecision.BASE, unmappedResolved.precision)
+        assertEquals("AHLedger · base · 15m ago", unmappedResolved.formatMetaLabel(nowMs))
+        assertEquals(
+            "unmapped_numeric_suffix_id:gr:9999:777",
+            GearPriceResolver.diagnoseSuffixMiss(book, 9999, "of the Gorilla")
+        )
+
+        // Base (non-suffix) item keeps AHLedger > Auctionator.
+        val baseResolved = GearPriceResolver.resolve(
+            offer = baseHelmOffer(70001, 50_000L),
+            marketItems = market,
+            scanObservedMs = nowMs - 15L * minuteMs,
+            auctionatorBook = book
+        )!!
+        assertEquals(GearPriceSource.AHLEDGER, baseResolved.source)
+        assertEquals(50_000L, baseResolved.copper)
+        assertEquals("AHLedger · 15m ago", baseResolved.formatMetaLabel(nowMs))
     }
 }
