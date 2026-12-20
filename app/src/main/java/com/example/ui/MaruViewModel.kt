@@ -580,6 +580,7 @@ class MaruViewModel(
             downrankRows = computed.downrankRows,
             enchantReminders = personal.enchantReminders,
             ignoreRareTrinketsRingsRelicsForUpgradePrompts = personal.ignoreRareTrinketsRingsRelicsForUpgradePrompts,
+            usePoiseWeights = personal.usePoiseWeights,
             levelingSelection = computed.levelingSelection,
             settingsSheetOpen = settingsOpen,
             sessionSummary = activeChar?.let { char ->
@@ -701,7 +702,7 @@ class MaruViewModel(
                 state.simConfig,
                 state.activePlayIntent,
                 state.savedArmoryProfile,
-                state.activePoiseSnapshot
+                state.effectivePoiseSnapshot
             )
         }
         val fullScan = scanKey?.let { scanState.scansByKey[it] }
@@ -713,7 +714,7 @@ class MaruViewModel(
                 intent = state.activePlayIntent,
                 marketItems = state.marketItems,
                 observedFallbackMs = state.marketLastSyncedMs,
-                poiseSnapshot = state.activePoiseSnapshot
+                poiseSnapshot = state.effectivePoiseSnapshot
             )
         } else null
         val effectiveScan = (fullScan ?: fallbackScan)?.let { scan ->
@@ -1019,6 +1020,9 @@ class MaruViewModel(
 
     fun setIgnoreRareTrinketsRingsRelicsForUpgradePrompts(enabled: Boolean) =
         gearSimController.setIgnoreRareTrinketsRingsRelicsForUpgradePrompts(enabled)
+
+    fun setUsePoiseWeights(enabled: Boolean) =
+        gearSimController.setUsePoiseWeights(enabled)
 
     // -------------------------------------------------------------------------
     // Armory & Character Roster Delegation

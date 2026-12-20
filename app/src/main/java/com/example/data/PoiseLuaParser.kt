@@ -735,7 +735,8 @@ object PoiseLuaParser {
     }
 
     private val PAWN_EXPORT_REGEX = Regex("""\(\s*Pawn\s*:\s*v\d+\s*:\s*"([^"]+)"\s*:\s*([^)]+)\)""", RegexOption.IGNORE_CASE)
-    private val STAT_WEIGHT_TOKEN_REGEX = Regex("""([A-Za-z][A-Za-z0-9_+ ]*?)\s*[:=]\s*(-?\d+(?:\.\d+)?)""")
+    private val STAT_WEIGHT_TOKEN_REGEX = Regex("""([A-Za-z][A-Za-z0-9_+%/ ]*?)\s*[:=]\s*(-?\d+(?:\.\d+)?)""")
+    private val COMPACT_EQ_PAIR_REGEX = Regex("""([A-Za-z][A-Za-z0-9_+%/]*)\s*=\s*(-?\d+(?:\.\d+)?)""")
 
     private fun parseWeightsFromExportText(
         exportText: String,
@@ -772,11 +773,17 @@ object PoiseLuaParser {
             pieces.forEach { piece ->
                 val trimmed = piece.trim()
                 if (trimmed.isEmpty()) return@forEach
-                val m = STAT_WEIGHT_TOKEN_REGEX.find(trimmed) ?: return@forEach
-                val key = m.groupValues[1].trim()
-                val value = m.groupValues[2].toDoubleOrNull() ?: return@forEach
-                if (key.isNotEmpty() && !key.equals("Class", ignoreCase = true) && !key.equals("Spec", ignoreCase = true)) {
-                    statMap[key] = value
+                val matches = if (trimmed.count { it == '=' } > 1) {
+                    COMPACT_EQ_PAIR_REGEX.findAll(trimmed).toList()
+                } else {
+                    listOfNotNull(STAT_WEIGHT_TOKEN_REGEX.find(trimmed))
+                }
+                matches.forEach { m ->
+                    val key = m.groupValues[1].trim()
+                    val value = m.groupValues[2].toDoubleOrNull() ?: return@forEach
+                    if (key.isNotEmpty() && !key.equals("Class", ignoreCase = true) && !key.equals("Spec", ignoreCase = true)) {
+                        statMap[key] = value
+                    }
                 }
             }
         }

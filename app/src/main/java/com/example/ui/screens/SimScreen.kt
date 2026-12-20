@@ -47,6 +47,7 @@ import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -127,6 +128,7 @@ fun SimScreen(
     onOpenArmory: () -> Unit,
     onSetLeveling: (Boolean) -> Unit = {},
     onSetPlayIntent: (CharacterPlayIntent) -> Unit = {},
+    onSetUsePoiseWeights: ((Boolean) -> Unit)? = null,
     onScanAhUpgrades: ((Boolean) -> Unit)? = null,
     onLoadItemPriceHistory: (suspend (Int) -> com.example.domain.ItemPriceHistoryRecord?)? = null,
     onToggleWatchItem: ((Int) -> Unit)? = null,
@@ -194,6 +196,23 @@ fun SimScreen(
     val resolvedPoiseScaleAndWeights = remember(poise, normalizedSpec) {
         poise?.resolvedPrimaryScaleAndWeights(normalizedSpec)
     }
+    val poiseWeightInspection = remember(resolvedPoiseScaleAndWeights) {
+        resolvedPoiseScaleAndWeights?.second?.let { GearScore.inspectPoiseWeights(it) }
+    }
+    val canUsePoiseWeights = poiseWeightInspection?.hasUsableWeights == true
+    val unmappedPoiseKeys = poiseWeightInspection?.unmappedKeys.orEmpty()
+    var localUsePoiseWeights by rememberSaveable(activeChar.id, uiState.usePoiseWeights) {
+        mutableStateOf(uiState.usePoiseWeights)
+    }
+    val usePoiseWeights = if (onSetUsePoiseWeights != null) uiState.usePoiseWeights else localUsePoiseWeights
+    val toggleUsePoiseWeights: (Boolean) -> Unit = { enabled ->
+        if (onSetUsePoiseWeights != null) {
+            onSetUsePoiseWeights(enabled)
+        } else {
+            localUsePoiseWeights = enabled
+        }
+    }
+    val effectivePoise = if (usePoiseWeights && canUsePoiseWeights) poise else null
     val hasPoiseWeights = resolvedPoiseScaleAndWeights != null || poise?.weightsByScale?.isNotEmpty() == true
     val hasPoiseBadge = poise != null && (
         !poise.scale.isNullOrBlank() ||
@@ -207,8 +226,8 @@ fun SimScreen(
     val defaultMaruScorer = remember(activeChar, effectiveConfig, activeSaved, uiState.activePlayIntent) {
         gearScoreFor(activeChar, effectiveConfig, activeSaved, uiState.activePlayIntent, poiseSnapshot = null)
     }
-    val activeScorer = remember(activeChar, effectiveConfig, activeSaved, uiState.activePlayIntent, poise) {
-        gearScoreFor(activeChar, effectiveConfig, activeSaved, uiState.activePlayIntent, poiseSnapshot = poise)
+    val activeScorer = remember(activeChar, effectiveConfig, activeSaved, uiState.activePlayIntent, effectivePoise) {
+        gearScoreFor(activeChar, effectiveConfig, activeSaved, uiState.activePlayIntent, poiseSnapshot = effectivePoise)
     }
 
     val context = LocalContext.current.applicationContext
@@ -219,16 +238,16 @@ fun SimScreen(
         MakeGoldEngine.ensureForeverDropRatesLoaded(context.assets)
     }
 
-    var localScan by remember(activeChar, effectiveConfig, uiState.savedArmoryProfile, uiState.activePlayIntent, poise) {
+    var localScan by remember(activeChar, effectiveConfig, uiState.savedArmoryProfile, uiState.activePlayIntent, effectivePoise) {
         mutableStateOf<UpgradeScanResult?>(null)
     }
-    var request by remember(activeChar, effectiveConfig, uiState.savedArmoryProfile, uiState.activePlayIntent, poise) {
+    var request by remember(activeChar, effectiveConfig, uiState.savedArmoryProfile, uiState.activePlayIntent, effectivePoise) {
         mutableIntStateOf(0)
     }
-    var localLoading by remember(activeChar, effectiveConfig, uiState.savedArmoryProfile, uiState.activePlayIntent, poise) {
+    var localLoading by remember(activeChar, effectiveConfig, uiState.savedArmoryProfile, uiState.activePlayIntent, effectivePoise) {
         mutableStateOf(false)
     }
-    var localError by remember(activeChar, effectiveConfig, uiState.savedArmoryProfile, uiState.activePlayIntent, poise) {
+    var localError by remember(activeChar, effectiveConfig, uiState.savedArmoryProfile, uiState.activePlayIntent, effectivePoise) {
         mutableStateOf<String?>(null)
     }
 
@@ -237,7 +256,7 @@ fun SimScreen(
         effectiveConfig,
         uiState.savedArmoryProfile,
         uiState.activePlayIntent,
-        poise,
+        effectivePoise,
         request
     ) {
         if (onScanAhUpgrades != null) {
@@ -266,7 +285,7 @@ fun SimScreen(
                     uiState.savedArmoryProfile,
                     uiState.activePlayIntent,
                     observedItemNames = observedNames,
-                    poiseSnapshot = poise
+                    poiseSnapshot = effectivePoise
                 )
             } catch (e: CancellationException) {
                 throw e
@@ -592,9 +611,14 @@ fun SimScreen(
                             if (poise?.weightsFromExportFallback == true) append(" · export")
                         }
                         hasPoiseBadge && poise != null -> {
-                            val tag = poise.scale?.takeIf { it.isNotBlank() }
+                            val tag = resolvedPoiseScaleAndWeights?.first
+                                ?: poise.scale?.takeIf { it.isNotBlank() }
                                 ?: poise.second?.takeIf { it.isNotBlank() }
                             when {
+                                canUsePoiseWeights && !usePoiseWeights && tag != null ->
+                                    "Active weights: Maru Forever · Poise off ($tag)"
+                                unmappedPoiseKeys.isNotEmpty() && !canUsePoiseWeights && tag != null ->
+                                    "Active weights: Maru Forever · Poise keys unmapped ($tag)"
                                 poise.weightsByScale.isEmpty() && tag != null ->
                                     "Active weights: Maru Forever · Poise tag only ($tag)"
                                 tag != null ->
@@ -1237,6 +1261,57 @@ fun SimScreen(
                             },
                             modifier = Modifier.testTag("gear_poise_scale_badge")
                         )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("gear_use_poise_weights_row"),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(end = 8.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = "Use Poise weights",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = when {
+                                        canUsePoiseWeights && usePoiseWeights ->
+                                            "Scoring items with Poise (${matchedPoiseScaleName ?: "Synced"})."
+                                        canUsePoiseWeights ->
+                                            "Off — scoring with Maru Forever default model."
+                                        unmappedPoiseKeys.isNotEmpty() ->
+                                            "Unavailable — no mappable stat weights in Poise (${matchedPoiseScaleName ?: "Synced"})."
+                                        else ->
+                                            "Unavailable — Poise weights table is empty."
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Switch(
+                                checked = canUsePoiseWeights && usePoiseWeights,
+                                onCheckedChange = { enabled ->
+                                    if (canUsePoiseWeights) toggleUsePoiseWeights(enabled)
+                                },
+                                enabled = canUsePoiseWeights,
+                                modifier = Modifier.testTag("gear_use_poise_weights_switch")
+                            )
+                        }
+                        if (unmappedPoiseKeys.isNotEmpty()) {
+                            Text(
+                                text = "Unmapped Poise keys: ${unmappedPoiseKeys.joinToString(", ")}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.maruColors.volatilityAmber,
+                                modifier = Modifier.testTag("gear_poise_unmapped_keys_note")
+                            )
+                        }
                     } else if (hasSyncedPoiseFile) {
                         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(
@@ -1350,8 +1425,10 @@ fun SimScreen(
                                                 modifier = Modifier.width(68.dp)
                                             )
                                         }
+                                        val unmappedKeySet = unmappedPoiseKeys.toSet()
                                         poiseWeights.entries.forEach { (poiseStat, poiseValue) ->
-                                            val matchedMaru = findMatchingMaruWeight(poiseStat, defaultMaruWeights)
+                                            val isUnmapped = poiseStat in unmappedKeySet
+                                            val matchedMaru = if (isUnmapped) null else findMatchingMaruWeight(poiseStat, defaultMaruWeights)
                                             Row(
                                                 modifier = Modifier
                                                     .fillMaxWidth()
@@ -1360,9 +1437,13 @@ fun SimScreen(
                                                 verticalAlignment = Alignment.CenterVertically
                                             ) {
                                                 Text(
-                                                    text = poiseStat,
+                                                    text = if (isUnmapped) "$poiseStat (unmapped)" else poiseStat,
                                                     style = MaterialTheme.typography.bodySmall,
-                                                    color = MaterialTheme.colorScheme.onSurface,
+                                                    color = if (isUnmapped) {
+                                                        MaterialTheme.maruColors.volatilityAmber
+                                                    } else {
+                                                        MaterialTheme.colorScheme.onSurface
+                                                    },
                                                     modifier = Modifier.weight(1f)
                                                 )
                                                 Text(
@@ -1375,7 +1456,11 @@ fun SimScreen(
                                                     text = "%.2f".format(poiseValue),
                                                     style = MaterialTheme.typography.labelSmall.copy(fontFamily = maruTabularFontFamily()),
                                                     fontWeight = FontWeight.SemiBold,
-                                                    color = MaterialTheme.colorScheme.primary,
+                                                    color = if (isUnmapped) {
+                                                        MaterialTheme.maruColors.volatilityAmber
+                                                    } else {
+                                                        MaterialTheme.colorScheme.primary
+                                                    },
                                                     modifier = Modifier.width(68.dp)
                                                 )
                                             }
@@ -1384,6 +1469,8 @@ fun SimScreen(
                                             Text(
                                                 text = if (activeScorer.isPoiseActive) {
                                                     "Parsed from PoiseDB.export · currently driving Gear upgrade scores."
+                                                } else if (!canUsePoiseWeights && unmappedPoiseKeys.isNotEmpty()) {
+                                                    "Parsed from PoiseDB.export · no mappable stat weights found; Maru Forever model remains primary."
                                                 } else {
                                                     "Parsed from PoiseDB.export · Maru Forever model remains primary."
                                                 },
@@ -1981,27 +2068,32 @@ internal fun findMatchingMaruWeight(
     poiseStat: String,
     maruWeights: List<Pair<String, Double>>
 ): Double? {
-    val norm = poiseStat.trim().lowercase().replace("_", "").replace(" ", "")
+    val norm = poiseStat.trim().lowercase()
+        .replace("_", "")
+        .replace("-", "")
+        .replace(" ", "")
+        .replace("%", "")
+        .replace("/", "")
     val targetPrefix = when {
         norm in setOf("int", "intellect") -> "intellect"
-        norm in setOf("sta", "stamina") -> "stamina"
+        norm in setOf("sta", "stam", "stamina") -> "stamina"
         norm in setOf("spi", "spirit") -> "spirit"
         norm in setOf("str", "strength") -> "strength"
         norm in setOf("agi", "agility") -> "agility"
-        norm in setOf("ap", "attackpower") -> "attack power"
-        norm in setOf("sp", "spellpower", "spelldamage", "dmg", "damage") -> "spell damage"
-        norm in setOf("heal", "healing", "healingpower", "plusheal") -> "healing"
-        norm in setOf("mp5", "manaregen") -> "mp5"
-        norm in setOf("hit", "hitrating", "spellhit", "meleehit") -> "hit"
-        norm in setOf("crit", "critrating", "spellcrit", "meleecrit") -> "crit"
-        norm in setOf("haste", "hasterating", "spellhaste") -> "haste"
-        norm == "armor" -> "armor"
-        norm in setOf("def", "defense") -> "defense"
-        norm in setOf("dodge", "dodgerating") -> "dodge"
-        norm in setOf("parry", "parryrating") -> "parry"
-        norm in setOf("block", "blockrating") -> "block"
-        norm in setOf("blockvalue") -> "block value"
-        norm in setOf("dps", "weapondps") -> "weapon dps"
+        norm in setOf("ap", "attackpower", "meleeap", "meleeattackpower", "rap", "rangedap", "rangedattackpower", "feralap", "feralattackpower") -> "attack power"
+        norm in setOf("sp", "spellpower", "spelldamage", "spelldmg", "dmg", "damage", "allspelldamage", "spellpowerandhealing", "spellpowerhealing") -> "spell damage"
+        norm in setOf("heal", "healing", "healingpower", "plusheal", "spellhealing", "healingdone", "healingandspellpower") -> "healing"
+        norm in setOf("mp5", "manaregen", "manaper5", "mana5", "manaevery5", "manaper5sec", "manaper5s") -> "mp5"
+        norm in setOf("hit", "hitrating", "hitchance", "spellhit", "spellhitrating", "spellhitchance", "meleehit", "meleehitrating", "meleehitchance", "rangedhit", "rangedhitrating", "rangedhitchance") -> "hit"
+        norm in setOf("crit", "critrating", "critchance", "criticalstrike", "spellcrit", "spellcritrating", "spellcritchance", "meleecrit", "meleecritrating", "meleecritchance", "rangedcrit", "rangedcritrating", "rangedcritchance") -> "crit"
+        norm in setOf("haste", "hasterating", "hastepercent", "spellhaste", "spellhasterating", "meleehaste", "meleehasterating", "rangedhaste", "rangedhasterating") -> "haste"
+        norm in setOf("armor", "bonusarmor", "basearmor") -> "armor"
+        norm in setOf("def", "defense", "defenserating", "defenseskill") -> "defense"
+        norm in setOf("dodge", "dodgerating", "dodgechance") -> "dodge"
+        norm in setOf("parry", "parryrating", "parrychance") -> "parry"
+        norm in setOf("block", "blockrating", "blockchance") -> "block"
+        norm in setOf("blockvalue", "shieldblockvalue") -> "block value"
+        norm in setOf("dps", "weapondps", "meleedps", "rangeddps", "rangedweapondps", "mainhanddps", "mhdps", "offhanddps", "ohdps", "bowdps", "gundps", "crossbowdps") -> "weapon dps"
         else -> return maruWeights.firstOrNull { (label, _) ->
             label.lowercase().replace(" ", "") == norm
         }?.second

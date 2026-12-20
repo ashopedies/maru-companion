@@ -100,6 +100,7 @@ data class MaruUiState(
     val settingsSheetOpen: Boolean = false,
     val enchantReminders: Boolean = true,
     val ignoreRareTrinketsRingsRelicsForUpgradePrompts: Boolean = true,
+    val usePoiseWeights: Boolean = true,
     val levelingSelection: Set<String>? = null,
     val appearance: AppearanceSettings = AppearanceSettings(),
     val activeProfessionProfile: CharacterProfessionProfile? = null,
@@ -174,6 +175,9 @@ data class MaruUiState(
 ) {
     val watchedItemIds: Set<Int>
         get() = watchedItems.mapTo(mutableSetOf()) { it.itemId }
+
+    val effectivePoiseSnapshot: PoiseProfileSnapshot?
+        get() = if (usePoiseWeights) activePoiseSnapshot else null
 }
 
 data class CampfirePinnedGreeting(

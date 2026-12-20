@@ -84,6 +84,7 @@ data class MaterialVerdictObservation(
 data class PersonalLocalState(
     val enchantReminders: Boolean = true,
     val ignoreRareTrinketsRingsRelicsForUpgradePrompts: Boolean = true,
+    val usePoiseWeights: Boolean = true,
     val levelingSelections: Map<String, Set<String>> = emptyMap(),
     val playIntents: Map<String, CharacterPlayIntent> = emptyMap(),
     val appearance: AppearanceSettings = AppearanceSettings(),
@@ -196,6 +197,7 @@ interface PersonalStore {
 
     fun setEnchantReminders(enabled: Boolean)
     fun setIgnoreRareTrinketsRingsRelicsForUpgradePrompts(enabled: Boolean) {}
+    fun setUsePoiseWeights(enabled: Boolean) {}
     fun setLevelingSelection(characterId: String, names: Set<String>)
     fun setPlayIntent(characterId: String, intent: CharacterPlayIntent) {}
     fun ignoreCampfireFind(characterId: String, itemId: Int) {}
@@ -355,6 +357,10 @@ class InMemoryPersonalStore(
 
     override fun setIgnoreRareTrinketsRingsRelicsForUpgradePrompts(enabled: Boolean) {
         _state.update { cur -> cur.copy(ignoreRareTrinketsRingsRelicsForUpgradePrompts = enabled) }
+    }
+
+    override fun setUsePoiseWeights(enabled: Boolean) {
+        _state.update { cur -> cur.copy(usePoiseWeights = enabled) }
     }
 
     override fun setLevelingSelection(characterId: String, names: Set<String>) {
@@ -764,6 +770,11 @@ class SharedPreferencesPersonalStore(
         prefs.edit().putBoolean(KEY_IGNORE_RARE_TRINKETS_RINGS_RELICS, enabled).apply()
     }
 
+    override fun setUsePoiseWeights(enabled: Boolean) {
+        _state.update { cur -> cur.copy(usePoiseWeights = enabled) }
+        prefs.edit().putBoolean(KEY_USE_POISE_WEIGHTS, enabled).apply()
+    }
+
     override fun setLevelingSelection(characterId: String, names: Set<String>) {
         _state.update { cur -> cur.copy(levelingSelections = cur.levelingSelections + (characterId to names)) }
         prefs.edit().putStringSet("leveling.selection.$characterId", names).apply()
@@ -1170,6 +1181,7 @@ class SharedPreferencesPersonalStore(
             KEY_IGNORE_RARE_TRINKETS_RINGS_RELICS,
             state.ignoreRareTrinketsRingsRelicsForUpgradePrompts
         )
+        editor.putBoolean(KEY_USE_POISE_WEIGHTS, state.usePoiseWeights)
         editor.putBoolean(KEY_USE_CLASS_COLOR, state.appearance.useClassColor)
         editor.putBoolean(KEY_MATCH_MARU_LOOK, state.appearance.matchMaruClassLook)
         editor.putBoolean(KEY_DARK_THEME, state.appearance.darkTheme)
@@ -1624,6 +1636,7 @@ class SharedPreferencesPersonalStore(
                 KEY_IGNORE_RARE_TRINKETS_RINGS_RELICS,
                 true
             ),
+            usePoiseWeights = prefs.getBoolean(KEY_USE_POISE_WEIGHTS, true),
             levelingSelections = prefs.all.keys.filter { it.startsWith("leveling.selection.") }.associate {
                 it.removePrefix("leveling.selection.") to prefs.getStringSet(it, emptySet()).orEmpty().toSet()
             },
@@ -2537,6 +2550,7 @@ class SharedPreferencesPersonalStore(
         private const val KEY_SHOW_RESET_TIMERS = "appearance_show_reset_timers"
         private const val KEY_FONT_CHOICE = "appearance_font_choice"
         private const val KEY_IGNORE_RARE_TRINKETS_RINGS_RELICS = "gear.ignore_rare_trinkets_rings_relics"
+        private const val KEY_USE_POISE_WEIGHTS = "gear.use_poise_weights"
         private const val KEY_PROFESSION_PROFILES = "character_profession_profiles_json"
         private const val KEY_FARM_RUN_LOGS = "farm_run_logs_json"
         private const val KEY_CACHED_FARM_DROPS = "cached_farm_drop_observations_json"
@@ -2925,6 +2939,7 @@ internal fun mergePersonalStateIdempotent(
     return current.copy(
         enchantReminders = incoming.enchantReminders,
         ignoreRareTrinketsRingsRelicsForUpgradePrompts = incoming.ignoreRareTrinketsRingsRelicsForUpgradePrompts,
+        usePoiseWeights = incoming.usePoiseWeights,
         appearance = incoming.appearance,
         mainCharacterId = mergedMain,
         characterOrder = mergedOrder,

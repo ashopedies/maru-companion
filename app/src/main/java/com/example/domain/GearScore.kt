@@ -58,7 +58,8 @@ data class GearScoringProfile(
     val assumptionsNote: String,
     val isPoiseActive: Boolean = false,
     val poiseScaleName: String? = null,
-    val poiseFromExportFallback: Boolean = false
+    val poiseFromExportFallback: Boolean = false,
+    val poiseUnmappedKeys: List<String> = emptyList()
 ) {
     companion object {
         const val SCORING_VERSION = 2
@@ -698,6 +699,7 @@ internal class GearScore(
     val role: GearScoreRole get() = profile.role
     val isPoiseActive: Boolean get() = profile.isPoiseActive
     val poiseScaleName: String? get() = profile.poiseScaleName
+    val poiseUnmappedKeys: List<String> get() = profile.poiseUnmappedKeys
     val hasDefensiveWeights: Boolean
         get() = weights.defense > 0.0 ||
             weights.dodgePct > 0.0 ||
@@ -1267,11 +1269,23 @@ internal class GearScore(
 
         internal data class MappedPoiseWeights(
             val stats: CharacterStats,
-            val wandDpsWeight: Double
+            val wandDpsWeight: Double,
+            val mappedKeys: List<String> = emptyList(),
+            val unmappedKeys: List<String> = emptyList()
         )
 
-        internal fun mapPoiseWeights(rawWeights: Map<String, Double>): MappedPoiseWeights? {
-            if (rawWeights.isEmpty()) return null
+        internal data class PoiseWeightInspection(
+            val mapped: MappedPoiseWeights?,
+            val mappedKeys: List<String>,
+            val unmappedKeys: List<String>
+        ) {
+            val hasUsableWeights: Boolean get() = mapped != null
+        }
+
+        internal fun inspectPoiseWeights(rawWeights: Map<String, Double>): PoiseWeightInspection {
+            if (rawWeights.isEmpty()) {
+                return PoiseWeightInspection(mapped = null, mappedKeys = emptyList(), unmappedKeys = emptyList())
+            }
             var strength = 0.0
             var agility = 0.0
             var stamina = 0.0
@@ -1292,16 +1306,24 @@ internal class GearScore(
             var blockPct = 0.0
             var blockValue = 0.0
             var wandDpsWeight = 0.0
+            val mappedKeys = mutableListOf<String>()
+            val unmappedKeys = mutableListOf<String>()
 
             fun merge(current: Double, incoming: Double): Double =
                 if (current == 0.0) incoming else maxOf(current, incoming)
 
             for ((rawKey, value) in rawWeights) {
-                if (!value.isFinite()) continue
+                if (!value.isFinite()) {
+                    unmappedKeys += rawKey
+                    continue
+                }
                 val norm = rawKey.trim().lowercase(Locale.ROOT)
                     .replace("_", "")
                     .replace("-", "")
                     .replace(" ", "")
+                    .replace("%", "")
+                    .replace("/", "")
+                var matched = true
                 when (norm) {
                     "str", "strength" -> strength = merge(strength, value)
                     "agi", "agility" -> agility = merge(agility, value)
@@ -1311,33 +1333,42 @@ internal class GearScore(
                     "ap", "attackpower", "meleeap", "meleeattackpower",
                     "rap", "rangedap", "rangedattackpower", "feralap", "feralattackpower" ->
                         attackPower = merge(attackPower, value)
-                    "sp", "spellpower", "spelldamage", "dmg", "damage",
-                    "allspelldamage", "spellpowerandhealing",
+                    "sp", "spellpower", "spelldamage", "spelldmg", "dmg", "damage",
+                    "allspelldamage", "spellpowerandhealing", "spellpowerhealing",
                     "naturespelldamage", "firespelldamage", "frostspelldamage",
-                    "shadowspelldamage", "arcanespelldamage", "holyspelldamage" ->
+                    "shadowspelldamage", "arcanespelldamage", "holyspelldamage",
+                    "naturedamage", "firedamage", "frostdamage",
+                    "shadowdamage", "arcanedamage", "holydamage" ->
                         spellPower = merge(spellPower, value)
-                    "heal", "healing", "healingpower", "plusheal", "spellhealing", "healingdone" ->
+                    "heal", "healing", "healingpower", "plusheal", "spellhealing",
+                    "healingdone", "healingandspellpower" ->
                         healingPower = merge(healingPower, value)
-                    "mp5", "manaregen", "manaper5", "mana5" -> mp5 = merge(mp5, value)
-                    "hit", "hitrating", "meleehit", "meleehitrating",
-                    "spellhit", "spellhitrating", "rangedhit", "rangedhitrating" ->
+                    "mp5", "manaregen", "manaper5", "mana5", "manaevery5", "manaper5sec", "manaper5s" ->
+                        mp5 = merge(mp5, value)
+                    "hit", "hitrating", "hitchance", "meleehit", "meleehitrating", "meleehitchance",
+                    "spellhit", "spellhitrating", "spellhitchance", "rangedhit", "rangedhitrating", "rangedhitchance" ->
                         hitPct = merge(hitPct, value)
-                    "crit", "critrating", "meleecrit", "meleecritrating",
-                    "spellcrit", "spellcritrating", "rangedcrit", "rangedcritrating" ->
+                    "crit", "critrating", "critchance", "criticalstrike",
+                    "meleecrit", "meleecritrating", "meleecritchance",
+                    "spellcrit", "spellcritrating", "spellcritchance",
+                    "rangedcrit", "rangedcritrating", "rangedcritchance" ->
                         critPct = merge(critPct, value)
-                    "haste", "hasterating", "meleehaste", "meleehasterating",
-                    "spellhaste", "spellhasterating", "rangedhaste" ->
+                    "haste", "hasterating", "hastepercent", "meleehaste", "meleehasterating",
+                    "spellhaste", "spellhasterating", "rangedhaste", "rangedhasterating" ->
                         hastePct = merge(hastePct, value)
-                    "armor", "bonusarmor" -> armor = merge(armor, value)
-                    "def", "defense", "defenserating" -> defense = merge(defense, value)
-                    "dodge", "dodgerating" -> dodgePct = merge(dodgePct, value)
-                    "parry", "parryrating" -> parryPct = merge(parryPct, value)
+                    "armor", "bonusarmor", "basearmor" -> armor = merge(armor, value)
+                    "def", "defense", "defenserating", "defenseskill" -> defense = merge(defense, value)
+                    "dodge", "dodgerating", "dodgechance" -> dodgePct = merge(dodgePct, value)
+                    "parry", "parryrating", "parrychance" -> parryPct = merge(parryPct, value)
                     "block", "blockrating", "blockchance" -> blockPct = merge(blockPct, value)
                     "blockvalue", "shieldblockvalue" -> blockValue = merge(blockValue, value)
-                    "dps", "weapondps", "meleedps", "rangeddps", "mainhanddps", "mhdps" ->
+                    "dps", "weapondps", "meleedps", "rangeddps", "rangedweapondps",
+                    "mainhanddps", "mhdps", "offhanddps", "ohdps", "bowdps", "gundps", "crossbowdps" ->
                         weaponDps = merge(weaponDps, value)
                     "wanddps" -> wandDpsWeight = merge(wandDpsWeight, value)
+                    else -> matched = false
                 }
+                if (matched) mappedKeys += rawKey else unmappedKeys += rawKey
             }
             val stats = CharacterStats(
                 strength = strength,
@@ -1360,9 +1391,25 @@ internal class GearScore(
                 blockPct = blockPct,
                 blockValue = blockValue
             )
-            if (stats == CharacterStats() && wandDpsWeight == 0.0) return null
-            return MappedPoiseWeights(stats = stats, wandDpsWeight = wandDpsWeight)
+            val mapped = if (stats == CharacterStats() && wandDpsWeight == 0.0) {
+                null
+            } else {
+                MappedPoiseWeights(
+                    stats = stats,
+                    wandDpsWeight = wandDpsWeight,
+                    mappedKeys = mappedKeys,
+                    unmappedKeys = unmappedKeys
+                )
+            }
+            return PoiseWeightInspection(
+                mapped = mapped,
+                mappedKeys = mappedKeys,
+                unmappedKeys = unmappedKeys
+            )
         }
+
+        internal fun mapPoiseWeights(rawWeights: Map<String, Double>): MappedPoiseWeights? =
+            inspectPoiseWeights(rawWeights).mapped
 
         private fun normalizeTalentKey(name: String): String =
             name.trim().lowercase(Locale.ROOT).replace(Regex("[^a-z0-9äöüß]+"), " ").trim()
@@ -1378,7 +1425,8 @@ internal class GearScore(
         ): GearScore {
             val isLeveling = effectiveLeveling(hero, config)
             val baseProfile = GearScoringProfiles.resolve(hero, role, leveling = isLeveling)
-            val mappedPoise = poiseOverride?.let { mapPoiseWeights(it.rawWeights) }
+            val poiseInspection = poiseOverride?.let { inspectPoiseWeights(it.rawWeights) }
+            val mappedPoise = poiseInspection?.mapped
             val profile = if (poiseOverride != null && mappedPoise != null) {
                 baseProfile.copy(
                     id = "${baseProfile.id}_poise",
@@ -1394,10 +1442,11 @@ internal class GearScore(
                     },
                     isPoiseActive = true,
                     poiseScaleName = poiseOverride.scaleName,
-                    poiseFromExportFallback = poiseOverride.fromExportFallback
+                    poiseFromExportFallback = poiseOverride.fromExportFallback,
+                    poiseUnmappedKeys = mappedPoise.unmappedKeys
                 )
             } else {
-                baseProfile
+                baseProfile.copy(poiseUnmappedKeys = poiseInspection?.unmappedKeys.orEmpty())
             }
             val boss = config.bossLevelDelta >= 3
             val caster = role == GearScoreRole.CASTER

@@ -72,7 +72,11 @@ internal class GearSimController(
             intent = intent,
             marketItems = marketItems,
             observedFallbackMs = lastSyncedEpochMs,
-            poiseSnapshot = personalStore.state.value.poiseSnapshots[syncHero.id]
+            poiseSnapshot = if (personalStore.state.value.usePoiseWeights) {
+                personalStore.state.value.poiseSnapshots[syncHero.id]
+            } else {
+                null
+            }
         )
         val newOfferIds = scoredAfterSync?.offers?.map { it.item.itemId }?.toSet() ?: return
         ahUpgradeScanFlow.update { current ->
@@ -131,7 +135,7 @@ internal class GearSimController(
                     saved,
                     intent,
                     observedItemNames = observedNames,
-                    poiseSnapshot = state.activePoiseSnapshot
+                    poiseSnapshot = state.effectivePoiseSnapshot
                 )
             }
             defaultRunner
@@ -142,7 +146,7 @@ internal class GearSimController(
             state.simConfig,
             state.activePlayIntent,
             state.savedArmoryProfile,
-            state.activePoiseSnapshot
+            state.effectivePoiseSnapshot
         )
         if (!refresh && ahUpgradeScanFlow.value.scansByKey.containsKey(key)) return
         upgradeScanJob?.cancel()
@@ -326,4 +330,7 @@ internal class GearSimController(
 
     fun setIgnoreRareTrinketsRingsRelicsForUpgradePrompts(enabled: Boolean) =
         personalStore.setIgnoreRareTrinketsRingsRelicsForUpgradePrompts(enabled)
+
+    fun setUsePoiseWeights(enabled: Boolean) =
+        personalStore.setUsePoiseWeights(enabled)
 }

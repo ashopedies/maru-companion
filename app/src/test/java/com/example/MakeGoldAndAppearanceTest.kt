@@ -1430,7 +1430,287 @@ class MakeGoldAndAppearanceTest {
             .performScrollTo()
             .assertIsDisplayed()
     }
+
+    @Test
+    fun poiseWeightsToggle_switchesBetweenMaruAndPoiseScoring_changesItemScoreAndListsUnmappedKeys() {
+        val nowMs = 1_796_620_000_000L
+        val hunter = ForeverCharacter(
+            id = "char_samsara",
+            name = "Samsara Codependent",
+            region = WowRegion.EU,
+            ruleset = WowRuleset.Normal,
+            faction = WowFaction.HORDE,
+            wowClass = WowClass.HUNTER,
+            spec = "Marksmanship",
+            level = 60,
+            averageItemLevel = 58,
+            sourceType = CharacterSourceType.SIMC_IMPORT,
+            baseStats = CharacterStats(agility = 180.0, intellect = 90.0),
+            equippedItems = listOf(
+                com.example.domain.EquippedSlotItem(
+                    slot = com.example.domain.GearSlot.FINGER1,
+                    itemId = 11815,
+                    name = "Starter Hunter Band",
+                    itemLevel = 45,
+                    rarity = ItemRarity.UNCOMMON,
+                    stats = CharacterStats(agility = 2.0)
+                )
+            )
+        )
+        val config = com.example.domain.SimConfig(leveling = false, bossLevelDelta = 3)
+
+        // 1. Repro of 4038.png: PoiseDB.weights is empty and PoiseDB.export only contains
+        // a report line ("Hit chance from gear and talents now: 5.00%").
+        // Parser keeps it, inspectPoiseWeights marks it unmapped, and scorer stays on Maru default.
+        val unmappedOnlyLua = """
+            PoiseDB = {
+                ["chars"] = {
+                    ["Player-1-0001"] = {
+                        ["name"] = "Samsara",
+                        ["class"] = "HUNTER",
+                        ["scale"] = "auto",
+                    },
+                },
+                ["weights"] = {},
+                ["export"] = "Hit chance from gear and talents now: 5.00%",
+            }
+        """.trimIndent()
+        val parsedUnmappedOnly = com.example.data.PoiseLuaParser.parse(unmappedOnlyLua)
+        val unmappedRec = parsedUnmappedOnly.characterFor(hunter)
+        assertNotNull(unmappedRec)
+        val unmappedSnapshot = PoiseProfileSnapshot(
+            characterId = hunter.id,
+            scale = unmappedRec!!.scale,
+            second = unmappedRec.second,
+            weightsByScale = parsedUnmappedOnly.resolvedWeightsFor(unmappedRec),
+            weightsFromExportFallback = parsedUnmappedOnly.weightsFromExportFallback,
+            syncedAtMs = nowMs
+        )
+        val unmappedWeights = unmappedSnapshot.resolvedPrimaryScaleAndWeights("Marksmanship")?.second
+        assertNotNull(unmappedWeights)
+        val unmappedInspection = com.example.domain.GearScore.inspectPoiseWeights(unmappedWeights!!)
+        assertFalse(unmappedInspection.hasUsableWeights)
+        assertEquals(listOf("Hit chance from gear and talents now"), unmappedInspection.unmappedKeys)
+        val fallbackScorer = gearScoreFor(hunter, config, saved = null, poiseSnapshot = unmappedSnapshot)
+        assertFalse(fallbackScorer.isPoiseActive)
+        assertEquals(listOf("Hit chance from gear and talents now"), fallbackScorer.poiseUnmappedKeys)
+
+        // 2. Mixed Poise export with both mappable stat weights (including % key) and an unmapped key
+        val mixedExportLua = """
+            PoiseDB = {
+                ["chars"] = {
+                    ["Player-1-0001"] = {
+                        ["name"] = "Samsara",
+                        ["class"] = "HUNTER",
+                        ["scale"] = "auto",
+                    },
+                },
+                ["weights"] = {},
+                ["export"] = "Agility: 4.00\nCrit%: 25.00\nRanged DPS: 5.00\nHit chance from gear and talents now: 5.00%",
+            }
+        """.trimIndent()
+        val parsedMixed = com.example.data.PoiseLuaParser.parse(mixedExportLua)
+        val mixedRec = parsedMixed.characterFor(hunter)
+        assertNotNull(mixedRec)
+        val hunterPoise = PoiseProfileSnapshot(
+            characterId = hunter.id,
+            scale = mixedRec!!.scale,
+            second = mixedRec.second,
+            weightsByScale = parsedMixed.resolvedWeightsFor(mixedRec),
+            weightsFromExportFallback = parsedMixed.weightsFromExportFallback,
+            syncedAtMs = nowMs
+        )
+        assertTrue(hunterPoise.weightsFromExportFallback)
+        val mixedWeights = hunterPoise.resolvedPrimaryScaleAndWeights("Marksmanship")?.second
+        assertNotNull(mixedWeights)
+        val mixedInspection = com.example.domain.GearScore.inspectPoiseWeights(mixedWeights!!)
+        assertTrue(mixedInspection.hasUsableWeights)
+        assertEquals(4.0, mixedInspection.mapped.agility, 0.001)
+        assertEquals(25.0, mixedInspection.mapped.critPct, 0.001)
+        assertEquals(5.0, mixedInspection.mapped.weaponDps, 0.001)
+        assertEquals(listOf("Hit chance from gear and talents now"), mixedInspection.unmappedKeys)
+
+        // 3. Domain item score output changes materially between Maru default and Poise weights
+        val candidateRing = com.example.domain.CatalogItem(
+            itemId = 17713,
+            name = "Blackstone Ring",
+            slot = com.example.domain.GearSlot.FINGER1,
+            itemLevel = 54,
+            requiredLevel = 49,
+            rarity = ItemRarity.RARE,
+            acquireType = com.example.domain.ItemAcquireType.AH_BOE,
+            sourceLocation = "Auction House",
+            bossOrQuestName = "World Drop",
+            suitableClasses = setOf(WowClass.HUNTER),
+            expectedOutscaleLevel = 60,
+            stats = CharacterStats(agility = 12.0)
+        )
+        val defaultScorer = gearScoreFor(hunter, config, saved = null, poiseSnapshot = null)
+        val poiseScorer = gearScoreFor(hunter, config, saved = null, poiseSnapshot = hunterPoise)
+        assertFalse(defaultScorer.isPoiseActive)
+        assertTrue(poiseScorer.isPoiseActive)
+        assertEquals("auto", poiseScorer.poiseScaleName)
+        assertEquals(listOf("Hit chance from gear and talents now"), poiseScorer.poiseUnmappedKeys)
+
+        val equippedStats = hunter.equippedItems.first().stats
+        val maruDelta = defaultScorer.explainSwap(
+            old = equippedStats,
+            new = candidateRing.stats,
+            currentHit = 0.0,
+            slot = candidateRing.slot
+        )!!.totalDeltaPoints
+        val poiseDelta = poiseScorer.explainSwap(
+            old = equippedStats,
+            new = candidateRing.stats,
+            currentHit = 0.0,
+            slot = candidateRing.slot
+        )!!.totalDeltaPoints
+        assertEquals(40.0, poiseDelta, 0.001)
+        assertNotEquals(maruDelta, poiseDelta, 0.5)
+
+        val priceCopper = 20_000L // 2g
+        val maruPtsPerGoldLabel = "${"%.2f".format(maruDelta / 2.0)} pts / gold"
+        val poisePtsPerGoldLabel = "${"%.2f".format(poiseDelta / 2.0)} pts / gold"
+        assertEquals("20.00 pts / gold", poisePtsPerGoldLabel)
+        assertNotEquals(maruPtsPerGoldLabel, poisePtsPerGoldLabel)
+
+        // 4. Persisted preference & MaruUiState.effectivePoiseSnapshot respect the toggle
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val prefsName = "poise_toggle_pref_test_${System.nanoTime()}"
+        val store1 = SharedPreferencesPersonalStore(context, prefsName)
+        assertTrue(store1.state.value.usePoiseWeights)
+        store1.setUsePoiseWeights(false)
+        assertFalse(SharedPreferencesPersonalStore(context, prefsName).state.value.usePoiseWeights)
+
+        val stateDisabled = MaruUiState(
+            activeCharacter = hunter,
+            activePoiseSnapshot = hunterPoise,
+            usePoiseWeights = false
+        )
+        assertNull(stateDisabled.effectivePoiseSnapshot)
+        val stateEnabled = stateDisabled.copy(usePoiseWeights = true)
+        assertEquals(hunterPoise, stateEnabled.effectivePoiseSnapshot)
+
+        // 5. SimScreen toggle switches active scorer label, updates item card score, and lists unmapped keys
+        val ringOffer = com.example.domain.UpgradeCandidateResult(
+            item = candidateRing,
+            currentItemName = "Starter Hunter Band",
+            metricDelta = maruDelta,
+            pctGain = 500.0,
+            metricUnit = "pts",
+            longevityLabel = "Agility +10",
+            ahPriceCopper = priceCopper,
+            copperPerDps = null
+        )
+        val ringMarket = mapOf(
+            candidateRing.itemId to verifiedQuote(
+                itemId = candidateRing.itemId,
+                name = candidateRing.name,
+                unitBuyoutCopper = priceCopper,
+                avgCopper = 25_000L,
+                qty = 3,
+                observedAtMs = nowMs
+            )
+        )
+        val scan = com.example.domain.UpgradeScanResult(
+            observed = nowMs,
+            scored = 1,
+            positive = 1,
+            skipReasons = emptyMap(),
+            offers = listOf(ringOffer),
+            refreshFailed = false,
+            allRankedOffers = listOf(ringOffer),
+            unverifiedOffers = emptyList(),
+            profileLabel = "Marksmanship · Ranged"
+        )
+        val simResult = com.example.domain.SimEngine.simulate(hunter, config, ringMarket)
+        var usePoiseWeights by mutableStateOf(false)
+
+        composeRule.setContent {
+            MaruTheme {
+                com.example.ui.screens.SimScreen(
+                    uiState = MaruUiState(
+                        activeCharacter = hunter,
+                        simConfig = config,
+                        simResult = simResult,
+                        activePoiseSnapshot = hunterPoise,
+                        usePoiseWeights = usePoiseWeights,
+                        ahUpgradeScan = scan,
+                        marketItems = ringMarket
+                    ),
+                    onOpenArmory = {},
+                    onScanAhUpgrades = {},
+                    onSetUsePoiseWeights = { enabled -> usePoiseWeights = enabled }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Initially OFF -> Maru default scoring + Maru pts / gold on the AH upgrade card
+        composeRule.onNodeWithText("Active weights: Maru Forever · Poise off (auto)", useUnmergedTree = true)
+            .assertIsDisplayed()
+        composeRule.onNodeWithTag("sim_lazy_column").performScrollToKey("ah_${candidateRing.itemId}")
+        composeRule.onNodeWithText(maruPtsPerGoldLabel, useUnmergedTree = true).assertIsDisplayed()
+
+        // Scroll to HOW GEAR IS SCORED -> shows Maru active scorer, switch, and unmapped Poise key
+        composeRule.onNodeWithTag("sim_lazy_column").performScrollToKey("gear_score_weights")
+        composeRule.onNodeWithText("Active scorer: Maru Forever stat weight model", useUnmergedTree = true)
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule.onNodeWithTag("gear_poise_unmapped_keys_note", useUnmergedTree = true)
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule.onNodeWithText(
+            "Unmapped Poise keys: Hit chance from gear and talents now",
+            useUnmergedTree = true
+        ).assertIsDisplayed()
+
+        // Toggle "Use Poise weights" ON -> Poise drives active scorer label AND item score
+        composeRule.onNodeWithTag("gear_use_poise_weights_switch", useUnmergedTree = true)
+            .performScrollTo()
+            .performClick()
+        composeRule.waitForIdle()
+
+        assertTrue(usePoiseWeights)
+        composeRule.onNodeWithText("Active scorer: Poise weights (auto)", useUnmergedTree = true)
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule.onNodeWithText("Poise active: auto (Hunter)", substring = true, useUnmergedTree = true)
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule.onNodeWithText(
+            "Unmapped Poise keys: Hit chance from gear and talents now",
+            useUnmergedTree = true
+        ).performScrollTo().assertIsDisplayed()
+
+        composeRule.onNodeWithTag("sim_lazy_column").performScrollToKey("gear_summary_and_caps")
+        composeRule.onNodeWithText("Active weights: Poise (auto)", substring = true, useUnmergedTree = true)
+            .performScrollTo()
+            .assertIsDisplayed()
+
+        composeRule.onNodeWithTag("sim_lazy_column").performScrollToKey("ah_${candidateRing.itemId}")
+        composeRule.onNodeWithText(poisePtsPerGoldLabel, useUnmergedTree = true)
+            .performScrollTo()
+            .assertIsDisplayed()
+
+        // Toggle back OFF -> reverts cleanly to Maru default scorer and item score
+        composeRule.onNodeWithTag("sim_lazy_column").performScrollToKey("gear_score_weights")
+        composeRule.onNodeWithTag("gear_use_poise_weights_switch", useUnmergedTree = true)
+            .performScrollTo()
+            .performClick()
+        composeRule.waitForIdle()
+
+        assertFalse(usePoiseWeights)
+        composeRule.onNodeWithText("Active scorer: Maru Forever stat weight model", useUnmergedTree = true)
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule.onNodeWithTag("sim_lazy_column").performScrollToKey("ah_${candidateRing.itemId}")
+        composeRule.onNodeWithText(maruPtsPerGoldLabel, useUnmergedTree = true)
+            .performScrollTo()
+            .assertIsDisplayed()
+    }
 }
+
 
 
 
