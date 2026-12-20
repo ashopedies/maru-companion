@@ -541,16 +541,16 @@ class RandomSuffixAndGearFilterTest {
         assertNull(zeroEntry.ptsPerGold)
         assertNotNull(pricedEntry.ptsPerGold)
 
-        // LOWEST_GOLD order puts 0 copper first, then 50,000 copper, then null copper (Long.MAX_VALUE)
+        // BEST_VALUE order puts the positively priced item first, ahead of null and zero-priced entries
         val sorted = GearUpgradeBrowser.filterAndSortEntries(
             entries = listOf(unpricedEntry, pricedEntry, zeroEntry),
             sourceFilter = GearUpgradeSourceFilter.ALL,
             categoryFilter = GearCategoryFilter.ALL,
-            sortOrder = GearUpgradeSortOrder.LOWEST_GOLD
+            sortOrder = GearUpgradeSortOrder.BEST_VALUE
         )
-        assertEquals(99002, sorted[0].offer.item.itemId)
-        assertEquals(99003, sorted[1].offer.item.itemId)
-        assertEquals(99001, sorted[2].offer.item.itemId)
+        assertEquals(99003, sorted[0].offer.item.itemId)
+        assertEquals(99001, sorted[1].offer.item.itemId)
+        assertEquals(99002, sorted[2].offer.item.itemId)
 
         // Disjoint category filter on only armor items returns empty list cleanly
         val weaponsOnly = GearUpgradeBrowser.filterAndSortEntries(
@@ -1342,19 +1342,7 @@ class RandomSuffixAndGearFilterTest {
             suffixOnly.first().displayedDelta >= suffixOnly.last().displayedDelta
         )
 
-        val rankedByGold = GearUpgradeBrowser.filterAndSortEntries(
-            entries = entries,
-            sourceFilter = GearUpgradeSourceFilter.ALL,
-            categoryFilter = GearCategoryFilter.ALL,
-            sortOrder = GearUpgradeSortOrder.LOWEST_GOLD
-        )
-        assertEquals(
-            "Cheapest upgrade (50s Royal Boots) should rank #1 under ALL + LOWEST_GOLD",
-            9912,
-            rankedByGold.first().offer.item.itemId
-        )
-
-        // Exact ties in value, gain, and price still break in favor of the confirmed item under ALL
+        // Exact ties in value and gain still break in favor of the confirmed item under ALL
         val tiedUnverified = GearBrowserEntry(
             offer = unverifiedRoyal.copy(
                 item = unverifiedRoyal.item.copy(itemId = 99120),
@@ -1379,11 +1367,7 @@ class RandomSuffixAndGearFilterTest {
             isAhOffer = true,
             ptsPerGold = 9.0
         )
-        for (sortOrder in listOf(
-            GearUpgradeSortOrder.BEST_VALUE,
-            GearUpgradeSortOrder.LARGEST_GAIN,
-            GearUpgradeSortOrder.LOWEST_GOLD
-        )) {
+        for (sortOrder in GearUpgradeSortOrder.entries) {
             val tieRanked = GearUpgradeBrowser.filterAndSortEntries(
                 entries = listOf(tiedUnverified, tiedConfirmed),
                 sourceFilter = GearUpgradeSourceFilter.ALL,
@@ -2351,12 +2335,8 @@ class RandomSuffixAndGearFilterTest {
 
         val allEntries = fixedFillerEntries + mercurialEntry
 
-        // Under BEST_VALUE, LARGEST_GAIN, and LOWEST_GOLD, Mercurial Greaves must NOT be pushed out of Top 18
-        for (sortOrder in listOf(
-            GearUpgradeSortOrder.BEST_VALUE,
-            GearUpgradeSortOrder.LARGEST_GAIN,
-            GearUpgradeSortOrder.LOWEST_GOLD
-        )) {
+        // Under BEST_VALUE and LARGEST_GAIN, Mercurial Greaves must NOT be pushed out of Top 18
+        for (sortOrder in GearUpgradeSortOrder.entries) {
             val top18 = GearUpgradeBrowser.curateUpgradeEntries(
                 entries = allEntries,
                 maxTotal = GearUpgradeBrowser.CURATED_UPGRADE_LIMIT,

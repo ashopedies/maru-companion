@@ -244,7 +244,7 @@ class GearTabOverhaulTest {
         assertNotNull("Lv53 Shaman should see Hand of Justice (Req 53) dungeon drop", hoj)
         assertEquals(19.80, hoj?.dropMeta?.dropPct ?: 0.0, 0.01)
 
-        // Check sorting modes (Best pts/g, Largest +pts, Lowest gold) & Weapon subtype filtering
+        // Check sorting modes (pts / gold, Largest +pts) & Weapon subtype filtering
         val cheapRing = CatalogItem(
             itemId = 1447, name = "Ring of Saviors", slot = GearSlot.FINGER1,
             itemLevel = 56, requiredLevel = 51, rarity = ItemRarity.RARE,
@@ -286,16 +286,16 @@ class GearTabOverhaulTest {
         )
         assertEquals(13006, byGain.first().offer.item.itemId)
 
-        val byGold = GearUpgradeBrowser.filterAndSortEntries(
+        val byValue = GearUpgradeBrowser.filterAndSortEntries(
             entries = ahEntries,
             sourceFilter = GearUpgradeSourceFilter.ALL,
             slotFilter = GearFilterSlot.ALL,
             categoryFilter = GearCategoryFilter.ALL,
             weaponSubtypeFilter = null,
             maxGoldFilter = null,
-            sortOrder = GearUpgradeSortOrder.LOWEST_GOLD
+            sortOrder = GearUpgradeSortOrder.BEST_VALUE
         )
-        assertEquals(1447, byGold.first().offer.item.itemId)
+        assertEquals(1447, byValue.first().offer.item.itemId)
 
         val macesOnly = GearUpgradeBrowser.filterAndSortEntries(
             entries = ahEntries,
@@ -363,23 +363,21 @@ class GearTabOverhaulTest {
         assertEquals(13006, curatedGain.first().offer.item.itemId)
         assertTrue(curatedGain.any { it.offer.item.itemId == 91_001 })
 
-        // Curating by LOWEST_GOLD selects the cheapest rings for the per-slot cap and sorts unpriced drops after priced AH items
-        val curatedByGold = GearUpgradeBrowser.filterAndSortEntries(
+        // Curating by BEST_VALUE respects the per-slot cap and sorts unpriced drops after priced AH items
+        val curatedByValue = GearUpgradeBrowser.filterAndSortEntries(
             entries = floodedPool,
             sourceFilter = GearUpgradeSourceFilter.ALL,
             categoryFilter = GearCategoryFilter.ALL,
-            sortOrder = GearUpgradeSortOrder.LOWEST_GOLD
+            sortOrder = GearUpgradeSortOrder.BEST_VALUE
         )
-        val curatedByGoldIds = curatedByGold.map { it.offer.item.itemId }.toSet()
-        assertTrue(curatedByGold.size <= GearUpgradeBrowser.CURATED_UPGRADE_LIMIT)
-        assertTrue(curatedByGold.count { it.filterSlot == GearFilterSlot.FINGER } <= GearUpgradeBrowser.CURATED_PER_SLOT_LIMIT)
-        assertNotEquals(curatedGain.map { it.offer.item.itemId }.toSet(), curatedByGoldIds)
-        assertFalse("4g ring should be displaced by 1g rings under LOWEST_GOLD curation", 1447 in curatedByGoldIds)
-        assertTrue(13006 in curatedByGoldIds)
-        assertTrue(91_001 in curatedByGoldIds)
-        assertEquals(10_000L, curatedByGold.first().offer.ahPriceCopper)
-        assertNull("Unpriced dungeon drop must not rank ahead of priced AH offers", curatedByGold.last().offer.ahPriceCopper)
-        assertEquals(91_001, curatedByGold.last().offer.item.itemId)
+        val curatedByValueIds = curatedByValue.map { it.offer.item.itemId }.toSet()
+        assertTrue(curatedByValue.size <= GearUpgradeBrowser.CURATED_UPGRADE_LIMIT)
+        assertTrue(curatedByValue.count { it.filterSlot == GearFilterSlot.FINGER } <= GearUpgradeBrowser.CURATED_PER_SLOT_LIMIT)
+        assertTrue(1447 in curatedByValueIds)
+        assertTrue(13006 in curatedByValueIds)
+        assertTrue(91_001 in curatedByValueIds)
+        assertNull("Unpriced dungeon drop must not rank ahead of priced AH offers", curatedByValue.last().offer.ahPriceCopper)
+        assertEquals(91_001, curatedByValue.last().offer.item.itemId)
     }
 
     @Test
@@ -504,20 +502,7 @@ class GearTabOverhaulTest {
         assertEquals(95_051, bestValueAh.first().offer.item.itemId)
         assertTrue("Slot diversity keeps other slot upgrade", bestValueAh.any { it.offer.item.itemId == 95_100 })
 
-        // 2. Lowest gold puts Lv 51 budget belt into the 3-per-slot shortlist and selects the 3 cheapest waist items
-        val lowestGoldAh = GearUpgradeBrowser.filterAndSortEntries(
-            entries = ahOnlyPool,
-            sourceFilter = GearUpgradeSourceFilter.AH,
-            categoryFilter = GearCategoryFilter.ALL,
-            sortOrder = GearUpgradeSortOrder.LOWEST_GOLD
-        )
-        assertEquals(
-            setOf(95_051, 95_053, 95_054),
-            lowestGoldAh.filter { it.filterSlot == GearFilterSlot.WAIST }.map { it.offer.item.itemId }.toSet()
-        )
-        assertEquals(95_051, lowestGoldAh.first().offer.item.itemId)
-
-        // 3. Price-based views keep unpriced entries behind all priced AH entries
+        // 2. Price-based view keeps unpriced entries behind all priced AH entries
         val bestValueMixed = GearUpgradeBrowser.filterAndSortEntries(
             entries = mixedPool,
             sourceFilter = GearUpgradeSourceFilter.ALL,
@@ -529,18 +514,7 @@ class GearTabOverhaulTest {
         val lastPricedInValue = bestValueMixed.indexOfLast { it.offer.ahPriceCopper != null }
         assertTrue(firstUnpricedInValue == -1 || firstUnpricedInValue > lastPricedInValue)
 
-        val lowestGoldMixed = GearUpgradeBrowser.filterAndSortEntries(
-            entries = mixedPool,
-            sourceFilter = GearUpgradeSourceFilter.ALL,
-            categoryFilter = GearCategoryFilter.ALL,
-            sortOrder = GearUpgradeSortOrder.LOWEST_GOLD
-        )
-        assertTrue(lowestGoldMixed.any { it.offer.item.itemId == 95_051 })
-        val firstUnpricedInGold = lowestGoldMixed.indexOfFirst { it.offer.ahPriceCopper == null }
-        val lastPricedInGold = lowestGoldMixed.indexOfLast { it.offer.ahPriceCopper != null }
-        assertTrue(firstUnpricedInGold == -1 || firstUnpricedInGold > lastPricedInGold)
-
-        // 4. Largest +pts still selects the three strongest items in the waist slot (excluding Lv 51)
+        // 3. Largest +pts still selects the three strongest items in the waist slot (excluding Lv 51)
         val largestGainAh = GearUpgradeBrowser.filterAndSortEntries(
             entries = ahOnlyPool,
             sourceFilter = GearUpgradeSourceFilter.AH,

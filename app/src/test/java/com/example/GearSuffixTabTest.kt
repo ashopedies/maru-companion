@@ -263,11 +263,30 @@ class GearSuffixTabTest {
             suffixEntries.map { it.offer.item.itemId }
         )
 
-        assertFalse(GearUpgradeSortOrder.BEST_VALUE in GearUpgradeBrowser.availableSortOrders(GearUpgradeSourceFilter.SUFFIX))
+        assertEquals(
+            listOf(GearUpgradeSortOrder.LARGEST_GAIN),
+            GearUpgradeBrowser.availableSortOrders(GearUpgradeSourceFilter.SUFFIX)
+        )
+        assertEquals(
+            listOf(GearUpgradeSortOrder.BEST_VALUE, GearUpgradeSortOrder.LARGEST_GAIN),
+            GearUpgradeBrowser.availableSortOrders(GearUpgradeSourceFilter.AH)
+        )
+        assertFalse(GearUpgradeSortOrder.entries.any { it.name == "LOWEST_GOLD" || it.label.equals("Lowest gold", ignoreCase = true) })
+        assertEquals(GearUpgradeSortOrder.BEST_VALUE, GearUpgradeBrowser.defaultSortOrder(GearUpgradeSourceFilter.AH))
+        assertEquals(GearUpgradeSortOrder.LARGEST_GAIN, GearUpgradeBrowser.defaultSortOrder(GearUpgradeSourceFilter.SUFFIX))
+        assertEquals(GearUpgradeSortOrder.BEST_VALUE, GearUpgradeBrowser.defaultSortOrder(GearUpgradeSourceFilter.DUNGEONS))
+        assertEquals(GearUpgradeSortOrder.BEST_VALUE, GearUpgradeBrowser.defaultSortOrder(GearUpgradeSourceFilter.ALL))
         assertEquals(
             GearUpgradeSortOrder.LARGEST_GAIN,
             GearUpgradeBrowser.effectiveSortOrder(GearUpgradeSourceFilter.SUFFIX, GearUpgradeSortOrder.BEST_VALUE)
         )
+        val decoded = GearUpgradeBrowser.decodeSortOrdersBySource(
+            "AH=LOWEST_GOLD,SUFFIX=BEST_VALUE,DUNGEONS=LOWEST_GOLD,ALL=LARGEST_GAIN"
+        )
+        assertEquals(GearUpgradeSortOrder.BEST_VALUE, decoded[GearUpgradeSourceFilter.AH])
+        assertEquals(GearUpgradeSortOrder.LARGEST_GAIN, decoded[GearUpgradeSourceFilter.SUFFIX])
+        assertEquals(GearUpgradeSortOrder.BEST_VALUE, decoded[GearUpgradeSourceFilter.DUNGEONS])
+        assertEquals(GearUpgradeSortOrder.LARGEST_GAIN, decoded[GearUpgradeSourceFilter.ALL])
     }
 
     @Test
@@ -471,10 +490,57 @@ class GearSuffixTabTest {
         }
         composeRule.waitForIdle()
 
-        // 1. Tap AH tab -> only fixed-stat Ring of Saviors appears (with pts / gold); random-suffix items are excluded
+        // 1. Tap AH tab -> defaults to pts / gold, omits Lowest gold, and retains its own chosen sort across tab switches
         composeRule.onNodeWithTag("sim_lazy_column").performScrollToNode(hasTestTag("gear_source_toggle"))
         composeRule.onNodeWithTag("gear_source_ah").performClick()
         composeRule.waitForIdle()
+
+        composeRule.onNode(
+            hasAnyAncestor(hasTestTag("gear_sort_toggle")) and hasText("pts / gold"),
+            useUnmergedTree = true
+        ).assertIsDisplayed()
+        composeRule.onNodeWithTag("gear_sort_toggle").performClick()
+        composeRule.waitForIdle()
+        assertTrue(
+            "Lowest gold must not appear in sort menu on AH",
+            composeRule.onAllNodes(hasTestTag("gear_sort_option_LOWEST_GOLD"), useUnmergedTree = true)
+                .fetchSemanticsNodes().isEmpty()
+        )
+        assertTrue(
+            "Lowest gold text must not appear in sort menu on AH",
+            composeRule.onAllNodes(hasText("Lowest gold"), useUnmergedTree = true)
+                .fetchSemanticsNodes().isEmpty()
+        )
+        composeRule.onNodeWithTag("gear_sort_option_LARGEST_GAIN").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNode(
+            hasAnyAncestor(hasTestTag("gear_sort_toggle")) and hasText("Largest +pts"),
+            useUnmergedTree = true
+        ).assertIsDisplayed()
+
+        // Switch to All -> keeps its own default (pts / gold) without being overwritten by AH
+        composeRule.onNodeWithTag("gear_source_all").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNode(
+            hasAnyAncestor(hasTestTag("gear_sort_toggle")) and hasText("pts / gold"),
+            useUnmergedTree = true
+        ).assertIsDisplayed()
+
+        // Switch back to AH -> restores AH's chosen Largest +pts, then set AH back to pts / gold
+        composeRule.onNodeWithTag("gear_source_ah").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNode(
+            hasAnyAncestor(hasTestTag("gear_sort_toggle")) and hasText("Largest +pts"),
+            useUnmergedTree = true
+        ).assertIsDisplayed()
+        composeRule.onNodeWithTag("gear_sort_toggle").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("gear_sort_option_BEST_VALUE").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNode(
+            hasAnyAncestor(hasTestTag("gear_sort_toggle")) and hasText("pts / gold"),
+            useUnmergedTree = true
+        ).assertIsDisplayed()
 
         composeRule.onNodeWithTag("sim_lazy_column").performScrollToNode(hasTestTag("gear_upgrade_card_1447"))
         composeRule.onNode(
@@ -490,7 +556,7 @@ class GearSuffixTabTest {
                 .fetchSemanticsNodes().isEmpty()
         )
 
-        // 2. Tap Suffix tab -> defaults sort to Largest +pts, hides Best pts/g from sort menu, excludes fixed AH items
+        // 2. Tap Suffix tab -> defaults sort to Largest +pts, hides pts / gold and Lowest gold, excludes fixed AH items
         composeRule.onNodeWithTag("sim_lazy_column").performScrollToNode(hasTestTag("gear_source_toggle"))
         composeRule.onNodeWithTag("gear_source_suffix").performClick()
         composeRule.waitForIdle()
@@ -502,11 +568,26 @@ class GearSuffixTabTest {
         composeRule.onNodeWithTag("gear_sort_toggle").performClick()
         composeRule.waitForIdle()
         assertTrue(
-            "Best pts/g must not appear in sort menu on the Suffix tab",
+            "pts / gold must not appear in sort menu on the Suffix tab",
             composeRule.onAllNodes(hasTestTag("gear_sort_option_BEST_VALUE"), useUnmergedTree = true)
                 .fetchSemanticsNodes().isEmpty()
         )
+        assertTrue(
+            "Lowest gold must not appear in sort menu on the Suffix tab",
+            composeRule.onAllNodes(hasTestTag("gear_sort_option_LOWEST_GOLD"), useUnmergedTree = true)
+                .fetchSemanticsNodes().isEmpty()
+        )
         composeRule.onNodeWithTag("gear_sort_option_LARGEST_GAIN").performClick()
+        composeRule.waitForIdle()
+
+        // Changing/confirming sort on Suffix must NOT overwrite AH's pts / gold selection
+        composeRule.onNodeWithTag("gear_source_ah").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNode(
+            hasAnyAncestor(hasTestTag("gear_sort_toggle")) and hasText("pts / gold"),
+            useUnmergedTree = true
+        ).assertIsDisplayed()
+        composeRule.onNodeWithTag("gear_source_suffix").performClick()
         composeRule.waitForIdle()
 
         assertTrue(

@@ -10,9 +10,8 @@ enum class GearUpgradeSourceFilter(val label: String) {
 }
 
 enum class GearUpgradeSortOrder(val label: String) {
-    BEST_VALUE("Best pts/g"),
-    LARGEST_GAIN("Largest +pts"),
-    LOWEST_GOLD("Lowest gold")
+    BEST_VALUE("pts / gold"),
+    LARGEST_GAIN("Largest +pts")
 }
 
 data class GearDropMeta(
@@ -377,9 +376,16 @@ object GearUpgradeBrowser {
     fun isSuffixEntry(entry: GearBrowserEntry): Boolean =
         entry.isAhOffer && isRandomSuffixOffer(entry.offer)
 
+    fun defaultSortOrder(sourceFilter: GearUpgradeSourceFilter): GearUpgradeSortOrder = when (sourceFilter) {
+        GearUpgradeSourceFilter.SUFFIX -> GearUpgradeSortOrder.LARGEST_GAIN
+        GearUpgradeSourceFilter.AH,
+        GearUpgradeSourceFilter.DUNGEONS,
+        GearUpgradeSourceFilter.ALL -> GearUpgradeSortOrder.BEST_VALUE
+    }
+
     fun availableSortOrders(sourceFilter: GearUpgradeSourceFilter): List<GearUpgradeSortOrder> =
         if (sourceFilter == GearUpgradeSourceFilter.SUFFIX) {
-            listOf(GearUpgradeSortOrder.LARGEST_GAIN, GearUpgradeSortOrder.LOWEST_GOLD)
+            listOf(GearUpgradeSortOrder.LARGEST_GAIN)
         } else {
             GearUpgradeSortOrder.entries
         }
@@ -387,13 +393,43 @@ object GearUpgradeBrowser {
     fun effectiveSortOrder(
         sourceFilter: GearUpgradeSourceFilter,
         sortOrder: GearUpgradeSortOrder
-    ): GearUpgradeSortOrder = if (
-        sourceFilter == GearUpgradeSourceFilter.SUFFIX &&
-        sortOrder == GearUpgradeSortOrder.BEST_VALUE
-    ) {
-        GearUpgradeSortOrder.LARGEST_GAIN
-    } else {
+    ): GearUpgradeSortOrder = if (sortOrder in availableSortOrders(sourceFilter)) {
         sortOrder
+    } else {
+        defaultSortOrder(sourceFilter)
+    }
+
+    fun resolveSortOrder(
+        sourceFilter: GearUpgradeSourceFilter,
+        rawName: String?
+    ): GearUpgradeSortOrder {
+        val parsed = rawName?.trim()?.let { name ->
+            GearUpgradeSortOrder.entries.firstOrNull { it.name == name }
+        }
+        return effectiveSortOrder(sourceFilter, parsed ?: defaultSortOrder(sourceFilter))
+    }
+
+    fun defaultSortOrdersBySource(): Map<GearUpgradeSourceFilter, GearUpgradeSortOrder> =
+        GearUpgradeSourceFilter.entries.associateWith { defaultSortOrder(it) }
+
+    fun encodeSortOrdersBySource(map: Map<GearUpgradeSourceFilter, GearUpgradeSortOrder>): String =
+        GearUpgradeSourceFilter.entries.joinToString(",") { source ->
+            val resolved = effectiveSortOrder(source, map[source] ?: defaultSortOrder(source))
+            "${source.name}=${resolved.name}"
+        }
+
+    fun decodeSortOrdersBySource(raw: String?): Map<GearUpgradeSourceFilter, GearUpgradeSortOrder> {
+        val result = defaultSortOrdersBySource().toMutableMap()
+        if (raw.isNullOrBlank()) return result
+        raw.split(',').forEach { pair ->
+            val idx = pair.indexOf('=')
+            if (idx <= 0) return@forEach
+            val sourceKey = pair.substring(0, idx).trim()
+            val sortKey = pair.substring(idx + 1).trim()
+            val source = GearUpgradeSourceFilter.entries.firstOrNull { it.name == sourceKey } ?: return@forEach
+            result[source] = resolveSortOrder(source, sortKey)
+        }
+        return result
     }
 
     internal data class SuffixReferencePrices(
@@ -500,8 +536,6 @@ object GearUpgradeBrowser {
     private fun isPricedForSort(entry: GearBrowserEntry, sortOrder: GearUpgradeSortOrder): Boolean = when (sortOrder) {
         GearUpgradeSortOrder.BEST_VALUE ->
             entry.ptsPerGold != null && (entry.offer.ahPriceCopper ?: 0L) > 0L
-        GearUpgradeSortOrder.LOWEST_GOLD ->
-            entry.offer.ahPriceCopper != null
         GearUpgradeSortOrder.LARGEST_GAIN -> true
     }
 
@@ -519,14 +553,6 @@ object GearUpgradeBrowser {
         }
             .thenByDescending { it.gainPercent }
             .thenByDescending { it.ptsPerGold ?: -1.0 }
-            .thenByDescending { !it.offer.isUnverifiedRandomSuffixGuess }
-            .thenBy { it.offer.item.itemId }
-        GearUpgradeSortOrder.LOWEST_GOLD -> compareByDescending<GearBrowserEntry> {
-            isPricedForSort(it, GearUpgradeSortOrder.LOWEST_GOLD)
-        }
-            .thenBy { it.offer.ahPriceCopper ?: Long.MAX_VALUE }
-            .thenByDescending { it.displayedDelta }
-            .thenByDescending { it.gainPercent }
             .thenByDescending { !it.offer.isUnverifiedRandomSuffixGuess }
             .thenBy { it.offer.item.itemId }
     }

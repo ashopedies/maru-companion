@@ -404,7 +404,9 @@ fun SimScreen(
     }
 
     var sourceFilterName by rememberSaveable(activeChar.id) { mutableStateOf(GearUpgradeSourceFilter.ALL.name) }
-    var sortOrderName by rememberSaveable(activeChar.id) { mutableStateOf(GearUpgradeSortOrder.BEST_VALUE.name) }
+    var sortOrdersBySourceRaw by rememberSaveable(activeChar.id) {
+        mutableStateOf(GearUpgradeBrowser.encodeSortOrdersBySource(GearUpgradeBrowser.defaultSortOrdersBySource()))
+    }
     var categoryFilterName by rememberSaveable(activeChar.id) { mutableStateOf(GearCategoryFilter.ALL.name) }
     var focusedSlotFilterName by rememberSaveable(activeChar.id) { mutableStateOf<String?>(null) }
     var capBarsExpanded by rememberSaveable(activeChar.id) { mutableStateOf(false) }
@@ -412,11 +414,14 @@ fun SimScreen(
     val sourceFilter = remember(sourceFilterName) {
         GearUpgradeSourceFilter.entries.firstOrNull { it.name == sourceFilterName } ?: GearUpgradeSourceFilter.ALL
     }
-    val sortOrder = remember(sortOrderName) {
-        GearUpgradeSortOrder.entries.firstOrNull { it.name == sortOrderName } ?: GearUpgradeSortOrder.BEST_VALUE
+    val sortOrdersBySource = remember(sortOrdersBySourceRaw) {
+        GearUpgradeBrowser.decodeSortOrdersBySource(sortOrdersBySourceRaw)
     }
-    val effectiveSortOrder = remember(sourceFilter, sortOrder) {
-        GearUpgradeBrowser.effectiveSortOrder(sourceFilter, sortOrder)
+    val effectiveSortOrder = remember(sourceFilter, sortOrdersBySource) {
+        GearUpgradeBrowser.effectiveSortOrder(
+            sourceFilter,
+            sortOrdersBySource[sourceFilter] ?: GearUpgradeBrowser.defaultSortOrder(sourceFilter)
+        )
     }
     val categoryFilter = remember(categoryFilterName) {
         GearCategoryFilter.entries.firstOrNull { it.name == categoryFilterName } ?: GearCategoryFilter.ALL
@@ -868,9 +873,6 @@ fun SimScreen(
                     sourceFilter = sourceFilter,
                     onSelectSource = { nextSource ->
                         sourceFilterName = nextSource.name
-                        if (nextSource == GearUpgradeSourceFilter.SUFFIX) {
-                            sortOrderName = GearUpgradeSortOrder.LARGEST_GAIN.name
-                        }
                     }
                 )
 
@@ -883,7 +885,11 @@ fun SimScreen(
                     },
                     sourceFilter = sourceFilter,
                     sortOrder = effectiveSortOrder,
-                    onSelectSortOrder = { sortOrderName = it.name }
+                    onSelectSortOrder = { nextSort ->
+                        val sanitized = GearUpgradeBrowser.effectiveSortOrder(sourceFilter, nextSort)
+                        val updated = sortOrdersBySource + (sourceFilter to sanitized)
+                        sortOrdersBySourceRaw = GearUpgradeBrowser.encodeSortOrdersBySource(updated)
+                    }
                 )
 
                 if (focusedSlotFilter != null) {
