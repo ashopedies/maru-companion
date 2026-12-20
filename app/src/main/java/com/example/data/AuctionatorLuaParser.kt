@@ -1,10 +1,14 @@
 package com.example.data
 
 import com.example.domain.RandomSuffixResolver
+import java.io.ByteArrayOutputStream
 import java.io.IOException
+import java.io.InputStream
+import java.io.InputStreamReader
 import java.io.Reader
 import java.io.StringReader
 import java.util.Locale
+import java.util.zip.Inflater
 
 /**
  * One Auctionator unit price, always in **copper**.
@@ -77,6 +81,12 @@ data class AuctionatorParseResult(
     val itemLevelVariantCount: Int get() = prices.values.count { it.itemLevel != null && !it.isSuffixVariant }
     val baseItemCount: Int get() = prices.values.count { it.isBaseItem }
 
+    val unmappedNumericSuffixCount: Int
+        get() = prices.values.count { entry ->
+            val raw = entry.suffix?.trim().orEmpty()
+            raw.isNotEmpty() && raw.matches(NUMERIC_SUFFIX_REGEX) && !suffixIdLabels.containsKey(raw)
+        }
+
     fun toPriceBook(syncedAtMs: Long): AuctionatorPriceBook = AuctionatorPriceBook(
         entries = prices,
         syncedAtMs = syncedAtMs,
@@ -90,6 +100,10 @@ data class AuctionatorParseResult(
         append(" price(s) (")
         append(suffixVariantCount)
         append(" random-suffix variant(s)")
+        val unmappedNumeric = unmappedNumericSuffixCount
+        if (unmappedNumeric > 0) {
+            append(", ").append(unmappedNumeric).append(" numeric suffix ID(s) awaiting item-link names")
+        }
         if (skippedRows > 0) append(", ").append(skippedRows).append(" skipped row(s)")
         append(").")
         if (serializedPriceDatabaseDetected) {
@@ -97,28 +111,40 @@ data class AuctionatorParseResult(
             append("used AUCTIONATOR_POSTING_HISTORY instead.")
         }
     }
+
+    companion object {
+        private val NUMERIC_SUFFIX_REGEX = Regex("""^-?\d+$""")
+    }
 }
 
 /**
  * Parses `Auctionator.lua` SavedVariables.
  *
- * - `AUCTIONATOR_PRICE_DATABASE` (plain Lua only; the newer serialized/compressed blob flagged with
- *   `["serialized"] = true` is detected and skipped, never decoded).
+ * - `AUCTIONATOR_PRICE_DATABASE` (both plain Lua tables and modern `__dbversion = 8` serialized
+ *   CBOR / Deflate / Base64 payloads flagged with `["serialized"] = true`; unrecognized or corrupt
+ *   serialized blobs are flagged without throwing and fall back to posting history).
  * - `AUCTIONATOR_POSTING_HISTORY` (plain Lua: item key -> list of `{ price, quantity, time }`).
- * - `AUCTIONATOR_SAVEDVARS` scan timestamps as a fallback observation time.
+ * - `AUCTIONATOR_LAST_SCAN_TIME` and `AUCTIONATOR_SAVEDVARS` scan timestamps as fallback
+ *   observation times, alongside per-item day-indexed `h`/`l`/`a` scan timestamps (`SCAN_DAY_0`).
  *
  * Prices are copper. Timestamps are epoch seconds in Auctionator and are converted to epoch
  * milliseconds. Malformed rows, `__dbversion`, and non-numeric values are skipped without throwing.
  *
- * Streaming via [parse] over a [Reader] skips unrelated top-level tables and huge compressed
- * string literals without allocating them on the heap, keeping 10–30 MB `Auctionator.lua` files
- * fast and low-memory on Android.
+ * Streaming via [parse] over an [InputStream] or [Reader] skips unrelated top-level tables and
+ * walks CBOR item maps in-place with minimal heap allocation, keeping 10–30 MB `Auctionator.lua`
+ * files fast and low-memory on Android.
  */
 object AuctionatorLuaParser {
 
     const val PRICE_DATABASE_KEY = "AUCTIONATOR_PRICE_DATABASE"
     const val POSTING_HISTORY_KEY = "AUCTIONATOR_POSTING_HISTORY"
     const val SAVEDVARS_KEY = "AUCTIONATOR_SAVEDVARS"
+    const val LAST_SCAN_TIME_KEY = "AUCTIONATOR_LAST_SCAN_TIME"
+
+    /** Auctionator's Day-0 reference epoch (`Source/Constants/Main.lua`: `SCAN_DAY_0 = 1577826000`). */
+    internal const val SCAN_DAY_0_EPOCH_SECONDS = 1_577_826_000L
+    private const val SECONDS_PER_DAY = 86_400L
+    private const val MAX_SCAN_DAY_INDEX = 25_000L
 
     private const val MAX_COPPER = 9_999_999_999L
     private const val MAX_REALM_DEPTH = 3
@@ -127,6 +153,9 @@ object AuctionatorLuaParser {
     private const val STREAM_BUFFER_CHARS = 16 * 1024
     private const val MAX_SCALAR_STRING_CHARS = 512
     private const val MAX_ITEM_TABLE_DEPTH = 4
+    private const val MAX_SERIALIZED_BLOB_BYTES = 30 * 1024 * 1024
+    private const val MAX_DECOMPRESSED_BLOB_BYTES = 48 * 1024 * 1024
+    private const val MAX_CBOR_DEPTH = 12
     private val POSITIONAL_CONSUMED = String(charArrayOf('\u0000'))
 
     private val PRICE_FIELDS = listOf(
@@ -165,14 +194,31 @@ object AuctionatorLuaParser {
         return parse(StringReader(luaSource))
     }
 
+    fun parse(inputStream: InputStream): AuctionatorParseResult =
+        runCatching { parseStreamWithMeta(inputStream).result }
+            .getOrElse { AuctionatorParseResult() }
+
     fun parse(reader: Reader): AuctionatorParseResult =
         runCatching { parseStreamWithMeta(reader).result }
             .getOrElse { AuctionatorParseResult() }
 
     @Throws(IOException::class)
+    internal fun parseStreamWithMeta(inputStream: InputStream): StreamParseOutcome =
+        try {
+            StreamLuaParser(
+                reader = InputStreamReader(inputStream, Charsets.ISO_8859_1),
+                decodeUtf8Text = true
+            ).parse()
+        } catch (io: IOException) {
+            throw io
+        } catch (_: Throwable) {
+            StreamParseOutcome(AuctionatorParseResult(), recognizedAuctionatorKey = false)
+        }
+
+    @Throws(IOException::class)
     internal fun parseStreamWithMeta(reader: Reader): StreamParseOutcome =
         try {
-            StreamLuaParser(reader).parse()
+            StreamLuaParser(reader = reader, decodeUtf8Text = false).parse()
         } catch (io: IOException) {
             throw io
         } catch (_: Throwable) {
@@ -185,28 +231,87 @@ object AuctionatorLuaParser {
         val savedVars = assignments[SAVEDVARS_KEY] as? LuaValue.Table
 
         val lastScanMs = listOfNotNull(
+            assignments[LAST_SCAN_TIME_KEY]?.asDoubleOrNull()?.let(::normalizeEpochMs),
             savedVars?.get("TimeOfLastBrowseScan")?.asDoubleOrNull()?.let(::normalizeEpochMs),
             savedVars?.get("TimeOfLastReplicateScan")?.asDoubleOrNull()?.let(::normalizeEpochMs)
         ).maxOrNull()
 
-        val serialized = priceDb?.bool("serialized") == true
+        val serializedFlag = priceDb?.bool("serialized") == true
         val dbVersion = priceDb?.int("__dbversion")
 
         val out = linkedMapOf<String, AuctionatorPriceEntry>()
         val suffixIdLabels = linkedMapOf<String, String>()
         var skipped = 0
+        var decodedSerializedEntries = 0
+        var serializedBlobAttempted = false
 
-        if (priceDb != null && !serialized) {
-            skipped += collect(
-                container = priceDb,
-                depth = 0,
-                fallbackMs = lastScanMs,
-                origin = AuctionatorPriceEntry.ORIGIN_PRICE_DATABASE,
-                out = out,
-                suffixIdLabels = suffixIdLabels,
-                parentKey = null
-            )
+        if (priceDb != null) {
+            val rootChunks = priceDb.arrayValues()
+                .mapNotNull { (it as? LuaValue.Str)?.value?.let(::stringToRawBytes) }
+            if (rootChunks.isNotEmpty()) {
+                serializedBlobAttempted = true
+                decodedSerializedEntries += decodeSerializedChunks(
+                    chunks = rootChunks,
+                    fallbackMs = lastScanMs,
+                    origin = AuctionatorPriceEntry.ORIGIN_PRICE_DATABASE,
+                    out = out,
+                    suffixIdLabels = suffixIdLabels
+                )
+            }
+            val positionalCount = priceDb.arrayValues().size
+            for ((luaKey, value) in priceDb.entries()) {
+                if (luaKey is LuaKey.NumKey && luaKey.value <= positionalCount) continue
+                val keyText = luaKey.toString().trim()
+                if (keyText.isEmpty() || keyText.startsWith("__") || keyText == "serialized") continue
+                if (parseItemKey(keyText) != null) continue
+                when (value) {
+                    is LuaValue.Str -> {
+                        if (value.value.isNotEmpty()) serializedBlobAttempted = true
+                        decodedSerializedEntries += CborAuctionatorDecoder.decodeAnyInto(
+                            rawBytes = stringToRawBytes(value.value),
+                            fallbackMs = lastScanMs,
+                            origin = AuctionatorPriceEntry.ORIGIN_PRICE_DATABASE,
+                            out = out,
+                            suffixIdLabels = suffixIdLabels
+                        )
+                    }
+                    is LuaValue.Table -> {
+                        val realmChunks = value.arrayValues()
+                            .mapNotNull { (it as? LuaValue.Str)?.value?.let(::stringToRawBytes) }
+                        if (realmChunks.isNotEmpty()) {
+                            serializedBlobAttempted = true
+                            decodedSerializedEntries += decodeSerializedChunks(
+                                chunks = realmChunks,
+                                fallbackMs = lastScanMs,
+                                origin = AuctionatorPriceEntry.ORIGIN_PRICE_DATABASE,
+                                out = out,
+                                suffixIdLabels = suffixIdLabels
+                            )
+                        }
+                    }
+                    else -> Unit
+                }
+            }
+            if (!serializedFlag) {
+                skipped += collect(
+                    container = priceDb,
+                    depth = 0,
+                    fallbackMs = lastScanMs,
+                    origin = AuctionatorPriceEntry.ORIGIN_PRICE_DATABASE,
+                    out = out,
+                    suffixIdLabels = suffixIdLabels,
+                    parentKey = null
+                )
+            }
         }
+
+        val serializedUnreadable = (serializedFlag || (serializedBlobAttempted && out.isEmpty())) &&
+            decodedSerializedEntries == 0
+        if (serializedUnreadable) {
+            out.clear()
+            skipped = 0
+        }
+
         if (history != null) {
             val fromHistory = linkedMapOf<String, AuctionatorPriceEntry>()
             skipped += collect(
@@ -234,7 +339,7 @@ object AuctionatorLuaParser {
         return AuctionatorParseResult(
             prices = out,
             dbVersion = dbVersion,
-            serializedPriceDatabaseDetected = serialized,
+            serializedPriceDatabaseDetected = serializedUnreadable,
             skippedRows = skipped,
             lastScanEpochMs = lastScanMs,
             suffixIdLabels = suffixIdLabels
@@ -497,14 +602,63 @@ object AuctionatorLuaParser {
     }
 
     private fun directPrice(table: LuaValue.Table, fallbackMs: Long?): PricePoint? {
+        val (dayCopper, dayObservedMs) = extractDayTableStats(table)
         val copper = PRICE_FIELDS.firstNotNullOfOrNull { field ->
             table.get(field)?.asDoubleOrNull()?.let(::toCopper)
-        } ?: return null
+        } ?: dayCopper ?: return null
         val observed = TIME_FIELDS.firstNotNullOfOrNull { field ->
             table.get(field)?.asDoubleOrNull()?.let(::normalizeEpochMs)
-        } ?: fallbackMs
+        } ?: dayObservedMs ?: fallbackMs
         return PricePoint(copper, observed)
     }
+
+    /**
+     * Extracts the latest day-indexed price (preferring `l` lowest over `h` highest) and the most
+     * recent Auctionator scan day (`SCAN_DAY_0 + day * 86400`) from modern v7/v8 `{ m, h, l, a }`
+     * item rows.
+     */
+    private fun extractDayTableStats(table: LuaValue.Table): Pair<Long?, Long?> {
+        var maxDay = -1L
+        var maxLowDay = -1L
+        var maxLowCopper: Long? = null
+        var maxHighDay = -1L
+        var maxHighCopper: Long? = null
+
+        fun scanDaySubtable(fieldName: String, isLow: Boolean, isHigh: Boolean) {
+            val sub = table.get(fieldName) as? LuaValue.Table ?: return
+            for ((k, v) in sub.entries()) {
+                val day = when (k) {
+                    is LuaKey.NumKey -> k.value
+                    is LuaKey.StrKey -> k.value.trim().toLongOrNull()
+                } ?: continue
+                if (day !in 0L..MAX_SCAN_DAY_INDEX) continue
+                if (day > maxDay) maxDay = day
+                val copper = v.asDoubleOrNull()?.let(::toCopper) ?: continue
+                if (isLow && day >= maxLowDay) {
+                    maxLowDay = day
+                    maxLowCopper = copper
+                }
+                if (isHigh && day >= maxHighDay) {
+                    maxHighDay = day
+                    maxHighCopper = copper
+                }
+            }
+        }
+
+        scanDaySubtable("l", isLow = true, isHigh = false)
+        scanDaySubtable("h", isLow = false, isHigh = true)
+        scanDaySubtable("a", isLow = false, isHigh = false)
+
+        val dayEpochMs = if (maxDay >= 0L) dayIndexToEpochMs(maxDay) else null
+        return (maxLowCopper ?: maxHighCopper) to dayEpochMs
+    }
+
+    private fun dayIndexToEpochMs(day: Long): Long? =
+        if (day in 0L..MAX_SCAN_DAY_INDEX) {
+            (SCAN_DAY_0_EPOCH_SECONDS + day * SECONDS_PER_DAY) * 1000L
+        } else {
+            null
+        }
 
     private fun toCopper(raw: Double): Long? {
         if (raw.isNaN() || raw.isInfinite() || raw <= 0.0) return null
@@ -515,6 +669,52 @@ object AuctionatorLuaParser {
     private fun normalizeEpochMs(raw: Double): Long? {
         if (raw.isNaN() || raw.isInfinite() || raw <= 0.0) return null
         return if (raw < EPOCH_MS_THRESHOLD) (raw * 1000.0).toLong() else raw.toLong()
+    }
+
+    private fun stringToRawBytes(text: String): ByteArray {
+        val out = ByteArrayOutputStream(text.length)
+        for (ch in text) {
+            val code = ch.code
+            if (code <= 0xFF) {
+                out.write(code)
+            } else {
+                out.write(ch.toString().toByteArray(Charsets.UTF_8))
+            }
+        }
+        return out.toByteArray()
+    }
+
+    private fun decodeSerializedChunks(
+        chunks: List<ByteArray>,
+        fallbackMs: Long?,
+        origin: String,
+        out: MutableMap<String, AuctionatorPriceEntry>,
+        suffixIdLabels: MutableMap<String, String>
+    ): Int {
+        if (chunks.isEmpty()) return 0
+        if (chunks.size == 1) {
+            return CborAuctionatorDecoder.decodeAnyInto(chunks[0], fallbackMs, origin, out, suffixIdLabels)
+        }
+        var totalSize = 0
+        for (chunk in chunks) {
+            totalSize += chunk.size
+            if (totalSize > MAX_SERIALIZED_BLOB_BYTES) break
+        }
+        if (totalSize <= MAX_SERIALIZED_BLOB_BYTES) {
+            val combined = ByteArray(totalSize)
+            var offset = 0
+            for (chunk in chunks) {
+                System.arraycopy(chunk, 0, combined, offset, chunk.size)
+                offset += chunk.size
+            }
+            val decoded = CborAuctionatorDecoder.decodeAnyInto(combined, fallbackMs, origin, out, suffixIdLabels)
+            if (decoded > 0) return decoded
+        }
+        var sum = 0
+        for (chunk in chunks) {
+            sum += CborAuctionatorDecoder.decodeAnyInto(chunk, fallbackMs, origin, out, suffixIdLabels)
+        }
+        return sum
     }
 
     private fun backfillObservedTime(
@@ -531,11 +731,14 @@ object AuctionatorLuaParser {
     }
 
     /**
-     * Single-pass buffered Lua scanner that extracts only Auctionator price tables and scan
-     * timestamps while skipping unrelated top-level assignments and huge compressed string
-     * literals with zero heap allocation.
+     * Single-pass buffered Lua scanner that extracts Auctionator price tables (both plain Lua and
+     * serialized CBOR/compressed blobs) and scan timestamps while skipping unrelated top-level
+     * assignments with bounded heap usage.
      */
-    private class StreamLuaParser(private val reader: Reader) {
+    private class StreamLuaParser(
+        private val reader: Reader,
+        private val decodeUtf8Text: Boolean
+    ) {
         private val buf = CharArray(STREAM_BUFFER_CHARS)
         private var pos = 0
         private var len = 0
@@ -551,6 +754,10 @@ object AuctionatorLuaParser {
         private val historyEntries = linkedMapOf<String, AuctionatorPriceEntry>()
         private var historySkipped = 0
         private val suffixIdLabels = linkedMapOf<String, String>()
+        private val rootSerializedChunks = mutableListOf<ByteArray>()
+        private val realmSerializedBlobs = mutableListOf<ByteArray>()
+        private var serializedBytesBuffered = 0
+        private var serializedBlobAttempted = false
 
         fun parse(): StreamParseOutcome {
             skipWhitespaceAndComments()
@@ -582,6 +789,10 @@ object AuctionatorLuaParser {
                             priceDbSkipped = 0
                             serialized = false
                             dbVersion = null
+                            rootSerializedChunks.clear()
+                            realmSerializedBlobs.clear()
+                            serializedBytesBuffered = 0
+                            serializedBlobAttempted = false
                             if (peek() == '{'.code) {
                                 priceDbSkipped = streamContainerTable(
                                     depth = 0,
@@ -612,9 +823,18 @@ object AuctionatorLuaParser {
                         }
                         SAVEDVARS_KEY -> {
                             if (peek() == '{'.code) {
-                                lastScanMs = streamSavedVarsScanTime()
+                                val ts = streamSavedVarsScanTime()
+                                if (ts != null && (lastScanMs == null || ts > lastScanMs!!)) {
+                                    lastScanMs = ts
+                                }
                             } else {
                                 skipValueEnsuringProgress()
+                            }
+                        }
+                        LAST_SCAN_TIME_KEY -> {
+                            val ts = readScalarValue().asDoubleOrNull()?.let(::normalizeEpochMs)
+                            if (ts != null && (lastScanMs == null || ts > lastScanMs!!)) {
+                                lastScanMs = ts
                             }
                         }
                         else -> skipValueEnsuringProgress()
@@ -628,7 +848,33 @@ object AuctionatorLuaParser {
                 }
             }
 
-            if (serialized) {
+            var decodedSerializedCount = 0
+            if (rootSerializedChunks.isNotEmpty()) {
+                decodedSerializedCount += decodeSerializedChunks(
+                    chunks = rootSerializedChunks,
+                    fallbackMs = lastScanMs,
+                    origin = AuctionatorPriceEntry.ORIGIN_PRICE_DATABASE,
+                    out = priceDbEntries,
+                    suffixIdLabels = suffixIdLabels
+                )
+                rootSerializedChunks.clear()
+            }
+            if (realmSerializedBlobs.isNotEmpty()) {
+                for (blob in realmSerializedBlobs) {
+                    decodedSerializedCount += CborAuctionatorDecoder.decodeAnyInto(
+                        rawBytes = blob,
+                        fallbackMs = lastScanMs,
+                        origin = AuctionatorPriceEntry.ORIGIN_PRICE_DATABASE,
+                        out = priceDbEntries,
+                        suffixIdLabels = suffixIdLabels
+                    )
+                }
+                realmSerializedBlobs.clear()
+            }
+
+            val serializedUnreadable = (serialized || (serializedBlobAttempted && priceDbEntries.isEmpty())) &&
+                decodedSerializedCount == 0
+            if (serializedUnreadable) {
                 priceDbEntries.clear()
                 priceDbSkipped = 0
             }
@@ -655,7 +901,7 @@ object AuctionatorLuaParser {
                 result = AuctionatorParseResult(
                     prices = priceDbEntries,
                     dbVersion = dbVersion,
-                    serializedPriceDatabaseDetected = serialized,
+                    serializedPriceDatabaseDetected = serializedUnreadable,
                     skippedRows = priceDbSkipped + historySkipped,
                     lastScanEpochMs = resolvedLastScanMs,
                     suffixIdLabels = suffixIdLabels
@@ -711,6 +957,11 @@ object AuctionatorLuaParser {
             var bestPriceCopper: Long? = null
             var bestTimeRank = Int.MAX_VALUE
             var bestTimeMs: Long? = null
+            val nestedPositionalChunks = if (!isPriceDbRoot && depth == 1 && origin == AuctionatorPriceEntry.ORIGIN_PRICE_DATABASE) {
+                mutableListOf<ByteArray>()
+            } else {
+                null
+            }
 
             while (peek() >= 0) {
                 skipWhitespaceAndComments()
@@ -766,7 +1017,15 @@ object AuctionatorLuaParser {
                 }
 
                 if (isPositional || keyText == null) {
-                    skipValueEnsuringProgress()
+                    if (isPriceDbRoot && isStringStart(peek())) {
+                        serializedBlobAttempted = true
+                        readSerializedBlobBytes()?.let { if (it.isNotEmpty()) rootSerializedChunks += it }
+                    } else if (nestedPositionalChunks != null && isStringStart(peek())) {
+                        serializedBlobAttempted = true
+                        readSerializedBlobBytes()?.let { if (it.isNotEmpty()) nestedPositionalChunks += it }
+                    } else {
+                        skipValueEnsuringProgress()
+                    }
                     consumeOptionalEntrySeparator()
                     continue
                 }
@@ -781,14 +1040,7 @@ object AuctionatorLuaParser {
                     val isSerialized = (readScalarValue() as? LuaValue.Bool)?.value == true
                     if (isSerialized) {
                         serialized = true
-                        priceDbEntries.clear()
-                        priceDbSkipped = 0
                     }
-                    consumeOptionalEntrySeparator()
-                    continue
-                }
-                if (isPriceDbRoot && serialized) {
-                    skipValueEnsuringProgress()
                     consumeOptionalEntrySeparator()
                     continue
                 }
@@ -812,8 +1064,12 @@ object AuctionatorLuaParser {
                 }
 
                 if (peek() != '{'.code) {
-                    if (!isPriceDbRoot && trimmedKey == "id") {
+                    if (isPriceDbRoot && isStringStart(peek())) {
+                        serializedBlobAttempted = true
+                        readSerializedBlobBytes()?.let { if (it.isNotEmpty()) realmSerializedBlobs += it }
+                    } else if (!isPriceDbRoot && trimmedKey == "id") {
                         legacyIdStr = readScalarValue().asStringOrNull()
+                        localSkipped++
                     } else if (!isPriceDbRoot) {
                         val priceRank = PRICE_FIELDS.indexOf(trimmedKey)
                         val timeRank = if (priceRank < 0) TIME_FIELDS.indexOf(trimmedKey) else -1
@@ -834,10 +1090,11 @@ object AuctionatorLuaParser {
                             }
                             else -> skipValueEnsuringProgress()
                         }
+                        localSkipped++
                     } else {
                         skipValueEnsuringProgress()
+                        localSkipped++
                     }
-                    localSkipped++
                 } else if (depth < MAX_REALM_DEPTH) {
                     childSkipped += streamContainerTable(
                         depth = depth + 1,
@@ -855,6 +1112,23 @@ object AuctionatorLuaParser {
                 }
 
                 consumeOptionalEntrySeparator()
+            }
+
+            if (nestedPositionalChunks != null && nestedPositionalChunks.isNotEmpty()) {
+                if (nestedPositionalChunks.size == 1) {
+                    realmSerializedBlobs += nestedPositionalChunks[0]
+                } else {
+                    val total = nestedPositionalChunks.sumOf { it.size }
+                    if (total <= MAX_SERIALIZED_BLOB_BYTES) {
+                        val combined = ByteArray(total)
+                        var offset = 0
+                        for (chunk in nestedPositionalChunks) {
+                            System.arraycopy(chunk, 0, combined, offset, chunk.size)
+                            offset += chunk.size
+                        }
+                        realmSerializedBlobs += combined
+                    }
+                }
             }
 
             if (!isPriceDbRoot) {
@@ -1159,9 +1433,225 @@ object AuctionatorLuaParser {
             }
         }
 
+        private fun isStringStart(c: Int): Boolean =
+            c == '"'.code || c == '\''.code ||
+                (c == '['.code && (peek2() == '['.code || peek2() == '='.code))
+
+        /**
+         * Reads a potentially multi-MB serialized Lua string into raw bytes (`0x00..0xFF`) up to
+         * the remaining file-wide [MAX_SERIALIZED_BLOB_BYTES] budget; if exceeded, drains the rest
+         * of the string without allocating and returns `null`.
+         */
+        private fun readSerializedBlobBytes(): ByteArray? {
+            val remainingBudget = MAX_SERIALIZED_BLOB_BYTES - serializedBytesBuffered
+            if (remainingBudget <= 0) {
+                skipValueEnsuringProgress()
+                return null
+            }
+            val c = peek()
+            return when {
+                c == '"'.code || c == '\''.code -> readRawBytesQuotedString(remainingBudget)
+                c == '['.code && (peek2() == '['.code || peek2() == '='.code) ->
+                    readRawBytesBracketOrLongString(remainingBudget)
+                else -> {
+                    skipValueEnsuringProgress()
+                    null
+                }
+            }
+        }
+
+        private fun readRawBytesQuotedString(maxBytes: Int): ByteArray? {
+            val quote = next()
+            if (quote < 0) return null
+            val out = ByteArrayOutputStream(256)
+            var overflowed = false
+            fun emitByte(b: Int) {
+                if (overflowed) return
+                if (out.size() >= maxBytes) {
+                    overflowed = true
+                    out.reset()
+                    return
+                }
+                out.write(b and 0xFF)
+            }
+            while (true) {
+                val c = next()
+                if (c < 0 || c == quote) break
+                if (c == '\\'.code) {
+                    val esc = next()
+                    if (esc < 0) break
+                    when (esc) {
+                        'n'.code -> emitByte(0x0A)
+                        'r'.code -> emitByte(0x0D)
+                        't'.code -> emitByte(0x09)
+                        'a'.code -> emitByte(0x07)
+                        'b'.code -> emitByte(0x08)
+                        'f'.code -> emitByte(0x0C)
+                        'v'.code -> emitByte(0x0B)
+                        'z'.code -> {
+                            while (peek() >= 0 && peek().toChar().isWhitespace()) next()
+                        }
+                        'x'.code -> {
+                            val h1 = hexValue(peek())
+                            if (h1 >= 0) {
+                                next()
+                                val h2 = hexValue(peek())
+                                if (h2 >= 0) {
+                                    next()
+                                    emitByte((h1 shl 4) or h2)
+                                } else {
+                                    emitByte(h1)
+                                }
+                            } else {
+                                emitByte('x'.code)
+                            }
+                        }
+                        '\\'.code, '"'.code, '\''.code, '\n'.code, '\r'.code -> emitByte(esc)
+                        in '0'.code..'9'.code -> {
+                            var num = esc - '0'.code
+                            var digits = 1
+                            while (digits < 3 && peek() in '0'.code..'9'.code) {
+                                num = num * 10 + (next() - '0'.code)
+                                digits++
+                            }
+                            emitByte(num)
+                        }
+                        else -> emitByte(esc)
+                    }
+                } else if (c <= 0xFF) {
+                    emitByte(c)
+                } else if (!overflowed) {
+                    val utf8 = c.toChar().toString().toByteArray(Charsets.UTF_8)
+                    for (b in utf8) emitByte(b.toInt())
+                }
+            }
+            if (overflowed) {
+                serializedBytesBuffered = MAX_SERIALIZED_BLOB_BYTES
+                return null
+            }
+            val bytes = out.toByteArray()
+            serializedBytesBuffered += bytes.size
+            return bytes
+        }
+
+        private fun readRawBytesBracketOrLongString(maxBytes: Int): ByteArray? {
+            if (peek() != '['.code) return null
+            next() // '['
+            var level = 0
+            while (peek() == '='.code) {
+                next()
+                level++
+            }
+            if (peek() != '['.code) return null
+            next() // second '['
+            if (peek() == '\r'.code) next()
+            if (peek() == '\n'.code) next()
+            val out = ByteArrayOutputStream(256)
+            var overflowed = false
+            fun emitChar(ch: Int) {
+                if (overflowed) return
+                if (ch <= 0xFF) {
+                    if (out.size() >= maxBytes) {
+                        overflowed = true
+                        out.reset()
+                        return
+                    }
+                    out.write(ch)
+                } else {
+                    val utf8 = ch.toChar().toString().toByteArray(Charsets.UTF_8)
+                    if (out.size() + utf8.size > maxBytes) {
+                        overflowed = true
+                        out.reset()
+                        return
+                    }
+                    out.write(utf8)
+                }
+            }
+            var c = next()
+            while (c >= 0) {
+                if (c == ']'.code) {
+                    var eq = 0
+                    c = next()
+                    while (c == '='.code) {
+                        eq++
+                        c = next()
+                    }
+                    if (eq == level && c == ']'.code) break
+                    emitChar(']'.code)
+                    repeat(eq) { emitChar('='.code) }
+                } else {
+                    emitChar(c)
+                    c = next()
+                }
+            }
+            if (overflowed) {
+                serializedBytesBuffered = MAX_SERIALIZED_BLOB_BYTES
+                return null
+            }
+            val bytes = out.toByteArray()
+            serializedBytesBuffered += bytes.size
+            return bytes
+        }
+
         private fun readBoundedQuotedString(maxChars: Int): String {
             val quote = next()
             if (quote < 0) return ""
+            if (decodeUtf8Text) {
+                val maxBytes = maxChars * 4
+                val out = ByteArrayOutputStream(64)
+                while (true) {
+                    val c = next()
+                    if (c < 0 || c == quote) break
+                    if (c == '\\'.code) {
+                        val esc = next()
+                        if (esc < 0) break
+                        val byteVal: Int? = when (esc) {
+                            'n'.code -> 0x0A
+                            'r'.code -> 0x0D
+                            't'.code -> 0x09
+                            'a'.code -> 0x07
+                            'b'.code -> 0x08
+                            'f'.code -> 0x0C
+                            'v'.code -> 0x0B
+                            'z'.code -> {
+                                while (peek() >= 0 && peek().toChar().isWhitespace()) next()
+                                null
+                            }
+                            'x'.code -> {
+                                val h1 = hexValue(peek())
+                                if (h1 >= 0) {
+                                    next()
+                                    val h2 = hexValue(peek())
+                                    if (h2 >= 0) {
+                                        next()
+                                        (h1 shl 4) or h2
+                                    } else {
+                                        h1
+                                    }
+                                } else {
+                                    'x'.code
+                                }
+                            }
+                            '\\'.code, '"'.code, '\''.code, '\n'.code, '\r'.code -> esc
+                            in '0'.code..'9'.code -> {
+                                var num = esc - '0'.code
+                                var digits = 1
+                                while (digits < 3 && peek() in '0'.code..'9'.code) {
+                                    num = num * 10 + (next() - '0'.code)
+                                    digits++
+                                }
+                                num and 0xFF
+                            }
+                            else -> esc and 0xFF
+                        }
+                        if (byteVal != null && out.size() < maxBytes) out.write(byteVal)
+                    } else if (out.size() < maxBytes) {
+                        out.write(c and 0xFF)
+                    }
+                }
+                val text = String(out.toByteArray(), Charsets.UTF_8)
+                return if (text.length <= maxChars) text else text.substring(0, maxChars)
+            }
             val sb = StringBuilder()
             while (true) {
                 val c = next()
@@ -1169,7 +1659,7 @@ object AuctionatorLuaParser {
                 if (c == '\\'.code) {
                     val esc = next()
                     if (esc < 0) break
-                    val decoded: Char = when (esc) {
+                    val decoded: Char? = when (esc) {
                         'n'.code -> '\n'
                         'r'.code -> '\r'
                         't'.code -> '\t'
@@ -1177,6 +1667,25 @@ object AuctionatorLuaParser {
                         'b'.code -> '\b'
                         'f'.code -> '\u000C'
                         'v'.code -> '\u000B'
+                        'z'.code -> {
+                            while (peek() >= 0 && peek().toChar().isWhitespace()) next()
+                            null
+                        }
+                        'x'.code -> {
+                            val h1 = hexValue(peek())
+                            if (h1 >= 0) {
+                                next()
+                                val h2 = hexValue(peek())
+                                if (h2 >= 0) {
+                                    next()
+                                    ((h1 shl 4) or h2).toChar()
+                                } else {
+                                    h1.toChar()
+                                }
+                            } else {
+                                'x'
+                            }
+                        }
                         '\\'.code, '"'.code, '\''.code, '\n'.code, '\r'.code -> esc.toChar()
                         in '0'.code..'9'.code -> {
                             var num = esc - '0'.code
@@ -1185,16 +1694,23 @@ object AuctionatorLuaParser {
                                 num = num * 10 + (next() - '0'.code)
                                 digits++
                             }
-                            num.toChar()
+                            (num and 0xFF).toChar()
                         }
                         else -> esc.toChar()
                     }
-                    if (sb.length < maxChars) sb.append(decoded)
+                    if (decoded != null && sb.length < maxChars) sb.append(decoded)
                 } else if (sb.length < maxChars) {
                     sb.append(c.toChar())
                 }
             }
             return sb.toString()
+        }
+
+        private fun hexValue(c: Int): Int = when (c) {
+            in '0'.code..'9'.code -> c - '0'.code
+            in 'a'.code..'f'.code -> 10 + (c - 'a'.code)
+            in 'A'.code..'F'.code -> 10 + (c - 'A'.code)
+            else -> -1
         }
 
         private fun skipBracketOrLongString() {
@@ -1429,6 +1945,699 @@ object AuctionatorLuaParser {
             if (!ensure(1)) return -1
             consumedChars++
             return buf[pos++].code
+        }
+    }
+
+    /**
+     * Self-contained, bounded RFC 8949 CBOR reader (with optional Zlib/Deflate and Base64
+     * unwrapping) for modern Auctionator `__dbversion = 8` serialized `AUCTIONATOR_PRICE_DATABASE`
+     * blobs. Walks item maps in-place so multi-MB databases decode without intermediate per-item
+     * map allocations.
+     */
+    private object CborAuctionatorDecoder {
+        private const val MAX_NESTED_BLOB_DEPTH = 2
+        private const val MAX_CBOR_TEXT_BYTES = 1024 * 1024
+
+        fun decodeAnyInto(
+            rawBytes: ByteArray,
+            fallbackMs: Long?,
+            origin: String,
+            out: MutableMap<String, AuctionatorPriceEntry>,
+            suffixIdLabels: MutableMap<String, String>,
+            nestedBlobDepth: Int = 0
+        ): Int {
+            if (rawBytes.isEmpty() || nestedBlobDepth > MAX_NESTED_BLOB_DEPTH) return 0
+
+            // 1. Raw CBOR directly (C_EncodingUtil.SerializeCBOR / LibCBOR).
+            if (looksLikeCborContainer(rawBytes)) {
+                val count = decodeCborInto(rawBytes, fallbackMs, origin, out, suffixIdLabels, nestedBlobDepth)
+                if (count > 0) return count
+            }
+
+            // 2. Zlib-wrapped or raw-Deflate compressed CBOR.
+            tryInflate(rawBytes, nowrap = false)?.let { inflated ->
+                if (looksLikeCborContainer(inflated)) {
+                    val count = decodeCborInto(inflated, fallbackMs, origin, out, suffixIdLabels, nestedBlobDepth)
+                    if (count > 0) return count
+                }
+            }
+            tryInflate(rawBytes, nowrap = true)?.let { inflated ->
+                if (looksLikeCborContainer(inflated)) {
+                    val count = decodeCborInto(inflated, fallbackMs, origin, out, suffixIdLabels, nestedBlobDepth)
+                    if (count > 0) return count
+                }
+            }
+
+            // 3. Base64-encoded CBOR (or Base64 + Zlib/Deflate + CBOR).
+            tryDecodeBase64(rawBytes)?.let { decoded ->
+                if (looksLikeCborContainer(decoded)) {
+                    val count = decodeCborInto(decoded, fallbackMs, origin, out, suffixIdLabels, nestedBlobDepth)
+                    if (count > 0) return count
+                }
+                tryInflate(decoded, nowrap = false)?.let { inflated ->
+                    if (looksLikeCborContainer(inflated)) {
+                        val count = decodeCborInto(inflated, fallbackMs, origin, out, suffixIdLabels, nestedBlobDepth)
+                        if (count > 0) return count
+                    }
+                }
+                tryInflate(decoded, nowrap = true)?.let { inflated ->
+                    if (looksLikeCborContainer(inflated)) {
+                        val count = decodeCborInto(inflated, fallbackMs, origin, out, suffixIdLabels, nestedBlobDepth)
+                        if (count > 0) return count
+                    }
+                }
+            }
+
+            // 4. UTF-8 re-encoded Latin-1 CBOR (e.g. 0xA4 '¤' saved as 0xC2 0xA4).
+            tryUnwrapUtf8Latin1(rawBytes)?.let { latin1 ->
+                if (looksLikeCborContainer(latin1)) {
+                    val count = decodeCborInto(latin1, fallbackMs, origin, out, suffixIdLabels, nestedBlobDepth)
+                    if (count > 0) return count
+                }
+            }
+
+            return 0
+        }
+
+        private fun tryUnwrapUtf8Latin1(input: ByteArray): ByteArray? {
+            if (input.size < 2) return null
+            var hasMultiByte = false
+            val out = ByteArrayOutputStream(input.size)
+            var i = 0
+            while (i < input.size) {
+                val b0 = input[i].toInt() and 0xFF
+                if (b0 < 0x80) {
+                    out.write(b0)
+                    i++
+                } else if ((b0 == 0xC2 || b0 == 0xC3) && i + 1 < input.size) {
+                    val b1 = input[i + 1].toInt() and 0xFF
+                    if ((b1 and 0xC0) != 0x80) return null
+                    val cp = ((b0 and 0x1F) shl 6) or (b1 and 0x3F)
+                    out.write(cp)
+                    hasMultiByte = true
+                    i += 2
+                } else {
+                    return null
+                }
+            }
+            return if (hasMultiByte) out.toByteArray() else null
+        }
+
+        private fun looksLikeCborContainer(bytes: ByteArray): Boolean {
+            if (bytes.isEmpty()) return false
+            val major = (bytes[0].toInt() and 0xFF) ushr 5
+            return major == 5 || major == 4 || major == 6
+        }
+
+        private fun decodeCborInto(
+            bytes: ByteArray,
+            fallbackMs: Long?,
+            origin: String,
+            out: MutableMap<String, AuctionatorPriceEntry>,
+            suffixIdLabels: MutableMap<String, String>,
+            nestedBlobDepth: Int
+        ): Int {
+            return runCatching {
+                val cursor = CborCursor(bytes, fallbackMs, origin, out, suffixIdLabels, nestedBlobDepth)
+                cursor.readRoot()
+            }.getOrDefault(0)
+        }
+
+        private fun tryInflate(input: ByteArray, nowrap: Boolean): ByteArray? {
+            if (input.size < 2) return null
+            if (!nowrap) {
+                val cmf = input[0].toInt() and 0xFF
+                val flg = input[1].toInt() and 0xFF
+                if ((cmf and 0x0F) != 8 || ((cmf shl 8) + flg) % 31 != 0) return null
+            }
+            val inflater = Inflater(nowrap)
+            return try {
+                inflater.setInput(input)
+                val out = ByteArrayOutputStream(minOf(input.size * 2, 64 * 1024))
+                val chunk = ByteArray(8 * 1024)
+                while (!inflater.finished()) {
+                    val n = inflater.inflate(chunk)
+                    if (n > 0) {
+                        if (out.size() + n > MAX_DECOMPRESSED_BLOB_BYTES) return null
+                        out.write(chunk, 0, n)
+                    } else if (inflater.needsInput() || inflater.needsDictionary()) {
+                        break
+                    } else {
+                        break
+                    }
+                }
+                val result = out.toByteArray()
+                result.takeIf { it.isNotEmpty() }
+            } catch (_: Throwable) {
+                null
+            } finally {
+                inflater.end()
+            }
+        }
+
+        private fun tryDecodeBase64(input: ByteArray): ByteArray? {
+            if (input.size < 4) return null
+            val out = ByteArrayOutputStream((input.size * 3) / 4)
+            var accum = 0
+            var bits = 0
+            var seenPadding = false
+            for (raw in input) {
+                val b = raw.toInt() and 0xFF
+                if (b == ' '.code || b == '\n'.code || b == '\r'.code || b == '\t'.code) continue
+                if (b == '='.code) {
+                    seenPadding = true
+                    continue
+                }
+                if (seenPadding) return null
+                val v = when (b) {
+                    in 'A'.code..'Z'.code -> b - 'A'.code
+                    in 'a'.code..'z'.code -> 26 + (b - 'a'.code)
+                    in '0'.code..'9'.code -> 52 + (b - '0'.code)
+                    '+'.code, '-'.code -> 62
+                    '/'.code, '_'.code -> 63
+                    else -> return null
+                }
+                accum = (accum shl 6) or v
+                bits += 6
+                if (bits >= 8) {
+                    bits -= 8
+                    out.write((accum ushr bits) and 0xFF)
+                }
+            }
+            val decoded = out.toByteArray()
+            return decoded.takeIf { it.isNotEmpty() }
+        }
+
+        private class CborCursor(
+            private val bytes: ByteArray,
+            private val fallbackMs: Long?,
+            private val origin: String,
+            private val out: MutableMap<String, AuctionatorPriceEntry>,
+            private val suffixIdLabels: MutableMap<String, String>,
+            private val nestedBlobDepth: Int
+        ) {
+            private var pos = 0
+            private var decodedEntries = 0
+
+            fun readRoot(): Int {
+                skipTags()
+                if (pos >= bytes.size) return 0
+                val major = peekMajor()
+                when (major) {
+                    5 -> readContainerMap(depth = 0, parentKey = null)
+                    4 -> {
+                        val count = readHeaderCount(expectedMajor = 4)
+                        var idx = 0L
+                        while (hasMoreItems(count, idx)) {
+                            skipTags()
+                            if (pos < bytes.size && peekMajor() == 5) {
+                                readContainerMap(depth = 0, parentKey = null)
+                            } else {
+                                skipValue(depth = 0)
+                            }
+                            idx++
+                        }
+                    }
+                    else -> return 0
+                }
+                return decodedEntries
+            }
+
+            private fun readContainerMap(depth: Int, parentKey: String?) {
+                if (depth > MAX_CBOR_DEPTH || pos >= bytes.size) return
+                val count = readHeaderCount(expectedMajor = 5)
+                var legacyIdStr: String? = null
+                var bestPriceRank = Int.MAX_VALUE
+                var bestPriceCopper: Long? = null
+                var bestTimeRank = Int.MAX_VALUE
+                var bestTimeMs: Long? = null
+                var maxDay = -1L
+                var maxLowDay = -1L
+                var maxLowCopper: Long? = null
+                var maxHighDay = -1L
+                var maxHighCopper: Long? = null
+
+                var idx = 0L
+                while (hasMoreItems(count, idx)) {
+                    val rawKey = readKeyString(depth)
+                    if (rawKey == null) {
+                        skipValue(depth + 1)
+                        idx++
+                        continue
+                    }
+                    val trimmedKey = rawKey.trim()
+                    if (trimmedKey.isEmpty() || trimmedKey.startsWith("__") || trimmedKey == "serialized") {
+                        skipValue(depth + 1)
+                        idx++
+                        continue
+                    }
+
+                    val parsedKey = parseItemKey(trimmedKey)
+                    if (parsedKey != null) {
+                        val point = readPricePoint(depth + 1)
+                        if (point != null) {
+                            store(out, parsedKey, point, origin, suffixIdLabels)
+                            decodedEntries++
+                        }
+                        idx++
+                        continue
+                    }
+
+                    skipTags()
+                    val valMajor = if (pos < bytes.size) peekMajor() else -1
+                    if (depth > 0 && trimmedKey == "id" && (valMajor == 2 || valMajor == 3)) {
+                        legacyIdStr = readTextString(depth + 1)
+                    } else if (depth > 0 && (trimmedKey == "l" || trimmedKey == "h" || trimmedKey == "a") && valMajor == 5) {
+                        val dayScan = readDayMap(depth + 1)
+                        if (dayScan.maxDay > maxDay) maxDay = dayScan.maxDay
+                        if (trimmedKey == "l" && dayScan.latestCopper != null && dayScan.latestPriceDay >= maxLowDay) {
+                            maxLowDay = dayScan.latestPriceDay
+                            maxLowCopper = dayScan.latestCopper
+                        }
+                        if (trimmedKey == "h" && dayScan.latestCopper != null && dayScan.latestPriceDay >= maxHighDay) {
+                            maxHighDay = dayScan.latestPriceDay
+                            maxHighCopper = dayScan.latestCopper
+                        }
+                    } else if (valMajor == 5 && depth < MAX_REALM_DEPTH) {
+                        readContainerMap(depth = depth + 1, parentKey = trimmedKey)
+                    } else if ((valMajor == 2 || valMajor == 3) && depth == 0) {
+                        val nestedBytes = readRawBytes(depth + 1)
+                        if (nestedBytes != null && nestedBytes.isNotEmpty()) {
+                            decodedEntries += decodeAnyInto(
+                                rawBytes = nestedBytes,
+                                fallbackMs = fallbackMs,
+                                origin = origin,
+                                out = out,
+                                suffixIdLabels = suffixIdLabels,
+                                nestedBlobDepth = nestedBlobDepth + 1
+                            )
+                        }
+                    } else if (depth > 0) {
+                        val priceRank = PRICE_FIELDS.indexOf(trimmedKey)
+                        val timeRank = if (priceRank < 0) TIME_FIELDS.indexOf(trimmedKey) else -1
+                        when {
+                            priceRank >= 0 -> {
+                                val copper = readNumberOrNull(depth + 1)?.let(::toCopper)
+                                if (copper != null && priceRank < bestPriceRank) {
+                                    bestPriceRank = priceRank
+                                    bestPriceCopper = copper
+                                }
+                            }
+                            timeRank >= 0 -> {
+                                val ts = readNumberOrNull(depth + 1)?.let(::normalizeEpochMs)
+                                if (ts != null && timeRank < bestTimeRank) {
+                                    bestTimeRank = timeRank
+                                    bestTimeMs = ts
+                                }
+                            }
+                            else -> skipValue(depth + 1)
+                        }
+                    } else {
+                        skipValue(depth + 1)
+                    }
+                    idx++
+                }
+
+                if (depth > 0 && legacyIdStr != null) {
+                    val legacyKey = parseLegacyIdKey(legacyIdStr, parentItemName = parentKey)
+                    val resolvedCopper = bestPriceCopper ?: maxLowCopper ?: maxHighCopper
+                    val resolvedTime = bestTimeMs
+                        ?: (if (maxDay >= 0L) dayIndexToEpochMs(maxDay) else null)
+                        ?: fallbackMs
+                    if (legacyKey != null && resolvedCopper != null) {
+                        store(out, legacyKey, PricePoint(resolvedCopper, resolvedTime), origin, suffixIdLabels)
+                        decodedEntries++
+                    }
+                }
+            }
+
+            private fun readPricePoint(depth: Int): PricePoint? {
+                if (depth > MAX_CBOR_DEPTH || pos >= bytes.size) return null
+                skipTags()
+                if (pos >= bytes.size) return null
+                return when (peekMajor()) {
+                    0, 1, 7 -> readNumberOrNull(depth)?.let(::toCopper)?.let { PricePoint(it, fallbackMs) }
+                    2, 3 -> readTextString(depth)?.trim()?.toDoubleOrNull()?.let(::toCopper)?.let { PricePoint(it, fallbackMs) }
+                    4 -> readPostingArrayPrice(depth)
+                    5 -> readItemMapPrice(depth)
+                    else -> {
+                        skipValue(depth)
+                        null
+                    }
+                }
+            }
+
+            private fun readPostingArrayPrice(depth: Int): PricePoint? {
+                val count = readHeaderCount(expectedMajor = 4)
+                val points = mutableListOf<PricePoint>()
+                var idx = 0L
+                while (hasMoreItems(count, idx)) {
+                    skipTags()
+                    if (pos < bytes.size && peekMajor() == 5) {
+                        readItemMapPrice(depth + 1)?.let { points += it }
+                    } else {
+                        skipValue(depth + 1)
+                    }
+                    idx++
+                }
+                if (points.isEmpty()) return null
+                val latest = points.mapNotNull { it.observedAtMs }.maxOrNull()
+                val window = if (latest != null) {
+                    points.filter { (it.observedAtMs ?: 0L) >= latest - LATEST_WINDOW_MS }
+                } else {
+                    points
+                }
+                return window.minWithOrNull(
+                    compareBy<PricePoint> { it.copper }.thenByDescending { it.observedAtMs ?: 0L }
+                )
+            }
+
+            private fun readItemMapPrice(depth: Int): PricePoint? {
+                if (depth > MAX_CBOR_DEPTH || pos >= bytes.size) return null
+                val count = readHeaderCount(expectedMajor = 5)
+                var bestPriceRank = Int.MAX_VALUE
+                var bestPriceCopper: Long? = null
+                var bestTimeRank = Int.MAX_VALUE
+                var bestTimeMs: Long? = null
+                var maxDay = -1L
+                var maxLowDay = -1L
+                var maxLowCopper: Long? = null
+                var maxHighDay = -1L
+                var maxHighCopper: Long? = null
+
+                var idx = 0L
+                while (hasMoreItems(count, idx)) {
+                    val key = readKeyString(depth + 1)?.trim()
+                    if (key == null) {
+                        skipValue(depth + 1)
+                        idx++
+                        continue
+                    }
+                    skipTags()
+                    val valMajor = if (pos < bytes.size) peekMajor() else -1
+                    if ((key == "l" || key == "h" || key == "a") && valMajor == 5) {
+                        val dayScan = readDayMap(depth + 1)
+                        if (dayScan.maxDay > maxDay) maxDay = dayScan.maxDay
+                        if (key == "l" && dayScan.latestCopper != null && dayScan.latestPriceDay >= maxLowDay) {
+                            maxLowDay = dayScan.latestPriceDay
+                            maxLowCopper = dayScan.latestCopper
+                        }
+                        if (key == "h" && dayScan.latestCopper != null && dayScan.latestPriceDay >= maxHighDay) {
+                            maxHighDay = dayScan.latestPriceDay
+                            maxHighCopper = dayScan.latestCopper
+                        }
+                    } else {
+                        val priceRank = PRICE_FIELDS.indexOf(key)
+                        val timeRank = if (priceRank < 0) TIME_FIELDS.indexOf(key) else -1
+                        when {
+                            priceRank >= 0 -> {
+                                val copper = readNumberOrNull(depth + 1)?.let(::toCopper)
+                                if (copper != null && priceRank < bestPriceRank) {
+                                    bestPriceRank = priceRank
+                                    bestPriceCopper = copper
+                                }
+                            }
+                            timeRank >= 0 -> {
+                                val ts = readNumberOrNull(depth + 1)?.let(::normalizeEpochMs)
+                                if (ts != null && timeRank < bestTimeRank) {
+                                    bestTimeRank = timeRank
+                                    bestTimeMs = ts
+                                }
+                            }
+                            else -> skipValue(depth + 1)
+                        }
+                    }
+                    idx++
+                }
+
+                val copper = bestPriceCopper ?: maxLowCopper ?: maxHighCopper ?: return null
+                val observed = bestTimeMs
+                    ?: (if (maxDay >= 0L) dayIndexToEpochMs(maxDay) else null)
+                    ?: fallbackMs
+                return PricePoint(copper, observed)
+            }
+
+            private class DayScanResult(
+                val maxDay: Long,
+                val latestPriceDay: Long,
+                val latestCopper: Long?
+            )
+
+            private fun readDayMap(depth: Int): DayScanResult {
+                if (depth > MAX_CBOR_DEPTH || pos >= bytes.size) return DayScanResult(-1L, -1L, null)
+                val count = readHeaderCount(expectedMajor = 5)
+                var maxDay = -1L
+                var latestPriceDay = -1L
+                var latestCopper: Long? = null
+                var idx = 0L
+                while (hasMoreItems(count, idx)) {
+                    val day = readKeyLong(depth + 1)
+                    val valueNum = readNumberOrNull(depth + 1)
+                    if (day != null && day in 0L..MAX_SCAN_DAY_INDEX) {
+                        if (day > maxDay) maxDay = day
+                        val copper = valueNum?.let(::toCopper)
+                        if (copper != null && day >= latestPriceDay) {
+                            latestPriceDay = day
+                            latestCopper = copper
+                        }
+                    }
+                    idx++
+                }
+                return DayScanResult(maxDay, latestPriceDay, latestCopper)
+            }
+
+            private fun skipTags() {
+                var guard = 0
+                while (pos < bytes.size && peekMajor() == 6 && guard < 8) {
+                    val addl = nextByte() and 0x1F
+                    readUnsignedArg(addl)
+                    guard++
+                }
+            }
+
+            private fun peekMajor(): Int = (bytes[pos].toInt() and 0xFF) ushr 5
+
+            private fun nextByte(): Int {
+                if (pos >= bytes.size) throw IllegalStateException("Unexpected EOF in CBOR")
+                return bytes[pos++].toInt() and 0xFF
+            }
+
+            private fun readHeaderCount(expectedMajor: Int): Long {
+                val b = nextByte()
+                val major = b ushr 5
+                if (major != expectedMajor) throw IllegalStateException("Unexpected CBOR major $major")
+                val addl = b and 0x1F
+                return if (addl == 31) -1L else readUnsignedArg(addl)
+            }
+
+            private fun hasMoreItems(count: Long, index: Long): Boolean {
+                if (pos >= bytes.size) return false
+                if (count < 0L) {
+                    if ((bytes[pos].toInt() and 0xFF) == 0xFF) {
+                        pos++
+                        return false
+                    }
+                    return true
+                }
+                return index < count
+            }
+
+            private fun readUnsignedArg(addl: Int): Long = when {
+                addl < 24 -> addl.toLong()
+                addl == 24 -> nextByte().toLong()
+                addl == 25 -> ((nextByte().toLong() shl 8) or nextByte().toLong())
+                addl == 26 -> {
+                    ((nextByte().toLong() shl 24) or
+                        (nextByte().toLong() shl 16) or
+                        (nextByte().toLong() shl 8) or
+                        nextByte().toLong())
+                }
+                addl == 27 -> {
+                    var v = 0L
+                    repeat(8) { v = (v shl 8) or nextByte().toLong() }
+                    v
+                }
+                else -> throw IllegalStateException("Invalid CBOR additional info: $addl")
+            }
+
+            private fun readKeyString(depth: Int): String? {
+                skipTags()
+                if (pos >= bytes.size) return null
+                return when (peekMajor()) {
+                    2, 3 -> readTextString(depth)
+                    0 -> {
+                        val addl = nextByte() and 0x1F
+                        readUnsignedArg(addl).toString()
+                    }
+                    1 -> {
+                        val addl = nextByte() and 0x1F
+                        (-1L - readUnsignedArg(addl)).toString()
+                    }
+                    else -> {
+                        skipValue(depth)
+                        null
+                    }
+                }
+            }
+
+            private fun readKeyLong(depth: Int): Long? {
+                skipTags()
+                if (pos >= bytes.size) return null
+                return when (peekMajor()) {
+                    0 -> readUnsignedArg(nextByte() and 0x1F)
+                    1 -> -1L - readUnsignedArg(nextByte() and 0x1F)
+                    2, 3 -> readTextString(depth)?.trim()?.toLongOrNull()
+                    7 -> readNumberOrNull(depth)?.takeIf { it.isFinite() }?.toLong()
+                    else -> {
+                        skipValue(depth)
+                        null
+                    }
+                }
+            }
+
+            private fun readNumberOrNull(depth: Int): Double? {
+                skipTags()
+                if (pos >= bytes.size) return null
+                return when (peekMajor()) {
+                    0 -> readUnsignedArg(nextByte() and 0x1F).toDouble()
+                    1 -> (-1L - readUnsignedArg(nextByte() and 0x1F)).toDouble()
+                    2, 3 -> readTextString(depth)?.trim()?.toDoubleOrNull()
+                    7 -> {
+                        val addl = nextByte() and 0x1F
+                        when (addl) {
+                            25 -> halfToDouble(readUnsignedArg(25).toInt())
+                            26 -> java.lang.Float.intBitsToFloat(readUnsignedArg(26).toInt()).toDouble()
+                            27 -> java.lang.Double.longBitsToDouble(readUnsignedArg(27))
+                            24 -> {
+                                nextByte()
+                                null
+                            }
+                            else -> null
+                        }
+                    }
+                    else -> {
+                        skipValue(depth)
+                        null
+                    }
+                }
+            }
+
+            private fun readRawBytes(depth: Int): ByteArray? {
+                if (depth > MAX_CBOR_DEPTH || pos >= bytes.size) return null
+                val b = nextByte()
+                val major = b ushr 5
+                if (major != 2 && major != 3) throw IllegalStateException("Expected string major type")
+                val addl = b and 0x1F
+                if (addl == 31) {
+                    val out = ByteArrayOutputStream(64)
+                    while (pos < bytes.size && (bytes[pos].toInt() and 0xFF) != 0xFF) {
+                        val chunk = readRawBytes(depth + 1) ?: return null
+                        if (out.size() + chunk.size > MAX_SERIALIZED_BLOB_BYTES) return null
+                        out.write(chunk)
+                    }
+                    if (pos < bytes.size) pos++ // 0xFF break
+                    return out.toByteArray()
+                }
+                val length = readUnsignedArg(addl)
+                if (length < 0L || length > (bytes.size - pos).toLong() || length > MAX_SERIALIZED_BLOB_BYTES) {
+                    throw IllegalStateException("Invalid CBOR string length: $length")
+                }
+                val intLen = length.toInt()
+                val slice = bytes.copyOfRange(pos, pos + intLen)
+                pos += intLen
+                return slice
+            }
+
+            private fun readTextString(depth: Int): String? {
+                if (depth > MAX_CBOR_DEPTH || pos >= bytes.size) return null
+                val b = nextByte()
+                val major = b ushr 5
+                if (major != 2 && major != 3) throw IllegalStateException("Expected string major type")
+                val addl = b and 0x1F
+                if (addl == 31) {
+                    val out = ByteArrayOutputStream(64)
+                    while (pos < bytes.size && (bytes[pos].toInt() and 0xFF) != 0xFF) {
+                        val chunk = readRawBytes(depth + 1) ?: return null
+                        if (out.size() + chunk.size <= MAX_CBOR_TEXT_BYTES) {
+                            out.write(chunk)
+                        }
+                    }
+                    if (pos < bytes.size) pos++ // 0xFF break
+                    return String(out.toByteArray(), Charsets.UTF_8)
+                }
+                val length = readUnsignedArg(addl)
+                if (length < 0L || length > (bytes.size - pos).toLong()) {
+                    throw IllegalStateException("Invalid CBOR text length: $length")
+                }
+                val intLen = length.toInt()
+                val start = pos
+                pos += intLen
+                val capped = minOf(intLen, MAX_CBOR_TEXT_BYTES)
+                return String(bytes, start, capped, Charsets.UTF_8)
+            }
+
+            private fun skipValue(depth: Int) {
+                if (depth > MAX_CBOR_DEPTH || pos >= bytes.size) throw IllegalStateException("CBOR depth exceeded")
+                val b = nextByte()
+                val major = b ushr 5
+                val addl = b and 0x1F
+                when (major) {
+                    0, 1 -> readUnsignedArg(addl)
+                    2, 3 -> {
+                        if (addl == 31) {
+                            while (pos < bytes.size && (bytes[pos].toInt() and 0xFF) != 0xFF) {
+                                skipValue(depth + 1)
+                            }
+                            if (pos < bytes.size) pos++
+                        } else {
+                            val length = readUnsignedArg(addl)
+                            if (length < 0L || length > (bytes.size - pos).toLong()) {
+                                throw IllegalStateException("CBOR string out of bounds")
+                            }
+                            pos += length.toInt()
+                        }
+                    }
+                    4 -> {
+                        val count = if (addl == 31) -1L else readUnsignedArg(addl)
+                        var idx = 0L
+                        while (hasMoreItems(count, idx)) {
+                            skipValue(depth + 1)
+                            idx++
+                        }
+                    }
+                    5 -> {
+                        val count = if (addl == 31) -1L else readUnsignedArg(addl)
+                        var idx = 0L
+                        while (hasMoreItems(count, idx)) {
+                            skipValue(depth + 1)
+                            skipValue(depth + 1)
+                            idx++
+                        }
+                    }
+                    6 -> {
+                        readUnsignedArg(addl)
+                        skipValue(depth + 1)
+                    }
+                    7 -> when (addl) {
+                        24 -> nextByte()
+                        25 -> readUnsignedArg(25)
+                        26 -> readUnsignedArg(26)
+                        27 -> readUnsignedArg(27)
+                        else -> Unit
+                    }
+                }
+            }
+
+            private fun halfToDouble(half: Int): Double {
+                val sign = if ((half and 0x8000) != 0) -1.0 else 1.0
+                val exp = (half ushr 10) and 0x1F
+                val mant = half and 0x03FF
+                return when (exp) {
+                    0 -> sign * Math.scalb(mant.toDouble(), -24)
+                    31 -> if (mant == 0) sign * Double.POSITIVE_INFINITY else Double.NaN
+                    else -> sign * Math.scalb((mant + 1024).toDouble(), exp - 25)
+                }
+            }
         }
     }
 }

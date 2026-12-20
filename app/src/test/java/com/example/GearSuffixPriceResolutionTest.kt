@@ -17,9 +17,11 @@ import androidx.compose.ui.test.performScrollToNode
 import com.example.data.AuctionatorLuaParser
 import com.example.data.AuctionatorPriceBook
 import com.example.data.AuctionatorPriceEntry
+import com.example.data.ContentResolverSavedVariablesReader
 import com.example.data.GearPriceMatchPrecision
 import com.example.data.GearPriceResolver
 import com.example.data.GearPriceSource
+import com.example.data.SavedVariablesReadResult
 import com.example.data.UpgradeScanResult
 import com.example.domain.ArmorType
 import com.example.domain.CatalogItem
@@ -47,13 +49,17 @@ import com.example.ui.components.MaruMascotContext
 import com.example.ui.screens.SimScreen
 import com.example.ui.theme.MaruTheme
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
 
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -561,5 +567,240 @@ class GearSuffixPriceResolutionTest {
         assertEquals(GearPriceSource.AHLEDGER, baseResolved.source)
         assertEquals(50_000L, baseResolved.copper)
         assertEquals("AHLedger · 15m ago", baseResolved.formatMetaLabel(nowMs))
+    }
+
+    @Test
+    fun `serialized CBOR AUCTIONATOR_PRICE_DATABASE resolves Blackforge Bonelink and Elegant Gorilla greens to Auctionator suffix`() {
+        val scanDay = ((nowMs - 2L * dayMs) / 1000L - AuctionatorLuaParser.SCAN_DAY_0_EPOCH_SECONDS) / 86_400L
+        val expectedObservedMs = (AuctionatorLuaParser.SCAN_DAY_0_EPOCH_SECONDS + scanDay * 86_400L) * 1000L
+        val testNowMs = expectedObservedMs + 2L * dayMs
+
+        fun cborHeader(major: Int, value: Long): ByteArray {
+            val out = ByteArrayOutputStream(9)
+            val prefix = major shl 5
+            when {
+                value < 24L -> out.write(prefix or value.toInt())
+                value <= 0xFFL -> {
+                    out.write(prefix or 24)
+                    out.write(value.toInt())
+                }
+                value <= 0xFFFFL -> {
+                    out.write(prefix or 25)
+                    out.write((value ushr 8).toInt() and 0xFF)
+                    out.write(value.toInt() and 0xFF)
+                }
+                else -> {
+                    out.write(prefix or 26)
+                    out.write((value ushr 24).toInt() and 0xFF)
+                    out.write((value ushr 16).toInt() and 0xFF)
+                    out.write((value ushr 8).toInt() and 0xFF)
+                    out.write(value.toInt() and 0xFF)
+                }
+            }
+            return out.toByteArray()
+        }
+
+        fun cborUint(v: Long): ByteArray = cborHeader(0, v)
+        fun cborStr(s: String): ByteArray {
+            val raw = s.toByteArray(Charsets.UTF_8)
+            return ByteArrayOutputStream(raw.size + 5).apply {
+                write(cborHeader(3, raw.size.toLong()))
+                write(raw)
+            }.toByteArray()
+        }
+
+        fun cborMap(vararg pairs: Pair<String, ByteArray>): ByteArray =
+            ByteArrayOutputStream().apply {
+                write(cborHeader(5, pairs.size.toLong()))
+                for ((k, v) in pairs) {
+                    write(cborStr(k))
+                    write(v)
+                }
+            }.toByteArray()
+
+        val dayKey = scanDay.toString()
+        val cborPayload = cborMap(
+            "EU Normal_Horde" to cborMap(
+                "4083" to cborMap("m" to cborUint(10_000L), "l" to cborMap(dayKey to cborUint(10_000L))),
+                "gr:4083:of the Gorilla" to cborMap(
+                    "m" to cborUint(45_000L),
+                    "h" to cborMap(dayKey to cborUint(45_000L)),
+                    "l" to cborMap(dayKey to cborUint(45_000L))
+                ),
+                "gr:10279:des Gorillas" to cborMap(
+                    "m" to cborUint(34_000L),
+                    "l" to cborMap(dayKey to cborUint(34_000L))
+                ),
+                "gr:12446:of the Gorilla" to cborMap(
+                    "l" to cborMap(dayKey to cborUint(52_000L)),
+                    "h" to cborMap(dayKey to cborUint(56_000L))
+                ),
+                "70001" to cborMap("m" to cborUint(40_000L), "l" to cborMap(dayKey to cborUint(40_000L)))
+            )
+        )
+
+        val escapedCbor = ByteArrayOutputStream(cborPayload.size * 2).apply {
+            for (raw in cborPayload) {
+                val b = raw.toInt() and 0xFF
+                when (b) {
+                    '\\'.code -> write("\\\\".toByteArray(Charsets.ISO_8859_1))
+                    '"'.code -> write("\\\"".toByteArray(Charsets.ISO_8859_1))
+                    '\n'.code -> write("\\n".toByteArray(Charsets.ISO_8859_1))
+                    '\r'.code -> write("\\r".toByteArray(Charsets.ISO_8859_1))
+                    in 0x00..0x1F, 0x7F -> write(String.format("\\%03d", b).toByteArray(Charsets.ISO_8859_1))
+                    else -> write(b)
+                }
+            }
+        }.toByteArray()
+
+        val luaBytes = ByteArrayOutputStream().apply {
+            write("AUCTIONATOR_PRICE_DATABASE = {\n  [\"__dbversion\"] = 8,\n  \"".toByteArray(Charsets.ISO_8859_1))
+            write(escapedCbor)
+            write("\",\n  [\"serialized\"] = true,\n}\n".toByteArray(Charsets.ISO_8859_1))
+        }.toByteArray()
+
+        val read = ContentResolverSavedVariablesReader.readStreamToSnapshot(
+            inputStream = ByteArrayInputStream(luaBytes),
+            resolvedName = "Auctionator.lua",
+            lastModifiedEpochMs = testNowMs
+        )
+        assertTrue(read is SavedVariablesReadResult.Success)
+        val parsed = (read as SavedVariablesReadResult.Success).snapshot.preParsedAuctionator!!
+        assertFalse(parsed.serializedPriceDatabaseDetected)
+        val book = parsed.toPriceBook(syncedAtMs = testNowMs)
+
+        val ahObservedMs = testNowMs - 58L * minuteMs
+        val market = mapOf(
+            4083 to ahLedgerSnapshot(4083, "Blackforge Gauntlets", 10_000L, ahObservedMs),
+            10279 to ahLedgerSnapshot(10279, "Bonelink Gauntlets", 11_000L, ahObservedMs),
+            12446 to ahLedgerSnapshot(12446, "Elegant Circlet", 12_000L, ahObservedMs),
+            70001 to ahLedgerSnapshot(70001, "Helm of Valor", 50_000L, ahObservedMs)
+        )
+
+        fun suffixOffer(id: Int, name: String) = suffixBootsOffer(itemId = id, ahPriceCopper = market.getValue(id).minBuyoutCopper!!).copy(
+            item = suffixBootsOffer().item.copy(itemId = id, name = name),
+            evaluatedSuffixLabel = "of the Gorilla"
+        )
+
+        val blackforge = GearPriceResolver.resolve(
+            offer = suffixOffer(4083, "Blackforge Gauntlets"),
+            displayItemName = "Blackforge Gauntlets of the Gorilla",
+            marketItems = market,
+            scanObservedMs = ahObservedMs,
+            auctionatorBook = book
+        )!!
+        assertEquals(GearPriceSource.AUCTIONATOR, blackforge.source)
+        assertEquals(GearPriceMatchPrecision.SUFFIX, blackforge.precision)
+        assertEquals(45_000L, blackforge.copper)
+        assertEquals("Auctionator · suffix · 2d ago", blackforge.formatMetaLabel(testNowMs))
+
+        val bonelink = GearPriceResolver.resolve(
+            offer = suffixOffer(10279, "Bonelink Gauntlets"),
+            displayItemName = "Bonelink Gauntlets of the Gorilla",
+            marketItems = market,
+            scanObservedMs = ahObservedMs,
+            auctionatorBook = book
+        )!!
+        assertEquals(GearPriceSource.AUCTIONATOR, bonelink.source)
+        assertEquals(GearPriceMatchPrecision.SUFFIX, bonelink.precision)
+        assertEquals(34_000L, bonelink.copper)
+        assertEquals("Auctionator · suffix · 2d ago", bonelink.formatMetaLabel(testNowMs))
+
+        val elegant = GearPriceResolver.resolve(
+            offer = suffixOffer(12446, "Elegant Circlet"),
+            displayItemName = "Elegant Circlet of the Gorilla",
+            marketItems = market,
+            scanObservedMs = ahObservedMs,
+            auctionatorBook = book
+        )!!
+        assertEquals(GearPriceSource.AUCTIONATOR, elegant.source)
+        assertEquals(GearPriceMatchPrecision.SUFFIX, elegant.precision)
+        assertEquals(52_000L, elegant.copper)
+        assertEquals("Auctionator · suffix · 2d ago", elegant.formatMetaLabel(testNowMs))
+
+        val helm = GearPriceResolver.resolve(
+            offer = baseHelmOffer(70001, 50_000L),
+            marketItems = market,
+            scanObservedMs = ahObservedMs,
+            auctionatorBook = book
+        )!!
+        assertEquals(GearPriceSource.AHLEDGER, helm.source)
+        assertEquals(50_000L, helm.copper)
+        assertEquals("AHLedger · 58m ago", helm.formatMetaLabel(testNowMs))
+    }
+
+    @Test
+    fun `gear tab shows honest diagnostic note when packed v8 PvE Horde has unmapped numeric suffix IDs or undecodable blob`() {
+        val hero = sampleShaman()
+        val boots = suffixBootsOffer(itemId = 4083, ahPriceCopper = 10_000L).copy(
+            item = suffixBootsOffer().item.copy(itemId = 4083, name = "Blackforge Gauntlets"),
+            evaluatedSuffixLabel = "of the Gorilla"
+        )
+        val market = mapOf(
+            4083 to ahLedgerSnapshot(4083, "Blackforge Gauntlets", 10_000L, nowMs - 58L * minuteMs)
+        )
+        val numericOnlyBook = AuctionatorPriceBook(
+            entries = mapOf(
+                "gr:4083:946" to AuctionatorPriceEntry(
+                    key = "gr:4083:946",
+                    itemId = 4083,
+                    unitCopper = 45_000L,
+                    suffix = "946",
+                    observedAtEpochMs = nowMs - 2L * dayMs
+                )
+            ),
+            syncedAtMs = nowMs - 5L * minuteMs,
+            serializedPriceDatabaseDetected = false
+        )
+        val scan = UpgradeScanResult(
+            observed = nowMs - 58L * minuteMs,
+            scored = 0,
+            positive = 0,
+            skipReasons = mapOf("Random suffix / unfixed stats" to 1),
+            offers = emptyList(),
+            refreshFailed = false,
+            allRankedOffers = emptyList(),
+            unverifiedOffers = listOf(boots),
+            profileLabel = "Enhancement · Melee + Shocks"
+        )
+        val config = SimConfig(FightStyle.PATCHWERK, levelingMode = true, leveling = true, bossLevelDelta = 0)
+        val simResult = SimEngine.simulate(hero, config, market)
+
+        composeRule.setContent {
+            MaruTheme(darkTheme = true, activeClass = WowClass.SHAMAN, useClassColor = false) {
+                CompositionLocalProvider(LocalMaruMascot provides MaruMascotContext(WowClass.SHAMAN, true)) {
+                    Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+                        SimScreen(
+                            uiState = MaruUiState(
+                                activeCharacter = hero,
+                                characters = listOf(hero),
+                                simConfig = config,
+                                simResult = simResult,
+                                ahUpgradeScan = scan,
+                                marketItems = market,
+                                auctionatorPriceBook = numericOnlyBook,
+                                isLiveMarketApi = true
+                            ),
+                            listState = LazyListState(),
+                            nowMs = nowMs,
+                            onOpenArmory = {},
+                            onScanAhUpgrades = {}
+                        )
+                    }
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNode(
+            hasTestTag("gear_auctionator_suffix_diagnostic") and
+                hasText("numeric gr: suffix IDs", substring = true),
+            useUnmergedTree = true
+        ).assertIsDisplayed()
+        composeRule.onNodeWithTag("sim_lazy_column").performScrollToNode(hasTestTag("gear_upgrade_card_4083"))
+        composeRule.onNode(
+            hasTestTag("gear_price_source_meta_4083") and hasText("AHLedger · base · 58m ago"),
+            useUnmergedTree = true
+        ).assertIsDisplayed()
     }
 }

@@ -1052,7 +1052,11 @@ internal class GoldController(
                             SavedVariablesImportRouter.detectFormat(snap.content)
                         }
                         val (imported, syncNote) = if (preParsedAuctionator != null) {
-                            importAuctionatorLua(preParsedAuctionator, silent = true) to null
+                            val note = preParsedAuctionator.diagnosticSummary().takeIf {
+                                preParsedAuctionator.serializedPriceDatabaseDetected ||
+                                    preParsedAuctionator.unmappedNumericSuffixCount > 0
+                            }
+                            importAuctionatorLua(preParsedAuctionator, silent = true) to note
                         } else {
                             importSavedVariablesLuaWithNote(snap.content, silent = true)
                         }

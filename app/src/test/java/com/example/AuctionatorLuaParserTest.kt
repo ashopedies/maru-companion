@@ -23,10 +23,12 @@ import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
 import java.io.InputStream
 import java.io.SequenceInputStream
 import java.io.StringReader
 import java.util.Collections
+import java.util.zip.Deflater
 
 class AuctionatorLuaParserTest {
 
@@ -454,5 +456,290 @@ class AuctionatorLuaParserTest {
             remaining -= toWrite
             return toWrite
         }
+    }
+
+    @Test
+    fun `serialized CBOR price database decodes base and random-suffix entries with day timestamps`() {
+        val day2180 = 2180L
+        val expectedDay2180Ms = (AuctionatorLuaParser.SCAN_DAY_0_EPOCH_SECONDS + day2180 * 86_400L) * 1000L
+
+        val cborBytes = buildTestCborMap(
+            "EU Normal_Horde" to buildTestCborMap(
+                "4083" to buildTestCborMap(
+                    "m" to cborUint(11_000L),
+                    "h" to buildTestCborMap("2180" to cborUint(12_000L)),
+                    "l" to buildTestCborMap("2180" to cborUint(11_000L)),
+                    "a" to buildTestCborMap("2180" to cborUint(2L))
+                ),
+                "gr:4083:of the Gorilla" to buildTestCborMap(
+                    "m" to cborUint(45_000L),
+                    "h" to buildTestCborMap("2180" to cborUint(45_000L)),
+                    "l" to buildTestCborMap("2180" to cborUint(45_000L)),
+                    "a" to buildTestCborMap("2180" to cborUint(1L))
+                ),
+                // Missing scalar `m`: should fall back to latest day in `l` and parse German UTF-8 suffix.
+                "gr:10279:des Gorillas" to buildTestCborMap(
+                    "l" to buildTestCborMap("2179" to cborUint(32_000L), "2180" to cborUint(34_000L)),
+                    "h" to buildTestCborMap("2180" to cborUint(38_000L))
+                ),
+                useByteStrings = true
+            ),
+            useByteStrings = false
+        )
+
+        // 1. Raw binary bytes split across positional chunks inside AUCTIONATOR_PRICE_DATABASE with serialized = true.
+        val splitAt = cborBytes.size / 2
+        val rawLuaStream = ByteArrayOutputStream().apply {
+            write("AUCTIONATOR_PRICE_DATABASE = {\n  [\"__dbversion\"] = 8,\n  \"".toByteArray(Charsets.ISO_8859_1))
+            write(luaEscapeRawBytes(cborBytes.copyOfRange(0, splitAt)))
+            write("\",\n  \"".toByteArray(Charsets.ISO_8859_1))
+            write(luaEscapeRawBytes(cborBytes.copyOfRange(splitAt, cborBytes.size)))
+            write("\",\n  [\"serialized\"] = true,\n}\n".toByteArray(Charsets.ISO_8859_1))
+        }.toByteArray()
+
+        val outcome = ContentResolverSavedVariablesReader.readStreamToSnapshot(
+            inputStream = ByteArrayInputStream(rawLuaStream),
+            resolvedName = "Auctionator.lua",
+            lastModifiedEpochMs = 999L
+        )
+        assertTrue(outcome is SavedVariablesReadResult.Success)
+        val parsed = (outcome as SavedVariablesReadResult.Success).snapshot.preParsedAuctionator!!
+        assertFalse(parsed.serializedPriceDatabaseDetected)
+        assertEquals(8, parsed.dbVersion)
+        assertEquals(11_000L, parsed.prices.getValue("4083").unitCopper)
+        assertEquals(expectedDay2180Ms, parsed.prices.getValue("4083").observedAtEpochMs)
+        assertEquals(45_000L, parsed.prices.getValue("gr:4083:of the Gorilla").unitCopper)
+        assertEquals("of the Gorilla", parsed.prices.getValue("gr:4083:of the Gorilla").suffix)
+        assertEquals(expectedDay2180Ms, parsed.prices.getValue("gr:4083:of the Gorilla").observedAtEpochMs)
+        assertEquals(34_000L, parsed.prices.getValue("gr:10279:des Gorillas").unitCopper)
+        assertEquals("des Gorillas", parsed.prices.getValue("gr:10279:des Gorillas").suffix)
+        assertEquals(expectedDay2180Ms, parsed.prices.getValue("gr:10279:des Gorillas").observedAtEpochMs)
+
+        // 2. Per-realm zlib-compressed + Base64-encoded CBOR payload.
+        val deflated = zlibCompress(cborBytes)
+        val base64 = encodeTestBase64(deflated)
+        val realmEncodedLua = """
+            AUCTIONATOR_PRICE_DATABASE = {
+                ["__dbversion"] = 8,
+                ["EU Normal_Horde"] = "$base64",
+                ["serialized"] = true,
+            }
+        """.trimIndent()
+        val parsedB64 = AuctionatorLuaParser.parse(realmEncodedLua)
+        assertFalse(parsedB64.serializedPriceDatabaseDetected)
+        assertEquals(45_000L, parsedB64.prices.getValue("gr:4083:of the Gorilla").unitCopper)
+        assertEquals(34_000L, parsedB64.prices.getValue("gr:10279:des Gorillas").unitCopper)
+    }
+
+    @Test
+    fun `plain v8 price database reads day-indexed l and h tables and AUCTIONATOR_LAST_SCAN_TIME`() {
+        val day2180Ms = (AuctionatorLuaParser.SCAN_DAY_0_EPOCH_SECONDS + 2180L * 86_400L) * 1000L
+        val lua = """
+            AUCTIONATOR_LAST_SCAN_TIME = 1766000000
+            AUCTIONATOR_PRICE_DATABASE = {
+                ["__dbversion"] = 8,
+                ["EU Normal_Horde"] = {
+                    ["gr:4083:of the Gorilla"] = {
+                        m = 45000,
+                        h = { ["2180"] = 48000 },
+                        l = { ["2180"] = 45000 },
+                        a = { ["2180"] = 1 },
+                    },
+                    ["gr:12446:of the Gorilla"] = {
+                        l = { ["2179"] = 50000, ["2180"] = 52000 },
+                        h = { ["2180"] = 55000 },
+                    },
+                    ["2770"] = { m = 150 },
+                },
+            }
+        """.trimIndent()
+
+        val result = AuctionatorLuaParser.parse(lua)
+
+        assertFalse(result.serializedPriceDatabaseDetected)
+        assertEquals(1_766_000_000_000L, result.lastScanEpochMs)
+        assertEquals(45_000L, result.prices.getValue("gr:4083:of the Gorilla").unitCopper)
+        assertEquals(day2180Ms, result.prices.getValue("gr:4083:of the Gorilla").observedAtEpochMs)
+        assertEquals(52_000L, result.prices.getValue("gr:12446:of the Gorilla").unitCopper)
+        assertEquals(day2180Ms, result.prices.getValue("gr:12446:of the Gorilla").observedAtEpochMs)
+        assertEquals(150L, result.prices.getValue("2770").unitCopper)
+        assertEquals(1_766_000_000_000L, result.prices.getValue("2770").observedAtEpochMs)
+    }
+
+    @Test
+    fun `packed v8 PvE Horde single-string CBOR decodes gr suffixId keys and flags undecodable blobs`() {
+        val day2210 = 2210L
+        val expectedDay2210Ms = (AuctionatorLuaParser.SCAN_DAY_0_EPOCH_SECONDS + day2210 * 86_400L) * 1000L
+
+        // Exact real v8 layout: 0xA4 ('¤') 4-entry map with 0x41 byte-string keys Aa, Ah, Am, Al.
+        fun packedV8Entry(minCopper: Long, highCopper: Long, lowCopper: Long, available: Long): ByteArray =
+            buildTestCborMap(
+                "a" to buildTestCborMap(day2210.toString() to cborUint(available), useByteStrings = true),
+                "h" to buildTestCborMap(day2210.toString() to cborUint(highCopper), useByteStrings = true),
+                "m" to cborUint(minCopper),
+                "l" to buildTestCborMap(day2210.toString() to cborUint(lowCopper), useByteStrings = true),
+                useByteStrings = true
+            )
+
+        val pveHordeCbor = buildTestCborMap(
+            "4083" to packedV8Entry(minCopper = 10_000L, highCopper = 12_000L, lowCopper = 10_000L, available = 3L),
+            "gr:4083:946" to packedV8Entry(minCopper = 45_000L, highCopper = 49_000L, lowCopper = 45_000L, available = 1L),
+            "gr:10279:946" to packedV8Entry(minCopper = 34_000L, highCopper = 36_000L, lowCopper = 34_000L, available = 2L),
+            useByteStrings = true
+        )
+        // Confirm the binary fixture contains the exact ¤Aa / Ah / Am / Al byte markers.
+        val latin1Preview = String(pveHordeCbor, Charsets.ISO_8859_1)
+        assertTrue(latin1Preview.contains("\u00A4Aa"))
+        assertTrue(latin1Preview.contains("Ah"))
+        assertTrue(latin1Preview.contains("Am"))
+        assertTrue(latin1Preview.contains("Al"))
+
+        // 1. Real single-string ["PvE Horde"] = "<raw CBOR>" without requiring ["serialized"] = true.
+        val luaBytes = ByteArrayOutputStream().apply {
+            write("AUCTIONATOR_PRICE_DATABASE = {\n  [\"__dbversion\"] = 8,\n  [\"PvE Horde\"] = \"".toByteArray(Charsets.ISO_8859_1))
+            write(luaEscapeRawBytes(pveHordeCbor))
+            write("\",\n}\n".toByteArray(Charsets.ISO_8859_1))
+        }.toByteArray()
+
+        val read = ContentResolverSavedVariablesReader.readStreamToSnapshot(
+            inputStream = ByteArrayInputStream(luaBytes),
+            resolvedName = "Auctionator.lua",
+            lastModifiedEpochMs = 1_766_000_000_000L
+        )
+        assertTrue(read is SavedVariablesReadResult.Success)
+        val parsed = (read as SavedVariablesReadResult.Success).snapshot.preParsedAuctionator!!
+        assertFalse(parsed.serializedPriceDatabaseDetected)
+        assertEquals(8, parsed.dbVersion)
+        assertEquals(10_000L, parsed.prices.getValue("4083").unitCopper)
+        assertEquals(45_000L, parsed.prices.getValue("gr:4083:946").unitCopper)
+        assertEquals("946", parsed.prices.getValue("gr:4083:946").suffix)
+        assertEquals(expectedDay2210Ms, parsed.prices.getValue("gr:4083:946").observedAtEpochMs)
+        assertEquals(34_000L, parsed.prices.getValue("gr:10279:946").unitCopper)
+        assertEquals(2, parsed.unmappedNumericSuffixCount)
+        assertTrue(parsed.diagnosticSummary().contains("numeric suffix ID(s)"))
+
+        // 2. UTF-8 re-encoded Latin-1 bytes (0xC2 0xA4 for '¤') also decode cleanly.
+        val utf8ReencodedLua = ByteArrayOutputStream().apply {
+            val escaped = String(luaEscapeRawBytes(pveHordeCbor), Charsets.ISO_8859_1)
+            write("AUCTIONATOR_PRICE_DATABASE = {\n  [\"__dbversion\"] = 8,\n  [\"PvE Horde\"] = \"".toByteArray(Charsets.UTF_8))
+            write(escaped.toByteArray(Charsets.UTF_8))
+            write("\",\n}\n".toByteArray(Charsets.UTF_8))
+        }.toByteArray()
+        val parsedUtf8 = AuctionatorLuaParser.parse(ByteArrayInputStream(utf8ReencodedLua))
+        assertFalse(parsedUtf8.serializedPriceDatabaseDetected)
+        assertEquals(45_000L, parsedUtf8.prices.getValue("gr:4083:946").unitCopper)
+
+        // 3. Undecodable packed v8 ["PvE Horde"] string without ["serialized"] = true still flags honestly.
+        val corruptLua = """
+            AUCTIONATOR_PRICE_DATABASE = {
+                ["__dbversion"] = 8,
+                ["PvE Horde"] = "corrupt-not-cbor-payload",
+            }
+        """.trimIndent()
+        val corruptParsed = AuctionatorLuaParser.parse(corruptLua)
+        assertTrue(corruptParsed.serializedPriceDatabaseDetected)
+        assertTrue(corruptParsed.prices.isEmpty())
+        assertTrue(corruptParsed.diagnosticSummary().contains("not readable"))
+    }
+
+    private fun cborHeader(major: Int, value: Long): ByteArray {
+        val out = ByteArrayOutputStream(9)
+        val prefix = major shl 5
+        when {
+            value < 24L -> out.write(prefix or value.toInt())
+            value <= 0xFFL -> {
+                out.write(prefix or 24)
+                out.write(value.toInt())
+            }
+            value <= 0xFFFFL -> {
+                out.write(prefix or 25)
+                out.write((value ushr 8).toInt() and 0xFF)
+                out.write(value.toInt() and 0xFF)
+            }
+            else -> {
+                out.write(prefix or 26)
+                out.write((value ushr 24).toInt() and 0xFF)
+                out.write((value ushr 16).toInt() and 0xFF)
+                out.write((value ushr 8).toInt() and 0xFF)
+                out.write(value.toInt() and 0xFF)
+            }
+        }
+        return out.toByteArray()
+    }
+
+    private fun cborUint(value: Long): ByteArray = cborHeader(0, value)
+
+    private fun cborStr(text: String, asByteString: Boolean = false): ByteArray {
+        val raw = text.toByteArray(Charsets.UTF_8)
+        val out = ByteArrayOutputStream(raw.size + 5)
+        out.write(cborHeader(if (asByteString) 2 else 3, raw.size.toLong()))
+        out.write(raw)
+        return out.toByteArray()
+    }
+
+    private fun buildTestCborMap(
+        vararg pairs: Pair<String, ByteArray>,
+        useByteStrings: Boolean = false
+    ): ByteArray {
+        val out = ByteArrayOutputStream()
+        out.write(cborHeader(5, pairs.size.toLong()))
+        for ((k, v) in pairs) {
+            out.write(cborStr(k, asByteString = useByteStrings))
+            out.write(v)
+        }
+        return out.toByteArray()
+    }
+
+    private fun luaEscapeRawBytes(bytes: ByteArray): ByteArray {
+        val out = ByteArrayOutputStream(bytes.size * 2)
+        for (raw in bytes) {
+            val b = raw.toInt() and 0xFF
+            when (b) {
+                '\\'.code -> out.write("\\\\".toByteArray(Charsets.ISO_8859_1))
+                '"'.code -> out.write("\\\"".toByteArray(Charsets.ISO_8859_1))
+                '\n'.code -> out.write("\\n".toByteArray(Charsets.ISO_8859_1))
+                '\r'.code -> out.write("\\r".toByteArray(Charsets.ISO_8859_1))
+                in 0x00..0x1F, 0x7F -> out.write(String.format("\\%03d", b).toByteArray(Charsets.ISO_8859_1))
+                else -> out.write(b) // Leave raw 0x80..0xFF bytes unescaped to exercise raw-byte InputStream preservation.
+            }
+        }
+        return out.toByteArray()
+    }
+
+    private fun zlibCompress(input: ByteArray): ByteArray {
+        val deflater = Deflater()
+        return try {
+            deflater.setInput(input)
+            deflater.finish()
+            val out = ByteArrayOutputStream(input.size)
+            val buf = ByteArray(1024)
+            while (!deflater.finished()) {
+                val n = deflater.deflate(buf)
+                if (n > 0) out.write(buf, 0, n)
+            }
+            out.toByteArray()
+        } finally {
+            deflater.end()
+        }
+    }
+
+    private fun encodeTestBase64(input: ByteArray): String {
+        val alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+        val sb = StringBuilder(((input.size + 2) / 3) * 4)
+        var i = 0
+        while (i < input.size) {
+            val b0 = input[i].toInt() and 0xFF
+            val has1 = i + 1 < input.size
+            val has2 = i + 2 < input.size
+            val b1 = if (has1) input[i + 1].toInt() and 0xFF else 0
+            val b2 = if (has2) input[i + 2].toInt() and 0xFF else 0
+            val triple = (b0 shl 16) or (b1 shl 8) or b2
+            sb.append(alphabet[(triple ushr 18) and 0x3F])
+            sb.append(alphabet[(triple ushr 12) and 0x3F])
+            sb.append(if (has1) alphabet[(triple ushr 6) and 0x3F] else '=')
+            sb.append(if (has2) alphabet[triple and 0x3F] else '=')
+            i += 3
+        }
+        return sb.toString()
     }
 }

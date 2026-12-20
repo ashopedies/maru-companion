@@ -121,6 +121,8 @@ object GearPriceResolver {
         val canonical = RandomSuffixResolver.matchSuffixLabel(candidate)
             ?: RandomSuffixResolver.matchSuffixLabel("of the $candidate")
             ?: RandomSuffixResolver.matchSuffixLabel("of $candidate")
+            ?: RandomSuffixResolver.matchSuffixLabel("des $candidate")
+            ?: RandomSuffixResolver.matchSuffixLabel("der $candidate")
         return (canonical ?: candidate).lowercase(Locale.ROOT)
     }
 

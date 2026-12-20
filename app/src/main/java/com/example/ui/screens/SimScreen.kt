@@ -413,6 +413,34 @@ fun SimScreen(
             }
         }
     }
+    val auctionatorSuffixDiagnosticNote = remember(
+        resolvedAhOffersWithPrices,
+        uiState.auctionatorPriceBook,
+        uiState.marketItems
+    ) {
+        val book = uiState.auctionatorPriceBook ?: return@remember null
+        val fallbackSuffixOffers = resolvedAhOffersWithPrices.filter { (_, resolved) ->
+            resolved != null &&
+                resolved.isSuffixItem &&
+                resolved.source == GearPriceSource.AHLEDGER &&
+                resolved.precision == GearPriceMatchPrecision.BASE
+        }
+        if (fallbackSuffixOffers.isEmpty()) return@remember null
+        if (book.serializedPriceDatabaseDetected) {
+            return@remember "Auctionator packed v8 prices could not be decoded — suffix gear is using AHLedger base prices."
+        }
+        val hasUnmappedNumericForOffers = fallbackSuffixOffers.any { (offer, _) ->
+            val displayName = ItemDisplayResolver.displayOfferName(offer, uiState.marketItems)
+            val suffix = GearPriceResolver.resolveOfferSuffix(offer, displayName)
+            GearPriceResolver.diagnoseSuffixMiss(book, offer.item.itemId, suffix)
+                ?.startsWith("unmapped_numeric_suffix_id:") == true
+        }
+        if (hasUnmappedNumericForOffers) {
+            "Auctionator decoded numeric gr: suffix IDs without item-link names — suffix gear is using AHLedger base prices."
+        } else {
+            null
+        }
+    }
 
     // Combine AH offers (verified + optional random-suffix estimates) + Dungeon/Raid/Quest drops
     val ahBrowserEntries = remember(resolvedAhOffersWithPrices, activeScorer, equippedBySlot, currentHitPct, catalogVersion) {
@@ -881,6 +909,15 @@ fun SimScreen(
                         text = it,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.error
+                    )
+                }
+
+                auctionatorSuffixDiagnosticNote?.let { note ->
+                    Text(
+                        text = note,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.maruColors.volatilityAmber,
+                        modifier = Modifier.testTag("gear_auctionator_suffix_diagnostic")
                     )
                 }
 
