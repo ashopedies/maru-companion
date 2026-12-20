@@ -1525,9 +1525,10 @@ class MakeGoldAndAppearanceTest {
         assertNotNull(mixedWeights)
         val mixedInspection = com.example.domain.GearScore.inspectPoiseWeights(mixedWeights!!)
         assertTrue(mixedInspection.hasUsableWeights)
-        assertEquals(4.0, mixedInspection.mapped.agility, 0.001)
-        assertEquals(25.0, mixedInspection.mapped.critPct, 0.001)
-        assertEquals(5.0, mixedInspection.mapped.weaponDps, 0.001)
+        val mappedStats = mixedInspection.mapped!!.stats
+        assertEquals(4.0, mappedStats.agility, 0.001)
+        assertEquals(25.0, mappedStats.critPct, 0.001)
+        assertEquals(5.0, mappedStats.weaponDps, 0.001)
         assertEquals(listOf("Hit chance from gear and talents now"), mixedInspection.unmappedKeys)
 
         // 3. Domain item score output changes materially between Maru default and Poise weights
@@ -1607,12 +1608,13 @@ class MakeGoldAndAppearanceTest {
                 itemId = candidateRing.itemId,
                 name = candidateRing.name,
                 unitBuyoutCopper = priceCopper,
-                avgCopper = 25_000L,
-                qty = 3,
+                quantity = 3,
+                region = hunter.region,
+                ruleset = hunter.ruleset,
                 observedAtMs = nowMs
             )
         )
-        val scan = com.example.domain.UpgradeScanResult(
+        val scan = com.example.data.UpgradeScanResult(
             observed = nowMs,
             scored = 1,
             positive = 1,
