@@ -788,7 +788,9 @@ class RandomSuffixAndGearFilterTest {
             assertEquals(swap.gainPercent, feedEntry.offer.pctGain, 0.0001)
             assertEquals(swap.equippedScore!!, feedEntry.offer.equippedScore, 0.0001)
             assertEquals(swap.candidateScore!!, feedEntry.offer.candidateScore, 0.0001)
-            assertEquals(swap.gainPerGold!!, feedEntry.ptsPerGold!!, 0.0001)
+            assertNull("Random-suffix feed entry must omit ptsPerGold", feedEntry.ptsPerGold)
+            assertNull("Random-suffix swap comparison must omit gainPerGold", swap.gainPerGold)
+            assertEquals(swap.gainPerGold, feedEntry.ptsPerGold)
         }
     }
 

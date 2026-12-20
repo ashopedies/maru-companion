@@ -2203,7 +2203,11 @@ internal fun buildUpgradeOfferSheetData(
     val resolvedEquippedScore = eval.equippedScore
     val resolvedCandidateScore = eval.candidateScore
     val resolvedGainPercent = eval.gainPercent
-    val resolvedGainPerGold = eval.ptsPerGold
+    val resolvedGainPerGold = if (com.example.domain.GearUpgradeBrowser.isRandomSuffixOffer(offer)) {
+        null
+    } else {
+        eval.ptsPerGold
+    }
     val resolvedProfileLabel = scorer?.profile?.displayName ?: profileLabel.ifBlank { "Character gear profile" }
     val assumptions = character?.let { scorer?.talentDisclosure(it) } ?: scorer?.profile?.assumptionsNote
     val mainReason = if (liveExplanation != null || scorer != null) {
