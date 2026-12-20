@@ -164,9 +164,12 @@ data class PoiseParseResult(
     }
 
     /**
-     * Exact normalized character lookup (never substring/prefix matching).
-     * `"Drug"` never matches `"Drug Freeyth"`; `"Wita"` never matches `"Wita Pargur"`.
-     * Falls back safely to nameless GUID-keyed entries only when class or unique ownership matches.
+     * Character lookup for Poise profiles:
+     * 1. Exact normalized character match (`SavedVariablesIdentity.matchesExactCharacter`).
+     * 2. Safe first-token + matching-class fallback for multi-word Armory names (e.g. Poise key
+     *    `"Drug"` with `SHAMAN` matches `"Drug Freeyth"` `SHAMAN`, never a different class or
+     *    unrelated name, and never when multiple Poise entries match ambiguously).
+     * 3. Nameless GUID-keyed fallback when class or unique ownership matches.
      */
     fun characterFor(hero: ForeverCharacter): PoiseCharacterRecord? =
         characterFor(hero, totalKnownCharacters = 1)
@@ -184,6 +187,8 @@ data class PoiseParseResult(
             )
         }
         if (namedMatch != null) return namedMatch
+
+        matchFirstTokenByClass(targetName = hero.name, targetClass = hero.wowClass)?.let { return it }
 
         val namelessEntries = characters.filter { it.name.isBlank() }
         if (namelessEntries.isEmpty()) return null
@@ -263,10 +268,44 @@ data class PoiseParseResult(
                 targetClass = wowClass
             )
         }
-        if (matches.size <= 1 || normRealm.isEmpty()) return matches.firstOrNull()
-        return matches.firstOrNull { entry ->
-            entry.realmVariants.any { SavedVariablesIdentity.normalizeRealmKey(it) == normRealm }
-        } ?: matches.firstOrNull()
+        if (matches.isNotEmpty()) {
+            if (matches.size == 1 || normRealm.isEmpty()) return matches.first()
+            return matches.firstOrNull { entry ->
+                entry.realmVariants.any { SavedVariablesIdentity.normalizeRealmKey(it) == normRealm }
+            } ?: matches.first()
+        }
+        if (wowClass != null) {
+            return matchFirstTokenByClass(targetName = name, targetClass = wowClass, realm = realm)
+        }
+        return null
+    }
+
+    private fun matchFirstTokenByClass(
+        targetName: String,
+        targetClass: WowClass,
+        realm: String? = null
+    ): PoiseCharacterRecord? {
+        val targetTokens = SavedVariablesIdentity.normalizeCharacterName(targetName.substringBefore('-'))
+            .split(' ')
+            .filter { it.isNotEmpty() }
+        if (targetTokens.size < 2) return null
+        val targetFirstToken = targetTokens.first()
+        val prefixClassMatches = characters.filter { entry ->
+            if (entry.name.isBlank() || entry.wowClass != targetClass) return@filter false
+            val entryTokens = SavedVariablesIdentity.normalizeCharacterName(entry.name)
+                .split(' ')
+                .filter { it.isNotEmpty() }
+            entryTokens.size == 1 && entryTokens.first() == targetFirstToken
+        }
+        if (prefixClassMatches.size == 1) return prefixClassMatches.first()
+        val normRealm = SavedVariablesIdentity.normalizeRealmKey(realm)
+        if (prefixClassMatches.size > 1 && normRealm.isNotEmpty()) {
+            val realmNarrowed = prefixClassMatches.filter { entry ->
+                entry.realmVariants.any { SavedVariablesIdentity.normalizeRealmKey(it) == normRealm }
+            }
+            if (realmNarrowed.size == 1) return realmNarrowed.first()
+        }
+        return null
     }
 
     /** Returns populated stat weights from `PoiseDB.weights` for [character]'s primary scale, or null when empty. */

@@ -777,4 +777,112 @@ class SavedVariablesParsersTest {
         val emptyMatchedDiag = guidSecondHint.diagnosticSummaryFor(shaman, totalKnownCharacters = 2)
         assertTrue(emptyMatchedDiag.contains("PoiseDB.weights is empty"))
     }
+
+    @Test
+    fun poise_matchesFirstNameTokenWithMatchingClass_andRejectsWrongClassOrUnrelatedName() {
+        val poiseLua = """
+            PoiseDB = {
+                ["chars"] = {
+                    ["Samsara"] = {
+                        ["name"] = "Samsara",
+                        ["class"] = "HUNTER",
+                        ["scale"] = "auto",
+                    },
+                    ["Drug"] = {
+                        ["name"] = "Drug",
+                        ["class"] = "SHAMAN",
+                        ["scale"] = "auto",
+                    },
+                    ["Wita"] = {
+                        ["name"] = "Wita",
+                        ["class"] = "PRIEST",
+                        ["scale"] = "Holy",
+                    },
+                },
+                ["weights"] = {
+                    ["auto"] = {
+                        ["Strength"] = 1.9,
+                        ["Agility"] = 1.4,
+                        ["Intellect"] = 1.2,
+                    },
+                },
+            }
+        """.trimIndent()
+
+        val parsed = PoiseLuaParser.parse(poiseLua)
+
+        // First-token + matching class: "Drug" (SHAMAN) matches Armory full name "Drug Freeyth" (SHAMAN)
+        val drugShaman = hero("s1", "Drug Freeyth", WowClass.SHAMAN)
+        val matchedShaman = parsed.characterFor(drugShaman, totalKnownCharacters = 3)
+        assertNotNull("Drug (SHAMAN) must match Drug Freeyth (SHAMAN)", matchedShaman)
+        assertEquals("Drug", matchedShaman!!.name)
+        assertEquals(WowClass.SHAMAN, matchedShaman.wowClass)
+        assertEquals("auto", matchedShaman.scale)
+
+        val snap = PoiseProfileSnapshot(
+            characterId = drugShaman.id,
+            scale = matchedShaman.scale,
+            second = matchedShaman.second,
+            weightsByScale = parsed.resolvedWeightsFor(matchedShaman)
+        )
+        assertEquals("auto", snap.resolvedPrimaryScaleAndWeights("Enhancement")?.first)
+        assertEquals(1.9, snap.primaryWeights()?.get("Strength") ?: 0.0, 0.001)
+
+        // Also matches another character with matching first token + class
+        val witaPriest = hero("p1", "Wita Pargur", WowClass.PRIEST, WowFaction.ALLIANCE)
+        val matchedPriest = parsed.characterFor(witaPriest, totalKnownCharacters = 3)
+        assertNotNull("Wita (PRIEST) must match Wita Pargur (PRIEST)", matchedPriest)
+        assertEquals("Holy", matchedPriest!!.scale)
+
+        // Different class must NOT match even with identical first token
+        val drugWarrior = hero("w1", "Drug Freeyth", WowClass.WARRIOR)
+        assertNull("Drug (SHAMAN) must not match Drug Freeyth (WARRIOR)", parsed.characterFor(drugWarrior, totalKnownCharacters = 3))
+
+        // Unrelated name must NOT match even with same class
+        val otherShaman = hero("s2", "Otherguy Freeyth", WowClass.SHAMAN)
+        assertNull("Drug (SHAMAN) must not match Otherguy Freeyth (SHAMAN)", parsed.characterFor(otherShaman, totalKnownCharacters = 3))
+
+        // Exact full-name match always wins over first-token fallback
+        val exactAndShortLua = """
+            PoiseDB = {
+                ["chars"] = {
+                    ["Drug"] = {
+                        ["name"] = "Drug",
+                        ["class"] = "SHAMAN",
+                        ["scale"] = "auto",
+                    },
+                    ["Drug Freeyth"] = {
+                        ["name"] = "Drug Freeyth",
+                        ["class"] = "SHAMAN",
+                        ["scale"] = "Enhancement",
+                    },
+                },
+                ["weights"] = {},
+            }
+        """.trimIndent()
+        val exactParsed = PoiseLuaParser.parse(exactAndShortLua)
+        assertEquals("Enhancement", exactParsed.characterFor(drugShaman)?.scale)
+
+        // Ambiguous duplicate short-name + same-class entries on different realms must not guess
+        val ambiguousLua = """
+            PoiseDB = {
+                ["chars"] = {
+                    ["Drug-RealmOne"] = {
+                        ["name"] = "Drug",
+                        ["class"] = "SHAMAN",
+                        ["scale"] = "Enhancement",
+                    },
+                    ["Drug-RealmTwo"] = {
+                        ["name"] = "Drug",
+                        ["class"] = "SHAMAN",
+                        ["scale"] = "Elemental",
+                    },
+                },
+                ["weights"] = {},
+            }
+        """.trimIndent()
+        val ambiguousParsed = PoiseLuaParser.parse(ambiguousLua)
+        assertNull("Ambiguous Drug (SHAMAN) entries must not match without realm disambiguation", ambiguousParsed.characterFor(drugShaman))
+        assertEquals("Elemental", ambiguousParsed.characterNamed("Drug Freeyth", WowClass.SHAMAN, realm = "RealmTwo")?.scale)
+    }
 }

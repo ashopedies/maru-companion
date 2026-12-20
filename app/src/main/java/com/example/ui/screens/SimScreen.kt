@@ -1185,23 +1185,38 @@ fun SimScreen(
 
             MaruCard(modifier = Modifier.testTag("gear_weights_card")) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    val matchedPoiseScaleName = if (hasPoiseBadge && poise != null) {
+                        activeScorer.poiseScaleName
+                            ?: poise.scale?.takeIf { it.isNotBlank() }
+                            ?: poise.second?.takeIf { it.isNotBlank() }
+                            ?: poise.weightsByScale.keys.firstOrNull { it.isNotBlank() }
+                    } else {
+                        null
+                    }
+                    val scoringHeaderSubtitle = buildString {
+                        append(if (isLeveling) "Leveling" else "Endgame")
+                        append(" · Lv ${activeChar.level}")
+                        if (matchedPoiseScaleName != null) {
+                            append(" · Poise: $matchedPoiseScaleName (${activeChar.wowClass.displayName})")
+                        }
+                    }
                     SectionHeader(
                         title = "How gear is scored",
-                        subtitle = "${if (isLeveling) "Leveling" else "Endgame"} · Lv ${activeChar.level}"
+                        subtitle = scoringHeaderSubtitle
                     )
                     if (hasPoiseBadge && poise != null) {
                         val badgeLine = if (activeScorer.isPoiseActive) {
                             listOfNotNull(
-                                "Poise active: ${activeScorer.poiseScaleName ?: poise.scale ?: "Synced"}",
+                                "Poise active: ${activeScorer.poiseScaleName ?: poise.scale ?: "Synced"} (${activeChar.wowClass.displayName})",
                                 poise.second?.takeIf { it.isNotBlank() }?.let { "Alt: $it" }
                             ).joinToString(" · ")
                         } else {
                             val baseTag = listOfNotNull(
-                                poise.scale?.takeIf { it.isNotBlank() }?.let { "Poise scale: $it" },
+                                poise.scale?.takeIf { it.isNotBlank() }?.let { "Poise scale: $it (${activeChar.wowClass.displayName})" },
                                 poise.second?.takeIf { it.isNotBlank() }?.let { "Alt: $it" }
                             ).joinToString(" · ").ifBlank {
                                 val scaleNames = poise.weightsByScale.keys.take(2).joinToString(", ")
-                                "Poise weights: $scaleNames"
+                                "Poise weights: $scaleNames (${activeChar.wowClass.displayName})"
                             }
                             "$baseTag · Maru default scoring"
                         }

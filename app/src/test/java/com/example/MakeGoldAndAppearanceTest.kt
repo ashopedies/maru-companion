@@ -1395,9 +1395,12 @@ class MakeGoldAndAppearanceTest {
         composeRule.onNodeWithTag("gear_scoring_source_badge", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithText("Active weights: Poise (Fury)", substring = true, useUnmergedTree = true).assertIsDisplayed()
 
-        // Scroll to "How gear is scored" and verify active footer + comparison panel
+        // Scroll to "How gear is scored" and verify subtitle + active footer + comparison panel
         composeRule.onNodeWithTag("sim_lazy_column").performScrollToKey("gear_score_weights")
-        composeRule.onNodeWithText("Poise active: Fury", substring = true, useUnmergedTree = true)
+        composeRule.onNodeWithText("Endgame · Lv 60 · Poise: Fury (Warrior)", useUnmergedTree = true)
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule.onNodeWithText("Poise active: Fury (Warrior)", substring = true, useUnmergedTree = true)
             .performScrollTo()
             .assertIsDisplayed()
         composeRule.onNodeWithTag("gear_active_scorer_footer", useUnmergedTree = true)
