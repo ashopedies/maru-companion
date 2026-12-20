@@ -237,11 +237,49 @@ internal fun CompactStatCapsSummary(
 internal fun GearSourceAndSortBar(
     sourceFilter: GearUpgradeSourceFilter,
     onSelectSource: (GearUpgradeSourceFilter) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    SingleChoiceSegmentedButtonRow(
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("gear_source_toggle")
+    ) {
+        val sources = GearUpgradeSourceFilter.entries
+        sources.forEachIndexed { idx, source ->
+            SegmentedButton(
+                selected = sourceFilter == source,
+                onClick = { onSelectSource(source) },
+                shape = SegmentedButtonDefaults.itemShape(index = idx, count = sources.size),
+                icon = {},
+                modifier = Modifier.testTag("gear_source_${source.name.lowercase()}")
+            ) {
+                Text(
+                    text = source.label,
+                    style = MaterialTheme.typography.labelMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}
+
+@Composable
+internal fun GearCategorySegmentedRow(
+    categoryFilter: GearCategoryFilter,
+    onSelectCategory: (GearCategoryFilter) -> Unit,
+    sourceFilter: GearUpgradeSourceFilter,
     sortOrder: GearUpgradeSortOrder,
     onSelectSortOrder: (GearUpgradeSortOrder) -> Unit,
     modifier: Modifier = Modifier
 ) {
     var sortMenuExpanded by remember { mutableStateOf(false) }
+    val availableSortOrders = remember(sourceFilter) {
+        GearUpgradeBrowser.availableSortOrders(sourceFilter)
+    }
+    val displayedSortOrder = remember(sourceFilter, sortOrder) {
+        GearUpgradeBrowser.effectiveSortOrder(sourceFilter, sortOrder)
+    }
     Row(
         modifier = modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -250,17 +288,23 @@ internal fun GearSourceAndSortBar(
         SingleChoiceSegmentedButtonRow(
             modifier = Modifier
                 .weight(1f)
-                .testTag("gear_source_toggle")
+                .testTag("gear_category_filters")
         ) {
-            val sources = GearUpgradeSourceFilter.entries
-            sources.forEachIndexed { idx, source ->
+            val categories = GearCategoryFilter.entries
+            categories.forEachIndexed { idx, category ->
                 SegmentedButton(
-                    selected = sourceFilter == source,
-                    onClick = { onSelectSource(source) },
-                    shape = SegmentedButtonDefaults.itemShape(index = idx, count = sources.size),
-                    modifier = Modifier.testTag("gear_source_${source.name.lowercase()}")
+                    selected = categoryFilter == category,
+                    onClick = { onSelectCategory(category) },
+                    shape = SegmentedButtonDefaults.itemShape(index = idx, count = categories.size),
+                    icon = {},
+                    modifier = Modifier.testTag("gear_category_${category.name.lowercase()}")
                 ) {
-                    Text(source.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(
+                        text = category.label,
+                        style = MaterialTheme.typography.labelMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
             }
         }
@@ -287,7 +331,7 @@ internal fun GearSourceAndSortBar(
                         modifier = Modifier.size(16.dp)
                     )
                     Text(
-                        text = sortOrder.label,
+                        text = displayedSortOrder.label,
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onSurface,
@@ -300,13 +344,13 @@ internal fun GearSourceAndSortBar(
                 expanded = sortMenuExpanded,
                 onDismissRequest = { sortMenuExpanded = false }
             ) {
-                GearUpgradeSortOrder.entries.forEach { order ->
+                availableSortOrders.forEach { order ->
                     DropdownMenuItem(
                         text = {
                             Text(
                                 text = order.label,
-                                fontWeight = if (order == sortOrder) FontWeight.Bold else FontWeight.Normal,
-                                color = if (order == sortOrder) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                                fontWeight = if (order == displayedSortOrder) FontWeight.Bold else FontWeight.Normal,
+                                color = if (order == displayedSortOrder) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
                             )
                         },
                         onClick = {
@@ -316,31 +360,6 @@ internal fun GearSourceAndSortBar(
                         modifier = Modifier.testTag("gear_sort_option_${order.name}")
                     )
                 }
-            }
-        }
-    }
-}
-
-@Composable
-internal fun GearCategorySegmentedRow(
-    categoryFilter: GearCategoryFilter,
-    onSelectCategory: (GearCategoryFilter) -> Unit,
-    modifier: Modifier = Modifier
-) {
-    SingleChoiceSegmentedButtonRow(
-        modifier = modifier
-            .fillMaxWidth()
-            .testTag("gear_category_filters")
-    ) {
-        val categories = GearCategoryFilter.entries
-        categories.forEachIndexed { idx, category ->
-            SegmentedButton(
-                selected = categoryFilter == category,
-                onClick = { onSelectCategory(category) },
-                shape = SegmentedButtonDefaults.itemShape(index = idx, count = categories.size),
-                modifier = Modifier.testTag("gear_category_${category.name.lowercase()}")
-            ) {
-                Text(category.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
     }

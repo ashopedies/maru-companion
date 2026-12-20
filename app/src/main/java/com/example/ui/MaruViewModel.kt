@@ -46,6 +46,7 @@ import com.example.domain.FightStyle
 import com.example.domain.ForeverCatalog
 import com.example.domain.ForeverCharacter
 import com.example.domain.GearSlot
+import com.example.domain.GearUpgradeBrowser
 import com.example.domain.ItemPriceHistoryRecord
 import com.example.domain.MakeGoldEngine
 import com.example.domain.MakeGoldFilterState
@@ -53,6 +54,7 @@ import com.example.domain.MarketAlertEngine
 import com.example.domain.MarketAlertSensitivity
 import com.example.domain.MarketItemSnapshot
 import com.example.domain.MaruFontChoice
+import com.example.domain.PriceHistoryPeriod
 import com.example.domain.ProactiveSynthesizer
 import com.example.domain.ResetTimerInfo
 import com.example.domain.SimConfig
@@ -60,6 +62,7 @@ import com.example.domain.SimEngine
 import com.example.domain.SimProfileDoc
 import com.example.domain.SimResult
 import com.example.domain.UpgradeActivity
+import com.example.domain.UpgradeCandidateResult
 import com.example.domain.UserPreferences
 import com.example.domain.WatchSourceKind
 import com.example.domain.WowClass
@@ -648,7 +651,6 @@ class MaruViewModel(
             activeSyndicatorSnapshot = activeChar?.id?.let { personal.syndicatorSnapshots[it] },
             activePoiseSnapshot = activeChar?.id?.let { personal.poiseSnapshots[it] },
             journalatorStatsSnapshot = personal.journalatorStatsSnapshot,
-            auctionatorPriceBook = personal.auctionatorPriceBook,
             marketRadarPrefs = personal.marketRadar,
             watchedItems = personal.watchedItems
         )
@@ -714,7 +716,14 @@ class MaruViewModel(
                 poiseSnapshot = state.activePoiseSnapshot
             )
         } else null
-        val effectiveScan = fullScan ?: fallbackScan
+        val effectiveScan = (fullScan ?: fallbackScan)?.let { scan ->
+            enrichSuffixScanReferencePrices(
+                scan = scan,
+                marketItems = state.marketItems,
+                historyByItem = historyByItem,
+                nowMs = clockMillis()
+            )
+        }
         val finds = filterCampfireGearFinds(
             scan = effectiveScan,
             ignoredItemIds = state.ignoredFindItemIds,
@@ -799,7 +808,6 @@ class MaruViewModel(
                 cloudBackupMetadata = personalStore.state.value.cloudBackup,
                 linkedLuaFiles = personalStore.state.value.linkedLuaFiles,
                 journalatorStatsSnapshot = personalStore.state.value.journalatorStatsSnapshot,
-                auctionatorPriceBook = personalStore.state.value.auctionatorPriceBook,
                 marketRadarPrefs = personalStore.state.value.marketRadar,
                 watchedItems = personalStore.state.value.watchedItems
             )
@@ -1141,6 +1149,50 @@ class MaruViewModel(
 
     suspend fun importPhoneTransferBundleJsonSuspend(rawJson: String): Result<String> =
         backupTransferController.importPhoneTransferBundleJsonSuspend(rawJson)
+
+    private fun enrichSuffixScanReferencePrices(
+        scan: UpgradeScanResult,
+        marketItems: Map<Int, MarketItemSnapshot>,
+        historyByItem: Map<Int, ItemPriceHistoryRecord>,
+        nowMs: Long
+    ): UpgradeScanResult {
+        val cutoffMs = (nowMs - PriceHistoryPeriod.ONE_WEEK.windowMs).coerceAtLeast(0L)
+        fun enrichOffer(offer: UpgradeCandidateResult): UpgradeCandidateResult {
+            if (!GearUpgradeBrowser.isRandomSuffixOffer(offer)) return offer
+            val snap = marketItems[offer.item.itemId]
+            val marketCopper = offer.baseMarketCopper?.takeIf { it > 0L }
+                ?: snap?.marketValueCopper?.takeIf { it > 0L }
+            val avg7dCopper = offer.baseAvg7dCopper?.takeIf { it > 0L }
+                ?: snap?.marketAvg7dCopper?.takeIf { it > 0L }
+            val medianCopper = offer.baseMedianCopper?.takeIf { it > 0L }
+                ?: snap?.marketMedianCopper?.takeIf { it > 0L }
+                ?: historyByItem[offer.item.itemId]
+                    ?.observations
+                    ?.asSequence()
+                    ?.filter { it.observedAtEpochMs >= cutoffMs && it.unitPriceCopper > 0L }
+                    ?.map { it.unitPriceCopper }
+                    ?.sorted()
+                    ?.toList()
+                    ?.takeIf { it.size >= 2 }
+                    ?.let { MarketAlertEngine.medianCopper(it).takeIf { m -> m > 0L } }
+            if (marketCopper == offer.baseMarketCopper &&
+                medianCopper == offer.baseMedianCopper &&
+                avg7dCopper == offer.baseAvg7dCopper
+            ) {
+                return offer
+            }
+            return offer.copy(
+                baseMarketCopper = marketCopper,
+                baseMedianCopper = medianCopper,
+                baseAvg7dCopper = avg7dCopper
+            )
+        }
+        return scan.copy(
+            offers = scan.offers.map(::enrichOffer),
+            allRankedOffers = scan.allRankedOffers.map(::enrichOffer),
+            unverifiedOffers = scan.unverifiedOffers.map(::enrichOffer)
+        )
+    }
 
     // -------------------------------------------------------------------------
     // Repository Error Unwrapping

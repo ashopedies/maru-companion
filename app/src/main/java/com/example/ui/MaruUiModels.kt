@@ -3,7 +3,6 @@ package com.example.ui
 import com.example.data.ArmoryCharacterSearchCandidate
 import com.example.data.ArmoryGuildSearchCandidate
 import com.example.data.ArmoryProfilePreview
-import com.example.data.AuctionatorPriceBook
 import com.example.data.CampfireSync
 import com.example.data.CloudBackupMetadata
 import com.example.data.FollowedGuildRecord
@@ -125,7 +124,6 @@ data class MaruUiState(
     val activeSyndicatorSnapshot: SyndicatorCharacterSnapshot? = null,
     val activePoiseSnapshot: PoiseProfileSnapshot? = null,
     val journalatorStatsSnapshot: JournalatorStatsSnapshot? = null,
-    val auctionatorPriceBook: AuctionatorPriceBook? = null,
     val ahUpgradeScan: com.example.data.UpgradeScanResult? = null,
     val isAhUpgradeScanFromFullIndex: Boolean = false,
     val isScanningAhUpgrades: Boolean = false,

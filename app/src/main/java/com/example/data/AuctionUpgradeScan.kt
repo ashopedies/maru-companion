@@ -1032,7 +1032,9 @@ class AuctionUpgradeScan(
                                             candidateScore = candidateScore,
                                             isRandomSuffixRollEstimate = true,
                                             randomSuffixConfidence = eval.confidence,
-                                            evaluatedSuffixLabel = eval.topRolls.firstOrNull()?.canonicalLabel
+                                            evaluatedSuffixLabel = eval.topRolls.firstOrNull()?.canonicalLabel,
+                                            baseMarketCopper = row.marketValue,
+                                            baseAvg7dCopper = row.avg7d
                                         )
                                     }
                                 }
@@ -1116,7 +1118,9 @@ class AuctionUpgradeScan(
                             ahPriceCopper = price,
                             copperPerDps = null,
                             equippedScore = swap.equippedScore,
-                            candidateScore = swap.candidateScore
+                            candidateScore = swap.candidateScore,
+                            baseMarketCopper = row.marketValue,
+                            baseAvg7dCopper = row.avg7d
                         )
                     }
                 }

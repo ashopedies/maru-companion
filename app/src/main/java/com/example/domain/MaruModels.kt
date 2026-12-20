@@ -415,7 +415,9 @@ data class MarketItemSnapshot(
     val buyWindowMatrix: List<List<Double>> = emptyList(), // 7 days x 6 4-hour blocks (ratio vs weekly mean)
     val bestWindowTip: String? = null,
     val sourceLabel: String,
-    val bidCopper: Long? = null
+    val bidCopper: Long? = null,
+    val marketValueCopper: Long? = null,
+    val marketMedianCopper: Long? = null
 ) {
     val hasObservedQuote: Boolean
         get() = minBuyoutCopper != null &&
@@ -479,7 +481,10 @@ data class UpgradeCandidateResult(
     } else {
         RandomSuffixRollConfidence.CONFIRMED_FIXED_OR_EXPLICIT
     },
-    val evaluatedSuffixLabel: String? = null
+    val evaluatedSuffixLabel: String? = null,
+    val baseMarketCopper: Long? = null,
+    val baseMedianCopper: Long? = null,
+    val baseAvg7dCopper: Long? = null
 ) {
     val gainPercent: Double get() = pctGain
     val isUnverifiedRandomSuffixGuess: Boolean

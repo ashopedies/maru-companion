@@ -4,6 +4,7 @@ import java.util.Locale
 
 enum class GearUpgradeSourceFilter(val label: String) {
     AH("AH"),
+    SUFFIX("Suffix"),
     DUNGEONS("Dungeons"),
     ALL("All")
 }
@@ -43,9 +44,13 @@ data class GearBrowserEntry(
     val gainPercent: Double,
     val isAhOffer: Boolean,
     val dropMeta: GearDropMeta? = null,
-    val ptsPerGold: Double? = offer.ahPriceCopper?.takeIf { it > 0L }?.let { copper ->
-        displayedDelta / (copper / 10_000.0)
-    } ?: offer.gainPerGold,
+    val ptsPerGold: Double? = if (GearUpgradeBrowser.isRandomSuffixOffer(offer)) {
+        null
+    } else {
+        offer.ahPriceCopper?.takeIf { it > 0L }?.let { copper ->
+            displayedDelta / (copper / 10_000.0)
+        } ?: offer.gainPerGold
+    },
     val filterSlot: GearFilterSlot = GearFilterSlot.fromGearSlot(
         slot = offer.item.slot,
         isTwoHanded = offer.item.isTwoHanded || offer.item.weaponType?.isTwoHanded == true
@@ -353,18 +358,94 @@ object GearUpgradeBrowser {
         )
         val isAh = syncedOffer.item.acquireType == ItemAcquireType.AH_BOE ||
             (syncedOffer.ahPriceCopper != null && syncedOffer.ahPriceCopper > 0L)
+        val isSuffix = isAh && isRandomSuffixOffer(syncedOffer)
         return GearBrowserEntry(
             offer = syncedOffer,
             displayedDelta = eval.deltaPoints,
             gainPercent = eval.gainPercent,
             isAhOffer = isAh,
             dropMeta = if (isAh) null else resolveDropMeta(syncedOffer.item),
-            ptsPerGold = eval.ptsPerGold
+            ptsPerGold = if (isSuffix) null else eval.ptsPerGold
         )
     }
 
+    fun isRandomSuffixOffer(offer: UpgradeCandidateResult): Boolean =
+        offer.isRandomSuffixRollEstimate ||
+            !offer.evaluatedSuffixLabel.isNullOrBlank() ||
+            RandomSuffixResolver.splitBaseNameAndSuffix(offer.item.name) != null
+
+    fun isSuffixEntry(entry: GearBrowserEntry): Boolean =
+        entry.isAhOffer && isRandomSuffixOffer(entry.offer)
+
+    fun availableSortOrders(sourceFilter: GearUpgradeSourceFilter): List<GearUpgradeSortOrder> =
+        if (sourceFilter == GearUpgradeSourceFilter.SUFFIX) {
+            listOf(GearUpgradeSortOrder.LARGEST_GAIN, GearUpgradeSortOrder.LOWEST_GOLD)
+        } else {
+            GearUpgradeSortOrder.entries
+        }
+
+    fun effectiveSortOrder(
+        sourceFilter: GearUpgradeSourceFilter,
+        sortOrder: GearUpgradeSortOrder
+    ): GearUpgradeSortOrder = if (
+        sourceFilter == GearUpgradeSourceFilter.SUFFIX &&
+        sortOrder == GearUpgradeSortOrder.BEST_VALUE
+    ) {
+        GearUpgradeSortOrder.LARGEST_GAIN
+    } else {
+        sortOrder
+    }
+
+    internal data class SuffixReferencePrices(
+        val marketCopper: Long?,
+        val medianCopper: Long?,
+        val avg7dCopper: Long?,
+        val minBuyoutCopper: Long?
+    )
+
+    internal fun resolveSuffixReferencePrices(
+        offer: UpgradeCandidateResult,
+        marketItem: MarketItemSnapshot?
+    ): SuffixReferencePrices = SuffixReferencePrices(
+        marketCopper = offer.baseMarketCopper?.takeIf { it > 0L }
+            ?: marketItem?.marketValueCopper?.takeIf { it > 0L },
+        medianCopper = offer.baseMedianCopper?.takeIf { it > 0L }
+            ?: marketItem?.marketMedianCopper?.takeIf { it > 0L },
+        avg7dCopper = offer.baseAvg7dCopper?.takeIf { it > 0L }
+            ?: marketItem?.marketAvg7dCopper?.takeIf { it > 0L },
+        minBuyoutCopper = offer.ahPriceCopper?.takeIf { it > 0L }
+            ?: marketItem?.minBuyoutCopper?.takeIf { it > 0L }
+    )
+
+    internal fun formatSuffixReferencePriceLine(
+        prices: SuffixReferencePrices,
+        quoteAgeLabel: String? = null,
+        formatCopper: (Long) -> String = ::formatGoldCompact
+    ): String? {
+        val parts = buildList {
+            prices.marketCopper?.let { add("Base market: ${formatCopper(it)}") }
+            when {
+                prices.medianCopper != null -> {
+                    val prefix = if (isEmpty()) "Base median: " else "Median: "
+                    add("$prefix${formatCopper(prices.medianCopper)}")
+                }
+                prices.avg7dCopper != null -> {
+                    val prefix = if (isEmpty()) "Base 7d avg: " else "7d avg: "
+                    add("$prefix${formatCopper(prices.avg7dCopper)}")
+                }
+            }
+            if (isEmpty() && prices.minBuyoutCopper != null) {
+                add("Base min buyout: ${formatCopper(prices.minBuyoutCopper)}")
+            }
+        }
+        if (parts.isEmpty()) return null
+        val priceText = parts.joinToString(" · ")
+        return if (!quoteAgeLabel.isNullOrBlank()) "$priceText · $quoteAgeLabel" else priceText
+    }
+
     fun matchesSource(entry: GearBrowserEntry, sourceFilter: GearUpgradeSourceFilter): Boolean = when (sourceFilter) {
-        GearUpgradeSourceFilter.AH -> entry.isAhOffer
+        GearUpgradeSourceFilter.AH -> entry.isAhOffer && !isSuffixEntry(entry)
+        GearUpgradeSourceFilter.SUFFIX -> isSuffixEntry(entry)
         GearUpgradeSourceFilter.DUNGEONS -> !entry.isAhOffer
         GearUpgradeSourceFilter.ALL -> true
     }
@@ -498,6 +579,7 @@ object GearUpgradeBrowser {
         maxTotal: Int = CURATED_UPGRADE_LIMIT,
         maxPerSlot: Int = CURATED_PER_SLOT_LIMIT
     ): List<GearBrowserEntry> {
+        val resolvedSortOrder = effectiveSortOrder(sourceFilter, sortOrder)
         val filtered = entries.filter { entry ->
             isPositiveUpgrade(entry.displayedDelta, entry.gainPercent) &&
                 matchesNonSlotFilters(entry, sourceFilter, categoryFilter, weaponSubtypeFilter, maxGoldFilter, armorTypeFilter) &&
@@ -507,7 +589,7 @@ object GearUpgradeBrowser {
             entries = filtered,
             maxTotal = maxTotal,
             maxPerSlot = maxPerSlot,
-            sortOrder = sortOrder
-        ).sortedWith(entryComparator(sortOrder))
+            sortOrder = resolvedSortOrder
+        ).sortedWith(entryComparator(resolvedSortOrder))
     }
 }

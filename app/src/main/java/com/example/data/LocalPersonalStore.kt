@@ -117,7 +117,6 @@ data class PersonalLocalState(
     val linkedLuaFiles: List<LinkedLuaFile> = emptyList(),
     val syndicatorSnapshots: Map<String, SyndicatorCharacterSnapshot> = emptyMap(),
     val poiseSnapshots: Map<String, PoiseProfileSnapshot> = emptyMap(),
-    val auctionatorPriceBook: AuctionatorPriceBook? = null,
     val journalatorStatsSnapshot: JournalatorStatsSnapshot? = null,
     val marketRadar: MarketRadarPreferences = MarketRadarPreferences(),
     val watchedItems: List<WatchedItemRecord> = emptyList()
@@ -244,7 +243,6 @@ interface PersonalStore {
     fun removeLinkedLuaFile(uriString: String) {}
     fun saveSyndicatorSnapshot(snapshot: SyndicatorCharacterSnapshot) {}
     fun savePoiseProfileSnapshot(snapshot: PoiseProfileSnapshot) {}
-    fun saveAuctionatorPriceBook(book: AuctionatorPriceBook?) {}
     fun saveJournalatorStatsSnapshot(snapshot: JournalatorStatsSnapshot?) {}
     fun updateMarketRadar(transform: (MarketRadarPreferences) -> MarketRadarPreferences) {}
     fun saveWatchedItem(record: WatchedItemRecord) {}
@@ -696,10 +694,6 @@ class InMemoryPersonalStore(
         _state.update { cur ->
             cur.copy(poiseSnapshots = cur.poiseSnapshots + (snapshot.characterId to snapshot))
         }
-    }
-
-    override fun saveAuctionatorPriceBook(book: AuctionatorPriceBook?) {
-        _state.update { cur -> cur.copy(auctionatorPriceBook = book?.takeIf { !it.isEmpty }) }
     }
 
     override fun saveJournalatorStatsSnapshot(snapshot: JournalatorStatsSnapshot?) {
@@ -1315,18 +1309,6 @@ class SharedPreferencesPersonalStore(
             .apply()
     }
 
-    override fun saveAuctionatorPriceBook(book: AuctionatorPriceBook?) {
-        val stored = book?.takeIf { !it.isEmpty }
-        _state.update { cur -> cur.copy(auctionatorPriceBook = stored) }
-        val editor = prefs.edit()
-        if (stored == null) {
-            editor.remove(KEY_AUCTIONATOR_PRICE_BOOK)
-        } else {
-            editor.putString(KEY_AUCTIONATOR_PRICE_BOOK, encodeAuctionatorPriceBookJson(stored))
-        }
-        editor.apply()
-    }
-
     override fun saveJournalatorStatsSnapshot(snapshot: JournalatorStatsSnapshot?) {
         _state.update { cur -> cur.copy(journalatorStatsSnapshot = snapshot) }
         val editor = prefs.edit()
@@ -1677,7 +1659,6 @@ class SharedPreferencesPersonalStore(
             linkedLuaFiles = decodeLinkedLuaFilesJson(prefs.getString(KEY_LINKED_LUA_FILES, null)),
             syndicatorSnapshots = decodeSyndicatorSnapshotsJson(prefs.getString(KEY_SYNDICATOR_SNAPSHOTS, null)),
             poiseSnapshots = decodePoiseSnapshotsJson(prefs.getString(KEY_POISE_SNAPSHOTS, null)),
-            auctionatorPriceBook = decodeAuctionatorPriceBookJson(prefs.getString(KEY_AUCTIONATOR_PRICE_BOOK, null)),
             journalatorStatsSnapshot = decodeJournalatorStatsSnapshotJson(
                 prefs.getString(KEY_JOURNALATOR_STATS_SNAPSHOT, null)
             ),
@@ -2314,77 +2295,6 @@ class SharedPreferencesPersonalStore(
         }.getOrDefault(emptyMap())
     }
 
-    private fun encodeAuctionatorPriceBookJson(book: AuctionatorPriceBook): String {
-        val entries = JSONArray()
-        book.entries.values.forEach { e ->
-            entries.put(
-                JSONObject()
-                    .put("key", e.key)
-                    .put("itemId", e.itemId)
-                    .put("unitCopper", e.unitCopper)
-                    .put("suffix", e.suffix ?: JSONObject.NULL)
-                    .put("itemLevel", e.itemLevel ?: JSONObject.NULL)
-                    .put("observedAtEpochMs", e.observedAtEpochMs ?: JSONObject.NULL)
-                    .put("origin", e.origin)
-            )
-        }
-        val suffixLabelsObj = JSONObject()
-        book.suffixIdLabels.forEach { (id, label) ->
-            if (id.isNotBlank() && label.isNotBlank()) {
-                suffixLabelsObj.put(id, label)
-            }
-        }
-        return JSONObject()
-            .put("syncedAtMs", book.syncedAtMs)
-            .put("serializedPriceDatabaseDetected", book.serializedPriceDatabaseDetected)
-            .put("entries", entries)
-            .put("suffixIdLabels", suffixLabelsObj)
-            .toString()
-    }
-
-    private fun decodeAuctionatorPriceBookJson(raw: String?): AuctionatorPriceBook? {
-        if (raw.isNullOrBlank()) return null
-        return runCatching {
-            val root = JSONObject(raw)
-            val arr = root.optJSONArray("entries") ?: return@runCatching null
-            val out = LinkedHashMap<String, AuctionatorPriceEntry>()
-            for (i in 0 until arr.length()) {
-                val obj = arr.optJSONObject(i) ?: continue
-                val key = obj.optString("key").trim().takeIf { it.isNotEmpty() } ?: continue
-                val itemId = obj.optInt("itemId", 0).takeIf { it > 0 } ?: continue
-                val copper = obj.optLong("unitCopper", 0L).takeIf { it > 0L } ?: continue
-                out[key] = AuctionatorPriceEntry(
-                    key = key,
-                    itemId = itemId,
-                    unitCopper = copper,
-                    suffix = if (obj.isNull("suffix")) null else obj.optString("suffix").takeIf { it.isNotBlank() },
-                    itemLevel = if (obj.isNull("itemLevel")) null else obj.optInt("itemLevel", 0).takeIf { it > 0 },
-                    observedAtEpochMs = if (obj.isNull("observedAtEpochMs")) null else obj.optLong("observedAtEpochMs", 0L).takeIf { it > 0L },
-                    origin = obj.optString("origin").ifBlank { AuctionatorPriceEntry.ORIGIN_PRICE_DATABASE }
-                )
-            }
-            val suffixLabels = LinkedHashMap<String, String>()
-            root.optJSONObject("suffixIdLabels")?.let { obj ->
-                val keys = obj.keys()
-                while (keys.hasNext()) {
-                    val k = keys.next().trim()
-                    val v = obj.optString(k).trim()
-                    if (k.isNotEmpty() && v.isNotEmpty()) suffixLabels[k] = v
-                }
-            }
-            if (out.isEmpty()) {
-                null
-            } else {
-                AuctionatorPriceBook(
-                    entries = out,
-                    syncedAtMs = root.optLong("syncedAtMs", 0L).coerceAtLeast(0L),
-                    serializedPriceDatabaseDetected = root.optBoolean("serializedPriceDatabaseDetected", false),
-                    suffixIdLabels = suffixLabels
-                )
-            }
-        }.getOrNull()
-    }
-
     private fun encodePoiseSnapshotsJson(map: Map<String, PoiseProfileSnapshot>): String {
         val root = JSONObject()
         map.values.forEach { snap ->
@@ -2638,7 +2548,6 @@ class SharedPreferencesPersonalStore(
         private const val KEY_LINKED_LUA_FILES = "linked_lua_files_json"
         private const val KEY_SYNDICATOR_SNAPSHOTS = "syndicator_snapshots_json"
         private const val KEY_POISE_SNAPSHOTS = "poise_snapshots_json"
-    private const val KEY_AUCTIONATOR_PRICE_BOOK = "auctionator_price_book_json"
         private const val KEY_JOURNALATOR_STATS_SNAPSHOT = "journalator_stats_snapshot_json"
         private const val KEY_MARKET_RADAR_PREFS = "market_radar_prefs_json"
         private const val KEY_MAIN_CHARACTER_ID = "roster_main_character_id"

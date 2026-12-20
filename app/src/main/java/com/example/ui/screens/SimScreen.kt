@@ -69,10 +69,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.AuctionUpgradeScan
-import com.example.data.GearPriceMatchPrecision
-import com.example.data.GearPriceResolver
-import com.example.data.GearPriceSource
-import com.example.data.ResolvedGearPrice
 import com.example.data.UpgradeScanResult
 import com.example.data.gearScoreFor
 import com.example.data.isVerifiedAhGearOffer
@@ -382,69 +378,9 @@ fun SimScreen(
         if (includeRandomSuffixBoes) offers + randomSuffixRollOffers else offers
     }
 
-    // Resolve Gear-tab prices (exact-suffix Auctionator > base-only AHLedger for suffix items;
-    // AHLedger > Auctionator for base items) before wrapping so pts/gold & sorting match displayed price.
-    val resolvedAhOffersWithPrices = remember(
-        activeAhOffers,
-        uiState.marketItems,
-        scan?.observed,
-        uiState.auctionatorPriceBook
-    ) {
-        activeAhOffers.map { offer ->
-            val resolved = GearPriceResolver.resolve(
-                offer = offer,
-                displayItemName = ItemDisplayResolver.displayOfferName(offer, uiState.marketItems),
-                marketItems = uiState.marketItems,
-                scanObservedMs = scan?.observed,
-                auctionatorBook = uiState.auctionatorPriceBook
-            )
-            val effectiveOffer = if (resolved != null && resolved.copper != offer.ahPriceCopper) {
-                offer.copy(ahPriceCopper = resolved.copper)
-            } else {
-                offer
-            }
-            effectiveOffer to resolved
-        }
-    }
-    val resolvedPriceByItemId = remember(resolvedAhOffersWithPrices) {
-        buildMap {
-            resolvedAhOffersWithPrices.forEach { (offer, resolved) ->
-                if (resolved != null) put(offer.item.itemId, resolved)
-            }
-        }
-    }
-    val auctionatorSuffixDiagnosticNote = remember(
-        resolvedAhOffersWithPrices,
-        uiState.auctionatorPriceBook,
-        uiState.marketItems
-    ) {
-        val book = uiState.auctionatorPriceBook ?: return@remember null
-        val fallbackSuffixOffers = resolvedAhOffersWithPrices.filter { (_, resolved) ->
-            resolved != null &&
-                resolved.isSuffixItem &&
-                resolved.source == GearPriceSource.AHLEDGER &&
-                resolved.precision == GearPriceMatchPrecision.BASE
-        }
-        if (fallbackSuffixOffers.isEmpty()) return@remember null
-        if (book.serializedPriceDatabaseDetected) {
-            return@remember "Auctionator packed v8 prices could not be decoded — suffix gear is using AHLedger base prices."
-        }
-        val hasUnmappedNumericForOffers = fallbackSuffixOffers.any { (offer, _) ->
-            val displayName = ItemDisplayResolver.displayOfferName(offer, uiState.marketItems)
-            val suffix = GearPriceResolver.resolveOfferSuffix(offer, displayName)
-            GearPriceResolver.diagnoseSuffixMiss(book, offer.item.itemId, suffix)
-                ?.startsWith("unmapped_numeric_suffix_id:") == true
-        }
-        if (hasUnmappedNumericForOffers) {
-            "Auctionator decoded numeric gr: suffix IDs without item-link names — suffix gear is using AHLedger base prices."
-        } else {
-            null
-        }
-    }
-
     // Combine AH offers (verified + optional random-suffix estimates) + Dungeon/Raid/Quest drops
-    val ahBrowserEntries = remember(resolvedAhOffersWithPrices, activeScorer, equippedBySlot, currentHitPct, catalogVersion) {
-        resolvedAhOffersWithPrices.map { (offer, _) ->
+    val ahBrowserEntries = remember(activeAhOffers, activeScorer, equippedBySlot, currentHitPct, catalogVersion) {
+        activeAhOffers.map { offer ->
             GearUpgradeBrowser.wrapAhOffer(
                 offer = offer,
                 scorer = activeScorer,
@@ -479,6 +415,9 @@ fun SimScreen(
     val sortOrder = remember(sortOrderName) {
         GearUpgradeSortOrder.entries.firstOrNull { it.name == sortOrderName } ?: GearUpgradeSortOrder.BEST_VALUE
     }
+    val effectiveSortOrder = remember(sourceFilter, sortOrder) {
+        GearUpgradeBrowser.effectiveSortOrder(sourceFilter, sortOrder)
+    }
     val categoryFilter = remember(categoryFilterName) {
         GearCategoryFilter.entries.firstOrNull { it.name == categoryFilterName } ?: GearCategoryFilter.ALL
     }
@@ -491,13 +430,13 @@ fun SimScreen(
         combinedEntries,
         sourceFilter,
         categoryFilter,
-        sortOrder
+        effectiveSortOrder
     ) {
         GearUpgradeBrowser.filterAndSortEntries(
             entries = combinedEntries,
             sourceFilter = sourceFilter,
             categoryFilter = categoryFilter,
-            sortOrder = sortOrder
+            sortOrder = effectiveSortOrder
         )
     }
     val displayedEntries = remember(
@@ -506,7 +445,7 @@ fun SimScreen(
         sourceFilter,
         categoryFilter,
         focusedSlotFilter,
-        sortOrder
+        effectiveSortOrder
     ) {
         if (focusedSlotFilter == null) {
             baseDisplayedEntries
@@ -516,7 +455,7 @@ fun SimScreen(
                 sourceFilter = sourceFilter,
                 slotFilter = focusedSlotFilter,
                 categoryFilter = categoryFilter,
-                sortOrder = sortOrder
+                sortOrder = effectiveSortOrder
             )
         }
     }
@@ -856,7 +795,7 @@ fun SimScreen(
                                     )
                                 }
                                 Text(
-                                    text = "Sorted by ${sortOrder.label}. Tap any item to inspect & compare stats.",
+                                    text = "Sorted by ${effectiveSortOrder.label}. Tap any item to inspect & compare stats.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.maruColors.mutedText
                                 )
@@ -870,9 +809,21 @@ fun SimScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    if (activeAhOffers.isEmpty() && sourceFilter == GearUpgradeSourceFilter.AH && !loading) {
+                    if (sourceFilter == GearUpgradeSourceFilter.AH &&
+                        activeAhOffers.none { !GearUpgradeBrowser.isRandomSuffixOffer(it) } &&
+                        !loading
+                    ) {
                         Text(
-                            text = "No AH upgrades found among the scored items.",
+                            text = "No fixed-stat AH upgrades found among the scored items.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    } else if (sourceFilter == GearUpgradeSourceFilter.SUFFIX &&
+                        activeAhOffers.none { GearUpgradeBrowser.isRandomSuffixOffer(it) } &&
+                        !loading
+                    ) {
+                        Text(
+                            text = "No random-suffix AH upgrades found among the scored items.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -912,30 +863,27 @@ fun SimScreen(
                     )
                 }
 
-                auctionatorSuffixDiagnosticNote?.let { note ->
-                    Text(
-                        text = note,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.maruColors.volatilityAmber,
-                        modifier = Modifier.testTag("gear_auctionator_suffix_diagnostic")
-                    )
-                }
-
-                // Filter Row 1: Source (AH | Dungeons | All) + Sort
+                // Filter Row 1: Source (AH | Suffix | Dungeons | All)
                 GearSourceAndSortBar(
                     sourceFilter = sourceFilter,
-                    onSelectSource = { sourceFilterName = it.name },
-                    sortOrder = sortOrder,
-                    onSelectSortOrder = { sortOrderName = it.name }
+                    onSelectSource = { nextSource ->
+                        sourceFilterName = nextSource.name
+                        if (nextSource == GearUpgradeSourceFilter.SUFFIX) {
+                            sortOrderName = GearUpgradeSortOrder.LARGEST_GAIN.name
+                        }
+                    }
                 )
 
-                // Filter Row 2: Single clean All | Armor | Weapons category segmented row
+                // Filter Row 2: All | Armor | Weapons category segmented row + Sort
                 GearCategorySegmentedRow(
                     categoryFilter = categoryFilter,
                     onSelectCategory = { nextCategory ->
                         categoryFilterName = nextCategory.name
                         focusedSlotFilterName = null
-                    }
+                    },
+                    sourceFilter = sourceFilter,
+                    sortOrder = effectiveSortOrder,
+                    onSelectSortOrder = { sortOrderName = it.name }
                 )
 
                 if (focusedSlotFilter != null) {
@@ -986,7 +934,7 @@ fun SimScreen(
                                         sourceFilter = sourceFilter,
                                         slotFilter = targetFilterSlot,
                                         categoryFilter = categoryFilter,
-                                        sortOrder = sortOrder
+                                        sortOrder = effectiveSortOrder
                                     ).isNotEmpty()
                                     if (!hasCurrentSourceMatch) {
                                         sourceFilterName = GearUpgradeSourceFilter.ALL.name
@@ -1035,7 +983,6 @@ fun SimScreen(
                 equippedBySlot = equippedBySlot,
                 marketItems = uiState.marketItems,
                 scan = scan,
-                resolvedPrice = if (entry.isAhOffer) resolvedPriceByItemId[entry.offer.item.itemId] else null,
                 nowMs = nowMs,
                 isLiveMarketApi = uiState.isLiveMarketApi,
                 currentHitPct = currentHitPct,
@@ -1055,6 +1002,7 @@ fun SimScreen(
 
         val shouldDisplayNonUpgrades = nonUpgradeVerifiedOffers.isNotEmpty() &&
             sourceFilter != GearUpgradeSourceFilter.DUNGEONS &&
+            sourceFilter != GearUpgradeSourceFilter.SUFFIX &&
             (showNonUpgradeOptions || offers.isEmpty())
         if (shouldDisplayNonUpgrades) {
             item(key = "ah_compare_options_header") {
@@ -1068,76 +1016,54 @@ fun SimScreen(
             }
             items(nonUpgradeVerifiedOffers, key = { "compare_${it.item.itemId}" }) { candidate ->
                 val displayItemName = ItemDisplayResolver.displayOfferName(candidate, uiState.marketItems)
-                val resolvedPrice = GearPriceResolver.resolve(
-                    offer = candidate,
-                    displayItemName = displayItemName,
-                    marketItems = uiState.marketItems,
-                    scanObservedMs = scan?.observed,
-                    auctionatorBook = uiState.auctionatorPriceBook
-                )
-                val effectiveCandidate = if (resolvedPrice != null && resolvedPrice.copper != candidate.ahPriceCopper) {
-                    candidate.copy(ahPriceCopper = resolvedPrice.copper)
-                } else {
-                    candidate
-                }
-                val isCachedAhLedger = scan?.refreshFailed == true || !uiState.isLiveMarketApi
-                val equippedForSlot = equippedBySlot[effectiveCandidate.item.slot]
+                val equippedForSlot = equippedBySlot[candidate.item.slot]
                 val resolvedReplacedName = equippedForSlot
                     ?.let { ItemDisplayResolver.displayName(it, uiState.marketItems) }
-                    ?: effectiveCandidate.currentItemName
-                val hasScore = effectiveCandidate.metricDelta != 0.0 || effectiveCandidate.equippedScore > 0.0 || effectiveCandidate.candidateScore > 0.0
+                    ?: candidate.currentItemName
+                val hasScore = candidate.metricDelta != 0.0 || candidate.equippedScore > 0.0 || candidate.candidateScore > 0.0
                 val signedScoreLabel = if (hasScore) {
-                    val pct = if (effectiveCandidate.gainPercent != 0.0 || effectiveCandidate.equippedScore > 0.0) {
-                        effectiveCandidate.gainPercent
+                    val pct = if (candidate.gainPercent != 0.0 || candidate.equippedScore > 0.0) {
+                        candidate.gainPercent
                     } else {
-                        GearScore.computeGainPercent(effectiveCandidate.equippedScore, effectiveCandidate.candidateScore)
+                        GearScore.computeGainPercent(candidate.equippedScore, candidate.candidateScore)
                     }
                     GearScore.formatGainPercentBadge(pct)
                 } else {
                     "Unscored"
                 }
-                val rowFreshnessCue = resolvedPrice?.formatPriceColumnAge(nowMs, isCachedAhLedger)
-                    ?: run {
-                        val quoteAge = scan?.observed?.takeIf { it > 0L }?.let { formatRelativeAge(it, nowMs) }
-                        when {
-                            scan?.refreshFailed == true -> "Cached · ${quoteAge ?: "saved snapshot"}"
-                            !uiState.isLiveMarketApi && quoteAge != null -> "Cached · $quoteAge"
-                            else -> quoteAge
-                        }
+                val rowFreshnessCue = run {
+                    val quoteAge = scan?.observed?.takeIf { it > 0L }?.let { formatRelativeAge(it, nowMs) }
+                    when {
+                        scan?.refreshFailed == true -> "Cached · ${quoteAge ?: "saved snapshot"}"
+                        !uiState.isLiveMarketApi && quoteAge != null -> "Cached · $quoteAge"
+                        else -> quoteAge
                     }
+                }
                 MaruCard(
                     modifier = Modifier
                         .clickable(onClickLabel = "Compare $displayItemName with equipped") {
-                            inspectedOffer = effectiveCandidate
+                            inspectedOffer = candidate
                         }
-                        .testTag("gear_compare_card_${effectiveCandidate.item.itemId}")
+                        .testTag("gear_compare_card_${candidate.item.itemId}")
                 ) {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         HearthItemSummaryRow(
                             name = displayItemName,
-                            slot = effectiveCandidate.item.slot,
-                            rarity = effectiveCandidate.item.rarity,
+                            slot = candidate.item.slot,
+                            rarity = candidate.item.rarity,
                             subtitle = "Replaces $resolvedReplacedName",
-                            priceCopper = effectiveCandidate.ahPriceCopper,
+                            priceCopper = candidate.ahPriceCopper,
                             marketLabel = "${activeChar.region.code} ${activeChar.ruleset.apiName}",
                             quoteAgeLabel = rowFreshnessCue,
                             pointsDeltaLabel = signedScoreLabel,
                             isVerifiedPositiveDelta = false,
-                            sourceLabel = effectiveCandidate.item.sourceLocation.ifBlank { "Auction House" },
+                            sourceLabel = candidate.item.sourceLocation.ifBlank { "Auction House" },
                             itemLevelLabel = GearUpgradeBrowser.formatItemLevelLabel(
-                                itemId = effectiveCandidate.item.itemId,
-                                fallbackItemLevel = effectiveCandidate.item.itemLevel
+                                itemId = candidate.item.itemId,
+                                fallbackItemLevel = candidate.item.itemLevel
                             ),
-                            itemLevelTag = "gear_item_level_${effectiveCandidate.item.itemId}"
+                            itemLevelTag = "gear_item_level_${candidate.item.itemId}"
                         )
-                        if (resolvedPrice != null) {
-                            GearPriceSourceMetaLine(
-                                resolvedPrice = resolvedPrice,
-                                nowMs = nowMs,
-                                isCachedAhLedger = isCachedAhLedger,
-                                itemId = effectiveCandidate.item.itemId
-                            )
-                        }
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1186,34 +1112,21 @@ fun SimScreen(
             }
             items(unverifiedOffers, key = { "unverified_${it.item.itemId}" }) { upgrade ->
                 val displayItemName = ItemDisplayResolver.displayOfferName(upgrade, uiState.marketItems)
-                val resolvedPrice = GearPriceResolver.resolve(
-                    offer = upgrade,
-                    displayItemName = displayItemName,
-                    marketItems = uiState.marketItems,
-                    scanObservedMs = scan?.observed,
-                    auctionatorBook = uiState.auctionatorPriceBook
-                )
-                val effectiveUpgrade = if (resolvedPrice != null && resolvedPrice.copper != upgrade.ahPriceCopper) {
-                    upgrade.copy(ahPriceCopper = resolvedPrice.copper)
-                } else {
-                    upgrade
-                }
-                val isCachedAhLedger = scan?.refreshFailed == true || !uiState.isLiveMarketApi
-                val equippedForSlot = equippedBySlot[effectiveUpgrade.item.slot]
+                val equippedForSlot = equippedBySlot[upgrade.item.slot]
                 val resolvedReplacedName = equippedForSlot
                     ?.let { ItemDisplayResolver.displayName(it, uiState.marketItems) }
-                    ?: effectiveUpgrade.currentItemName
-                val hasScore = effectiveUpgrade.metricDelta != 0.0 || effectiveUpgrade.equippedScore > 0.0 || effectiveUpgrade.candidateScore > 0.0
-                val unverifiedGainPct = GearScore.computeGainPercent(effectiveUpgrade.equippedScore, effectiveUpgrade.candidateScore)
-                    .let { computed -> if (effectiveUpgrade.gainPercent != 0.0 || effectiveUpgrade.equippedScore > 0.0) effectiveUpgrade.gainPercent else computed }
+                    ?: upgrade.currentItemName
+                val hasScore = upgrade.metricDelta != 0.0 || upgrade.equippedScore > 0.0 || upgrade.candidateScore > 0.0
+                val unverifiedGainPct = GearScore.computeGainPercent(upgrade.equippedScore, upgrade.candidateScore)
+                    .let { computed -> if (upgrade.gainPercent != 0.0 || upgrade.equippedScore > 0.0) upgrade.gainPercent else computed }
                 val scoreSummary = if (hasScore) GearScore.formatGainPercentBadge(unverifiedGainPct) else "Unscored"
                 MaruCard(
                     accentBorder = MaterialTheme.maruColors.volatilityAmber.copy(alpha = 0.55f),
                     modifier = Modifier
                         .clickable(onClickLabel = "Compare $displayItemName with equipped") {
-                            inspectedOffer = effectiveUpgrade
+                            inspectedOffer = upgrade
                         }
-                        .testTag("gear_upgrade_unverified_card_${effectiveUpgrade.item.itemId}")
+                        .testTag("gear_upgrade_unverified_card_${upgrade.item.itemId}")
                 ) {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Row(
@@ -1222,9 +1135,9 @@ fun SimScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = displayItemName.ifBlank { "Item #${effectiveUpgrade.item.itemId}" },
+                                text = displayItemName.ifBlank { "Item #${upgrade.item.itemId}" },
                                 style = MaterialTheme.typography.titleSmall,
-                                color = effectiveUpgrade.item.rarity.color,
+                                color = upgrade.item.rarity.color,
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f)
@@ -1232,7 +1145,7 @@ fun SimScreen(
                             Surface(
                                 shape = RoundedCornerShape(6.dp),
                                 color = MaterialTheme.maruColors.volatilityAmber.copy(alpha = 0.16f),
-                                modifier = Modifier.testTag("gear_offer_verdict_${effectiveUpgrade.item.itemId}")
+                                modifier = Modifier.testTag("gear_offer_verdict_${upgrade.item.itemId}")
                             ) {
                                 Text(
                                     text = "Compare",
@@ -1244,12 +1157,12 @@ fun SimScreen(
                             }
                         }
                         val unverifiedIlvl = GearUpgradeBrowser.formatItemLevelLabel(
-                            itemId = effectiveUpgrade.item.itemId,
-                            fallbackItemLevel = effectiveUpgrade.item.itemLevel
+                            itemId = upgrade.item.itemId,
+                            fallbackItemLevel = upgrade.item.itemLevel
                         )
                         Text(
                             text = listOfNotNull(
-                                effectiveUpgrade.item.slot.label,
+                                upgrade.item.slot.label,
                                 unverifiedIlvl,
                                 "Replaces $resolvedReplacedName"
                             ).joinToString(" · "),
@@ -1257,18 +1170,10 @@ fun SimScreen(
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
-                            text = "$scoreSummary · ${effectiveUpgrade.ahPriceCopper?.let { formatGoldCompact(it) } ?: "No price"} · Unverified quote or stats",
+                            text = "$scoreSummary · ${upgrade.ahPriceCopper?.let { formatGoldCompact(it) } ?: "No price"} · Unverified quote or stats",
                             style = MaterialTheme.typography.bodySmall.copy(fontFamily = maruTabularFontFamily()),
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        if (resolvedPrice != null) {
-                            GearPriceSourceMetaLine(
-                                resolvedPrice = resolvedPrice,
-                                nowMs = nowMs,
-                                isCachedAhLedger = isCachedAhLedger,
-                                itemId = effectiveUpgrade.item.itemId
-                            )
-                        }
                     }
                 }
             }
@@ -1749,34 +1654,6 @@ private fun PlayIntentInlineSelector(
     }
 }
 
-@Composable
-private fun GearPriceSourceMetaLine(
-    resolvedPrice: ResolvedGearPrice,
-    nowMs: Long,
-    isCachedAhLedger: Boolean,
-    itemId: Int,
-    modifier: Modifier = Modifier
-) {
-    val color = when {
-        resolvedPrice.isSuffixItem &&
-            resolvedPrice.precision == GearPriceMatchPrecision.BASE &&
-            resolvedPrice.source == GearPriceSource.AHLEDGER -> MaterialTheme.maruColors.volatilityAmber
-        resolvedPrice.isSuffixItem &&
-            resolvedPrice.precision == GearPriceMatchPrecision.SUFFIX &&
-            resolvedPrice.source == GearPriceSource.AUCTIONATOR -> MaterialTheme.colorScheme.onSurfaceVariant
-        else -> MaterialTheme.maruColors.mutedText
-    }
-    Text(
-        text = resolvedPrice.formatMetaLabel(nowMs = nowMs, isCachedAhLedger = isCachedAhLedger),
-        style = MaterialTheme.typography.labelSmall.copy(fontFamily = maruTabularFontFamily()),
-        fontWeight = if (resolvedPrice.isSuffixItem) FontWeight.Medium else FontWeight.Normal,
-        color = color,
-        maxLines = 2,
-        overflow = TextOverflow.Ellipsis,
-        modifier = modifier.testTag("gear_price_source_meta_$itemId")
-    )
-}
-
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun GearUpgradeEntryCard(
@@ -1785,7 +1662,6 @@ private fun GearUpgradeEntryCard(
     equippedBySlot: Map<com.example.domain.GearSlot, EquippedSlotItem>,
     marketItems: Map<Int, com.example.domain.MarketItemSnapshot>,
     scan: UpgradeScanResult?,
-    resolvedPrice: ResolvedGearPrice?,
     nowMs: Long,
     isLiveMarketApi: Boolean,
     currentHitPct: Double?,
@@ -1796,7 +1672,6 @@ private fun GearUpgradeEntryCard(
     onOpenAhledger: (Int, String) -> Unit
 ) {
     val upgrade = entry.offer
-    val isCachedAhLedger = scan?.refreshFailed == true || !isLiveMarketApi
     val equippedForSlot = equippedBySlot[upgrade.item.slot]
     val displayedDelta = entry.displayedDelta
     val displayedGainPercent = entry.gainPercent
@@ -1824,19 +1699,17 @@ private fun GearUpgradeEntryCard(
                 label = "sim_gain_pct_${upgrade.item.itemId}"
             )
             val rowFreshnessCue = if (entry.isAhOffer) {
-                resolvedPrice?.formatPriceColumnAge(nowMs = nowMs, isCachedAhLedger = isCachedAhLedger)
-                    ?: run {
-                        val quoteAge = scan?.observed?.takeIf { it > 0L }?.let { formatRelativeAge(it, nowMs) }
-                        when {
-                            scan?.refreshFailed == true -> "Cached · ${quoteAge ?: "saved snapshot"}"
-                            !isLiveMarketApi && quoteAge != null -> "Cached · $quoteAge"
-                            else -> quoteAge
-                        }
-                    }
+                val quoteAge = scan?.observed?.takeIf { it > 0L }?.let { formatRelativeAge(it, nowMs) }
+                when {
+                    scan?.refreshFailed == true -> "Cached · ${quoteAge ?: "saved snapshot"}"
+                    !isLiveMarketApi && quoteAge != null -> "Cached · $quoteAge"
+                    else -> quoteAge
+                }
             } else null
             val missingHitCue = currentHitPct == null && upgrade.item.stats.hitPct > 0
             val isRandomEstimate = upgrade.isRandomSuffixRollEstimate
             val isUnverifiedRoll = upgrade.isUnverifiedRandomSuffixGuess
+            val isSuffixEntry = GearUpgradeBrowser.isSuffixEntry(entry)
             val verdictLabel = when {
                 isUnverifiedRoll -> "Unverified roll"
                 isRandomEstimate -> "Check AH roll"
@@ -1850,6 +1723,17 @@ private fun GearUpgradeEntryCard(
                 if (!isRandomEstimate) null
                 else RandomSuffixResolver.parseTopRollsBreakdown(upgrade.longevityLabel)
             }
+            val suffixReferenceLine = remember(upgrade, marketItems, rowFreshnessCue, isSuffixEntry) {
+                if (!isSuffixEntry) null
+                else GearUpgradeBrowser.formatSuffixReferencePriceLine(
+                    prices = GearUpgradeBrowser.resolveSuffixReferencePrices(
+                        offer = upgrade,
+                        marketItem = marketItems[upgrade.item.itemId]
+                    ),
+                    quoteAgeLabel = rowFreshnessCue,
+                    formatCopper = ::formatGoldCompact
+                )
+            }
             HearthItemSummaryRow(
                 name = displayItemName,
                 slot = upgrade.item.slot,
@@ -1859,9 +1743,9 @@ private fun GearUpgradeEntryCard(
                 } else {
                     "${upgrade.item.acquireType.label} · Replaces $resolvedReplacedName"
                 },
-                priceCopper = if (entry.isAhOffer) upgrade.ahPriceCopper else null,
-                marketLabel = if (entry.isAhOffer) "${activeChar.region.code} ${activeChar.ruleset.apiName}" else null,
-                quoteAgeLabel = rowFreshnessCue,
+                priceCopper = if (entry.isAhOffer && !isSuffixEntry) upgrade.ahPriceCopper else null,
+                marketLabel = if (entry.isAhOffer && !isSuffixEntry) "${activeChar.region.code} ${activeChar.ruleset.apiName}" else null,
+                quoteAgeLabel = if (!isSuffixEntry) rowFreshnessCue else null,
                 pointsDeltaLabel = GearScore.formatGainPercentBadge(animatedGainPercent.toDouble()),
                 isVerifiedPositiveDelta = !isRandomEstimate && displayedDelta >= 0.05,
                 sourceLabel = upgrade.item.sourceLocation.ifBlank { if (entry.isAhOffer) "Auction House" else upgrade.item.acquireType.label },
@@ -1869,15 +1753,6 @@ private fun GearUpgradeEntryCard(
                 itemLevelTag = "gear_item_level_${upgrade.item.itemId}",
                 iconSize = 38.dp
             )
-
-            if (entry.isAhOffer && resolvedPrice != null) {
-                GearPriceSourceMetaLine(
-                    resolvedPrice = resolvedPrice,
-                    nowMs = nowMs,
-                    isCachedAhLedger = isCachedAhLedger,
-                    itemId = upgrade.item.itemId
-                )
-            }
 
             rollBreakdown?.let { rolls ->
                 val rollAccent = if (isUnverifiedRoll) {
@@ -1933,6 +1808,20 @@ private fun GearUpgradeEntryCard(
                 }
             }
 
+            if (isSuffixEntry && !suffixReferenceLine.isNullOrBlank()) {
+                Text(
+                    text = suffixReferenceLine,
+                    style = MaterialTheme.typography.labelMedium.copy(fontFamily = maruTabularFontFamily()),
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .padding(top = 2.dp)
+                        .testTag("gear_suffix_reference_price_${upgrade.item.itemId}")
+                )
+            }
+
             val value = entry.ptsPerGold
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -1984,7 +1873,7 @@ private fun GearUpgradeEntryCard(
                         )
                     }
 
-                    if (entry.isAhOffer) {
+                    if (entry.isAhOffer && !isSuffixEntry) {
                         if (value != null && abs(value) >= 0.01) {
                             AnimatedRollUpMetricText(
                                 value = value,
@@ -2005,7 +1894,7 @@ private fun GearUpgradeEntryCard(
                                 modifier = Modifier.align(Alignment.CenterVertically)
                             )
                         }
-                    } else {
+                    } else if (!entry.isAhOffer) {
                         val dropSummary = entry.dropMeta?.summaryBadge()
                             ?: upgrade.item.sourceLocation
                         Text(

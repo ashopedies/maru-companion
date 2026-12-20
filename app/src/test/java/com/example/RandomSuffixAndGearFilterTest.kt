@@ -1306,31 +1306,53 @@ class RandomSuffixAndGearFilterTest {
             GearUpgradeBrowser.wrapAhOffer(offer, scorer, equippedBySlot, currentHit = null)
         }
 
-        // Higher-value / cheaper unverified random-suffix rolls compete on merit instead of being hard-partitioned behind confirmed items
-        val rankedByValue = GearUpgradeBrowser.filterAndSortEntries(
+        // Random-suffix AH items live on the dedicated SUFFIX tab (with ptsPerGold omitted) and are excluded from AH
+        val ahOnly = GearUpgradeBrowser.filterAndSortEntries(
             entries = entries,
             sourceFilter = GearUpgradeSourceFilter.AH,
             categoryFilter = GearCategoryFilter.ALL,
             sortOrder = GearUpgradeSortOrder.BEST_VALUE
         )
         assertEquals(
-            "Cheaper higher-pts/g Royal Boots (50s) should rank ahead of 4g Lordly Armguards under BEST_VALUE",
-            9912,
-            rankedByValue.first().offer.item.itemId
+            "AH tab must only include fixed-stat offers and exclude random-suffix items",
+            listOf(10328),
+            ahOnly.map { it.offer.item.itemId }
         )
+        assertNotNull(ahOnly.single().ptsPerGold)
+
+        val suffixOnly = GearUpgradeBrowser.filterAndSortEntries(
+            entries = entries,
+            sourceFilter = GearUpgradeSourceFilter.SUFFIX,
+            categoryFilter = GearCategoryFilter.ALL,
+            sortOrder = GearUpgradeSortOrder.BEST_VALUE
+        )
+        assertEquals(
+            "Suffix tab must include only the random-suffix AH items",
+            setOf(9912, 10044),
+            suffixOnly.map { it.offer.item.itemId }.toSet()
+        )
+        assertTrue(
+            "Suffix entries must omit ptsPerGold so base-item prices are not presented as value ratios",
+            suffixOnly.all { it.ptsPerGold == null }
+        )
+        assertTrue(
+            "Suffix tab must sort by upgrade gain (LARGEST_GAIN) even if BEST_VALUE is requested",
+            suffixOnly.first().displayedDelta >= suffixOnly.last().displayedDelta
+        )
+
         val rankedByGold = GearUpgradeBrowser.filterAndSortEntries(
             entries = entries,
-            sourceFilter = GearUpgradeSourceFilter.AH,
+            sourceFilter = GearUpgradeSourceFilter.ALL,
             categoryFilter = GearCategoryFilter.ALL,
             sortOrder = GearUpgradeSortOrder.LOWEST_GOLD
         )
         assertEquals(
-            "Cheapest upgrade (50s Royal Boots) should rank #1 under LOWEST_GOLD",
+            "Cheapest upgrade (50s Royal Boots) should rank #1 under ALL + LOWEST_GOLD",
             9912,
             rankedByGold.first().offer.item.itemId
         )
 
-        // Exact ties in value, gain, and price still break in favor of the confirmed item
+        // Exact ties in value, gain, and price still break in favor of the confirmed item under ALL
         val tiedUnverified = GearBrowserEntry(
             offer = unverifiedRoyal.copy(
                 item = unverifiedRoyal.item.copy(itemId = 99120),
@@ -1362,7 +1384,7 @@ class RandomSuffixAndGearFilterTest {
         )) {
             val tieRanked = GearUpgradeBrowser.filterAndSortEntries(
                 entries = listOf(tiedUnverified, tiedConfirmed),
-                sourceFilter = GearUpgradeSourceFilter.AH,
+                sourceFilter = GearUpgradeSourceFilter.ALL,
                 categoryFilter = GearCategoryFilter.ALL,
                 sortOrder = sortOrder
             )

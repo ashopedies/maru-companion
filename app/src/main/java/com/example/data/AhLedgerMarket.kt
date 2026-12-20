@@ -289,7 +289,8 @@ class AhLedgerMarket(
                             observedAtEpochMs = scan.takeIf { it > 0L },
                             isStale = itemStale,
                             sourceLabel = unobservedLabel,
-                            bidCopper = resolvedBidCopper
+                            bidCopper = resolvedBidCopper,
+                            marketValueCopper = currentRow?.marketValue
                         )
                     } else {
                         empty.copy(
@@ -303,7 +304,8 @@ class AhLedgerMarket(
                             isStale = itemStale,
                             isCarriedForward = !observedInCurrentScan,
                             sourceLabel = source,
-                            bidCopper = resolvedBidCopper
+                            bidCopper = resolvedBidCopper,
+                            marketValueCopper = currentRow?.marketValue
                         )
                     }
                 }
