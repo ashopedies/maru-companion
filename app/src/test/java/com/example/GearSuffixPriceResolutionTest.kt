@@ -731,7 +731,7 @@ class GearSuffixPriceResolutionTest {
 
     @Test
     fun `gear tab shows honest diagnostic note when packed v8 PvE Horde has unmapped numeric suffix IDs or undecodable blob`() {
-        val hero = sampleShaman()
+        val hero = testShaman()
         val boots = suffixBootsOffer(itemId = 4083, ahPriceCopper = 10_000L).copy(
             item = suffixBootsOffer().item.copy(itemId = 4083, name = "Blackforge Gauntlets"),
             evaluatedSuffixLabel = "of the Gorilla"
