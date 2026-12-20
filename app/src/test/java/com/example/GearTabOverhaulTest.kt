@@ -363,7 +363,8 @@ class GearTabOverhaulTest {
         assertEquals(13006, curatedGain.first().offer.item.itemId)
         assertTrue(curatedGain.any { it.offer.item.itemId == 91_001 })
 
-        // Curating by BEST_VALUE respects the per-slot cap and sorts unpriced drops after priced AH items
+        // Curating by BEST_VALUE keeps the highest pts/g rings (5.15-5.25 pts/g) under the per-slot cap
+        // and sorts unpriced drops after priced AH items
         val curatedByValue = GearUpgradeBrowser.filterAndSortEntries(
             entries = floodedPool,
             sourceFilter = GearUpgradeSourceFilter.ALL,
@@ -373,7 +374,9 @@ class GearTabOverhaulTest {
         val curatedByValueIds = curatedByValue.map { it.offer.item.itemId }.toSet()
         assertTrue(curatedByValue.size <= GearUpgradeBrowser.CURATED_UPGRADE_LIMIT)
         assertTrue(curatedByValue.count { it.filterSlot == GearFilterSlot.FINGER } <= GearUpgradeBrowser.CURATED_PER_SLOT_LIMIT)
-        assertTrue(1447 in curatedByValueIds)
+        assertEquals(90_025, curatedByValue.first().offer.item.itemId)
+        assertTrue(90_025 in curatedByValueIds && 90_024 in curatedByValueIds && 90_023 in curatedByValueIds)
+        assertFalse("4g ring (3.65 pts/g) should be displaced by top 1g rings (5.15-5.25 pts/g) under BEST_VALUE curation", 1447 in curatedByValueIds)
         assertTrue(13006 in curatedByValueIds)
         assertTrue(91_001 in curatedByValueIds)
         assertNull("Unpriced dungeon drop must not rank ahead of priced AH offers", curatedByValue.last().offer.ahPriceCopper)
