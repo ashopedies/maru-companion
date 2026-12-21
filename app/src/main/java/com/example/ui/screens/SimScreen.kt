@@ -2082,7 +2082,7 @@ internal fun findMatchingMaruWeight(
         norm in setOf("agi", "agility") -> "agility"
         norm in setOf("ap", "attackpower", "meleeap", "meleeattackpower", "rap", "rangedap", "rangedattackpower", "feralap", "feralattackpower") -> "attack power"
         norm in setOf("sp", "spellpower", "spelldamage", "spelldmg", "dmg", "damage", "allspelldamage", "spellpowerandhealing", "spellpowerhealing") -> "spell damage"
-        norm in setOf("heal", "healing", "healingpower", "plusheal", "spellhealing", "healingdone", "healingandspellpower") -> "healing"
+        norm in setOf("heal", "healing", "healingpower", "plusheal", "spellhealing", "bonushealing", "healingdone", "healingandspellpower") -> "healing"
         norm in setOf("mp5", "manaregen", "manaper5", "mana5", "manaevery5", "manaper5sec", "manaper5s") -> "mp5"
         norm in setOf("hit", "hitrating", "hitchance", "spellhit", "spellhitrating", "spellhitchance", "meleehit", "meleehitrating", "meleehitchance", "rangedhit", "rangedhitrating", "rangedhitchance") -> "hit"
         norm in setOf("crit", "critrating", "critchance", "criticalstrike", "spellcrit", "spellcritrating", "spellcritchance", "meleecrit", "meleecritrating", "meleecritchance", "rangedcrit", "rangedcritrating", "rangedcritchance") -> "crit"

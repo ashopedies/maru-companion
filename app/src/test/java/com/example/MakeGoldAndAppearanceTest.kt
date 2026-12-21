@@ -1,6 +1,7 @@
 package com.example
 
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
@@ -1715,7 +1716,195 @@ class MakeGoldAndAppearanceTest {
             .performScrollTo()
             .assertIsDisplayed()
     }
+
+    @Test
+    fun poiseExportStatWeightsFallback_populatesScaleWeights_enablesToggle_andRecordsUnmappedKeys() {
+        val nowMs = 1_796_630_000_000L
+        val drugShaman = ForeverCharacter(
+            id = "char_drug",
+            name = "Drug Freeyth",
+            region = WowRegion.EU,
+            ruleset = WowRuleset.Normal,
+            faction = WowFaction.HORDE,
+            wowClass = WowClass.SHAMAN,
+            spec = "Enhancement",
+            level = 60,
+            averageItemLevel = 58,
+            sourceType = CharacterSourceType.SIMC_IMPORT,
+            baseStats = CharacterStats(strength = 140.0, agility = 95.0, intellect = 110.0)
+        )
+        val samsaraHunter = ForeverCharacter(
+            id = "char_samsara_export",
+            name = "Samsara Codependent",
+            region = WowRegion.EU,
+            ruleset = WowRuleset.Normal,
+            faction = WowFaction.HORDE,
+            wowClass = WowClass.HUNTER,
+            spec = "Marksmanship",
+            level = 60,
+            averageItemLevel = 58,
+            sourceType = CharacterSourceType.SIMC_IMPORT,
+            baseStats = CharacterStats(agility = 180.0)
+        )
+        val enhancementExportLine = "Enhancement stat weights: Strength 1, Agility 0.6, Stamina 0.15, " +
+            "Intellect 0.85, Spirit 0.1, Attack power 0.5, Hit % 10, Crit % 9.2, Expertise % 9.2, " +
+            "Weapon skill 2.3, Haste % 6.1, Main-hand DPS 4.6, Main-hand hit damage 0.55, " +
+            "Spell damage 0.35, Mana per 5 sec 0.3, Armor 0.01"
+
+        // 1. PoiseDB with empty weights = {} and real space-separated export line
+        val luaEmptyWeights = """
+            PoiseDB = {
+                ["chars"] = {
+                    ["Drug"] = {
+                        ["name"] = "Drug",
+                        ["class"] = "SHAMAN",
+                        ["scale"] = "auto",
+                    },
+                    ["Samsara"] = {
+                        ["name"] = "Samsara",
+                        ["class"] = "HUNTER",
+                        ["scale"] = "auto",
+                    },
+                },
+                ["weights"] = {},
+                ["export"] = "Hit chance from gear and talents now: 5.00%\n$enhancementExportLine",
+            }
+        """.trimIndent()
+        val parsed = com.example.data.PoiseLuaParser.parse(luaEmptyWeights)
+        assertTrue(parsed.weightsByScale.isEmpty())
+        assertTrue(parsed.weightsFromExportFallback)
+
+        val drugRec = parsed.characterFor(drugShaman, totalKnownCharacters = 2)
+        assertNotNull(drugRec)
+        assertTrue(parsed.isExportFallbackFor(drugRec))
+
+        val drugSnapshot = PoiseProfileSnapshot(
+            characterId = drugShaman.id,
+            scale = drugRec!!.scale,
+            second = drugRec.second,
+            weightsByScale = parsed.resolvedWeightsFor(drugRec),
+            weightsFromExportFallback = parsed.isExportFallbackFor(drugRec),
+            syncedAtMs = nowMs
+        )
+        val resolved = drugSnapshot.resolvedPrimaryScaleAndWeights("Enhancement")
+        assertNotNull("scale='auto' must resolve Enhancement weights parsed from PoiseDB.export", resolved)
+        assertEquals("Enhancement", resolved!!.first)
+        assertEquals(16, resolved.second.size)
+        assertEquals(1.0, resolved.second["Strength"] ?: 0.0, 0.001)
+        assertEquals(4.6, resolved.second["Main-hand DPS"] ?: 0.0, 0.001)
+        assertEquals(0.3, resolved.second["Mana per 5 sec"] ?: 0.0, 0.001)
+        assertEquals(9.2, resolved.second["Expertise %"] ?: 0.0, 0.001)
+        assertEquals(2.3, resolved.second["Weapon skill"] ?: 0.0, 0.001)
+        assertEquals(0.55, resolved.second["Main-hand hit damage"] ?: 0.0, 0.001)
+
+        // All 13 supported stats map cleanly; remaining 3 are surfaced as unmapped keys
+        val inspection = com.example.domain.GearScore.inspectPoiseWeights(resolved.second)
+        assertTrue(inspection.hasUsableWeights)
+        val mapped = inspection.mapped!!.stats
+        assertEquals(1.0, mapped.strength, 0.001)
+        assertEquals(0.6, mapped.agility, 0.001)
+        assertEquals(0.15, mapped.stamina, 0.001)
+        assertEquals(0.85, mapped.intellect, 0.001)
+        assertEquals(0.1, mapped.spirit, 0.001)
+        assertEquals(0.5, mapped.attackPower, 0.001)
+        assertEquals(10.0, mapped.hitPct, 0.001)
+        assertEquals(9.2, mapped.critPct, 0.001)
+        assertEquals(6.1, mapped.hastePct, 0.001)
+        assertEquals(4.6, mapped.weaponDps, 0.001)
+        assertEquals(0.35, mapped.spellPower, 0.001)
+        assertEquals(0.3, mapped.mp5, 0.001)
+        assertEquals(0.01, mapped.armor, 0.001)
+        assertEquals(
+            listOf("Expertise %", "Weapon skill", "Main-hand hit damage"),
+            inspection.unmappedKeys
+        )
+
+        // Cross-class isolation: Hunter does not receive Shaman Enhancement weights
+        val samsaraRec = parsed.characterFor(samsaraHunter, totalKnownCharacters = 2)
+        assertNotNull(samsaraRec)
+        assertTrue(parsed.resolvedWeightsFor(samsaraRec).isEmpty())
+
+        // 2. Fallback also fills missing active scale when PoiseDB.weights only has another scale
+        val luaMissingScale = """
+            PoiseDB = {
+                ["chars"] = {
+                    ["Drug"] = {
+                        ["name"] = "Drug",
+                        ["class"] = "SHAMAN",
+                        ["scale"] = "Enhancement",
+                    },
+                },
+                ["weights"] = {
+                    ["Holy"] = { ["Healing"] = 2.0 },
+                },
+                ["export"] = "$enhancementExportLine",
+            }
+        """.trimIndent()
+        val parsedPartial = com.example.data.PoiseLuaParser.parse(luaMissingScale)
+        assertEquals(2.0, parsedPartial.resolvedWeightsByScale()["Holy"]?.get("Healing") ?: 0.0, 0.001)
+        assertEquals(4.6, parsedPartial.resolvedWeightsByScale()["Enhancement"]?.get("Main-hand DPS") ?: 0.0, 0.001)
+        assertTrue(parsedPartial.isExportFallbackFor(parsedPartial.characterFor(drugShaman)))
+
+        // 3. SimScreen enables "Use Poise weights", populates weights, and lists unmapped keys
+        val config = com.example.domain.SimConfig(leveling = false, bossLevelDelta = 3)
+        val simResult = com.example.domain.SimEngine.simulate(drugShaman, config, emptyMap())
+        var usePoiseWeights by mutableStateOf(false)
+
+        composeRule.setContent {
+            MaruTheme {
+                com.example.ui.screens.SimScreen(
+                    uiState = MaruUiState(
+                        activeCharacter = drugShaman,
+                        simConfig = config,
+                        simResult = simResult,
+                        activePoiseSnapshot = drugSnapshot,
+                        usePoiseWeights = usePoiseWeights
+                    ),
+                    onOpenArmory = {},
+                    onScanAhUpgrades = {},
+                    onSetUsePoiseWeights = { enabled -> usePoiseWeights = enabled }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("sim_lazy_column").performScrollToKey("gear_score_weights")
+        composeRule.onNodeWithTag("gear_use_poise_weights_switch", useUnmergedTree = true)
+            .performScrollTo()
+            .assertIsEnabled()
+        composeRule.onNodeWithText(
+            "Unmapped Poise keys: Expertise %, Weapon skill, Main-hand hit damage",
+            useUnmergedTree = true
+        ).performScrollTo().assertIsDisplayed()
+
+        // Enable Poise weights -> active scorer switches to Enhancement and comparison panel populates
+        composeRule.onNodeWithTag("gear_use_poise_weights_switch", useUnmergedTree = true)
+            .performScrollTo()
+            .performClick()
+        composeRule.waitForIdle()
+
+        assertTrue(usePoiseWeights)
+        composeRule.onNodeWithText("Active scorer: Poise weights (Enhancement)", useUnmergedTree = true)
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule.onNodeWithText("Poise active: Enhancement (Shaman)", substring = true, useUnmergedTree = true)
+            .performScrollTo()
+            .assertIsDisplayed()
+
+        composeRule.onNodeWithTag("gear_poise_compare_toggle", useUnmergedTree = true)
+            .performScrollTo()
+            .performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithText("Main-hand DPS", useUnmergedTree = true)
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule.onNodeWithText("Expertise % (unmapped)", useUnmergedTree = true)
+            .performScrollTo()
+            .assertIsDisplayed()
+    }
 }
+
 
 
 

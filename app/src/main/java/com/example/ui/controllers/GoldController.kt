@@ -827,7 +827,7 @@ internal class GoldController(
                 scale = rec.scale,
                 second = rec.second,
                 weightsByScale = heroWeights,
-                weightsFromExportFallback = parsed.weightsFromExportFallback,
+                weightsFromExportFallback = parsed.isExportFallbackFor(rec),
                 syncedAtMs = syncedAtMs
             )
             personalStore.savePoiseProfileSnapshot(snap)

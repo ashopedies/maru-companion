@@ -1341,7 +1341,7 @@ internal class GearScore(
                     "shadowdamage", "arcanedamage", "holydamage" ->
                         spellPower = merge(spellPower, value)
                     "heal", "healing", "healingpower", "plusheal", "spellhealing",
-                    "healingdone", "healingandspellpower" ->
+                    "bonushealing", "healingdone", "healingandspellpower" ->
                         healingPower = merge(healingPower, value)
                     "mp5", "manaregen", "manaper5", "mana5", "manaevery5", "manaper5sec", "manaper5s" ->
                         mp5 = merge(mp5, value)

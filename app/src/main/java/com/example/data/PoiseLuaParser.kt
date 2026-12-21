@@ -66,7 +66,20 @@ data class PoiseProfileSnapshot(
         if (weightsByScale.isEmpty()) return null
         val explicitScale = scale?.trim()?.takeIf { it.isNotEmpty() }
         if (explicitScale != null) {
-            return findMatchingScaleEntry(explicitScale)?.let { it.key to it.value }
+            findMatchingScaleEntry(explicitScale)?.let { return it.key to it.value }
+            // Poise uses scale = "auto" to mean "follow the character's active spec" rather than a
+            // literal scale name. When weights come from PoiseDB.export (e.g. "Enhancement stat weights: ...")
+            // or spec-keyed PoiseDB.weights, resolve "auto" against preferredSpec (or a single scale).
+            if (explicitScale.equals("auto", ignoreCase = true)) {
+                val specHint = preferredSpec?.trim()?.takeIf { it.isNotEmpty() }
+                if (specHint != null) {
+                    findMatchingScaleEntry(specHint)?.let { return it.key to it.value }
+                    return null
+                }
+                val single = weightsByScale.entries.singleOrNull { it.value.isNotEmpty() }
+                if (single != null) return single.key to single.value
+            }
+            return null
         }
         val specHint = preferredSpec?.trim()?.takeIf { it.isNotEmpty() }
         if (specHint != null) {
@@ -152,15 +165,47 @@ data class PoiseParseResult(
     val detectedTopLevelKeys: Set<String> = emptySet(),
     val weightsByCharacter: Map<String, Map<String, Map<String, Double>>> = emptyMap()
 ) {
-    fun resolvedWeightsByScale(): Map<String, Map<String, Double>> =
-        if (weightsByScale.isNotEmpty()) weightsByScale else exportWeightsByScale
+    fun resolvedWeightsByScale(): Map<String, Map<String, Double>> {
+        if (weightsByScale.isEmpty()) return exportWeightsByScale
+        if (exportWeightsByScale.isEmpty()) return weightsByScale
+        val merged = linkedMapOf<String, Map<String, Double>>()
+        merged.putAll(weightsByScale)
+        for ((scaleName, stats) in exportWeightsByScale) {
+            val alreadyPresent = merged.keys.any { it.equals(scaleName, ignoreCase = true) }
+            if (!alreadyPresent && stats.isNotEmpty()) {
+                merged[scaleName] = stats
+            }
+        }
+        return merged
+    }
 
     fun resolvedWeightsFor(character: PoiseCharacterRecord?): Map<String, Map<String, Double>> {
         if (character != null) {
             val charWeights = weightsByCharacter[character.key]
             if (!charWeights.isNullOrEmpty()) return charWeights
         }
-        return resolvedWeightsByScale()
+        val allWeights = resolvedWeightsByScale()
+        val charClass = character?.wowClass ?: return allWeights
+        return allWeights.filterKeys { scaleName ->
+            val hinted = PoiseLuaParser.inferClassHintFromScale(scaleName)
+            hinted == null || hinted == charClass
+        }
+    }
+
+    fun isExportFallbackFor(character: PoiseCharacterRecord?): Boolean {
+        if (character != null && !weightsByCharacter[character.key].isNullOrEmpty()) return false
+        if (exportWeightsByScale.isEmpty()) return false
+        if (weightsByScale.isEmpty()) return true
+        val charScale = character?.scale?.trim()?.takeIf { it.isNotEmpty() }
+        if (charScale != null && !charScale.equals("auto", ignoreCase = true)) {
+            val inPrimary = weightsByScale.keys.any { it.equals(charScale, ignoreCase = true) }
+            if (inPrimary) return false
+        }
+        return exportWeightsByScale.keys.any { expKey ->
+            val hinted = PoiseLuaParser.inferClassHintFromScale(expKey)
+            (character?.wowClass == null || hinted == null || hinted == character.wowClass) &&
+                weightsByScale.keys.none { it.equals(expKey, ignoreCase = true) }
+        }
     }
 
     /**
@@ -500,18 +545,24 @@ object PoiseLuaParser {
         val parsedWeights = parseWeights(weightsTable)
         val exportText = parseExport(root.firstValue("export"))
         val fallbackScale = mergedChars.values.firstNotNullOfOrNull { it.scale } ?: rootScale
-        val exportFallbackWeights = if (parsedWeights.isEmpty() && !exportText.isNullOrBlank()) {
+        val exportFallbackWeights = if (!exportText.isNullOrBlank()) {
             parseWeightsFromExportText(exportText, fallbackScale)
         } else {
             emptyMap()
         }
+        val usedExportFallback = exportFallbackWeights.isNotEmpty() && (
+            parsedWeights.isEmpty() ||
+                exportFallbackWeights.keys.any { expKey ->
+                    parsedWeights.keys.none { it.equals(expKey, ignoreCase = true) }
+                }
+            )
 
         return PoiseParseResult(
             characters = mergedChars.values.toList(),
             weightsByScale = parsedWeights,
             exportText = exportText,
             exportWeightsByScale = exportFallbackWeights,
-            weightsFromExportFallback = parsedWeights.isEmpty() && exportFallbackWeights.isNotEmpty(),
+            weightsFromExportFallback = usedExportFallback,
             detectedTopLevelKeys = topLevelKeys,
             weightsByCharacter = weightsByChar
         )
@@ -724,19 +775,32 @@ object PoiseLuaParser {
         return statMap
     }
 
-    private fun parseExport(exportVal: LuaValue?): String? = when (exportVal) {
+    private fun parseExport(exportVal: LuaValue?, depth: Int = 0): String? = when (exportVal) {
         is LuaValue.Str -> exportVal.value.trim().takeIf { it.isNotEmpty() }
         is LuaValue.Table -> {
-            val lines = exportVal.entries()
-                .mapNotNull { (_, v) -> (v as? LuaValue.Str)?.value?.trim()?.takeIf { it.isNotEmpty() } }
-            lines.takeIf { it.isNotEmpty() }?.joinToString("\n")
+            if (depth > 3) {
+                null
+            } else {
+                val lines = exportVal.entries()
+                    .mapNotNull { (_, v) -> parseExport(v, depth + 1) }
+                lines.takeIf { it.isNotEmpty() }?.joinToString("\n")
+            }
         }
         else -> null
     }
 
     private val PAWN_EXPORT_REGEX = Regex("""\(\s*Pawn\s*:\s*v\d+\s*:\s*"([^"]+)"\s*:\s*([^)]+)\)""", RegexOption.IGNORE_CASE)
-    private val STAT_WEIGHT_TOKEN_REGEX = Regex("""([A-Za-z][A-Za-z0-9_+%/ ]*?)\s*[:=]\s*(-?\d+(?:\.\d+)?)""")
-    private val COMPACT_EQ_PAIR_REGEX = Regex("""([A-Za-z][A-Za-z0-9_+%/]*)\s*=\s*(-?\d+(?:\.\d+)?)""")
+    private val POISE_STAT_WEIGHTS_LINE_REGEX = Regex(
+        """^\s*[-*•]?\s*([A-Za-z][A-Za-z0-9 _/\-()]*?)\s+stat\s+weights\s*:\s*(.+?)\s*$""",
+        RegexOption.IGNORE_CASE
+    )
+    private val POISE_UNNAMED_STAT_WEIGHTS_LINE_REGEX = Regex(
+        """^\s*[-*•]?\s*stat\s+weights\s*:\s*(.+?)\s*$""",
+        RegexOption.IGNORE_CASE
+    )
+    private val STAT_WEIGHT_TOKEN_REGEX = Regex("""([A-Za-z][A-Za-z0-9_+%/\- ]*?)\s*[:=]\s*(-?\d+(?:\.\d+)?)""")
+    private val COMPACT_EQ_PAIR_REGEX = Regex("""([A-Za-z][A-Za-z0-9_+%/\-]*)\s*=\s*(-?\d+(?:\.\d+)?)""")
+    private val SPACE_SEPARATED_WEIGHT_REGEX = Regex("""^([A-Za-z][A-Za-z0-9_+%/\- ]*?)\s+(-?\d+(?:\.\d+)?)$""")
 
     private fun parseWeightsFromExportText(
         exportText: String,
@@ -756,6 +820,32 @@ object PoiseLuaParser {
             if (out.isNotEmpty()) return out
         }
 
+        // Real PoiseDB.export format: "<ScaleName> stat weights: Strength 1, Agility 0.6, Hit % 10, ..."
+        exportText.lineSequence().forEach { rawLine ->
+            val line = rawLine.trim()
+            if (line.isEmpty()) return@forEach
+            val namedMatch = POISE_STAT_WEIGHTS_LINE_REGEX.find(line)
+            if (namedMatch != null) {
+                val scaleName = namedMatch.groupValues[1].trim()
+                val body = namedMatch.groupValues[2].trim()
+                val stats = parseStatTokens(body, allowSpaceSeparated = true)
+                if (scaleName.isNotEmpty() && stats.isNotEmpty()) {
+                    out[scaleName] = stats
+                }
+                return@forEach
+            }
+            val unnamedMatch = POISE_UNNAMED_STAT_WEIGHTS_LINE_REGEX.find(line)
+            if (unnamedMatch != null) {
+                val scaleName = fallbackScaleName?.trim()?.takeIf { it.isNotEmpty() } ?: return@forEach
+                val body = unnamedMatch.groupValues[1].trim()
+                val stats = parseStatTokens(body, allowSpaceSeparated = true)
+                if (stats.isNotEmpty()) {
+                    out[scaleName] = stats
+                }
+            }
+        }
+        if (out.isNotEmpty()) return out
+
         val scaleName = fallbackScaleName?.trim()?.takeIf { it.isNotEmpty() }
             ?: POISE_V1_EXPORT_REGEX.find(exportText)?.groupValues?.getOrNull(1)?.trim()?.takeIf { it.isNotEmpty() }
             ?: return emptyMap()
@@ -766,17 +856,21 @@ object PoiseLuaParser {
         return out
     }
 
-    private fun parseStatTokens(raw: String): Map<String, Double> {
+    private fun parseStatTokens(
+        raw: String,
+        allowSpaceSeparated: Boolean = false
+    ): Map<String, Double> {
         val statMap = linkedMapOf<String, Double>()
         raw.split(',', ';', '\n').forEach { segment ->
             val pieces = if (segment.contains('=')) segment.split(':') else listOf(segment)
             pieces.forEach { piece ->
-                val trimmed = piece.trim()
+                val trimmed = piece.trim().trimEnd('.')
                 if (trimmed.isEmpty()) return@forEach
-                val matches = if (trimmed.count { it == '=' } > 1) {
-                    COMPACT_EQ_PAIR_REGEX.findAll(trimmed).toList()
-                } else {
-                    listOfNotNull(STAT_WEIGHT_TOKEN_REGEX.find(trimmed))
+                val matches = when {
+                    trimmed.count { it == '=' } > 1 -> COMPACT_EQ_PAIR_REGEX.findAll(trimmed).toList()
+                    trimmed.contains(':') || trimmed.contains('=') -> listOfNotNull(STAT_WEIGHT_TOKEN_REGEX.find(trimmed))
+                    allowSpaceSeparated -> listOfNotNull(SPACE_SEPARATED_WEIGHT_REGEX.find(trimmed))
+                    else -> emptyList()
                 }
                 matches.forEach { m ->
                     val key = m.groupValues[1].trim()
