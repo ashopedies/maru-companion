@@ -103,12 +103,14 @@ class MakeGoldAndAppearanceTest {
         ruleset: WowRuleset = WowRuleset.PvP,
         observedAtMs: Long = 1_700_000_000_000L,
         isStale: Boolean = false,
-        salesEvidence: SalesEvidence? = null
+        salesEvidence: SalesEvidence? = null,
+        category: String = "Consumables",
+        rarity: ItemRarity = ItemRarity.COMMON
     ): MarketItemSnapshot = ProactiveSynthesizer.buildMarketAnalytics(
         itemId = itemId,
         name = name,
-        category = "Consumables",
-        rarity = ItemRarity.COMMON,
+        category = category,
+        rarity = rarity,
         currentCopper = unitBuyoutCopper,
         avg7dCopper = unitBuyoutCopper,
         quantity = quantity,
@@ -1611,7 +1613,9 @@ class MakeGoldAndAppearanceTest {
                 quantity = 3,
                 region = hunter.region,
                 ruleset = hunter.ruleset,
-                observedAtMs = nowMs
+                observedAtMs = nowMs,
+                category = "Armor",
+                rarity = candidateRing.rarity
             )
         )
         val scan = com.example.data.UpgradeScanResult(
