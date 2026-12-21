@@ -393,7 +393,7 @@ internal fun gearScoreFor(
         poiseSelection = poiseSelection,
         hasWandEquipped = characterHasWandEquipped(character),
         dualWielding = characterIsDualWielding(character),
-        reportedArmor = saved?.reportedStats?.armor?.takeIf { it > 0.0 }
+        reportedArmor = saved?.reportedStats?.armor?.takeIf { it > 0 }?.toDouble()
     )
 }
 

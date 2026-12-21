@@ -354,6 +354,7 @@ object PoiseZipImporter {
         EQUALS,
         COMMA,
         SEMICOLON,
+        COLON,
         DOT,
         CONCAT,
         MINUS,
@@ -397,6 +398,7 @@ object PoiseZipImporter {
                     c == '=' -> { out += Tok(TokKind.EQUALS, "=", line); pos++ }
                     c == ',' -> { out += Tok(TokKind.COMMA, ",", line); pos++ }
                     c == ';' -> { out += Tok(TokKind.SEMICOLON, ";", line); pos++ }
+                    c == ':' -> { out += Tok(TokKind.COLON, ":", line); pos++ }
                     c == '.' && peek(1) == '.' -> { out += Tok(TokKind.CONCAT, "..", line); pos += 2 }
                     c == '.' -> { out += Tok(TokKind.DOT, ".", line); pos++ }
                     c == '-' -> { out += Tok(TokKind.MINUS, "-", line); pos++ }

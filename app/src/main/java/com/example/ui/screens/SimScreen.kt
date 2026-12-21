@@ -205,9 +205,9 @@ fun SimScreen(
         uiState.activePoiseSelection
     ) {
         gearScoreFor(
-            hero = activeChar,
+            character = activeChar,
             config = effectiveConfig,
-            savedProfile = activeSaved,
+            saved = activeSaved,
             intent = uiState.activePlayIntent,
             poisePackage = uiState.poisePackage,
             poiseSelection = uiState.activePoiseSelection
@@ -292,10 +292,10 @@ fun SimScreen(
                     }
                 }
                 localScan = scanner.run(
-                    hero = activeChar,
+                    character = activeChar,
                     config = effectiveConfig,
                     refresh = request > 0,
-                    savedProfile = uiState.savedArmoryProfile,
+                    profile = uiState.savedArmoryProfile,
                     intent = uiState.activePlayIntent,
                     observedItemNames = observedNames,
                     poisePackage = uiState.poisePackage,

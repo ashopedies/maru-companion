@@ -231,7 +231,7 @@ data class CampfireMemory(
                 intent = intent,
                 hasWandEquipped = characterHasWandEquipped(latest),
                 dualWielding = characterIsDualWielding(latest),
-                reportedArmor = matchingSaved?.reportedStats?.armor?.takeIf { it > 0.0 }
+                reportedArmor = matchingSaved?.reportedStats?.armor?.takeIf { it > 0 }?.toDouble()
             )
             val label = scorer.poiseContext?.scaleName ?: role.displayLabel(latest.wowClass)
             if (statsMissing) {

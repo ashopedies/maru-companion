@@ -828,9 +828,9 @@ fun CampfireScreen(
     ) {
         activeHero?.let {
             gearScoreFor(
-                hero = it,
+                character = it,
                 config = uiState.simConfig,
-                savedProfile = activeSaved,
+                saved = activeSaved,
                 intent = uiState.activePlayIntent,
                 poisePackage = uiState.poisePackage,
                 poiseSelection = uiState.activePoiseSelection

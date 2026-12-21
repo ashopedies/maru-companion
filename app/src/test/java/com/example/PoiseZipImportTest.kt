@@ -400,7 +400,7 @@ class PoiseZipImportTest {
         spec = spec,
         level = level,
         averageItemLevel = 55,
-        sourceType = CharacterSourceType.MANUAL_PROFILE,
+        sourceType = CharacterSourceType.BLIZZARD_ARMORY,
         equippedItems = equippedItems
     )
 
@@ -419,7 +419,7 @@ class PoiseZipImportTest {
         spec = spec,
         level = level,
         averageItemLevel = 55,
-        sourceType = CharacterSourceType.MANUAL_PROFILE,
+        sourceType = CharacterSourceType.BLIZZARD_ARMORY,
         equippedItems = equippedItems
     )
 
@@ -499,9 +499,9 @@ class PoiseZipImportTest {
         )
 
         val scorer60 = gearScoreFor(
-            hero = shaman60,
+            character = shaman60,
             config = SimConfig(leveling = false, levelingMode = false),
-            savedProfile = savedWithTalents,
+            saved = savedWithTalents,
             intent = CharacterPlayIntent.AUTO,
             poisePackage = pkg,
             poiseSelection = CharacterPoiseSelection(usePoiseWeights = true, selectedScaleKey = "ENHANCEMENT")
@@ -509,27 +509,27 @@ class PoiseZipImportTest {
         assertTrue(scorer60.isUsingPoiseWeights)
 
         // Base INTELLECT = 0.5 + Mental Dexterity (3/3) = 0.35 -> 0.85 exact (NOT doubled with Maru's native formula!)
-        val intRing = CharacterStats(intellect = 10)
-        val intDelta = scorer60.compare(CharacterStats(), intRing, GearSlot.FINGER_1, currentHitPct = 5.0)
+        val intRing = CharacterStats(intellect = 10.0)
+        val intDelta = scorer60.compare(CharacterStats(), intRing, currentHit = 5.0, slot = GearSlot.FINGER1)!!.sumOf { it.second }
         assertEquals(8.5, intDelta, 1e-4)
 
         // Base SPELL_DAMAGE = 0.1 + Mental Quickness (2/2) = 0.25 -> 0.35 exact
-        val spRing = CharacterStats(spellPower = 10)
-        val spDelta = scorer60.compare(CharacterStats(), spRing, GearSlot.FINGER_1, currentHitPct = 5.0)
+        val spRing = CharacterStats(spellPower = 10.0)
+        val spDelta = scorer60.compare(CharacterStats(), spRing, currentHit = 5.0, slot = GearSlot.FINGER1)!!.sumOf { it.second }
         assertEquals(3.5, spDelta, 1e-4)
 
         // Level 30 Enhancement: LEVEL_SCALED multiplies HIT (10 * 30/60 = 5.0) once, physical hit cap = 6%
         val shaman30 = makeShaman(level = 30, spec = "Enhancement")
         val scorer30 = gearScoreFor(
-            hero = shaman30,
+            character = shaman30,
             config = SimConfig(leveling = true, levelingMode = true),
-            savedProfile = null,
+            saved = null,
             intent = CharacterPlayIntent.AUTO,
             poisePackage = pkg,
             poiseSelection = CharacterPoiseSelection(usePoiseWeights = true, selectedScaleKey = "ENHANCEMENT")
         )
         // Going from 5% hit -> 7% hit with 6% cap yields 1% effective hit * 5.0 = 5.0 pts
-        val hitDeltaLvl30 = scorer30.compare(CharacterStats(), CharacterStats(hitPct = 2.0), GearSlot.FINGER_1, currentHitPct = 5.0)
+        val hitDeltaLvl30 = scorer30.compare(CharacterStats(), CharacterStats(hitPct = 2.0), currentHit = 5.0, slot = GearSlot.FINGER1)!!.sumOf { it.second }
         assertEquals(5.0, hitDeltaLvl30, 1e-4)
     }
 
@@ -558,16 +558,16 @@ class PoiseZipImportTest {
             )
         )
         val holyScorer = gearScoreFor(
-            hero = holyPriest,
+            character = holyPriest,
             config = SimConfig(leveling = false, levelingMode = false),
-            savedProfile = holySaved,
+            saved = holySaved,
             intent = CharacterPlayIntent.AUTO,
             poisePackage = pkg,
             poiseSelection = CharacterPoiseSelection(usePoiseWeights = true, selectedScaleKey = "HOLY")
         )
         // Base HOLY Spirit = 0.75 + 0.25 = 1.00; Base Int = 0.80 + 0.10 = 0.90 (applied strictly once)
-        assertEquals(10.0, holyScorer.compare(CharacterStats(), CharacterStats(spirit = 10), GearSlot.FINGER_1), 1e-4)
-        assertEquals(9.0, holyScorer.compare(CharacterStats(), CharacterStats(intellect = 10), GearSlot.FINGER_1), 1e-4)
+        assertEquals(10.0, holyScorer.compare(CharacterStats(), CharacterStats(spirit = 10.0), currentHit = null, slot = GearSlot.FINGER1)!!.sumOf { it.second }, 1e-4)
+        assertEquals(9.0, holyScorer.compare(CharacterStats(), CharacterStats(intellect = 10.0), currentHit = null, slot = GearSlot.FINGER1)!!.sumOf { it.second }, 1e-4)
 
         // 2) Leveling Shadow Priest Lv 20 with wand equipped + Shadow Focus 3/5 (3% shadow hit, cap 4% while leveling)
         val wandEquipped = EquippedSlotItem(
@@ -596,24 +596,24 @@ class PoiseZipImportTest {
             )
         )
         val shadowScorer20 = gearScoreFor(
-            hero = shadowPriest20,
+            character = shadowPriest20,
             config = SimConfig(leveling = true, levelingMode = true),
-            savedProfile = shadowSaved,
+            saved = shadowSaved,
             intent = CharacterPlayIntent.AUTO,
             poisePackage = pkg,
             poiseSelection = CharacterPoiseSelection(usePoiseWeights = true, selectedScaleKey = "SHADOW")
         )
         // Wand DPS at Lv 20: WAND_LEVELLING = 2.5 * base RANGED_DPS (1.0) = 2.5 per DPS
-        val wandDelta = shadowScorer20.compare(CharacterStats(weaponDps = 18.0), CharacterStats(weaponDps = 22.0), GearSlot.RANGED)
+        val wandDelta = shadowScorer20.compare(CharacterStats(weaponDps = 18.0), CharacterStats(weaponDps = 22.0), currentHit = 0.0, slot = GearSlot.RANGED)!!.sumOf { it.second }
         assertEquals(10.0, wandDelta, 1e-4)
 
         // Caster melee DPS drops to 0 when wand is equipped
-        val staffMeleeDelta = shadowScorer20.compare(CharacterStats(weaponDps = 10.0), CharacterStats(weaponDps = 20.0), GearSlot.MAIN_HAND)
+        val staffMeleeDelta = shadowScorer20.compare(CharacterStats(weaponDps = 10.0), CharacterStats(weaponDps = 20.0), currentHit = 0.0, slot = GearSlot.MAIN_HAND)!!.sumOf { it.second }
         assertEquals(0.0, staffMeleeDelta, 1e-4)
 
         // Spell HIT at Lv 20: base 11 * (20/60)^2 = 11/9. With Shadow Focus 3% and leveling cap 4%,
         // adding +2% hit from base 0% yields only 1% effective hit (3->4%), NOT 2%!
-        val hitDelta = shadowScorer20.compare(CharacterStats(), CharacterStats(hitPct = 2.0), GearSlot.FINGER_1, currentHitPct = 0.0)
+        val hitDelta = shadowScorer20.compare(CharacterStats(), CharacterStats(hitPct = 2.0), currentHit = 0.0, slot = GearSlot.FINGER1)!!.sumOf { it.second }
         assertEquals(11.0 / 9.0, hitDelta, 1e-4)
     }
 
@@ -660,14 +660,14 @@ class PoiseZipImportTest {
 
             val v1Pkg = vm.uiState.value.poisePackage!!
             val v1ShamanScorer = gearScoreFor(
-                hero = shaman,
+                character = shaman,
                 config = vm.uiState.value.simConfig,
-                savedProfile = vm.uiState.value.savedArmoryProfile,
+                saved = vm.uiState.value.savedArmoryProfile,
                 intent = vm.uiState.value.activePlayIntent,
                 poisePackage = v1Pkg,
                 poiseSelection = vm.uiState.value.activePoiseSelection
             )
-            val intScoreV1 = v1ShamanScorer.compare(CharacterStats(), CharacterStats(intellect = 20), GearSlot.FINGER_1)
+            val intScoreV1 = v1ShamanScorer.compare(CharacterStats(), CharacterStats(intellect = 20.0), currentHit = null, slot = GearSlot.FINGER1)!!.sumOf { it.second }
             assertEquals(10.0, intScoreV1, 1e-4)
 
             // 2. Import newer Poise v1.13.0 (rev 5) with balance changes to Shaman Enhancement + Priest Shadow
@@ -716,68 +716,76 @@ class PoiseZipImportTest {
             // Gear and Campfire resolve the exact same Poise scorer and updated Intellect weight (20 * 1.25 = 25.0)
             val v2Pkg = vm.uiState.value.poisePackage!!
             val gearScorer = gearScoreFor(
-                hero = shaman,
+                character = shaman,
                 config = vm.uiState.value.simConfig,
-                savedProfile = vm.uiState.value.savedArmoryProfile,
+                saved = vm.uiState.value.savedArmoryProfile,
                 intent = vm.uiState.value.activePlayIntent,
                 poisePackage = v2Pkg,
                 poiseSelection = vm.uiState.value.activePoiseSelection
             )
             val campfireScorer = gearScoreFor(
-                hero = shaman,
+                character = shaman,
                 config = vm.uiState.value.simConfig,
-                savedProfile = vm.uiState.value.savedArmoryProfile,
+                saved = vm.uiState.value.savedArmoryProfile,
                 intent = vm.uiState.value.activePlayIntent,
                 poisePackage = v2Pkg,
                 poiseSelection = vm.uiState.value.activePoiseSelection
             )
             assertEquals(gearScorer.profile.id, campfireScorer.profile.id)
-            assertEquals(25.0, gearScorer.compare(CharacterStats(), CharacterStats(intellect = 20), GearSlot.FINGER_1), 1e-4)
-            assertNotEquals(intScoreV1, gearScorer.compare(CharacterStats(), CharacterStats(intellect = 20), GearSlot.FINGER_1), 1e-4)
+            val intScoreV2 = gearScorer.compare(CharacterStats(), CharacterStats(intellect = 20.0), currentHit = null, slot = GearSlot.FINGER1)!!.sumOf { it.second }
+            assertEquals(25.0, intScoreV2, 1e-4)
+            assertNotEquals(intScoreV1, intScoreV2, 1e-4)
 
             // Verify shared AH catalog scoring & CampfireMemory gear evaluation both use the updated Poise weights
             val testMarket = mapOf(
-                10001 to MarketItemSnapshot(
-                    itemId = 10001,
-                    name = "Test Band",
+                13103 to MarketItemSnapshot(
+                    itemId = 13103,
+                    name = "Pads of the Venom Spider",
+                    category = "Armor",
+                    rarity = ItemRarity.RARE,
                     minBuyoutCopper = 50_000L,
-                    marketValueCopper = 50_000L,
-                    historicalMedianCopper = 50_000L,
+                    marketAvg7dCopper = 50_000L,
                     quantity = 2,
+                    volatilityPct = 5.0,
+                    pctVsAvg = 0.0,
                     dealScore = DealScore.FAIR,
                     provenance = QuoteProvenance.VERIFIED_UNIT_BUYOUT,
-                    sourceLabel = "AHLedger live"
+                    sourceLabel = "AHLedger live",
+                    marketValueCopper = 50_000L,
+                    marketMedianCopper = 50_000L
                 )
             )
             val ahScanV1 = scoreCatalogAhGearOffers(
-                hero = shaman,
+                character = shaman,
                 config = vm.uiState.value.simConfig,
-                market = testMarket,
-                savedProfile = null,
+                saved = null,
                 intent = CharacterPlayIntent.AUTO,
+                marketItems = testMarket,
                 poisePackage = v1Pkg,
                 poiseSelection = store.state.value.poiseSelectionFor(shaman.id)
             )
             val ahScanV2 = scoreCatalogAhGearOffers(
-                hero = shaman,
+                character = shaman,
                 config = vm.uiState.value.simConfig,
-                market = testMarket,
-                savedProfile = null,
+                saved = null,
                 intent = CharacterPlayIntent.AUTO,
+                marketItems = testMarket,
                 poisePackage = v2Pkg,
                 poiseSelection = store.state.value.poiseSelectionFor(shaman.id)
             )
-            assertTrue(ahScanV1.profileLabel.contains("Enhancement"))
-            assertTrue(ahScanV2.profileLabel.contains("Enhancement"))
+            assertNotNull(ahScanV1)
+            assertNotNull(ahScanV2)
+            assertTrue(ahScanV1!!.profileLabel.contains("Enhancement"))
+            assertTrue(ahScanV2!!.profileLabel.contains("Enhancement"))
 
             val beforeHero = shaman.copy(
                 equippedItems = listOf(
-                    EquippedSlotItem(GearSlot.FINGER_1, 1, "Old Ring", 35, ItemRarity.UNCOMMON, stats = CharacterStats(intellect = 2))
+                    EquippedSlotItem(GearSlot.FINGER1, 1, "Old Ring", 35, ItemRarity.UNCOMMON, stats = CharacterStats(intellect = 2.0))
                 )
             )
             val afterHero = shaman.copy(
                 equippedItems = listOf(
-                    EquippedSlotItem(GearSlot.FINGER_1, 2, "New Ring", 45, ItemRarity.RARE, stats = CharacterStats(intellect = 12))
+                    EquippedSlotItem(GearSlot.FINGER1, 2, "New Ring", 45, ItemRarity.RARE, stats = CharacterStats(intellect = 12.0))
                 )
             )
             val eval = CampfireMemory(latest = afterHero, previous = beforeHero, observed = 1_700_000_000_000L)
@@ -789,7 +797,7 @@ class PoiseZipImportTest {
                     poiseSelection = store.state.value.poiseSelectionFor(shaman.id)
                 )
             assertEquals(1, eval.size)
-            assertEquals(12.5, eval.first().deltaPoints, 1e-4)
+            assertEquals(12.5, eval.first().second.primaryVerdict.deltaPoints!!, 1e-4)
 
             collector.cancel()
         } finally {
