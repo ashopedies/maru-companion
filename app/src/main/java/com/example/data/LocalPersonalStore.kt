@@ -2306,9 +2306,70 @@ class SharedPreferencesPersonalStore(
         )
     }
 
+    private fun encodeJournalatorCharacterStatsJson(entry: JournalatorCharacterStats): JSONObject {
+        val bucketsArr = JSONArray()
+        entry.realmBuckets.filter { it.isNotBlank() }.distinct().forEach { bucketsArr.put(it) }
+        return JSONObject()
+            .put("characterKey", entry.characterKey)
+            .put("characterName", entry.characterName)
+            .put("realm", entry.realm ?: JSONObject.NULL)
+            .put("characterGuid", entry.characterGuid ?: JSONObject.NULL)
+            .put("wowClass", entry.wowClass?.name ?: JSONObject.NULL)
+            .put("totalGrossSoldCopper", entry.totalGrossSoldCopper)
+            .put("totalUnitsSold", entry.totalUnitsSold)
+            .put("totalSpentCopper", entry.totalSpentCopper)
+            .put("totalUnitsBought", entry.totalUnitsBought)
+            .put("distinctTrackedItems", entry.distinctTrackedItems)
+            .put("realmBuckets", bucketsArr)
+            .put("biggestSingleSale", entry.biggestSingleSale?.let(::encodeJournalatorMilestoneJson) ?: JSONObject.NULL)
+            .put("topVolumeStaple", entry.topVolumeStaple?.let(::encodeJournalatorMilestoneJson) ?: JSONObject.NULL)
+            .put("cleanSheetHighlight", entry.cleanSheetHighlight?.let(::encodeJournalatorMilestoneJson) ?: JSONObject.NULL)
+    }
+
+    private fun decodeJournalatorCharacterStatsJson(obj: JSONObject?): JournalatorCharacterStats? {
+        if (obj == null) return null
+        val characterName = obj.optString("characterName").trim()
+            .takeIf { it.isNotEmpty() && it != "null" } ?: return null
+        val characterKey = obj.optString("characterKey").trim()
+            .takeIf { it.isNotEmpty() && it != "null" } ?: characterName
+        val realm = obj.optString("realm").trim().takeIf { it.isNotEmpty() && it != "null" }
+        val characterGuid = obj.optString("characterGuid").trim().takeIf { it.isNotEmpty() && it != "null" }
+        val wowClass = obj.optString("wowClass").trim()
+            .takeIf { it.isNotEmpty() && it != "null" }
+            ?.let { rawClass -> WowClass.entries.firstOrNull { it.name.equals(rawClass, ignoreCase = true) } }
+        val buckets = buildList {
+            obj.optJSONArray("realmBuckets")?.let { arr ->
+                for (i in 0 until arr.length()) {
+                    val b = arr.optString(i).trim()
+                    if (b.isNotEmpty() && b != "null") add(b)
+                }
+            }
+        }.distinct()
+        return JournalatorCharacterStats(
+            characterKey = characterKey,
+            characterName = characterName,
+            realm = realm,
+            characterGuid = characterGuid,
+            wowClass = wowClass,
+            totalGrossSoldCopper = obj.optLong("totalGrossSoldCopper", 0L).coerceAtLeast(0L),
+            totalUnitsSold = obj.optLong("totalUnitsSold", 0L).coerceAtLeast(0L),
+            totalSpentCopper = obj.optLong("totalSpentCopper", 0L).coerceAtLeast(0L),
+            totalUnitsBought = obj.optLong("totalUnitsBought", 0L).coerceAtLeast(0L),
+            distinctTrackedItems = obj.optInt("distinctTrackedItems", 0).coerceAtLeast(0),
+            realmBuckets = buckets,
+            biggestSingleSale = decodeJournalatorMilestoneJson(obj.optJSONObject("biggestSingleSale")),
+            topVolumeStaple = decodeJournalatorMilestoneJson(obj.optJSONObject("topVolumeStaple")),
+            cleanSheetHighlight = decodeJournalatorMilestoneJson(obj.optJSONObject("cleanSheetHighlight"))
+        )
+    }
+
     private fun encodeJournalatorStatsSnapshotJson(snapshot: JournalatorStatsSnapshot): String {
         val bucketsArr = JSONArray()
         snapshot.realmBuckets.filter { it.isNotBlank() }.distinct().forEach { bucketsArr.put(it) }
+        val charsArr = JSONArray()
+        snapshot.characterStats.forEach { entry ->
+            charsArr.put(encodeJournalatorCharacterStatsJson(entry))
+        }
         return JSONObject()
             .put("totalGrossSoldCopper", snapshot.totalGrossSoldCopper)
             .put("totalUnitsSold", snapshot.totalUnitsSold)
@@ -2320,6 +2381,8 @@ class SharedPreferencesPersonalStore(
             .put("topVolumeStaple", snapshot.topVolumeStaple?.let(::encodeJournalatorMilestoneJson) ?: JSONObject.NULL)
             .put("cleanSheetHighlight", snapshot.cleanSheetHighlight?.let(::encodeJournalatorMilestoneJson) ?: JSONObject.NULL)
             .put("syncedAtMs", snapshot.syncedAtMs)
+            .put("characterStats", charsArr)
+            .put("unattributedItemCount", snapshot.unattributedItemCount)
             .toString()
     }
 
@@ -2335,6 +2398,13 @@ class SharedPreferencesPersonalStore(
                     }
                 }
             }.distinct()
+            val characterStats = buildList {
+                obj.optJSONArray("characterStats")?.let { arr ->
+                    for (i in 0 until arr.length()) {
+                        decodeJournalatorCharacterStatsJson(arr.optJSONObject(i))?.let { add(it) }
+                    }
+                }
+            }
             JournalatorStatsSnapshot(
                 totalGrossSoldCopper = obj.optLong("totalGrossSoldCopper", 0L).coerceAtLeast(0L),
                 totalUnitsSold = obj.optLong("totalUnitsSold", 0L).coerceAtLeast(0L),
@@ -2345,7 +2415,9 @@ class SharedPreferencesPersonalStore(
                 biggestSingleSale = decodeJournalatorMilestoneJson(obj.optJSONObject("biggestSingleSale")),
                 topVolumeStaple = decodeJournalatorMilestoneJson(obj.optJSONObject("topVolumeStaple")),
                 cleanSheetHighlight = decodeJournalatorMilestoneJson(obj.optJSONObject("cleanSheetHighlight")),
-                syncedAtMs = obj.optLong("syncedAtMs", 0L).coerceAtLeast(0L)
+                syncedAtMs = obj.optLong("syncedAtMs", 0L).coerceAtLeast(0L),
+                characterStats = characterStats,
+                unattributedItemCount = obj.optInt("unattributedItemCount", 0).coerceAtLeast(0)
             )
         }.getOrNull()
     }

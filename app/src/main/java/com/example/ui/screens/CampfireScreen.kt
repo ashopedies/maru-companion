@@ -124,6 +124,7 @@ import com.example.data.HearthDogPose
 import com.example.data.HearthKeepsakeEvalContext
 import com.example.data.HearthKeepsakeKind
 import com.example.data.JournalatorItemMilestone
+import com.example.data.JournalatorMilestoneScope
 import com.example.data.JournalatorStatsSnapshot
 import com.example.data.MaruGreetingContext
 import com.example.data.MaruGreetingSelector
@@ -1849,6 +1850,7 @@ fun CampfireScreen(
             }
             CampfireLedgerMilestonesCard(
                 snapshot = uiState.journalatorStatsSnapshot,
+                activeCharacter = activeHero,
                 marketItems = uiState.marketItems,
                 isJournalatorLinked = isJournalatorLinked,
                 busySyncing = busySyncing,
@@ -4080,6 +4082,7 @@ private fun resolveMilestoneDisplayName(
 @Composable
 private fun CampfireLedgerMilestonesCard(
     snapshot: JournalatorStatsSnapshot?,
+    activeCharacter: ForeverCharacter?,
     marketItems: Map<Int, MarketItemSnapshot>,
     isJournalatorLinked: Boolean,
     busySyncing: Boolean,
@@ -4088,6 +4091,15 @@ private fun CampfireLedgerMilestonesCard(
     onSync: () -> Unit,
     onInspectItem: (Int) -> Unit
 ) {
+    var preferredScope by remember(activeCharacter?.id) {
+        mutableStateOf(JournalatorMilestoneScope.CHARACTER)
+    }
+    val resolved = if (snapshot != null && snapshot.hasAnyActivity) {
+        snapshot.resolveForCharacter(activeCharacter, preferredScope)
+    } else {
+        null
+    }
+
     Surface(
         shape = RoundedCornerShape(18.dp),
         color = MaterialTheme.colorScheme.surface,
@@ -4113,10 +4125,18 @@ private fun CampfireLedgerMilestonesCard(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
                 )
-                val headerMeta = if (snapshot != null && snapshot.hasAnyActivity) {
-                    val realmLabel = snapshot.realmBuckets.firstOrNull()?.takeIf { snapshot.realmBuckets.size == 1 }
-                    val ageLabel = snapshot.syncedAtMs.takeIf { it > 0L }?.let { formatRelativeAge(it, nowMs) }
-                    listOfNotNull(realmLabel, ageLabel).joinToString(" · ").ifBlank { "Journalator" }
+                val headerMeta = if (resolved != null) {
+                    val scopeBadge = if (
+                        resolved.scope == JournalatorMilestoneScope.ALL_CHARACTERS &&
+                        !resolved.canToggleScope
+                    ) {
+                        "Account-wide"
+                    } else {
+                        null
+                    }
+                    val realmLabel = resolved.realmBuckets.firstOrNull()?.takeIf { resolved.realmBuckets.size == 1 }
+                    val ageLabel = resolved.syncedAtMs.takeIf { it > 0L }?.let { formatRelativeAge(it, nowMs) }
+                    listOfNotNull(scopeBadge, realmLabel, ageLabel).joinToString(" · ").ifBlank { "Journalator" }
                 } else if (isJournalatorLinked) {
                     "Linked"
                 } else {
@@ -4131,7 +4151,7 @@ private fun CampfireLedgerMilestonesCard(
                 )
             }
 
-            if (snapshot == null || !snapshot.hasAnyActivity) {
+            if (resolved == null) {
                 val promptCopy = if (isJournalatorLinked) {
                     "Journalator_Statistics.lua is linked. Tap Sync all to reflect your lifetime auction volume, biggest sale, top staple, and clean-sheet streaks."
                 } else {
@@ -4187,154 +4207,203 @@ private fun CampfireLedgerMilestonesCard(
                     }
                 }
             } else {
-                // Cumulative AH Volume strip (gross sold & units sold | total spent & units bought)
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-                    border = BorderStroke(1.dp, MaterialTheme.maruColors.cardBorder.copy(alpha = 0.7f)),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
+                if (resolved.canToggleScope && activeCharacter != null) {
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column(
+                        FilterChip(
+                            selected = resolved.scope == JournalatorMilestoneScope.CHARACTER,
+                            onClick = { preferredScope = JournalatorMilestoneScope.CHARACTER },
+                            label = {
+                                Text(
+                                    text = activeCharacter.name,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            },
                             modifier = Modifier
-                                .weight(1f)
-                                .testTag("campfire_milestones_volume_sold"),
-                            verticalArrangement = Arrangement.spacedBy(2.dp)
-                        ) {
-                            Text(
-                                text = "Lifetime sold",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Text(
-                                text = formatGoldCompact(snapshot.totalGrossSoldCopper),
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                                fontFamily = maruTabularFontFamily(),
-                                color = MaterialTheme.maruColors.dealGreen,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = "${formatLedgerInteger(snapshot.totalUnitsSold)} unit${if (snapshot.totalUnitsSold == 1L) "" else "s"} sold",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontFamily = maruTabularFontFamily(),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-
-                        Column(
+                                .weight(1f, fill = false)
+                                .heightIn(min = 48.dp)
+                                .testTag("campfire_milestones_scope_character")
+                        )
+                        FilterChip(
+                            selected = resolved.scope == JournalatorMilestoneScope.ALL_CHARACTERS,
+                            onClick = { preferredScope = JournalatorMilestoneScope.ALL_CHARACTERS },
+                            label = {
+                                Text(
+                                    text = "All chars",
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            },
                             modifier = Modifier
-                                .weight(1f)
-                                .testTag("campfire_milestones_volume_bought"),
-                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                                .heightIn(min = 48.dp)
+                                .testTag("campfire_milestones_scope_all")
+                        )
+                    }
+                }
+
+                resolved.attributionNote?.takeIf { it.isNotBlank() }?.let { note ->
+                    Text(
+                        text = note,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.testTag("campfire_milestones_attribution_note")
+                    )
+                }
+
+                if (resolved.hasAnyActivity) {
+                    // Cumulative AH Volume strip (gross sold & units sold | total spent & units bought)
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                        border = BorderStroke(1.dp, MaterialTheme.maruColors.cardBorder.copy(alpha = 0.7f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            Text(
-                                text = "Lifetime spent",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Text(
-                                text = formatGoldCompact(snapshot.totalSpentCopper),
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                                fontFamily = maruTabularFontFamily(),
-                                color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = "${formatLedgerInteger(snapshot.totalUnitsBought)} unit${if (snapshot.totalUnitsBought == 1L) "" else "s"} bought",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontFamily = maruTabularFontFamily(),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("campfire_milestones_volume_sold"),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = "Lifetime sold",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Text(
+                                    text = formatGoldCompact(resolved.totalGrossSoldCopper),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    fontFamily = maruTabularFontFamily(),
+                                    color = MaterialTheme.maruColors.dealGreen,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "${formatLedgerInteger(resolved.totalUnitsSold)} unit${if (resolved.totalUnitsSold == 1L) "" else "s"} sold",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontFamily = maruTabularFontFamily(),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("campfire_milestones_volume_bought"),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = "Lifetime spent",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Text(
+                                    text = formatGoldCompact(resolved.totalSpentCopper),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    fontFamily = maruTabularFontFamily(),
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "${formatLedgerInteger(resolved.totalUnitsBought)} unit${if (resolved.totalUnitsBought == 1L) "" else "s"} bought",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontFamily = maruTabularFontFamily(),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         }
                     }
-                }
 
-                // Trophies & reliability highlights
-                val highlightCount = listOfNotNull(
-                    snapshot.biggestSingleSale,
-                    snapshot.topVolumeStaple,
-                    snapshot.cleanSheetHighlight
-                ).size
-                var renderedHighlights = 0
+                    // Trophies & reliability highlights
+                    val highlightCount = listOfNotNull(
+                        resolved.biggestSingleSale,
+                        resolved.topVolumeStaple,
+                        resolved.cleanSheetHighlight
+                    ).size
+                    var renderedHighlights = 0
 
-                snapshot.biggestSingleSale?.let { sale ->
-                    val name = resolveMilestoneDisplayName(sale, marketItems)
-                    CampfireLedgerMilestoneRow(
-                        overline = "Biggest single sale",
-                        itemName = name,
-                        metricText = formatGoldCompact(sale.copperValue),
-                        metricSubtext = "Single-unit high",
-                        metricColor = MaterialTheme.maruColors.coinGold,
-                        icon = Icons.Filled.AutoAwesome,
-                        iconTint = MaterialTheme.maruColors.coinGold,
-                        itemId = sale.itemId,
-                        onInspectItem = onInspectItem,
-                        tag = "campfire_milestones_biggest_sale"
-                    )
-                    renderedHighlights += 1
-                    if (renderedHighlights < highlightCount) {
-                        HorizontalDivider(color = MaterialTheme.maruColors.cardBorder.copy(alpha = 0.65f))
+                    resolved.biggestSingleSale?.let { sale ->
+                        val name = resolveMilestoneDisplayName(sale, marketItems)
+                        CampfireLedgerMilestoneRow(
+                            overline = "Biggest single sale",
+                            itemName = name,
+                            metricText = formatGoldCompact(sale.copperValue),
+                            metricSubtext = "Single-unit high",
+                            metricColor = MaterialTheme.maruColors.coinGold,
+                            icon = Icons.Filled.AutoAwesome,
+                            iconTint = MaterialTheme.maruColors.coinGold,
+                            itemId = sale.itemId,
+                            onInspectItem = onInspectItem,
+                            tag = "campfire_milestones_biggest_sale"
+                        )
+                        renderedHighlights += 1
+                        if (renderedHighlights < highlightCount) {
+                            HorizontalDivider(color = MaterialTheme.maruColors.cardBorder.copy(alpha = 0.65f))
+                        }
                     }
-                }
 
-                snapshot.topVolumeStaple?.let { staple ->
-                    val name = resolveMilestoneDisplayName(staple, marketItems)
-                    val primaryMetric = if (staple.unitCount > 0L) {
-                        "${formatLedgerInteger(staple.unitCount)} sold"
-                    } else {
-                        "${formatLedgerInteger(staple.successes)} sales"
+                    resolved.topVolumeStaple?.let { staple ->
+                        val name = resolveMilestoneDisplayName(staple, marketItems)
+                        val primaryMetric = if (staple.unitCount > 0L) {
+                            "${formatLedgerInteger(staple.unitCount)} sold"
+                        } else {
+                            "${formatLedgerInteger(staple.successes)} sales"
+                        }
+                        val subMetric = when {
+                            staple.unitCount > 0L && staple.successes > 0L ->
+                                "${formatLedgerInteger(staple.successes)} sale${if (staple.successes == 1L) "" else "s"}"
+                            staple.copperValue > 0L -> formatGoldCompact(staple.copperValue)
+                            else -> null
+                        }
+                        CampfireLedgerMilestoneRow(
+                            overline = "Top-volume staple",
+                            itemName = name,
+                            metricText = primaryMetric,
+                            metricSubtext = subMetric,
+                            metricColor = MaterialTheme.colorScheme.primary,
+                            icon = Icons.Filled.AutoStories,
+                            iconTint = MaterialTheme.colorScheme.primary,
+                            itemId = staple.itemId,
+                            onInspectItem = onInspectItem,
+                            tag = "campfire_milestones_top_staple"
+                        )
+                        renderedHighlights += 1
+                        if (renderedHighlights < highlightCount) {
+                            HorizontalDivider(color = MaterialTheme.maruColors.cardBorder.copy(alpha = 0.65f))
+                        }
                     }
-                    val subMetric = when {
-                        staple.unitCount > 0L && staple.successes > 0L ->
-                            "${formatLedgerInteger(staple.successes)} sale${if (staple.successes == 1L) "" else "s"}"
-                        staple.copperValue > 0L -> formatGoldCompact(staple.copperValue)
-                        else -> null
-                    }
-                    CampfireLedgerMilestoneRow(
-                        overline = "Top-volume staple",
-                        itemName = name,
-                        metricText = primaryMetric,
-                        metricSubtext = subMetric,
-                        metricColor = MaterialTheme.colorScheme.primary,
-                        icon = Icons.Filled.AutoStories,
-                        iconTint = MaterialTheme.colorScheme.primary,
-                        itemId = staple.itemId,
-                        onInspectItem = onInspectItem,
-                        tag = "campfire_milestones_top_staple"
-                    )
-                    renderedHighlights += 1
-                    if (renderedHighlights < highlightCount) {
-                        HorizontalDivider(color = MaterialTheme.maruColors.cardBorder.copy(alpha = 0.65f))
-                    }
-                }
 
-                snapshot.cleanSheetHighlight?.let { clean ->
-                    val name = resolveMilestoneDisplayName(clean, marketItems)
-                    CampfireLedgerMilestoneRow(
-                        overline = "Clean-sheet reliability",
-                        itemName = name,
-                        metricText = "${formatLedgerInteger(clean.successes)} / 0",
-                        metricSubtext = "0 failures",
-                        metricColor = MaterialTheme.maruColors.dealGreen,
-                        icon = Icons.Filled.CheckCircle,
-                        iconTint = MaterialTheme.maruColors.dealGreen,
-                        itemId = clean.itemId,
-                        onInspectItem = onInspectItem,
-                        tag = "campfire_milestones_clean_sheet"
-                    )
+                    resolved.cleanSheetHighlight?.let { clean ->
+                        val name = resolveMilestoneDisplayName(clean, marketItems)
+                        CampfireLedgerMilestoneRow(
+                            overline = "Clean-sheet reliability",
+                            itemName = name,
+                            metricText = "${formatLedgerInteger(clean.successes)} / 0",
+                            metricSubtext = "0 failures",
+                            metricColor = MaterialTheme.maruColors.dealGreen,
+                            icon = Icons.Filled.CheckCircle,
+                            iconTint = MaterialTheme.maruColors.dealGreen,
+                            itemId = clean.itemId,
+                            onInspectItem = onInspectItem,
+                            tag = "campfire_milestones_clean_sheet"
+                        )
+                    }
                 }
             }
         }

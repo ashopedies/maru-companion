@@ -13,6 +13,7 @@ import com.example.data.GuildLedger
 import com.example.data.GuildPlanning
 import com.example.data.HearthCompanion
 import com.example.data.HearthKeepsakeEvalContext
+import com.example.data.JournalatorMilestoneScope
 import com.example.data.MarketFetchBundle
 import com.example.data.MaruGreetingTrigger
 import com.example.data.MaruRepository
@@ -626,14 +627,19 @@ internal class CampfireController(
                     } else 0L
                     val notableGoldChange = abs(goldDeltaCopper) >= 10_000L // >= 1g
 
-                    val journalatorNewRecord = preJournalator != null &&
-                        postJournalator?.biggestSingleSale != null &&
-                        postJournalator.biggestSingleSale.copperValue > (preJournalator.biggestSingleSale?.copperValue ?: 0L)
-                    val journalatorSoldDeltaCopper = if (preJournalator != null && postJournalator != null) {
-                        (postJournalator.totalGrossSoldCopper - preJournalator.totalGrossSoldCopper).coerceAtLeast(0L)
+                    val preJournalatorView = preJournalator?.resolveForCharacter(hero, JournalatorMilestoneScope.CHARACTER)
+                    val postJournalatorView = postJournalator?.resolveForCharacter(hero, JournalatorMilestoneScope.CHARACTER)
+                    val comparableJournalatorScope = preJournalatorView != null &&
+                        postJournalatorView != null &&
+                        preJournalatorView.scope == postJournalatorView.scope
+                    val journalatorNewRecord = comparableJournalatorScope &&
+                        postJournalatorView!!.biggestSingleSale != null &&
+                        postJournalatorView.biggestSingleSale.copperValue > (preJournalatorView!!.biggestSingleSale?.copperValue ?: 0L)
+                    val journalatorSoldDeltaCopper = if (comparableJournalatorScope) {
+                        (postJournalatorView!!.totalGrossSoldCopper - preJournalatorView!!.totalGrossSoldCopper).coerceAtLeast(0L)
                     } else 0L
-                    val journalatorUnitsDelta = if (preJournalator != null && postJournalator != null) {
-                        (postJournalator.totalUnitsSold - preJournalator.totalUnitsSold).coerceAtLeast(0L)
+                    val journalatorUnitsDelta = if (comparableJournalatorScope) {
+                        (postJournalatorView!!.totalUnitsSold - preJournalatorView!!.totalUnitsSold).coerceAtLeast(0L)
                     } else 0L
 
                     when {
@@ -674,8 +680,8 @@ internal class CampfireController(
                             }
                             luaDestKind = CampfireDestinationKind.VIEW_GOLD
                         }
-                        journalatorNewRecord && postJournalator?.biggestSingleSale != null -> {
-                            val topSale = postJournalator.biggestSingleSale
+                        journalatorNewRecord && postJournalatorView?.biggestSingleSale != null -> {
+                            val topSale = postJournalatorView.biggestSingleSale
                             luaHeadline = "New top sale: ${topSale.itemName} (${formatGoldCompact(topSale.copperValue)})"
                             luaReaction = "A new high-water mark in the ledger."
                             luaDestKind = CampfireDestinationKind.VIEW_GOLD
