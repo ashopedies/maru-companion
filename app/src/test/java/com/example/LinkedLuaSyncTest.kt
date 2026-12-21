@@ -575,9 +575,9 @@ class LinkedLuaSyncTest {
             assertFalse(unchangedSummary.hasNewResult)
             assertNotNull(vm.uiState.value.deliberateQuietSyncToken)
 
-            // 3. TrainerSpells profession skill-up -> SUCCEEDED_CHANGED + VIEW_GOLD + LUA_PROGRESS arrival
+            // 3. TrainerSpells non-milestone profession skill-up -> SUCCEEDED_CHANGED + VIEW_GOLD + LUA_PROGRESS arrival
             nowMs += 60_000L
-            val updatedTrainer = trainerSpellsLua()
+            val updatedTrainer = trainerSpellsLua().replace("[\"skillLevel\"] = 300,", "[\"skillLevel\"] = 295,")
             resultsMap[uriTrn] = SavedVariablesReadResult.Success(
                 SavedVariablesDocumentSnapshot("TrainerSpells.lua", 20_500L, updatedTrainer, sha256Hex(updatedTrainer))
             )
@@ -588,7 +588,7 @@ class LinkedLuaSyncTest {
             assertTrue(profSummary.hasNewResult)
             assertEquals(CampfireDestinationKind.VIEW_GOLD, profSummary.destinationKind)
             assertEquals("Steady hands at the workbench.", profSummary.reactionLine)
-            assertTrue(profSummary.lines.first().contains("Alchemy 290 → 300"))
+            assertTrue(profSummary.lines.first().contains("Alchemy 290 → 295"))
 
             val profVerdict = HearthCompanion.evaluateArrival(
                 activeHero = hero,
