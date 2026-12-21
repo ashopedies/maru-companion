@@ -3,7 +3,6 @@ package com.example.data
 enum class SavedVariablesFormat(val displayName: String) {
     SYNDICATOR("Syndicator"),
     TRAINER_SPELLS("TrainerSpells"),
-    POISE("Poise"),
     JOURNALATOR_STATISTICS("Journalator"),
     UNKNOWN("Unknown")
 }
@@ -17,10 +16,6 @@ sealed interface SavedVariablesImportResult {
 
     data class TrainerSpells(val data: TrainerSpellsParseResult) : SavedVariablesImportResult {
         override val format: SavedVariablesFormat = SavedVariablesFormat.TRAINER_SPELLS
-    }
-
-    data class Poise(val data: PoiseParseResult) : SavedVariablesImportResult {
-        override val format: SavedVariablesFormat = SavedVariablesFormat.POISE
     }
 
     data class JournalatorStatistics(val data: JournalatorStatisticsParseResult) : SavedVariablesImportResult {
@@ -38,7 +33,7 @@ sealed interface SavedVariablesImportResult {
 
 /**
  * Auto-detects WoW: Forever SavedVariables `.lua` files (`SYNDICATOR_DATA` / `SYNDICATOR_SUMMARIES`,
- * `TrainerSpells_Global` / `TrainerSpells_Data` / `TrainerSpells_ProfessionData`, `PoiseDB`, and
+ * `TrainerSpells_Global` / `TrainerSpells_Data` / `TrainerSpells_ProfessionData`, and
  * `JOURNALATOR_STATISTICS`) and routes them to the matching parser. Legacy `MaruBridgeDB` files and
  * compressed `Journalator.lua` (`JOURNALATOR_ARCHIVE` / `JOURNALATOR_CONFIG`) files are flagged as
  * unsupported without crashing.
@@ -51,10 +46,9 @@ object SavedVariablesImportRouter {
         "TrainerSpells_Data",
         "TrainerSpells_ProfessionData"
     )
-    private val POISE_KEYS = setOf("PoiseDB")
     private val JOURNALATOR_STATS_KEYS = setOf("JOURNALATOR_STATISTICS")
     private val SUPPORTED_TOP_LEVEL_REGEX = Regex(
-        """(?m)^\s*(?:local\s+)?(SYNDICATOR_DATA|SYNDICATOR_SUMMARIES|TrainerSpells_Global|TrainerSpells_Data|TrainerSpells_ProfessionData|PoiseDB|JOURNALATOR_STATISTICS)\s*="""
+        """(?m)^\s*(?:local\s+)?(SYNDICATOR_DATA|SYNDICATOR_SUMMARIES|TrainerSpells_Global|TrainerSpells_Data|TrainerSpells_ProfessionData|JOURNALATOR_STATISTICS)\s*="""
     )
 
     fun detectFormat(rawLua: String): SavedVariablesFormat {
@@ -89,8 +83,6 @@ object SavedVariablesImportRouter {
                 SavedVariablesImportResult.Syndicator(SyndicatorLuaParser.parseAssignments(assignments))
             SavedVariablesFormat.TRAINER_SPELLS ->
                 SavedVariablesImportResult.TrainerSpells(TrainerSpellsLuaParser.parseAssignments(assignments))
-            SavedVariablesFormat.POISE ->
-                SavedVariablesImportResult.Poise(PoiseLuaParser.parseAssignments(assignments))
             SavedVariablesFormat.JOURNALATOR_STATISTICS ->
                 SavedVariablesImportResult.JournalatorStatistics(
                     JournalatorStatisticsLuaParser.parseAssignments(
@@ -121,7 +113,6 @@ object SavedVariablesImportRouter {
     private fun detectFormatFromKeys(keys: Set<String>): SavedVariablesFormat = when {
         keys.any { it in SYNDICATOR_KEYS } -> SavedVariablesFormat.SYNDICATOR
         keys.any { it in TRAINER_SPELLS_KEYS } -> SavedVariablesFormat.TRAINER_SPELLS
-        keys.any { it in POISE_KEYS } -> SavedVariablesFormat.POISE
         keys.any { it in JOURNALATOR_STATS_KEYS } -> SavedVariablesFormat.JOURNALATOR_STATISTICS
         else -> SavedVariablesFormat.UNKNOWN
     }

@@ -245,24 +245,6 @@ class LinkedLuaSyncTest {
         }
     """.trimIndent()
 
-    private fun poiseLua(): String = """
-        PoiseDB = {
-            ["chars"] = {
-                ["Drug Freeyth - Freeyth"] = {
-                    ["name"] = "Drug Freeyth",
-                    ["realm"] = "Freeyth",
-                    ["class"] = "SHAMAN",
-                    ["scale"] = "ShamanResto",
-                    ["second"] = "ShamanElem",
-                    ["bank"] = {
-                        [13465] = 7,
-                    },
-                },
-            },
-            ["weights"] = {},
-        }
-    """.trimIndent()
-
     @Test
     fun linkedLuaFiles_addDeduplicateUpdateRemove_andStayDeviceLocal() {
         val context = ApplicationProvider.getApplicationContext<Context>()
@@ -314,7 +296,7 @@ class LinkedLuaSyncTest {
 
     @OptIn(ExperimentalCoroutinesApi::class)
     @Test
-    fun syncAllLinkedLuaFiles_routesAllThreeFormats_andReportsPartialErrorsGracefully() = runTest {
+    fun syncAllLinkedLuaFiles_routesSupportedFormats_andReportsPartialErrorsGracefully() = runTest {
         val dispatcher = UnconfinedTestDispatcher(testScheduler)
         Dispatchers.setMain(dispatcher)
         val vmStore = androidx.lifecycle.ViewModelStore()
@@ -333,13 +315,11 @@ class LinkedLuaSyncTest {
 
             val uriSyn = "content://drive/doc/syndicator"
             val uriTrn = "content://drive/doc/trainerspells"
-            val uriPoi = "content://drive/doc/poise"
 
             val reader = MultiFileFakeReader(
                 displayNamesByUri = mapOf(
                     uriSyn to "Syndicator.lua",
-                    uriTrn to "TrainerSpells.lua",
-                    uriPoi to "Poise.lua"
+                    uriTrn to "TrainerSpells.lua"
                 ),
                 resultsByUri = mutableMapOf(
                     uriSyn to SavedVariablesReadResult.Success(
@@ -347,9 +327,6 @@ class LinkedLuaSyncTest {
                     ),
                     uriTrn to SavedVariablesReadResult.Success(
                         SavedVariablesDocumentSnapshot("TrainerSpells.lua", 20_000L, trainerSpellsLua(), sha256Hex(trainerSpellsLua()))
-                    ),
-                    uriPoi to SavedVariablesReadResult.Success(
-                        SavedVariablesDocumentSnapshot("Poise.lua", 30_000L, poiseLua(), sha256Hex(poiseLua()))
                     )
                 )
             )
@@ -368,19 +345,18 @@ class LinkedLuaSyncTest {
             val collectJob = backgroundScope.launch(dispatcher) { vm.uiState.collect {} }
             advanceUntilIdle()
 
-            val initialResult = vm.linkAndSyncLuaUrisSuspend(listOf(uriSyn, uriTrn, uriPoi))
+            val initialResult = vm.linkAndSyncLuaUrisSuspend(listOf(uriSyn, uriTrn))
             advanceUntilIdle()
             assertTrue(initialResult.isSuccess)
             val initialMsg = initialResult.getOrThrow()
-            assertTrue("Expected Synced 3/3 summary, got: $initialMsg", initialMsg.startsWith("Synced 3/3 Lua files"))
-            assertEquals("Synced 3/3 Lua files", vm.uiState.value.linkedLuaSyncSummary)
+            assertTrue("Expected Synced 2/2 summary, got: $initialMsg", initialMsg.startsWith("Synced 2/2 Lua files"))
+            assertEquals("Synced 2/2 Lua files", vm.uiState.value.linkedLuaSyncSummary)
 
-            assertEquals(listOf(uriSyn, uriTrn, uriPoi), reader.takenUris)
+            assertEquals(listOf(uriSyn, uriTrn), reader.takenUris)
             val linked = store.state.value.linkedLuaFiles
-            assertEquals(3, linked.size)
+            assertEquals(2, linked.size)
             assertEquals("Syndicator", linked[0].detectedKind)
             assertEquals("TrainerSpells", linked[1].detectedKind)
-            assertEquals("Poise", linked[2].detectedKind)
             linked.forEach { entry ->
                 assertEquals(nowMs, entry.lastSyncedAtMs)
                 assertNull(entry.lastError)
@@ -391,7 +367,6 @@ class LinkedLuaSyncTest {
             // Strict per-character stock: 12 bags + 3 bankTabs + 5 mail = 20 (never picks up alt "Drug"'s 99)
             assertEquals(20, profile!!.ownedMaterials[13463])
             assertEquals(4, profile.ownedMaterials[13468])
-            assertEquals(7, profile.ownedMaterials[13465])
             assertTrue(13452 in profile.knownRecipeIds)
             assertEquals(300, profile.skillFor("Alchemy"))
 
@@ -405,34 +380,25 @@ class LinkedLuaSyncTest {
             assertEquals(5, dreamfoilStock.mail)
             assertEquals(20, dreamfoilStock.total)
 
-            val poiseSnapshot = store.state.value.poiseSnapshots[hero.id]
-            assertNotNull(poiseSnapshot)
-            assertEquals("ShamanResto", poiseSnapshot!!.scale)
-            assertEquals("ShamanElem", poiseSnapshot.second)
-
-            // Simulate one unreadable file while the other two remain readable
+            // Simulate one unreadable file while the other remains readable
             nowMs += 60_000L
             readerResultsRevoke(reader, uriTrn)
             val partialResult = vm.syncAllLinkedLuaFilesSuspend()
             advanceUntilIdle()
             assertTrue(partialResult.isSuccess)
             val partialMsg = partialResult.getOrThrow()
-            assertEquals("Synced 2/3 Lua files · 1 needs attention", partialMsg)
+            assertEquals("Synced 1/2 Lua files · 1 needs attention", partialMsg)
 
             val afterPartial = store.state.value.linkedLuaFiles
             assertEquals(nowMs, afterPartial[0].lastSyncedAtMs)
             assertNull(afterPartial[0].lastError)
             assertEquals("Access expired — re-select file", afterPartial[1].lastError)
-            assertEquals(nowMs, afterPartial[2].lastSyncedAtMs)
-            assertNull(afterPartial[2].lastError)
 
             // Removing a file releases persistable URI permission, deletes only that row, and refreshes summary
-            vm.removeLinkedLuaFile(uriPoi)
-            advanceUntilIdle()
-            assertEquals(listOf(uriPoi), reader.releasedUris)
-            assertEquals(listOf(uriSyn, uriTrn), store.state.value.linkedLuaFiles.map { it.uriString })
             vm.removeLinkedLuaFile(uriTrn)
             advanceUntilIdle()
+            assertEquals(listOf(uriTrn), reader.releasedUris)
+            assertEquals(listOf(uriSyn), store.state.value.linkedLuaFiles.map { it.uriString })
             assertEquals("Synced 1/1 Lua file", vm.uiState.value.linkedLuaSyncSummary)
 
             collectJob.cancel()
@@ -547,7 +513,7 @@ class LinkedLuaSyncTest {
 
     @OptIn(ExperimentalCoroutinesApi::class)
     @Test
-    fun campfireSyncAll_syncsLinkedLuaFiles_detectsPoiseAndSyndicatorChanges_andEmitsQuietLuaToken() = runTest {
+    fun campfireSyncAll_syncsLinkedLuaFiles_detectsTrainerSpellsAndSyndicatorChanges_andEmitsQuietLuaToken() = runTest {
         val dispatcher = UnconfinedTestDispatcher(testScheduler)
         Dispatchers.setMain(dispatcher)
         val vmStore = androidx.lifecycle.ViewModelStore()
@@ -555,24 +521,25 @@ class LinkedLuaSyncTest {
             val hero = drugHero()
             val store = InMemoryPersonalStore()
             val uriSyn = "content://drive/doc/syndicator"
-            val uriPoi = "content://drive/doc/poise"
+            val uriTrn = "content://drive/doc/trainerspells"
+            val initialTrainerLua = trainerSpellsLua().replace("[\"skillLevel\"] = 300,", "[\"skillLevel\"] = 290,")
 
             val resultsMap = mutableMapOf<String, SavedVariablesReadResult>(
                 uriSyn to SavedVariablesReadResult.Success(
                     SavedVariablesDocumentSnapshot("Syndicator.lua", 10_000L, syndicatorLua(), sha256Hex(syndicatorLua()))
                 ),
-                uriPoi to SavedVariablesReadResult.Success(
-                    SavedVariablesDocumentSnapshot("Poise.lua", 20_000L, poiseLua(), sha256Hex(poiseLua()))
+                uriTrn to SavedVariablesReadResult.Success(
+                    SavedVariablesDocumentSnapshot("TrainerSpells.lua", 20_000L, initialTrainerLua, sha256Hex(initialTrainerLua))
                 )
             )
             val reader = MultiFileFakeReader(
-                displayNamesByUri = mapOf(uriSyn to "Syndicator.lua", uriPoi to "Poise.lua"),
+                displayNamesByUri = mapOf(uriSyn to "Syndicator.lua", uriTrn to "TrainerSpells.lua"),
                 resultsByUri = resultsMap
             )
             store.upsertLinkedLuaFiles(
                 listOf(
                     LinkedLuaFile(uriString = uriSyn, displayName = "Syndicator.lua"),
-                    LinkedLuaFile(uriString = uriPoi, displayName = "Poise.lua")
+                    LinkedLuaFile(uriString = uriTrn, displayName = "TrainerSpells.lua")
                 )
             )
 
@@ -596,7 +563,7 @@ class LinkedLuaSyncTest {
             val baselineSummary = vm.uiState.value.sessionSummary!!
             assertEquals(SyncSourceOutcome.BASELINE_SAVED, baselineSummary.luaOutcome)
             assertFalse(baselineSummary.hasNewResult)
-            assertEquals("ShamanResto", store.state.value.poiseSnapshots[hero.id]?.scale)
+            assertEquals(290, store.state.value.professionProfiles[hero.id]?.skillFor("Alchemy"))
             assertNull(vm.uiState.value.deliberateQuietSyncToken)
 
             // 2. Second Campfire Sync All with unchanged Lua -> SUCCEEDED_UNCHANGED + emits quiet-sync token
@@ -608,25 +575,25 @@ class LinkedLuaSyncTest {
             assertFalse(unchangedSummary.hasNewResult)
             assertNotNull(vm.uiState.value.deliberateQuietSyncToken)
 
-            // 3. Poise scale switch -> SUCCEEDED_CHANGED + VIEW_GEAR + LUA_PROGRESS arrival
+            // 3. TrainerSpells profession skill-up -> SUCCEEDED_CHANGED + VIEW_GOLD + LUA_PROGRESS arrival
             nowMs += 60_000L
-            val updatedPoise = poiseLua().replace("[\"scale\"] = \"ShamanResto\"", "[\"scale\"] = \"ShamanElem\"")
-            resultsMap[uriPoi] = SavedVariablesReadResult.Success(
-                SavedVariablesDocumentSnapshot("Poise.lua", 20_500L, updatedPoise, sha256Hex(updatedPoise))
+            val updatedTrainer = trainerSpellsLua()
+            resultsMap[uriTrn] = SavedVariablesReadResult.Success(
+                SavedVariablesDocumentSnapshot("TrainerSpells.lua", 20_500L, updatedTrainer, sha256Hex(updatedTrainer))
             )
             vm.syncAndCompare()
             runCurrent()
-            val poiseSummary = vm.uiState.value.sessionSummary!!
-            assertEquals(SyncSourceOutcome.SUCCEEDED_CHANGED, poiseSummary.luaOutcome)
-            assertTrue(poiseSummary.hasNewResult)
-            assertEquals(CampfireDestinationKind.VIEW_GEAR, poiseSummary.destinationKind)
-            assertEquals("New priorities on the scale.", poiseSummary.reactionLine)
-            assertTrue(poiseSummary.lines.first().contains("ShamanResto → ShamanElem"))
+            val profSummary = vm.uiState.value.sessionSummary!!
+            assertEquals(SyncSourceOutcome.SUCCEEDED_CHANGED, profSummary.luaOutcome)
+            assertTrue(profSummary.hasNewResult)
+            assertEquals(CampfireDestinationKind.VIEW_GOLD, profSummary.destinationKind)
+            assertEquals("Steady hands at the workbench.", profSummary.reactionLine)
+            assertTrue(profSummary.lines.first().contains("Alchemy 290 → 300"))
 
-            val poiseVerdict = HearthCompanion.evaluateArrival(
+            val profVerdict = HearthCompanion.evaluateArrival(
                 activeHero = hero,
                 gearMemory = null,
-                summary = poiseSummary,
+                summary = profSummary,
                 baseline = store.state.value.characterHearthBaselines[CampfireMemory.key(hero)],
                 perItemEvaluations = emptyList(),
                 levelGain = null,
@@ -637,9 +604,9 @@ class LinkedLuaSyncTest {
                 lastAppOpenEpochMs = nowMs - 60_000L,
                 nowMs = nowMs
             )
-            assertEquals(HearthArrivalKind.LUA_PROGRESS, poiseVerdict.kind)
-            assertEquals(HearthDogPose.ATTENTIVE_CLASS, poiseVerdict.dogPose)
-            assertEquals("New priorities on the scale.", poiseVerdict.headline)
+            assertEquals(HearthArrivalKind.LUA_PROGRESS, profVerdict.kind)
+            assertEquals(HearthDogPose.ATTENTIVE_CLASS, profVerdict.dogPose)
+            assertEquals("Steady hands at the workbench.", profVerdict.headline)
 
             // 4. Syndicator mailbox arrival -> SUCCEEDED_CHANGED + VIEW_GOLD reaction
             nowMs += 60_000L

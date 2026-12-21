@@ -635,7 +635,7 @@ class MaruGoldGearRenderTest {
         assertTrue(composeRule.onAllNodes(hasTestTag("gold_single_maru_observation"), useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
         capturePng("${prefix}_gold_materials_quiet_360dp.png")
 
-        // 4. Gear - Streamlined 5-section layout: Cap-Aware Summary + Leveling/Endgame Toggle + AH Upgrades + Poise Weights + Downrank Helper
+        // 4. Gear - Streamlined 5-section layout: Cap-Aware Summary + Leveling/Endgame Toggle + AH Upgrades + Stat Weights + Downrank Helper
         screenMode = 3
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("gear_mode_toggle").assertIsDisplayed()

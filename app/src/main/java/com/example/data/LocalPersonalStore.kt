@@ -84,7 +84,6 @@ data class MaterialVerdictObservation(
 data class PersonalLocalState(
     val enchantReminders: Boolean = true,
     val ignoreRareTrinketsRingsRelicsForUpgradePrompts: Boolean = true,
-    val usePoiseWeights: Boolean = true,
     val levelingSelections: Map<String, Set<String>> = emptyMap(),
     val playIntents: Map<String, CharacterPlayIntent> = emptyMap(),
     val appearance: AppearanceSettings = AppearanceSettings(),
@@ -117,7 +116,6 @@ data class PersonalLocalState(
     val cloudBackup: CloudBackupMetadata = CloudBackupMetadata(),
     val linkedLuaFiles: List<LinkedLuaFile> = emptyList(),
     val syndicatorSnapshots: Map<String, SyndicatorCharacterSnapshot> = emptyMap(),
-    val poiseSnapshots: Map<String, PoiseProfileSnapshot> = emptyMap(),
     val journalatorStatsSnapshot: JournalatorStatsSnapshot? = null,
     val marketRadar: MarketRadarPreferences = MarketRadarPreferences(),
     val watchedItems: List<WatchedItemRecord> = emptyList()
@@ -197,7 +195,6 @@ interface PersonalStore {
 
     fun setEnchantReminders(enabled: Boolean)
     fun setIgnoreRareTrinketsRingsRelicsForUpgradePrompts(enabled: Boolean) {}
-    fun setUsePoiseWeights(enabled: Boolean) {}
     fun setLevelingSelection(characterId: String, names: Set<String>)
     fun setPlayIntent(characterId: String, intent: CharacterPlayIntent) {}
     fun ignoreCampfireFind(characterId: String, itemId: Int) {}
@@ -244,7 +241,6 @@ interface PersonalStore {
     fun updateLinkedLuaFile(uriString: String, transform: (LinkedLuaFile) -> LinkedLuaFile) {}
     fun removeLinkedLuaFile(uriString: String) {}
     fun saveSyndicatorSnapshot(snapshot: SyndicatorCharacterSnapshot) {}
-    fun savePoiseProfileSnapshot(snapshot: PoiseProfileSnapshot) {}
     fun saveJournalatorStatsSnapshot(snapshot: JournalatorStatsSnapshot?) {}
     fun updateMarketRadar(transform: (MarketRadarPreferences) -> MarketRadarPreferences) {}
     fun saveWatchedItem(record: WatchedItemRecord) {}
@@ -357,10 +353,6 @@ class InMemoryPersonalStore(
 
     override fun setIgnoreRareTrinketsRingsRelicsForUpgradePrompts(enabled: Boolean) {
         _state.update { cur -> cur.copy(ignoreRareTrinketsRingsRelicsForUpgradePrompts = enabled) }
-    }
-
-    override fun setUsePoiseWeights(enabled: Boolean) {
-        _state.update { cur -> cur.copy(usePoiseWeights = enabled) }
     }
 
     override fun setLevelingSelection(characterId: String, names: Set<String>) {
@@ -695,13 +687,6 @@ class InMemoryPersonalStore(
         }
     }
 
-    override fun savePoiseProfileSnapshot(snapshot: PoiseProfileSnapshot) {
-        if (snapshot.characterId.isBlank()) return
-        _state.update { cur ->
-            cur.copy(poiseSnapshots = cur.poiseSnapshots + (snapshot.characterId to snapshot))
-        }
-    }
-
     override fun saveJournalatorStatsSnapshot(snapshot: JournalatorStatsSnapshot?) {
         _state.update { cur -> cur.copy(journalatorStatsSnapshot = snapshot) }
     }
@@ -768,11 +753,6 @@ class SharedPreferencesPersonalStore(
     override fun setIgnoreRareTrinketsRingsRelicsForUpgradePrompts(enabled: Boolean) {
         _state.update { cur -> cur.copy(ignoreRareTrinketsRingsRelicsForUpgradePrompts = enabled) }
         prefs.edit().putBoolean(KEY_IGNORE_RARE_TRINKETS_RINGS_RELICS, enabled).apply()
-    }
-
-    override fun setUsePoiseWeights(enabled: Boolean) {
-        _state.update { cur -> cur.copy(usePoiseWeights = enabled) }
-        prefs.edit().putBoolean(KEY_USE_POISE_WEIGHTS, enabled).apply()
     }
 
     override fun setLevelingSelection(characterId: String, names: Set<String>) {
@@ -1181,7 +1161,6 @@ class SharedPreferencesPersonalStore(
             KEY_IGNORE_RARE_TRINKETS_RINGS_RELICS,
             state.ignoreRareTrinketsRingsRelicsForUpgradePrompts
         )
-        editor.putBoolean(KEY_USE_POISE_WEIGHTS, state.usePoiseWeights)
         editor.putBoolean(KEY_USE_CLASS_COLOR, state.appearance.useClassColor)
         editor.putBoolean(KEY_MATCH_MARU_LOOK, state.appearance.matchMaruClassLook)
         editor.putBoolean(KEY_DARK_THEME, state.appearance.darkTheme)
@@ -1309,15 +1288,6 @@ class SharedPreferencesPersonalStore(
         _state.update { cur -> cur.copy(syndicatorSnapshots = updated) }
         prefs.edit()
             .putString(KEY_SYNDICATOR_SNAPSHOTS, encodeSyndicatorSnapshotsJson(updated))
-            .apply()
-    }
-
-    override fun savePoiseProfileSnapshot(snapshot: PoiseProfileSnapshot) {
-        if (snapshot.characterId.isBlank()) return
-        val updated = _state.value.poiseSnapshots + (snapshot.characterId to snapshot)
-        _state.update { cur -> cur.copy(poiseSnapshots = updated) }
-        prefs.edit()
-            .putString(KEY_POISE_SNAPSHOTS, encodePoiseSnapshotsJson(updated))
             .apply()
     }
 
@@ -1636,7 +1606,6 @@ class SharedPreferencesPersonalStore(
                 KEY_IGNORE_RARE_TRINKETS_RINGS_RELICS,
                 true
             ),
-            usePoiseWeights = prefs.getBoolean(KEY_USE_POISE_WEIGHTS, true),
             levelingSelections = prefs.all.keys.filter { it.startsWith("leveling.selection.") }.associate {
                 it.removePrefix("leveling.selection.") to prefs.getStringSet(it, emptySet()).orEmpty().toSet()
             },
@@ -1671,7 +1640,6 @@ class SharedPreferencesPersonalStore(
             cloudBackup = decodeCloudBackupMetadata(prefs.getString(KEY_CLOUD_BACKUP_META, null)),
             linkedLuaFiles = decodeLinkedLuaFilesJson(prefs.getString(KEY_LINKED_LUA_FILES, null)),
             syndicatorSnapshots = decodeSyndicatorSnapshotsJson(prefs.getString(KEY_SYNDICATOR_SNAPSHOTS, null)),
-            poiseSnapshots = decodePoiseSnapshotsJson(prefs.getString(KEY_POISE_SNAPSHOTS, null)),
             journalatorStatsSnapshot = decodeJournalatorStatsSnapshotJson(
                 prefs.getString(KEY_JOURNALATOR_STATS_SNAPSHOT, null)
             ),
@@ -2308,62 +2276,6 @@ class SharedPreferencesPersonalStore(
         }.getOrDefault(emptyMap())
     }
 
-    private fun encodePoiseSnapshotsJson(map: Map<String, PoiseProfileSnapshot>): String {
-        val root = JSONObject()
-        map.values.forEach { snap ->
-            if (snap.characterId.isBlank()) return@forEach
-            val weightsObj = JSONObject()
-            snap.weightsByScale.forEach { (scaleName, stats) ->
-                val statObj = JSONObject()
-                stats.forEach { (k, v) -> statObj.put(k, v) }
-                weightsObj.put(scaleName, statObj)
-            }
-            root.put(
-                snap.characterId,
-                JSONObject()
-                    .put("characterId", snap.characterId)
-                    .put("scale", snap.scale ?: JSONObject.NULL)
-                    .put("second", snap.second ?: JSONObject.NULL)
-                    .put("weightsByScale", weightsObj)
-                    .put("weightsFromExportFallback", snap.weightsFromExportFallback)
-                    .put("syncedAtMs", snap.syncedAtMs)
-            )
-        }
-        return root.toString()
-    }
-
-    private fun decodePoiseSnapshotsJson(raw: String?): Map<String, PoiseProfileSnapshot> {
-        if (raw.isNullOrBlank()) return emptyMap()
-        return runCatching {
-            val root = JSONObject(raw)
-            val out = LinkedHashMap<String, PoiseProfileSnapshot>()
-            root.keys().forEach { key ->
-                val obj = root.optJSONObject(key) ?: return@forEach
-                val charId = obj.optString("characterId").ifBlank { key }.takeIf { it.isNotBlank() } ?: return@forEach
-                val weightsObj = obj.optJSONObject("weightsByScale")
-                val weightsMap = LinkedHashMap<String, Map<String, Double>>()
-                weightsObj?.keys()?.forEach { scaleName ->
-                    val statObj = weightsObj.optJSONObject(scaleName) ?: return@forEach
-                    val statMap = LinkedHashMap<String, Double>()
-                    statObj.keys().forEach { statKey ->
-                        val v = statObj.optDouble(statKey, Double.NaN)
-                        if (!v.isNaN()) statMap[statKey] = v
-                    }
-                    if (statMap.isNotEmpty()) weightsMap[scaleName] = statMap
-                }
-                out[charId] = PoiseProfileSnapshot(
-                    characterId = charId,
-                    scale = if (obj.isNull("scale")) null else obj.optString("scale").trim().takeIf { it.isNotBlank() && it != "null" },
-                    second = if (obj.isNull("second")) null else obj.optString("second").trim().takeIf { it.isNotBlank() && it != "null" },
-                    weightsByScale = weightsMap,
-                    weightsFromExportFallback = obj.optBoolean("weightsFromExportFallback", false),
-                    syncedAtMs = obj.optLong("syncedAtMs", 0L).coerceAtLeast(0L)
-                )
-            }
-            out
-        }.getOrDefault(emptyMap())
-    }
-
     private fun encodeJournalatorMilestoneJson(milestone: JournalatorItemMilestone): JSONObject =
         JSONObject()
             .put("itemKey", milestone.itemKey)
@@ -2550,7 +2462,6 @@ class SharedPreferencesPersonalStore(
         private const val KEY_SHOW_RESET_TIMERS = "appearance_show_reset_timers"
         private const val KEY_FONT_CHOICE = "appearance_font_choice"
         private const val KEY_IGNORE_RARE_TRINKETS_RINGS_RELICS = "gear.ignore_rare_trinkets_rings_relics"
-        private const val KEY_USE_POISE_WEIGHTS = "gear.use_poise_weights"
         private const val KEY_PROFESSION_PROFILES = "character_profession_profiles_json"
         private const val KEY_FARM_RUN_LOGS = "farm_run_logs_json"
         private const val KEY_CACHED_FARM_DROPS = "cached_farm_drop_observations_json"
@@ -2561,7 +2472,6 @@ class SharedPreferencesPersonalStore(
         private const val KEY_CLOUD_BACKUP_META = "cloud_backup_metadata_json"
         private const val KEY_LINKED_LUA_FILES = "linked_lua_files_json"
         private const val KEY_SYNDICATOR_SNAPSHOTS = "syndicator_snapshots_json"
-        private const val KEY_POISE_SNAPSHOTS = "poise_snapshots_json"
         private const val KEY_JOURNALATOR_STATS_SNAPSHOT = "journalator_stats_snapshot_json"
         private const val KEY_MARKET_RADAR_PREFS = "market_radar_prefs_json"
         private const val KEY_MAIN_CHARACTER_ID = "roster_main_character_id"
@@ -2939,7 +2849,6 @@ internal fun mergePersonalStateIdempotent(
     return current.copy(
         enchantReminders = incoming.enchantReminders,
         ignoreRareTrinketsRingsRelicsForUpgradePrompts = incoming.ignoreRareTrinketsRingsRelicsForUpgradePrompts,
-        usePoiseWeights = incoming.usePoiseWeights,
         appearance = incoming.appearance,
         mainCharacterId = mergedMain,
         characterOrder = mergedOrder,

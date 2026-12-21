@@ -35,12 +35,6 @@ enum class GearScoreRole {
     }
 }
 
-data class PoiseWeightOverride(
-    val scaleName: String,
-    val rawWeights: Map<String, Double>,
-    val fromExportFallback: Boolean = false
-)
-
 /**
  * Declarative, versioned per-class/role gear scoring profile.
  * Adding a new class or spec requires only adding a profile entry here;
@@ -55,11 +49,7 @@ data class GearScoringProfile(
     val wandDpsWeight: Double = 0.0,
     val slowMainHandFactor: Double = 0.0,
     val slowRangedFactor: Double = 0.0,
-    val assumptionsNote: String,
-    val isPoiseActive: Boolean = false,
-    val poiseScaleName: String? = null,
-    val poiseFromExportFallback: Boolean = false,
-    val poiseUnmappedKeys: List<String> = emptyList()
+    val assumptionsNote: String
 ) {
     companion object {
         const val SCORING_VERSION = 2
@@ -697,9 +687,6 @@ internal class GearScore(
 ) {
     private val weights: CharacterStats get() = profile.baseWeights
     val role: GearScoreRole get() = profile.role
-    val isPoiseActive: Boolean get() = profile.isPoiseActive
-    val poiseScaleName: String? get() = profile.poiseScaleName
-    val poiseUnmappedKeys: List<String> get() = profile.poiseUnmappedKeys
     val hasDefensiveWeights: Boolean
         get() = weights.defense > 0.0 ||
             weights.dodgePct > 0.0 ||
@@ -724,68 +711,45 @@ internal class GearScore(
         val hit = currentHit ?: 0.0
         val usableHit = (hit + hitChange).coerceIn(0.0, hitCap) - hit.coerceIn(0.0, hitCap)
 
-        // When synced Poise stat weights are active, apply them directly without stacking Maru's
-        // extra talent multipliers on top of the player's already-calibrated scale weights.
-        val effectiveSpWeight: Double
-        val effectiveStrWeight: Double
-        val effectiveStaWeight: Double
-        val effectiveApWeight: Double
-        val effectiveArmorWeight: Double
-        val effectiveDefWeight: Double
-        val effectiveCritWeight: Double
-        val intWeight: Double
-        val spiritWeight: Double
-        if (isPoiseActive) {
-            effectiveSpWeight = weights.spellPower
-            effectiveStrWeight = weights.strength
-            effectiveStaWeight = weights.stamina
-            effectiveApWeight = weights.attackPower
-            effectiveArmorWeight = weights.armor
-            effectiveDefWeight = weights.defense
-            effectiveCritWeight = weights.critPct
-            intWeight = weights.intellect
-            spiritWeight = weights.spirit
-        } else {
-            // Maelstrom Weapon (134202): biggest jump at rank 1 (instant LB unlock), smaller gains 2-5/5.
-            val maelstromSpBonus = if (talentsAvailable && maelstromWeapon > 0 && profile.id == "shaman_enhancement") {
-                listOf(0.0, 0.08, 0.10, 0.12, 0.14, 0.16)[maelstromWeapon.coerceIn(0, 5)]
-            } else 0.0
-            val moonfurySpMult = if (profile.id == "druid_balance") 1.0 + 0.02 * moonfury else 1.0
-            effectiveSpWeight = weights.spellPower * moonfurySpMult + maelstromSpBonus
+        // Maelstrom Weapon (134202): biggest jump at rank 1 (instant LB unlock), smaller gains 2-5/5.
+        val maelstromSpBonus = if (talentsAvailable && maelstromWeapon > 0 && profile.id == "shaman_enhancement") {
+            listOf(0.0, 0.08, 0.10, 0.12, 0.14, 0.16)[maelstromWeapon.coerceIn(0, 5)]
+        } else 0.0
+        val moonfurySpMult = if (profile.id == "druid_balance") 1.0 + 0.02 * moonfury else 1.0
+        val effectiveSpWeight = weights.spellPower * moonfurySpMult + maelstromSpBonus
 
-            val hotwIntMult = if (role == GearScoreRole.HEALER || role == GearScoreRole.CASTER) 1.0 + 0.04 * heartOfTheWild else 1.0
-            val hotwStrMult = if (role == GearScoreRole.PHYSICAL || role == GearScoreRole.TANK) 1.0 + 0.04 * heartOfTheWild else 1.0
-            val hotwStaMult = if (role == GearScoreRole.TANK) 1.0 + 0.04 * heartOfTheWild else 1.0
+        val hotwIntMult = if (role == GearScoreRole.HEALER || role == GearScoreRole.CASTER) 1.0 + 0.04 * heartOfTheWild else 1.0
+        val hotwStrMult = if (role == GearScoreRole.PHYSICAL || role == GearScoreRole.TANK) 1.0 + 0.04 * heartOfTheWild else 1.0
+        val hotwStaMult = if (role == GearScoreRole.TANK) 1.0 + 0.04 * heartOfTheWild else 1.0
 
-            effectiveStrWeight = weights.strength * hotwStrMult
-            effectiveStaWeight = weights.stamina * (1.0 + 0.03 * demonicEmbrace) * hotwStaMult
-            effectiveApWeight = weights.attackPower * (1.0 + 0.02 * naturalWeapons + 0.04 * weaponExpertise)
-            effectiveArmorWeight = weights.armor * (1.0 + 0.02 * thickHide)
-            effectiveDefWeight = weights.defense * (1.0 + 0.03 * anticipation + 0.02 * defiance + 0.02 * reckoning)
+        val effectiveStrWeight = weights.strength * hotwStrMult
+        val effectiveStaWeight = weights.stamina * (1.0 + 0.03 * demonicEmbrace) * hotwStaMult
+        val effectiveApWeight = weights.attackPower * (1.0 + 0.02 * naturalWeapons + 0.04 * weaponExpertise)
+        val effectiveArmorWeight = weights.armor * (1.0 + 0.02 * thickHide)
+        val effectiveDefWeight = weights.defense * (1.0 + 0.03 * anticipation + 0.02 * defiance + 0.02 * reckoning)
 
-            val critMult = 1.0 +
-                0.015 * cruelty + 0.04 * impale +
-                0.015 * conviction +
-                0.03 * mortalShots + 0.015 * lethalShots +
-                0.06 * ignite + 0.03 * iceShards +
-                0.18 * ruin + 0.02 * devastation +
-                0.03 * lethality + 0.015 * malice
-            effectiveCritWeight = weights.critPct * critMult
+        val critMult = 1.0 +
+            0.015 * cruelty + 0.04 * impale +
+            0.015 * conviction +
+            0.03 * mortalShots + 0.015 * lethalShots +
+            0.06 * ignite + 0.03 * iceShards +
+            0.18 * ruin + 0.02 * devastation +
+            0.03 * lethality + 0.015 * malice
+        val effectiveCritWeight = weights.critPct * critMult
 
-            // Mental Dexterity (134216): 33%/66%/100% Int -> AP. Mental Quickness (134205): 15%/30% Int -> SP+Heal.
-            // Champion of the Light (Paladin): 20%/40%/60% Int -> Spell Power.
-            intWeight = weights.intellect * (1.0 + 0.02 * divineIntellect + 0.02 * arcaneMind) * hotwIntMult +
-                0.20 * carefulAim * effectiveApWeight +
-                listOf(0.0, 0.33, 0.66, 1.0)[mentalDexterity] * effectiveApWeight +
-                0.15 * mentalQuickness * (effectiveSpWeight + weights.healingPower) +
-                0.20 * championOfTheLight * effectiveSpWeight
+        // Mental Dexterity (134216): 33%/66%/100% Int -> AP. Mental Quickness (134205): 15%/30% Int -> SP+Heal.
+        // Champion of the Light (Paladin): 20%/40%/60% Int -> Spell Power.
+        val intWeight = weights.intellect * (1.0 + 0.02 * divineIntellect + 0.02 * arcaneMind) * hotwIntMult +
+            0.20 * carefulAim * effectiveApWeight +
+            listOf(0.0, 0.33, 0.66, 1.0)[mentalDexterity] * effectiveApWeight +
+            0.15 * mentalQuickness * (effectiveSpWeight + weights.healingPower) +
+            0.20 * championOfTheLight * effectiveSpWeight
 
-            // Spiritual Guidance (135383): up to 25% Spirit -> Healing/Spell power.
-            // Living Spirit (Druid): +5%/10%/15% Spirit value.
-            spiritWeight = weights.spirit * (1.0 + 0.05 * livingSpirit) +
-                0.05 * spiritualGuidance * weights.healingPower +
-                listOf(0.0, 0.01, 0.03, 0.05, 0.06, 0.08)[spiritualGuidance] * effectiveSpWeight
-        }
+        // Spiritual Guidance (135383): up to 25% Spirit -> Healing/Spell power.
+        // Living Spirit (Druid): +5%/10%/15% Spirit value.
+        val spiritWeight = weights.spirit * (1.0 + 0.05 * livingSpirit) +
+            0.05 * spiritualGuidance * weights.healingPower +
+            listOf(0.0, 0.01, 0.03, 0.05, 0.06, 0.08)[spiritualGuidance] * effectiveSpWeight
 
         val isWandSwap = slot == GearSlot.RANGED && profile.wandDpsWeight > 0.0
         val weaponDpsLabel = if (isWandSwap) "Wand DPS" else "Weapon DPS"
@@ -1005,7 +969,6 @@ internal class GearScore(
      * talent has active rank > 0, keeping 0/N and unavailable states out of the top card.
      */
     fun activeTalentDisclosure(hero: ForeverCharacter): String? {
-        if (isPoiseActive) return null
         val active = activeTalentEntries(hero)
         if (active.isEmpty()) return null
         return "Active talents: ${active.joinToString(" · ")}"
@@ -1015,9 +978,7 @@ internal class GearScore(
      * Full breakdown disclosure distinguishing "talent ranks unavailable" from
      * "confirmed 0 points" and active talent ranks.
      */
-    fun talentDisclosure(hero: ForeverCharacter): String? {
-        if (isPoiseActive) return null
-        return when (hero.wowClass) {
+    fun talentDisclosure(hero: ForeverCharacter): String? = when (hero.wowClass) {
         WowClass.SHAMAN -> when {
             profile.id != "shaman_enhancement" -> null
             !talentsAvailable -> "Talent ranks unavailable · base weights"
@@ -1065,7 +1026,6 @@ internal class GearScore(
         WowClass.ROGUE -> when {
             !talentsAvailable -> "Talent ranks unavailable · base weights"
             else -> activeTalentEntries(hero).ifEmpty { listOf("Precision 0/5 · Weapon Expertise 0/2 · Lethality 0/5 (confirmed)") }.joinToString(" · ")
-        }
         }
     }
 
@@ -1251,8 +1211,7 @@ internal class GearScore(
             intent: CharacterPlayIntent = CharacterPlayIntent.AUTO,
             talentRanks: Map<Int, Int> = emptyMap(),
             talentsAvailable: Boolean = talentRanks.isNotEmpty(),
-            talentFingerprintOverride: String? = null,
-            poiseWeightsFingerprint: String = ""
+            talentFingerprintOverride: String? = null
         ): String {
             val roles = resolveRoles(hero, intent)
             val isLeveling = effectiveLeveling(hero, config)
@@ -1263,153 +1222,8 @@ internal class GearScore(
             val tierSig = if (isLeveling && hero.wowClass != WowClass.SHAMAN && hero.wowClass != WowClass.PRIEST) {
                 "|tier=${GearScoringProfiles.levelingTier(hero.level, isLeveling)}"
             } else ""
-            val poiseSig = poiseWeightsFingerprint.trim().takeIf { it.isNotEmpty() }?.let { "|poise=$it" } ?: ""
-            return "v${primaryProfile.version}|${primaryProfile.id}|${intent.name}|$roleList|boss=${config.bossLevelDelta >= 3}|lvl=$isLeveling$tierSig$talentSig$poiseSig"
+            return "v${primaryProfile.version}|${primaryProfile.id}|${intent.name}|$roleList|boss=${config.bossLevelDelta >= 3}|lvl=$isLeveling$tierSig$talentSig"
         }
-
-        internal data class MappedPoiseWeights(
-            val stats: CharacterStats,
-            val wandDpsWeight: Double,
-            val mappedKeys: List<String> = emptyList(),
-            val unmappedKeys: List<String> = emptyList()
-        )
-
-        internal data class PoiseWeightInspection(
-            val mapped: MappedPoiseWeights?,
-            val mappedKeys: List<String>,
-            val unmappedKeys: List<String>
-        ) {
-            val hasUsableWeights: Boolean get() = mapped != null
-        }
-
-        internal fun inspectPoiseWeights(rawWeights: Map<String, Double>): PoiseWeightInspection {
-            if (rawWeights.isEmpty()) {
-                return PoiseWeightInspection(mapped = null, mappedKeys = emptyList(), unmappedKeys = emptyList())
-            }
-            var strength = 0.0
-            var agility = 0.0
-            var stamina = 0.0
-            var intellect = 0.0
-            var spirit = 0.0
-            var attackPower = 0.0
-            var spellPower = 0.0
-            var healingPower = 0.0
-            var mp5 = 0.0
-            var armor = 0.0
-            var hitPct = 0.0
-            var critPct = 0.0
-            var hastePct = 0.0
-            var weaponDps = 0.0
-            var defense = 0.0
-            var dodgePct = 0.0
-            var parryPct = 0.0
-            var blockPct = 0.0
-            var blockValue = 0.0
-            var wandDpsWeight = 0.0
-            val mappedKeys = mutableListOf<String>()
-            val unmappedKeys = mutableListOf<String>()
-
-            fun merge(current: Double, incoming: Double): Double =
-                if (current == 0.0) incoming else maxOf(current, incoming)
-
-            for ((rawKey, value) in rawWeights) {
-                if (!value.isFinite()) {
-                    unmappedKeys += rawKey
-                    continue
-                }
-                val norm = rawKey.trim().lowercase(Locale.ROOT)
-                    .replace("_", "")
-                    .replace("-", "")
-                    .replace(" ", "")
-                    .replace("%", "")
-                    .replace("/", "")
-                var matched = true
-                when (norm) {
-                    "str", "strength" -> strength = merge(strength, value)
-                    "agi", "agility" -> agility = merge(agility, value)
-                    "sta", "stam", "stamina" -> stamina = merge(stamina, value)
-                    "int", "intellect" -> intellect = merge(intellect, value)
-                    "spi", "spirit" -> spirit = merge(spirit, value)
-                    "ap", "attackpower", "meleeap", "meleeattackpower",
-                    "rap", "rangedap", "rangedattackpower", "feralap", "feralattackpower" ->
-                        attackPower = merge(attackPower, value)
-                    "sp", "spellpower", "spelldamage", "spelldmg", "dmg", "damage",
-                    "allspelldamage", "spellpowerandhealing", "spellpowerhealing",
-                    "naturespelldamage", "firespelldamage", "frostspelldamage",
-                    "shadowspelldamage", "arcanespelldamage", "holyspelldamage",
-                    "naturedamage", "firedamage", "frostdamage",
-                    "shadowdamage", "arcanedamage", "holydamage" ->
-                        spellPower = merge(spellPower, value)
-                    "heal", "healing", "healingpower", "plusheal", "spellhealing",
-                    "bonushealing", "healingdone", "healingandspellpower" ->
-                        healingPower = merge(healingPower, value)
-                    "mp5", "manaregen", "manaper5", "mana5", "manaevery5", "manaper5sec", "manaper5s" ->
-                        mp5 = merge(mp5, value)
-                    "hit", "hitrating", "hitchance", "meleehit", "meleehitrating", "meleehitchance",
-                    "spellhit", "spellhitrating", "spellhitchance", "rangedhit", "rangedhitrating", "rangedhitchance" ->
-                        hitPct = merge(hitPct, value)
-                    "crit", "critrating", "critchance", "criticalstrike",
-                    "meleecrit", "meleecritrating", "meleecritchance",
-                    "spellcrit", "spellcritrating", "spellcritchance",
-                    "rangedcrit", "rangedcritrating", "rangedcritchance" ->
-                        critPct = merge(critPct, value)
-                    "haste", "hasterating", "hastepercent", "meleehaste", "meleehasterating",
-                    "spellhaste", "spellhasterating", "rangedhaste", "rangedhasterating" ->
-                        hastePct = merge(hastePct, value)
-                    "armor", "bonusarmor", "basearmor" -> armor = merge(armor, value)
-                    "def", "defense", "defenserating", "defenseskill" -> defense = merge(defense, value)
-                    "dodge", "dodgerating", "dodgechance" -> dodgePct = merge(dodgePct, value)
-                    "parry", "parryrating", "parrychance" -> parryPct = merge(parryPct, value)
-                    "block", "blockrating", "blockchance" -> blockPct = merge(blockPct, value)
-                    "blockvalue", "shieldblockvalue" -> blockValue = merge(blockValue, value)
-                    "dps", "weapondps", "meleedps", "rangeddps", "rangedweapondps",
-                    "mainhanddps", "mhdps", "offhanddps", "ohdps", "bowdps", "gundps", "crossbowdps" ->
-                        weaponDps = merge(weaponDps, value)
-                    "wanddps" -> wandDpsWeight = merge(wandDpsWeight, value)
-                    else -> matched = false
-                }
-                if (matched) mappedKeys += rawKey else unmappedKeys += rawKey
-            }
-            val stats = CharacterStats(
-                strength = strength,
-                agility = agility,
-                stamina = stamina,
-                intellect = intellect,
-                spirit = spirit,
-                attackPower = attackPower,
-                spellPower = spellPower,
-                healingPower = healingPower,
-                mp5 = mp5,
-                armor = armor,
-                hitPct = hitPct,
-                critPct = critPct,
-                hastePct = hastePct,
-                weaponDps = weaponDps,
-                defense = defense,
-                dodgePct = dodgePct,
-                parryPct = parryPct,
-                blockPct = blockPct,
-                blockValue = blockValue
-            )
-            val mapped = if (stats == CharacterStats() && wandDpsWeight == 0.0) {
-                null
-            } else {
-                MappedPoiseWeights(
-                    stats = stats,
-                    wandDpsWeight = wandDpsWeight,
-                    mappedKeys = mappedKeys,
-                    unmappedKeys = unmappedKeys
-                )
-            }
-            return PoiseWeightInspection(
-                mapped = mapped,
-                mappedKeys = mappedKeys,
-                unmappedKeys = unmappedKeys
-            )
-        }
-
-        internal fun mapPoiseWeights(rawWeights: Map<String, Double>): MappedPoiseWeights? =
-            inspectPoiseWeights(rawWeights).mapped
 
         private fun normalizeTalentKey(name: String): String =
             name.trim().lowercase(Locale.ROOT).replace(Regex("[^a-z0-9äöüß]+"), " ").trim()
@@ -1420,34 +1234,10 @@ internal class GearScore(
             role: GearScoreRole,
             ranks: Map<Int, Int>,
             talentsAvailable: Boolean = ranks.isNotEmpty(),
-            talentNames: Map<String, Int> = emptyMap(),
-            poiseOverride: PoiseWeightOverride? = null
+            talentNames: Map<String, Int> = emptyMap()
         ): GearScore {
             val isLeveling = effectiveLeveling(hero, config)
-            val baseProfile = GearScoringProfiles.resolve(hero, role, leveling = isLeveling)
-            val poiseInspection = poiseOverride?.let { inspectPoiseWeights(it.rawWeights) }
-            val mappedPoise = poiseInspection?.mapped
-            val profile = if (poiseOverride != null && mappedPoise != null) {
-                baseProfile.copy(
-                    id = "${baseProfile.id}_poise",
-                    displayName = "Poise · ${poiseOverride.scaleName}",
-                    baseWeights = mappedPoise.stats,
-                    wandDpsWeight = mappedPoise.wandDpsWeight,
-                    slowMainHandFactor = 0.0,
-                    slowRangedFactor = 0.0,
-                    assumptionsNote = buildString {
-                        append("Scoring with synced Poise weights (${poiseOverride.scaleName})")
-                        if (poiseOverride.fromExportFallback) append(" · parsed from PoiseDB.export")
-                        append(".")
-                    },
-                    isPoiseActive = true,
-                    poiseScaleName = poiseOverride.scaleName,
-                    poiseFromExportFallback = poiseOverride.fromExportFallback,
-                    poiseUnmappedKeys = mappedPoise.unmappedKeys
-                )
-            } else {
-                baseProfile.copy(poiseUnmappedKeys = poiseInspection?.unmappedKeys.orEmpty())
-            }
+            val profile = GearScoringProfiles.resolve(hero, role, leveling = isLeveling)
             val boss = config.bossLevelDelta >= 3
             val caster = role == GearScoreRole.CASTER
             val baseCap = if (caster && boss) 16.0 else if (caster) 6.0 else if (boss) 9.0 else 5.0
@@ -1586,11 +1376,10 @@ internal class GearScore(
             ranks: Map<Int, Int>,
             intent: CharacterPlayIntent = CharacterPlayIntent.AUTO,
             talentsAvailable: Boolean = ranks.isNotEmpty(),
-            talentNames: Map<String, Int> = emptyMap(),
-            poiseOverride: PoiseWeightOverride? = null
+            talentNames: Map<String, Int> = emptyMap()
         ): GearScore {
             val primaryRole = resolveRoles(hero, intent).first()
-            return forRole(hero, config, primaryRole, ranks, talentsAvailable, talentNames, poiseOverride)
+            return forRole(hero, config, primaryRole, ranks, talentsAvailable, talentNames)
         }
     }
 }

@@ -580,7 +580,6 @@ class MaruViewModel(
             downrankRows = computed.downrankRows,
             enchantReminders = personal.enchantReminders,
             ignoreRareTrinketsRingsRelicsForUpgradePrompts = personal.ignoreRareTrinketsRingsRelicsForUpgradePrompts,
-            usePoiseWeights = personal.usePoiseWeights,
             levelingSelection = computed.levelingSelection,
             settingsSheetOpen = settingsOpen,
             sessionSummary = activeChar?.let { char ->
@@ -650,7 +649,6 @@ class MaruViewModel(
             phoneTransferError = backupUi.transferError,
             linkedLuaFiles = personal.linkedLuaFiles,
             activeSyndicatorSnapshot = activeChar?.id?.let { personal.syndicatorSnapshots[it] },
-            activePoiseSnapshot = activeChar?.id?.let { personal.poiseSnapshots[it] },
             journalatorStatsSnapshot = personal.journalatorStatsSnapshot,
             marketRadarPrefs = personal.marketRadar,
             watchedItems = personal.watchedItems
@@ -701,8 +699,7 @@ class MaruViewModel(
                 it,
                 state.simConfig,
                 state.activePlayIntent,
-                state.savedArmoryProfile,
-                state.effectivePoiseSnapshot
+                state.savedArmoryProfile
             )
         }
         val fullScan = scanKey?.let { scanState.scansByKey[it] }
@@ -713,8 +710,7 @@ class MaruViewModel(
                 saved = state.savedArmoryProfile,
                 intent = state.activePlayIntent,
                 marketItems = state.marketItems,
-                observedFallbackMs = state.marketLastSyncedMs,
-                poiseSnapshot = state.effectivePoiseSnapshot
+                observedFallbackMs = state.marketLastSyncedMs
             )
         } else null
         val effectiveScan = (fullScan ?: fallbackScan)?.let { scan ->
@@ -1020,9 +1016,6 @@ class MaruViewModel(
 
     fun setIgnoreRareTrinketsRingsRelicsForUpgradePrompts(enabled: Boolean) =
         gearSimController.setIgnoreRareTrinketsRingsRelicsForUpgradePrompts(enabled)
-
-    fun setUsePoiseWeights(enabled: Boolean) =
-        gearSimController.setUsePoiseWeights(enabled)
 
     // -------------------------------------------------------------------------
     // Armory & Character Roster Delegation

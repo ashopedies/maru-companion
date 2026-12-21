@@ -10,7 +10,6 @@ import com.example.data.GuildRosterMemberSnapshot
 import com.example.data.JournalatorStatsSnapshot
 import com.example.data.LinkedLuaFile
 import com.example.data.MarketRefreshDiagnostics
-import com.example.data.PoiseProfileSnapshot
 import com.example.data.SavedArmoryProfileRecord
 import com.example.data.SyndicatorCharacterSnapshot
 import com.example.domain.AppearanceSettings
@@ -100,7 +99,6 @@ data class MaruUiState(
     val settingsSheetOpen: Boolean = false,
     val enchantReminders: Boolean = true,
     val ignoreRareTrinketsRingsRelicsForUpgradePrompts: Boolean = true,
-    val usePoiseWeights: Boolean = true,
     val levelingSelection: Set<String>? = null,
     val appearance: AppearanceSettings = AppearanceSettings(),
     val activeProfessionProfile: CharacterProfessionProfile? = null,
@@ -123,7 +121,6 @@ data class MaruUiState(
     val isSyncingLinkedLuaFiles: Boolean = false,
     val linkedLuaSyncSummary: String? = null,
     val activeSyndicatorSnapshot: SyndicatorCharacterSnapshot? = null,
-    val activePoiseSnapshot: PoiseProfileSnapshot? = null,
     val journalatorStatsSnapshot: JournalatorStatsSnapshot? = null,
     val ahUpgradeScan: com.example.data.UpgradeScanResult? = null,
     val isAhUpgradeScanFromFullIndex: Boolean = false,
@@ -175,9 +172,6 @@ data class MaruUiState(
 ) {
     val watchedItemIds: Set<Int>
         get() = watchedItems.mapTo(mutableSetOf()) { it.itemId }
-
-    val effectivePoiseSnapshot: PoiseProfileSnapshot?
-        get() = if (usePoiseWeights) activePoiseSnapshot else null
 }
 
 data class CampfirePinnedGreeting(

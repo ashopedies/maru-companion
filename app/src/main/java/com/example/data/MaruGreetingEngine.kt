@@ -89,7 +89,6 @@ data class MaruGreetingContext(
     val hasSyncedSyndicator: Boolean = false,
     val syndicatorMailItemCount: Int = 0,
     val syndicatorMoneyCopper: Long? = null,
-    val poiseScale: String? = null,
     val hasSyncedTrainerSpells: Boolean = false,
     val memory: MaruGreetingMemory = MaruGreetingMemory(),
     val visitSeed: String = ""
@@ -108,9 +107,6 @@ data class MaruGreetingContext(
 
     val isVerifiedUnchangedSyndicator: Boolean
         get() = isVerifiedUnchangedLua && hasSyncedSyndicator
-
-    val isVerifiedUnchangedPoise: Boolean
-        get() = isVerifiedUnchangedLua && !poiseScale.isNullOrBlank()
 
     val isVerifiedUnchangedTrainerSpells: Boolean
         get() = isVerifiedUnchangedLua && hasSyncedTrainerSpells
@@ -281,7 +277,7 @@ object MaruGreetingCatalog {
     )
 
     /**
-     * Unchanged-sync pool: 8 Armory lines (5 distinct ideas) + 6 Lua lines (6 distinct ideas).
+     * Unchanged-sync pool: 8 Armory lines (5 distinct ideas) + 5 Lua lines (5 distinct ideas).
      * Strictly gated on a verified, successful unchanged Armory and/or Lua comparison.
      */
     val unchangedSyncLines: List<MaruPhrase> = listOf(
@@ -354,17 +350,7 @@ object MaruGreetingCatalog {
             specificity = 0,
             isEligible = { it.isVerifiedUnchangedArmory }
         ),
-        // 6. sync_lua_poise (specificity = 1)
-        MaruPhrase(
-            id = "sync.lua.poise_scale",
-            trigger = MaruGreetingTrigger.QUIET_SYNC_ARMORY,
-            ideaGroup = "sync_lua_poise",
-            text = "Poise weights still match.",
-            specificity = 1,
-            isEligible = { it.isVerifiedUnchangedPoise },
-            textFor = { ctx -> "Poise is still tuned for ${ctx.poiseScale}." }
-        ),
-        // 7. sync_lua_purse (specificity = 1)
+        // 6. sync_lua_purse (specificity = 1)
         MaruPhrase(
             id = "sync.lua.syndicator_purse",
             trigger = MaruGreetingTrigger.QUIET_SYNC_ARMORY,

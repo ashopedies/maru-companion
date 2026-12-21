@@ -594,7 +594,6 @@ internal fun MaruCompanionShell(viewModel: MaruViewModel) {
                                             onSetPlayIntent = { intent ->
                                                 uiState.activeCharacter?.let { viewModel.setPlayIntent(it.id, intent) }
                                             },
-                                            onSetUsePoiseWeights = viewModel::setUsePoiseWeights,
                                             onScanAhUpgrades = viewModel::scanAhUpgrades,
                                             onLoadItemPriceHistory = viewModel::loadItemPriceHistory,
                                             onToggleWatchItem = { itemId ->

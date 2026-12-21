@@ -444,10 +444,8 @@ fun CampfireScreen(
 
     var localSyncedQuietPin by remember(activeCharKey) { mutableStateOf<CampfirePinnedGreeting?>(null) }
     val activeSyndicator = uiState.activeSyndicatorSnapshot
-    val activePoise = uiState.activePoiseSnapshot
     val activeProf = uiState.activeProfessionProfile
     val hasExistingLuaBaseline = activeSyndicator != null ||
-        activePoise != null ||
         uiState.journalatorStatsSnapshot != null ||
         activeProf?.knownRecipeIds?.isNotEmpty() == true ||
         uiState.linkedLuaFiles.any { it.lastSyncedAtMs != null }
@@ -472,7 +470,6 @@ fun CampfireScreen(
                     hasSyncedSyndicator = activeSyndicator != null,
                     syndicatorMailItemCount = syndicatorMailQty,
                     syndicatorMoneyCopper = activeSyndicator?.moneyCopper,
-                    poiseScale = activePoise?.scale,
                     hasSyncedTrainerSpells = activeProf?.knownRecipeIds?.isNotEmpty() == true,
                     memory = uiState.maruGreetingHistory,
                     visitSeed = "$charKey|visit|$currentNowMs|${token.orEmpty()}"
@@ -529,7 +526,6 @@ fun CampfireScreen(
                 hasSyncedSyndicator = activeSyndicator != null,
                 syndicatorMailItemCount = syndicatorMailQty,
                 syndicatorMoneyCopper = activeSyndicator?.moneyCopper,
-                poiseScale = activePoise?.scale,
                 hasSyncedTrainerSpells = activeProf?.knownRecipeIds?.isNotEmpty() == true,
                 memory = uiState.maruGreetingHistory,
                 visitSeed = "$charKey|sync|$token"
@@ -687,7 +683,6 @@ fun CampfireScreen(
         summary?.destinationRecipeGain,
         uiState.campfireGearFinds.size,
         uiState.activeSyndicatorSnapshot,
-        uiState.activePoiseSnapshot,
         uiState.journalatorStatsSnapshot,
         uiState.linkedLuaFiles,
         characterSyncObservedMs,
@@ -717,7 +712,6 @@ fun CampfireScreen(
         val hasSuccessfulLuaImport = uiState.linkedLuaFiles.any {
             it.lastSyncedAtMs != null && it.lastError.isNullOrBlank()
         } || uiState.activeSyndicatorSnapshot != null ||
-            uiState.activePoiseSnapshot != null ||
             uiState.journalatorStatsSnapshot != null
 
         HearthKeepsakeEvalContext(
@@ -813,8 +807,8 @@ fun CampfireScreen(
     val activeSaved = remember(activeHero, uiState.savedArmoryProfile) {
         activeHero?.let { matchingScoreProfile(it, uiState.savedArmoryProfile) }
     }
-    val activeScorer = remember(activeHero, uiState.simConfig, activeSaved, uiState.activePlayIntent, uiState.activePoiseSnapshot) {
-        activeHero?.let { gearScoreFor(it, uiState.simConfig, activeSaved, uiState.activePlayIntent, uiState.activePoiseSnapshot) }
+    val activeScorer = remember(activeHero, uiState.simConfig, activeSaved, uiState.activePlayIntent) {
+        activeHero?.let { gearScoreFor(it, uiState.simConfig, activeSaved, uiState.activePlayIntent) }
     }
     val activeProfileLabel = remember(activeHero, uiState.ahUpgradeScan, activeScorer) {
         uiState.ahUpgradeScan?.profileLabel?.takeIf { it.isNotBlank() }

@@ -196,7 +196,7 @@ class CampfireGreetingsSlice1Test {
     """.trimIndent()
 
     @Test
-    fun catalog_hasTwentyAmbientLinesAcrossTwelveDistinctIdeas_andFourteenUnchangedSyncLines() {
+    fun catalog_hasTwentyAmbientLinesAcrossTwelveDistinctIdeas_andThirteenUnchangedSyncLines() {
         val ambient = MaruGreetingCatalog.ambientLines
         assertEquals(20, ambient.size)
         assertEquals(20, ambient.map { it.id }.toSet().size)
@@ -206,18 +206,18 @@ class CampfireGreetingsSlice1Test {
         assertEquals(12, ambientIdeas.size)
 
         val unchanged = MaruGreetingCatalog.unchangedSyncLines
-        assertEquals(14, unchanged.size)
-        assertEquals(14, unchanged.map { it.id }.toSet().size)
-        assertEquals(14, unchanged.map { it.text }.toSet().size)
-        assertEquals(11, unchanged.map { it.ideaGroup }.toSet().size)
+        assertEquals(13, unchanged.size)
+        assertEquals(13, unchanged.map { it.id }.toSet().size)
+        assertEquals(13, unchanged.map { it.text }.toSet().size)
+        assertEquals(10, unchanged.map { it.ideaGroup }.toSet().size)
 
         val armoryUnchanged = unchanged.filterNot { it.id.startsWith("sync.lua.") }
         assertEquals(8, armoryUnchanged.size)
         assertEquals(5, armoryUnchanged.map { it.ideaGroup }.toSet().size)
 
         val luaUnchanged = unchanged.filter { it.id.startsWith("sync.lua.") }
-        assertEquals(6, luaUnchanged.size)
-        assertEquals(6, luaUnchanged.map { it.ideaGroup }.toSet().size)
+        assertEquals(5, luaUnchanged.size)
+        assertEquals(5, luaUnchanged.map { it.ideaGroup }.toSet().size)
     }
 
     @Test
@@ -763,29 +763,29 @@ class CampfireGreetingsSlice1Test {
                 armoryOutcome = SyncSourceOutcome.NOT_ATTEMPTED,
                 luaOutcome = SyncSourceOutcome.SUCCEEDED_UNCHANGED,
                 hasExistingLuaBaseline = false,
-                poiseScale = "Enhancement",
+                hasSyncedSyndicator = true,
+                syndicatorMoneyCopper = 123_456L,
                 visitSeed = "lua-no-baseline"
             )
         )
         assertNull("Missing Lua baseline must not produce quiet Lua reaction", missingBaseline)
 
-        val poiseSelection = MaruGreetingSelector.selectUnchangedArmorySync(
+        val luaSelection = MaruGreetingSelector.selectUnchangedArmorySync(
             MaruGreetingContext(
                 activeHero = drug,
                 armoryOutcome = SyncSourceOutcome.NOT_ATTEMPTED,
                 luaOutcome = SyncSourceOutcome.SUCCEEDED_UNCHANGED,
                 hasExistingLuaBaseline = true,
-                poiseScale = "Enhancement",
                 hasSyncedSyndicator = true,
                 syndicatorMoneyCopper = 123_456L,
-                syndicatorMailItemCount = 3,
+                syndicatorMailItemCount = 0,
                 hasSyncedTrainerSpells = true,
-                visitSeed = "lua-poise-check"
+                visitSeed = "lua-purse-check"
             )
         )
-        assertNotNull(poiseSelection)
-        assertEquals("sync.lua.poise_scale", poiseSelection!!.lineId)
-        assertEquals("Poise is still tuned for Enhancement.", poiseSelection.text)
+        assertNotNull(luaSelection)
+        assertEquals("sync.lua.syndicator_purse", luaSelection!!.lineId)
+        assertTrue(luaSelection.text!!.contains("in the purse."))
 
         val wita = witaHero()
         val wandStillWinsFirst = MaruGreetingSelector.selectUnchangedArmorySync(
@@ -795,7 +795,8 @@ class CampfireGreetingsSlice1Test {
                 hasExistingBaseline = true,
                 luaOutcome = SyncSourceOutcome.SUCCEEDED_UNCHANGED,
                 hasExistingLuaBaseline = true,
-                poiseScale = "Shadow",
+                hasSyncedSyndicator = true,
+                syndicatorMoneyCopper = 123_456L,
                 visitSeed = "wita-armory-and-lua"
             )
         )

@@ -13,7 +13,7 @@ import java.security.MessageDigest
 
 /**
  * Device-local metadata for any linked WoW: Forever SavedVariables `.lua` file
- * (`Syndicator.lua`, `TrainerSpells.lua`, `Poise.lua`, `Journalator_Statistics.lua`).
+ * (`Syndicator.lua`, `TrainerSpells.lua`, `Journalator_Statistics.lua`).
  */
 data class LinkedLuaFile(
     val uriString: String,

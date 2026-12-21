@@ -3,10 +3,8 @@ package com.example.ui.controllers
 import com.example.data.AuctionUpgradeScan
 import com.example.data.CampfireMemory
 import com.example.data.PersonalStore
-import com.example.data.PoiseProfileSnapshot
 import com.example.data.SavedArmoryProfileRecord
 import com.example.data.UpgradeScanResult
-import com.example.data.poiseWeightsFingerprintFor
 import com.example.data.scoreCatalogAhGearOffers
 import com.example.data.talentFingerprintOf
 import com.example.domain.CharacterPlayIntent
@@ -40,8 +38,7 @@ internal class GearSimController(
         character: ForeverCharacter,
         config: SimConfig,
         intent: CharacterPlayIntent,
-        savedArmoryProfile: SavedArmoryProfileRecord? = null,
-        poiseSnapshot: PoiseProfileSnapshot? = null
+        savedArmoryProfile: SavedArmoryProfileRecord? = null
     ): String = listOf(
         "v${AuctionUpgradeScan.CLASSIFICATION_VERSION}",
         (upgradeScanner?.databaseLastModifiedMillis() ?: 0L).toString(),
@@ -51,8 +48,7 @@ internal class GearSimController(
             hero = character,
             config = config,
             intent = intent,
-            talentFingerprintOverride = talentFingerprintOf(savedArmoryProfile),
-            poiseWeightsFingerprint = poiseWeightsFingerprintFor(character, poiseSnapshot)
+            talentFingerprintOverride = talentFingerprintOf(savedArmoryProfile)
         ),
         character.equippedItems.joinToString(",") { "${it.slot.name}:${it.itemId}" }
     ).joinToString("|")
@@ -71,12 +67,7 @@ internal class GearSimController(
             saved = personalStore.state.value.armoryProfileFor(syncHero),
             intent = intent,
             marketItems = marketItems,
-            observedFallbackMs = lastSyncedEpochMs,
-            poiseSnapshot = if (personalStore.state.value.usePoiseWeights) {
-                personalStore.state.value.poiseSnapshots[syncHero.id]
-            } else {
-                null
-            }
+            observedFallbackMs = lastSyncedEpochMs
         )
         val newOfferIds = scoredAfterSync?.offers?.map { it.item.itemId }?.toSet() ?: return
         ahUpgradeScanFlow.update { current ->
@@ -134,8 +125,7 @@ internal class GearSimController(
                     ref,
                     saved,
                     intent,
-                    observedItemNames = observedNames,
-                    poiseSnapshot = state.effectivePoiseSnapshot
+                    observedItemNames = observedNames
                 )
             }
             defaultRunner
@@ -145,8 +135,7 @@ internal class GearSimController(
             activeChar,
             state.simConfig,
             state.activePlayIntent,
-            state.savedArmoryProfile,
-            state.effectivePoiseSnapshot
+            state.savedArmoryProfile
         )
         if (!refresh && ahUpgradeScanFlow.value.scansByKey.containsKey(key)) return
         upgradeScanJob?.cancel()
@@ -166,8 +155,7 @@ internal class GearSimController(
                     activeChar,
                     state.simConfig,
                     state.activePlayIntent,
-                    state.savedArmoryProfile,
-                    state.activePoiseSnapshot
+                    state.savedArmoryProfile
                 )
                 ahUpgradeScanFlow.update { current ->
                     val nextScans = if (result != null) current.scansByKey + (resolvedKey to result) else current.scansByKey
@@ -200,8 +188,7 @@ internal class GearSimController(
                     activeChar,
                     state.simConfig,
                     state.activePlayIntent,
-                    state.savedArmoryProfile,
-                    state.activePoiseSnapshot
+                    state.savedArmoryProfile
                 )
                 ahUpgradeScanFlow.update { current ->
                     current.copy(
@@ -330,7 +317,4 @@ internal class GearSimController(
 
     fun setIgnoreRareTrinketsRingsRelicsForUpgradePrompts(enabled: Boolean) =
         personalStore.setIgnoreRareTrinketsRingsRelicsForUpgradePrompts(enabled)
-
-    fun setUsePoiseWeights(enabled: Boolean) =
-        personalStore.setUsePoiseWeights(enabled)
 }

@@ -1668,7 +1668,7 @@ object HearthCompanion {
             }
         }
 
-        // 5b. Grounded Lua sync reaction (Poise scale change, Syndicator mail/gold delta, TrainerSpells progress)
+        // 5b. Grounded Lua sync reaction (Syndicator mail/gold delta, TrainerSpells progress)
         if (summary != null &&
             summary.luaOutcome == SyncSourceOutcome.SUCCEEDED_CHANGED &&
             summary.hasNewResult &&

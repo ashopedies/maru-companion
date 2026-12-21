@@ -209,7 +209,6 @@ internal class CampfireController(
         val hasSuccessfulLuaImport = personal.linkedLuaFiles.any {
             it.lastSyncedAtMs != null && it.lastError.isNullOrBlank()
         } || personal.syndicatorSnapshots[hero.id] != null ||
-            personal.poiseSnapshots[hero.id] != null ||
             personal.journalatorStatsSnapshot != null
 
         val savedArmory = personal.armoryProfileFor(hero)
@@ -308,11 +307,9 @@ internal class CampfireController(
                 val previous = startPersonal.syncs[key] ?: CampfireSync()
                 val preSyndicator = startPersonal.syndicatorSnapshots[hero.id]
                 val preProf = startPersonal.professionProfiles[hero.id]
-                val prePoise = startPersonal.poiseSnapshots[hero.id]
                 val preJournalator = startPersonal.journalatorStatsSnapshot
                 val preHadSyncedLuaBefore = startPersonal.linkedLuaFiles.any { it.lastSyncedAtMs != null } ||
                     preSyndicator != null ||
-                    prePoise != null ||
                     preJournalator != null
                 val priorGearBaseline = previous.gear ?: startPersonal.campfire[key]?.latest
                 val priorGearObserved = maxOf(
@@ -575,18 +572,10 @@ internal class CampfireController(
 
                     val postSyndicator = postPersonal.syndicatorSnapshots[hero.id]
                     val postProf = postPersonal.professionProfiles[hero.id]
-                    val postPoise = postPersonal.poiseSnapshots[hero.id]
                     val postJournalator = postPersonal.journalatorStatsSnapshot
                     val marketMap = goldController.marketAndNews.value.items
 
                     // Grounded Lua deltas strictly against pre-sync baselines
-                    val preScale = prePoise?.scale?.trim()?.takeIf { it.isNotEmpty() }
-                    val postScale = postPoise?.scale?.trim()?.takeIf { it.isNotEmpty() }
-                    val poiseScaleSwitched = prePoise != null &&
-                        preScale != null &&
-                        postScale != null &&
-                        !preScale.equals(postScale, ignoreCase = true)
-
                     val profGain: Triple<String, Int, Int>? = if (preProf != null && postProf != null) {
                         val preByProf = preProf.professions.associate {
                             GuildPlanning.canonicalProfessionName(it.name) to it.skillLevel
@@ -648,11 +637,6 @@ internal class CampfireController(
                     } else 0L
 
                     when {
-                        poiseScaleSwitched -> {
-                            luaHeadline = "Poise scale: $preScale → $postScale"
-                            luaReaction = "New priorities on the scale."
-                            luaDestKind = CampfireDestinationKind.VIEW_GEAR
-                        }
                         profGain != null -> {
                             luaHeadline = "${profGain.first} ${profGain.second} → ${profGain.third}"
                             if (newRecipeIds.isNotEmpty()) {
@@ -711,7 +695,6 @@ internal class CampfireController(
 
                     luaBaselineSaved = luaHeadline == null && !luaFailed && (
                         (preSyndicator == null && postSyndicator != null) ||
-                            (prePoise == null && postPoise != null) ||
                             (preJournalator == null && postJournalator != null) ||
                             (preProf == null && postProf != null && !preHadSyncedLuaBefore)
                         )
