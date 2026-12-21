@@ -3,18 +3,26 @@ package com.example.ui.controllers
 import com.example.data.AuctionUpgradeScan
 import com.example.data.CampfireMemory
 import com.example.data.PersonalStore
+import com.example.data.PoiseZipImportResult
+import com.example.data.PoiseZipImporter
 import com.example.data.SavedArmoryProfileRecord
 import com.example.data.UpgradeScanResult
+import com.example.data.characterHasWandEquipped
+import com.example.data.characterIsDualWielding
 import com.example.data.scoreCatalogAhGearOffers
 import com.example.data.talentFingerprintOf
 import com.example.domain.CharacterPlayIntent
+import com.example.domain.CharacterPoiseSelection
 import com.example.domain.FightStyle
 import com.example.domain.ForeverCharacter
 import com.example.domain.GearScore
 import com.example.domain.MarketItemSnapshot
+import com.example.domain.PoisePackageDiff
+import com.example.domain.PoiseWeightPackage
 import com.example.domain.SimConfig
 import com.example.domain.UpgradeActivity
 import com.example.ui.MaruUiState
+import com.example.ui.PendingPoiseImport
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -38,7 +46,9 @@ internal class GearSimController(
         character: ForeverCharacter,
         config: SimConfig,
         intent: CharacterPlayIntent,
-        savedArmoryProfile: SavedArmoryProfileRecord? = null
+        savedArmoryProfile: SavedArmoryProfileRecord? = null,
+        poisePackage: PoiseWeightPackage? = personalStore.state.value.poisePackage,
+        poiseSelection: CharacterPoiseSelection = personalStore.state.value.poiseSelectionFor(character.id)
     ): String = listOf(
         "v${AuctionUpgradeScan.CLASSIFICATION_VERSION}",
         (upgradeScanner?.databaseLastModifiedMillis() ?: 0L).toString(),
@@ -48,7 +58,11 @@ internal class GearSimController(
             hero = character,
             config = config,
             intent = intent,
-            talentFingerprintOverride = talentFingerprintOf(savedArmoryProfile)
+            talentFingerprintOverride = talentFingerprintOf(savedArmoryProfile),
+            poisePackage = poisePackage,
+            poiseSelection = poiseSelection,
+            hasWandEquipped = characterHasWandEquipped(character),
+            dualWielding = characterIsDualWielding(character)
         ),
         character.equippedItems.joinToString(",") { "${it.slot.name}:${it.itemId}" }
     ).joinToString("|")
@@ -61,13 +75,16 @@ internal class GearSimController(
         lastSyncedEpochMs: Long
     ) {
         if (marketItems.isEmpty()) return
+        val personal = personalStore.state.value
         val scoredAfterSync = scoreCatalogAhGearOffers(
             character = syncHero,
             config = config,
-            saved = personalStore.state.value.armoryProfileFor(syncHero),
+            saved = personal.armoryProfileFor(syncHero),
             intent = intent,
             marketItems = marketItems,
-            observedFallbackMs = lastSyncedEpochMs
+            observedFallbackMs = lastSyncedEpochMs,
+            poisePackage = personal.poisePackage,
+            poiseSelection = personal.poiseSelectionFor(syncHero.id)
         )
         val newOfferIds = scoredAfterSync?.offers?.map { it.item.itemId }?.toSet() ?: return
         ahUpgradeScanFlow.update { current ->
@@ -89,6 +106,8 @@ internal class GearSimController(
     fun scanAhUpgrades(refresh: Boolean) {
         val state = uiStateProvider()
         val activeChar = state.activeCharacter ?: return
+        val activePoisePackage = state.poisePackage
+        val activePoiseSelection = state.activePoiseSelection
         val runner: suspend (
             ForeverCharacter,
             SimConfig,
@@ -125,7 +144,9 @@ internal class GearSimController(
                     ref,
                     saved,
                     intent,
-                    observedItemNames = observedNames
+                    observedItemNames = observedNames,
+                    poisePackage = activePoisePackage,
+                    poiseSelection = activePoiseSelection
                 )
             }
             defaultRunner
@@ -135,7 +156,9 @@ internal class GearSimController(
             activeChar,
             state.simConfig,
             state.activePlayIntent,
-            state.savedArmoryProfile
+            state.savedArmoryProfile,
+            activePoisePackage,
+            activePoiseSelection
         )
         if (!refresh && ahUpgradeScanFlow.value.scansByKey.containsKey(key)) return
         upgradeScanJob?.cancel()
@@ -155,7 +178,9 @@ internal class GearSimController(
                     activeChar,
                     state.simConfig,
                     state.activePlayIntent,
-                    state.savedArmoryProfile
+                    state.savedArmoryProfile,
+                    activePoisePackage,
+                    activePoiseSelection
                 )
                 ahUpgradeScanFlow.update { current ->
                     val nextScans = if (result != null) current.scansByKey + (resolvedKey to result) else current.scansByKey
@@ -188,7 +213,9 @@ internal class GearSimController(
                     activeChar,
                     state.simConfig,
                     state.activePlayIntent,
-                    state.savedArmoryProfile
+                    state.savedArmoryProfile,
+                    activePoisePackage,
+                    activePoiseSelection
                 )
                 ahUpgradeScanFlow.update { current ->
                     current.copy(
@@ -201,6 +228,184 @@ internal class GearSimController(
                     )
                 }
             }
+        }
+    }
+
+    fun previewPoiseZipImport(zipBytes: ByteArray, sourceFileName: String) {
+        ahUpgradeScanFlow.update {
+            it.copy(isImportingPoiseZip = true, poiseImportError = null)
+        }
+        val parsed = PoiseZipImporter.importFromBytes(
+            zipBytes = zipBytes,
+            sourceFileName = sourceFileName,
+            importedAtMs = clockMillis()
+        )
+        when (parsed) {
+            is PoiseZipImportResult.Error -> {
+                // Keep last working Poise package and selections completely untouched.
+                ahUpgradeScanFlow.update {
+                    it.copy(
+                        isImportingPoiseZip = false,
+                        pendingPoiseImport = null,
+                        poiseImportError = parsed.message
+                    )
+                }
+            }
+            is PoiseZipImportResult.Success -> {
+                val previous = personalStore.state.value.poisePackage
+                val diff = PoisePackageDiff.compute(previous, parsed.pkg)
+                ahUpgradeScanFlow.update {
+                    it.copy(
+                        isImportingPoiseZip = false,
+                        poiseImportError = null,
+                        pendingPoiseImport = PendingPoiseImport(
+                            incomingPackage = parsed.pkg,
+                            diff = diff,
+                            sourceFileName = sourceFileName
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    fun confirmPendingPoiseImport() {
+        val pending = ahUpgradeScanFlow.value.pendingPoiseImport ?: return
+        val incoming = pending.incomingPackage
+        val charactersById = uiStateProvider().characters.associateBy { it.id }
+
+        // Save new package locally
+        personalStore.savePoisePackage(incoming)
+
+        // Preserve existing per-character selections; if a previously chosen scale key was removed,
+        // fall back cleanly to Auto (null) while keeping Poise weights enabled for that character.
+        val existingSelections = personalStore.state.value.poiseSelectionsByCharId
+        existingSelections.forEach { (charId, sel) ->
+            val chosenKey = sel.selectedScaleKey
+            if (!chosenKey.isNullOrBlank()) {
+                val hero = charactersById[charId]
+                val stillExists = if (hero != null) {
+                    incoming.findScale(hero.wowClass, chosenKey) != null
+                } else {
+                    incoming.scalesByClass.values.any { scales ->
+                        scales.any { it.key.equals(chosenKey, ignoreCase = true) }
+                    }
+                }
+                if (!stillExists) {
+                    personalStore.setCharacterPoiseSelection(
+                        charId,
+                        sel.copy(selectedScaleKey = null)
+                    )
+                }
+            }
+        }
+
+        // Update scoring profile keys on existing sync records without manufacturing gear milestones.
+        refreshAllSyncScoringProfileKeys()
+
+        // Invalidate cached AH upgrade scans so Gear and Campfire immediately use the updated weights.
+        ahUpgradeScanFlow.update {
+            it.copy(
+                scansByKey = emptyMap(),
+                errorByKey = emptyMap(),
+                pendingPoiseImport = null,
+                poiseImportError = null
+            )
+        }
+        val activeChar = uiStateProvider().activeCharacter
+        if (activeChar != null && (upgradeScanner != null || upgradeScanRunner != null)) {
+            scanAhUpgrades(refresh = false)
+        }
+    }
+
+    fun dismissPendingPoiseImport() {
+        ahUpgradeScanFlow.update { it.copy(pendingPoiseImport = null) }
+    }
+
+    fun clearPoiseImportError() {
+        ahUpgradeScanFlow.update { it.copy(poiseImportError = null) }
+    }
+
+    fun setPoiseImportError(message: String) {
+        ahUpgradeScanFlow.update {
+            it.copy(
+                isImportingPoiseZip = false,
+                pendingPoiseImport = null,
+                poiseImportError = message
+            )
+        }
+    }
+
+    fun setUsePoiseWeights(characterId: String, enabled: Boolean) {
+        if (characterId.isBlank()) return
+        val pkg = personalStore.state.value.poisePackage
+        val effectiveEnabled = enabled && pkg != null
+        val current = personalStore.state.value.poiseSelectionFor(characterId)
+        val updated = current.copy(usePoiseWeights = effectiveEnabled)
+        personalStore.setCharacterPoiseSelection(characterId, updated)
+        refreshSyncScoringProfileKeyFor(characterId)
+        ahUpgradeScanFlow.update { it.copy(scansByKey = emptyMap(), errorByKey = emptyMap()) }
+        if (uiStateProvider().activeCharacter?.id == characterId &&
+            (upgradeScanner != null || upgradeScanRunner != null)
+        ) {
+            scanAhUpgrades(refresh = false)
+        }
+    }
+
+    fun setPoiseScaleKey(characterId: String, scaleKey: String?) {
+        if (characterId.isBlank()) return
+        val pkg = personalStore.state.value.poisePackage ?: return
+        val current = personalStore.state.value.poiseSelectionFor(characterId)
+        val cleanKey = scaleKey?.trim()?.takeIf { it.isNotBlank() }
+        val updated = current.copy(
+            usePoiseWeights = true,
+            selectedScaleKey = cleanKey
+        )
+        // Verify scale key belongs to imported package if explicit
+        val hero = uiStateProvider().characters.firstOrNull { it.id == characterId }
+        if (cleanKey != null && hero != null && pkg.findScale(hero.wowClass, cleanKey) == null) {
+            return
+        }
+        personalStore.setCharacterPoiseSelection(characterId, updated)
+        refreshSyncScoringProfileKeyFor(characterId)
+        ahUpgradeScanFlow.update { it.copy(scansByKey = emptyMap(), errorByKey = emptyMap()) }
+        if (uiStateProvider().activeCharacter?.id == characterId &&
+            (upgradeScanner != null || upgradeScanRunner != null)
+        ) {
+            scanAhUpgrades(refresh = false)
+        }
+    }
+
+    private fun refreshAllSyncScoringProfileKeys() {
+        uiStateProvider().characters.forEach { hero ->
+            refreshSyncScoringProfileKeyFor(hero.id)
+        }
+    }
+
+    private fun refreshSyncScoringProfileKeyFor(characterId: String) {
+        val hero = uiStateProvider().characters.firstOrNull { it.id == characterId } ?: return
+        val key = CampfireMemory.key(hero)
+        val personal = personalStore.state.value
+        val existingSync = personal.syncs[key] ?: return
+        val config = localState.value.characterConfigs[characterId] ?: defaultSimPreset(hero.level < 60)
+        val saved = personal.armoryProfileFor(hero)
+        val intent = personal.playIntentFor(characterId)
+        val poiseSelection = personal.poiseSelectionFor(characterId)
+        val nextProfileKey = GearScore.scoringProfileKey(
+            hero = hero,
+            config = config,
+            intent = intent,
+            talentFingerprintOverride = talentFingerprintOf(saved),
+            poisePackage = personal.poisePackage,
+            poiseSelection = poiseSelection,
+            hasWandEquipped = characterHasWandEquipped(hero),
+            dualWielding = characterIsDualWielding(hero)
+        )
+        if (existingSync.scoringProfileKey != nextProfileKey) {
+            personalStore.saveCampfireSync(
+                key,
+                existingSync.copy(scoringProfileKey = nextProfileKey)
+            )
         }
     }
 
@@ -242,23 +447,7 @@ internal class GearSimController(
     fun setPlayIntent(characterId: String, intent: CharacterPlayIntent) {
         personalStore.setPlayIntent(characterId, intent)
         // Switching scoring profile on unchanged gear must never manufacture a gear milestone.
-        val hero = uiStateProvider().characters.firstOrNull { it.id == characterId } ?: return
-        val key = CampfireMemory.key(hero)
-        val existingSync = personalStore.state.value.syncs[key] ?: return
-        val config = localState.value.characterConfigs[characterId] ?: defaultSimPreset(hero.level < 60)
-        val saved = personalStore.state.value.armoryProfileFor(hero)
-        val nextProfileKey = GearScore.scoringProfileKey(
-            hero = hero,
-            config = config,
-            intent = intent,
-            talentFingerprintOverride = talentFingerprintOf(saved)
-        )
-        if (existingSync.scoringProfileKey != nextProfileKey) {
-            personalStore.saveCampfireSync(
-                key,
-                existingSync.copy(scoringProfileKey = nextProfileKey)
-            )
-        }
+        refreshSyncScoringProfileKeyFor(characterId)
     }
 
     fun setLeveling(leveling: Boolean) {

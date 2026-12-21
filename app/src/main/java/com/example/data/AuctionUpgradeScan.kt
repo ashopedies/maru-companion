@@ -174,10 +174,12 @@ fun scoreCatalogAhGearOffers(
     saved: SavedArmoryProfileRecord?,
     intent: CharacterPlayIntent,
     marketItems: Map<Int, MarketItemSnapshot>,
-    observedFallbackMs: Long = 0L
+    observedFallbackMs: Long = 0L,
+    poisePackage: PoiseWeightPackage? = null,
+    poiseSelection: CharacterPoiseSelection? = null
 ): UpgradeScanResult? {
     val matchingSaved = matchingScoreProfile(character, saved)
-    val scorer = gearScoreFor(character, config, matchingSaved, intent)
+    val scorer = gearScoreFor(character, config, matchingSaved, intent, poisePackage, poiseSelection)
     val equipment = character.equippedItems.associateBy { it.slot }
     val verifiedOffers = mutableListOf<UpgradeCandidateResult>()
     val unverifiedOffers = mutableListOf<UpgradeCandidateResult>()
@@ -358,16 +360,41 @@ internal fun talentNamesOf(saved: SavedArmoryProfileRecord?): Map<String, Int> {
     }
 }
 
+internal fun characterHasWandEquipped(character: ForeverCharacter): Boolean {
+    if (character.wowClass !in setOf(WowClass.PRIEST, WowClass.MAGE, WowClass.WARLOCK)) return false
+    val ranged = character.equippedItems.firstOrNull { it.slot == GearSlot.RANGED } ?: return false
+    return ranged.itemId > 0 || ranged.stats.weaponDps > 0.0 || ranged.name.contains("wand", ignoreCase = true)
+}
+
+internal fun characterIsDualWielding(character: ForeverCharacter): Boolean {
+    val offHand = character.equippedItems.firstOrNull { it.slot == GearSlot.OFF_HAND } ?: return false
+    return offHand.stats.weaponDps > 0.0 || (offHand.weaponSpeedSec ?: 0.0) > 0.0
+}
+
 internal fun gearScoreFor(
     character: ForeverCharacter,
     config: SimConfig,
     saved: SavedArmoryProfileRecord?,
-    intent: CharacterPlayIntent = CharacterPlayIntent.AUTO
+    intent: CharacterPlayIntent = CharacterPlayIntent.AUTO,
+    poisePackage: PoiseWeightPackage? = null,
+    poiseSelection: CharacterPoiseSelection? = null
 ): GearScore {
     val talentsAvailable = !saved?.talentTrees.isNullOrEmpty()
     val ranks = saved?.talentTrees.orEmpty().flatMap { it.talents }.associate { it.id to it.rank }
     val names = talentNamesOf(saved)
-    return GearScore.forCharacter(character, config, ranks, intent, talentsAvailable, names)
+    return GearScore.forCharacter(
+        hero = character,
+        config = config,
+        ranks = ranks,
+        intent = intent,
+        talentsAvailable = talentsAvailable,
+        talentNames = names,
+        poisePackage = poisePackage,
+        poiseSelection = poiseSelection,
+        hasWandEquipped = characterHasWandEquipped(character),
+        dualWielding = characterIsDualWielding(character),
+        reportedArmor = saved?.reportedStats?.armor?.takeIf { it > 0.0 }
+    )
 }
 
 /**
@@ -392,7 +419,11 @@ internal fun buildUpgradeScoreNotes(
         add("%s %+.2f pts".format(name, points))
     }
     scorer.talentDisclosure(character)?.let { add(it) }
-    val altRole = GearScore.alternateHybridRole(character, scorer.role, intent)
+    val altRole = if (scorer.isUsingPoiseWeights) {
+        null
+    } else {
+        GearScore.alternateHybridRole(character, scorer.role, intent)
+    }
     if (altRole != null) {
         val talentsAvailable = !saved?.talentTrees.isNullOrEmpty()
         val ranks = saved?.talentTrees.orEmpty().flatMap { it.talents }.associate { it.id to it.rank }
@@ -645,7 +676,9 @@ class AuctionUpgradeScan(
         refresh: Boolean,
         profile: SavedArmoryProfileRecord? = null,
         intent: CharacterPlayIntent = CharacterPlayIntent.AUTO,
-        observedItemNames: Collection<String> = emptyList()
+        observedItemNames: Collection<String> = emptyList(),
+        poisePackage: PoiseWeightPackage? = null,
+        poiseSelection: CharacterPoiseSelection? = null
     ): UpgradeScanResult? =
         withContext(Dispatchers.IO) {
             val pool = listOf(
@@ -671,8 +704,8 @@ class AuctionUpgradeScan(
             val cls = character.wowClass.displayName
             val equipment = character.equippedItems.associateBy { it.slot }
             val saved = matchingScoreProfile(character, profile)
-            val scorer = gearScoreFor(character, config, saved, intent)
-            val ambiguousRole = GearScore.isAmbiguousHybridRole(character, intent)
+            val scorer = gearScoreFor(character, config, saved, intent, poisePackage, poiseSelection)
+            val ambiguousRole = if (scorer.isUsingPoiseWeights) false else GearScore.isAmbiguousHybridRole(character, intent)
             val offers = mutableListOf<UpgradeCandidateResult>()
             val randomSuffixEstimates = mutableListOf<UpgradeCandidateResult>()
             var scored = 0
@@ -882,8 +915,12 @@ class AuctionUpgradeScan(
                                 val equippedBefore = usable.associateWith { slot ->
                                     val previous = worn[slot]
                                     val off = if (inv == 17) worn[GearSlot.OFF_HAND] else null
+                                    val ohDpsRatio = scorer.poiseContext?.let { ctx ->
+                                        val mhWeight = scorer.profile.baseWeights.weaponDps
+                                        if (mhWeight > 0.0) ctx.offhandDpsWeight / mhWeight else 0.0
+                                    } ?: 0.5
                                     val weightedOffStats = off?.stats?.let { oh ->
-                                        oh.copy(weaponDps = oh.weaponDps * 0.5)
+                                        oh.copy(weaponDps = oh.weaponDps * ohDpsRatio)
                                     } ?: CharacterStats()
                                     ((previous?.stats ?: CharacterStats()) + weightedOffStats) to (previous?.speed ?: 0.0)
                                 }
@@ -1033,8 +1070,12 @@ class AuctionUpgradeScan(
                         val swaps = usable.mapNotNull { slot ->
                             val previous = worn[slot]
                             val off = if (inv == 17) worn[GearSlot.OFF_HAND] else null
+                            val ohDpsRatio = scorer.poiseContext?.let { ctx ->
+                                val mhWeight = scorer.profile.baseWeights.weaponDps
+                                if (mhWeight > 0.0) ctx.offhandDpsWeight / mhWeight else 0.0
+                            } ?: 0.5
                             val weightedOffStats = off?.stats?.let { oh ->
-                                oh.copy(weaponDps = oh.weaponDps * 0.5)
+                                oh.copy(weaponDps = oh.weaponDps * ohDpsRatio)
                             } ?: CharacterStats()
                             val before = (previous?.stats ?: CharacterStats()) + weightedOffStats
                             val oldSpeed = previous?.speed ?: 0.0

@@ -25,6 +25,7 @@ import com.example.ui.GuildRosterRefreshProgress
 import com.example.ui.GuildmateInspectionState
 import com.example.ui.MaruTab
 import com.example.ui.MaruUiState
+import com.example.ui.PendingPoiseImport
 
 internal data class LocalWorkspaceState(
     val syncingKeys: Set<String> = emptySet(),
@@ -76,7 +77,10 @@ internal data class AhUpgradeScanState(
     val errorByKey: Map<String, String?> = emptyMap(),
     val findIndexByCharId: Map<String, Int> = emptyMap(),
     val lastUpgradeItemIdsByCharId: Map<String, Set<Int>> = emptyMap(),
-    val latestNewUpgradeMsByCharId: Map<String, Long> = emptyMap()
+    val latestNewUpgradeMsByCharId: Map<String, Long> = emptyMap(),
+    val pendingPoiseImport: PendingPoiseImport? = null,
+    val poiseImportError: String? = null,
+    val isImportingPoiseZip: Boolean = false
 )
 
 internal data class ArmorySearchAndGuildUiState(

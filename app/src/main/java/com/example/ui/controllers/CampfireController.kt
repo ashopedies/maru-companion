@@ -20,6 +20,8 @@ import com.example.data.MaruRepository
 import com.example.data.PersonalLocalState
 import com.example.data.PersonalStore
 import com.example.data.SavedArmoryProfileRecord
+import com.example.data.characterHasWandEquipped
+import com.example.data.characterIsDualWielding
 import com.example.data.talentFingerprintOf
 import com.example.data.SketchbookMemoryKind
 import com.example.data.SketchbookMemoryRecord
@@ -286,11 +288,17 @@ internal class CampfireController(
         val personal = personalStore.state.value
         val intent = personal.playIntentFor(hero.id)
         val saved = personal.armoryProfileFor(hero)
+        val poisePackage = personal.poisePackage
+        val poiseSelection = personal.poiseSelectionFor(hero.id)
         val profileKey = GearScore.scoringProfileKey(
             hero = hero,
             config = config,
             intent = intent,
-            talentFingerprintOverride = talentFingerprintOf(saved)
+            talentFingerprintOverride = talentFingerprintOf(saved),
+            poisePackage = poisePackage,
+            poiseSelection = poiseSelection,
+            hasWandEquipped = characterHasWandEquipped(hero),
+            dualWielding = characterIsDualWielding(hero)
         )
         val url = saved?.armoryUrl ?: personal.campfire[key]?.armoryUrl
         val pool = Triple(hero.region, hero.ruleset, hero.faction)
@@ -423,7 +431,14 @@ internal class CampfireController(
                                                 nextPrevGear = priorGearBaseline
                                                 // Evaluate the primary shown item independently so a single-item line
                                                 // never attributes combined multi-slot points to one piece.
-                                                gearEval = memory.evaluateSingleChange(resolved.first(), config, intent, record)
+                                                gearEval = memory.evaluateSingleChange(
+                                                    change = resolved.first(),
+                                                    config = config,
+                                                    intent = intent,
+                                                    savedProfile = record,
+                                                    poisePackage = poisePackage,
+                                                    poiseSelection = poiseSelection
+                                                )
                                             }
                                             if (resolved.isNotEmpty() || memory.levelGain != null) {
                                                 val (gearMems, gearKeepsakes) = HearthCompanion.recordMemoryFromGearDelta(

@@ -26,6 +26,9 @@ import com.example.domain.MarketAlertSummary
 import com.example.domain.MarketItemSnapshot
 import com.example.domain.MarketRadarPreferences
 import com.example.domain.PinnedGoldPlan
+import com.example.domain.CharacterPoiseSelection
+import com.example.domain.PoisePackageDiff
+import com.example.domain.PoiseWeightPackage
 import com.example.domain.ProfessionCostSummary
 import com.example.domain.ResetTimerInfo
 import com.example.domain.SimConfig
@@ -50,6 +53,12 @@ data class CraftJumpTarget(
     val recipeName: String,
     val isTransmute: Boolean,
     val nonce: Long
+)
+
+data class PendingPoiseImport(
+    val incomingPackage: PoiseWeightPackage,
+    val diff: PoisePackageDiff,
+    val sourceFileName: String
 )
 
 data class MaruUiState(
@@ -126,6 +135,11 @@ data class MaruUiState(
     val isAhUpgradeScanFromFullIndex: Boolean = false,
     val isScanningAhUpgrades: Boolean = false,
     val ahUpgradeScanError: String? = null,
+    val poisePackage: PoiseWeightPackage? = null,
+    val activePoiseSelection: CharacterPoiseSelection = CharacterPoiseSelection(),
+    val pendingPoiseImport: PendingPoiseImport? = null,
+    val poiseImportError: String? = null,
+    val isImportingPoiseZip: Boolean = false,
     val ignoredFindItemIds: Set<Int> = emptySet(),
     val campfireGearFinds: List<com.example.domain.UpgradeCandidateResult> = emptyList(),
     val activeCampfireFindIndex: Int = 0,

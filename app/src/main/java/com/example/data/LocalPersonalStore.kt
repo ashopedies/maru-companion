@@ -21,6 +21,12 @@ import com.example.domain.MarketAlertSensitivity
 import com.example.domain.MarketRadarPreferences
 import com.example.domain.MaruFontChoice
 import com.example.domain.PinnedGoldPlan
+import com.example.domain.CharacterPoiseSelection
+import com.example.domain.PoiseScaleDefinition
+import com.example.domain.PoiseScalingRules
+import com.example.domain.PoiseSchoolHitRule
+import com.example.domain.PoiseTalentWeightRule
+import com.example.domain.PoiseWeightPackage
 import com.example.domain.ScannedProfessionRecipes
 import com.example.domain.ScannedRecipeReagent
 import com.example.domain.ScannedTradeSkillRecipe
@@ -118,7 +124,9 @@ data class PersonalLocalState(
     val syndicatorSnapshots: Map<String, SyndicatorCharacterSnapshot> = emptyMap(),
     val journalatorStatsSnapshot: JournalatorStatsSnapshot? = null,
     val marketRadar: MarketRadarPreferences = MarketRadarPreferences(),
-    val watchedItems: List<WatchedItemRecord> = emptyList()
+    val watchedItems: List<WatchedItemRecord> = emptyList(),
+    val poisePackage: PoiseWeightPackage? = null,
+    val poiseSelectionsByCharId: Map<String, CharacterPoiseSelection> = emptyMap()
 ) {
     /**
      * Resolves the Armory profile belonging specifically to [character], never returning
@@ -144,6 +152,9 @@ data class PersonalLocalState(
 
     fun playIntentFor(characterId: String?): CharacterPlayIntent =
         characterId?.let { playIntents[it] } ?: CharacterPlayIntent.AUTO
+
+    fun poiseSelectionFor(characterId: String?): CharacterPoiseSelection =
+        characterId?.let { poiseSelectionsByCharId[it] } ?: CharacterPoiseSelection()
 
     fun ignoredFindsFor(characterId: String?): Set<Int> =
         characterId?.let { ignoredFindItemIds[it] }.orEmpty()
@@ -246,6 +257,8 @@ interface PersonalStore {
     fun saveWatchedItem(record: WatchedItemRecord) {}
     fun removeWatchedItem(itemId: Int) {}
     fun updateWatchedItems(transform: (List<WatchedItemRecord>) -> List<WatchedItemRecord>) {}
+    fun savePoisePackage(pkg: PoiseWeightPackage?) {}
+    fun setCharacterPoiseSelection(characterId: String, selection: CharacterPoiseSelection) {}
 }
 
 internal fun migrateLegacyPinsToWatchedItems(
@@ -724,6 +737,17 @@ class InMemoryPersonalStore(
                 watchedItems = updated,
                 marketRadar = cur.marketRadar.copy(pinnedItemIds = updated.map { it.itemId }.toSet())
             )
+        }
+    }
+
+    override fun savePoisePackage(pkg: PoiseWeightPackage?) {
+        _state.update { cur -> cur.copy(poisePackage = pkg) }
+    }
+
+    override fun setCharacterPoiseSelection(characterId: String, selection: CharacterPoiseSelection) {
+        if (characterId.isBlank()) return
+        _state.update { cur ->
+            cur.copy(poiseSelectionsByCharId = cur.poiseSelectionsByCharId + (characterId to selection))
         }
     }
 }
@@ -1360,6 +1384,26 @@ class SharedPreferencesPersonalStore(
             .apply()
     }
 
+    override fun savePoisePackage(pkg: PoiseWeightPackage?) {
+        _state.update { cur -> cur.copy(poisePackage = pkg) }
+        val editor = prefs.edit()
+        if (pkg == null) {
+            editor.remove(KEY_POISE_PACKAGE)
+        } else {
+            editor.putString(KEY_POISE_PACKAGE, encodePoisePackageJson(pkg))
+        }
+        editor.apply()
+    }
+
+    override fun setCharacterPoiseSelection(characterId: String, selection: CharacterPoiseSelection) {
+        if (characterId.isBlank()) return
+        val updated = _state.value.poiseSelectionsByCharId + (characterId to selection)
+        _state.update { cur -> cur.copy(poiseSelectionsByCharId = updated) }
+        prefs.edit()
+            .putString(KEY_POISE_SELECTIONS, encodePoiseSelectionsJson(updated))
+            .apply()
+    }
+
     private fun loadFromPrefs(): PersonalLocalState {
         val appearance = AppearanceSettings(
             useClassColor = prefs.getBoolean(KEY_USE_CLASS_COLOR, false),
@@ -1644,7 +1688,9 @@ class SharedPreferencesPersonalStore(
                 prefs.getString(KEY_JOURNALATOR_STATS_SNAPSHOT, null)
             ),
             marketRadar = resolvedRadar,
-            watchedItems = resolvedWatched
+            watchedItems = resolvedWatched,
+            poisePackage = decodePoisePackageJson(prefs.getString(KEY_POISE_PACKAGE, null)),
+            poiseSelectionsByCharId = decodePoiseSelectionsJson(prefs.getString(KEY_POISE_SELECTIONS, null))
         )
     }
 
@@ -2566,6 +2612,8 @@ class SharedPreferencesPersonalStore(
         private const val KEY_LAST_APP_OPEN_MS = "hearth_last_app_open_epoch_ms"
         private const val KEY_HEARTH_VISIT_DAYS = "hearth_visit_days_json"
         private const val KEY_MARU_GREETING_HISTORY = "hearth_maru_greeting_history_json"
+        private const val KEY_POISE_PACKAGE = "poise_weight_package_v1_json"
+        private const val KEY_POISE_SELECTIONS = "poise_character_selections_v1_json"
     }
 }
 
@@ -3489,6 +3537,264 @@ internal fun decodeHearthKeepsakes(raw: String?): Map<String, HearthKeepsakeReco
                 val ksObj = obj.optJSONObject(key) ?: return@forEach
                 val ks = decodeHearthKeepsakeJson(ksObj) ?: return@forEach
                 if (ks.id.isNotBlank()) put(ks.id, ks)
+            }
+        }
+    }.getOrDefault(emptyMap())
+}
+
+internal fun encodePoisePackageJson(pkg: PoiseWeightPackage): String {
+    val scalesObj = JSONObject()
+    pkg.scalesByClass.forEach { (wowClass, list) ->
+        val arr = JSONArray()
+        list.forEach { s ->
+            val wObj = JSONObject()
+            s.weights.forEach { (k, v) -> wObj.put(k, v) }
+            arr.put(
+                JSONObject()
+                    .put("key", s.key)
+                    .put("name", s.name)
+                    .put("tab", s.tab ?: JSONObject.NULL)
+                    .put("match", s.match ?: JSONObject.NULL)
+                    .put("leveling", s.leveling)
+                    .put("tank", s.tank)
+                    .put("swing", s.swing ?: JSONObject.NULL)
+                    .put("spell", s.spell)
+                    .put("note", s.note)
+                    .put("weights", wObj)
+            )
+        }
+        scalesObj.put(wowClass.name, arr)
+    }
+
+    val talentsObj = JSONObject()
+    pkg.talentWeightsByClass.forEach { (wowClass, rules) ->
+        val arr = JSONArray()
+        rules.forEach { rule ->
+            val addObj = JSONObject()
+            rule.addByScaleKey.forEach { (scaleKey, stats) ->
+                val sObj = JSONObject()
+                stats.forEach { (stat, amt) -> sObj.put(stat, amt) }
+                addObj.put(scaleKey, sObj)
+            }
+            arr.put(
+                JSONObject()
+                    .put("talent", rule.talent)
+                    .put("ranks", rule.ranks)
+                    .put("add", addObj)
+            )
+        }
+        talentsObj.put(wowClass.name, arr)
+    }
+
+    val schoolHitArr = JSONArray()
+    pkg.scalingRules.schoolHitRules.forEach { r ->
+        schoolHitArr.put(
+            JSONObject()
+                .put("wowClass", r.wowClass.name)
+                .put("scaleKey", r.scaleKey)
+                .put("talent", r.talent)
+                .put("perRank", r.perRank)
+                .put("share", r.share)
+        )
+    }
+    val rulesObj = JSONObject()
+        .put("levelScaledStats", JSONArray(pkg.scalingRules.levelScaledStats.sorted()))
+        .put("meleeUntilLevel", pkg.scalingRules.meleeUntilLevel)
+        .put("wandLevelingMultiplier", pkg.scalingRules.wandLevelingMultiplier)
+        .put("spellHitCap60", pkg.scalingRules.spellHitCap60)
+        .put("spellHitCapLeveling", pkg.scalingRules.spellHitCapLeveling)
+        .put("physicalHitCap60", pkg.scalingRules.physicalHitCap60)
+        .put("physicalHitCapLeveling", pkg.scalingRules.physicalHitCapLeveling)
+        .put("dualWieldBeyond", pkg.scalingRules.dualWieldBeyond)
+        .put("tankHealthRef", pkg.scalingRules.tankHealthRef)
+        .put("tankArmorRef", pkg.scalingRules.tankArmorRef)
+        .put("tankHealthMaxMult", pkg.scalingRules.tankHealthMaxMult)
+        .put("healthPerStamina", pkg.scalingRules.healthPerStamina)
+        .put("schoolHitRules", schoolHitArr)
+
+    return JSONObject()
+        .put("addonVersion", pkg.addonVersion)
+        .put("interfaceVersion", pkg.interfaceVersion)
+        .put("author", pkg.author)
+        .put("defaultsRevision", pkg.defaultsRevision)
+        .put("importedAtMs", pkg.importedAtMs)
+        .put("sourceFileName", pkg.sourceFileName)
+        .put("tocFileOrder", JSONArray(pkg.tocFileOrder))
+        .put("scalesByClass", scalesObj)
+        .put("talentWeightsByClass", talentsObj)
+        .put("scalingRules", rulesObj)
+        .put("contentHash", pkg.contentHash)
+        .toString()
+}
+
+internal fun decodePoisePackageJson(raw: String?): PoiseWeightPackage? {
+    if (raw.isNullOrBlank()) return null
+    return runCatching {
+        val root = JSONObject(raw)
+        val version = root.optString("addonVersion").trim()
+        val revision = root.optInt("defaultsRevision", 0)
+        if (version.isBlank() || revision <= 0) return null
+
+        val scalesByClass = linkedMapOf<WowClass, List<PoiseScaleDefinition>>()
+        root.optJSONObject("scalesByClass")?.let { sObj ->
+            sObj.keys().forEach { clsName ->
+                val wowClass = runCatching { WowClass.valueOf(clsName) }.getOrNull() ?: return@forEach
+                val arr = sObj.optJSONArray(clsName) ?: return@forEach
+                val list = mutableListOf<PoiseScaleDefinition>()
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val key = o.optString("key").trim()
+                    val name = o.optString("name").trim()
+                    if (key.isEmpty() || name.isEmpty()) continue
+                    val wMap = linkedMapOf<String, Double>()
+                    o.optJSONObject("weights")?.let { wObj ->
+                        wObj.keys().forEach { stat ->
+                            val v = wObj.optDouble(stat, Double.NaN)
+                            if (v.isFinite()) wMap[stat] = v
+                        }
+                    }
+                    list += PoiseScaleDefinition(
+                        wowClass = wowClass,
+                        key = key,
+                        name = name,
+                        tab = if (o.isNull("tab") || !o.has("tab")) null else o.optInt("tab"),
+                        match = if (o.isNull("match")) null else o.optString("match").takeIf { it.isNotBlank() && it != "null" },
+                        leveling = o.optBoolean("leveling", false),
+                        tank = o.optBoolean("tank", false),
+                        swing = if (o.isNull("swing") || !o.has("swing")) null else o.optDouble("swing").takeIf { it.isFinite() },
+                        spell = o.optBoolean("spell", false),
+                        note = o.optString("note", ""),
+                        weights = wMap
+                    )
+                }
+                if (list.isNotEmpty()) scalesByClass[wowClass] = list
+            }
+        }
+        if (scalesByClass.isEmpty()) return null
+
+        val talentWeightsByClass = linkedMapOf<WowClass, List<PoiseTalentWeightRule>>()
+        root.optJSONObject("talentWeightsByClass")?.let { tObj ->
+            tObj.keys().forEach { clsName ->
+                val wowClass = runCatching { WowClass.valueOf(clsName) }.getOrNull() ?: return@forEach
+                val arr = tObj.optJSONArray(clsName) ?: return@forEach
+                val list = mutableListOf<PoiseTalentWeightRule>()
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val talent = o.optString("talent").trim()
+                    val ranks = o.optInt("ranks", 0)
+                    val addObj = o.optJSONObject("add") ?: continue
+                    if (talent.isEmpty() || ranks <= 0) continue
+                    val addMap = linkedMapOf<String, Map<String, Double>>()
+                    addObj.keys().forEach { scaleKey ->
+                        val stObj = addObj.optJSONObject(scaleKey) ?: return@forEach
+                        val stMap = linkedMapOf<String, Double>()
+                        stObj.keys().forEach { stat ->
+                            val v = stObj.optDouble(stat, Double.NaN)
+                            if (v.isFinite()) stMap[stat] = v
+                        }
+                        addMap[scaleKey] = stMap
+                    }
+                    list += PoiseTalentWeightRule(wowClass, talent, ranks, addMap)
+                }
+                if (list.isNotEmpty()) talentWeightsByClass[wowClass] = list
+            }
+        }
+
+        val rObj = root.optJSONObject("scalingRules")
+        val scalingRules = if (rObj != null) {
+            val levelScaled = buildSet {
+                rObj.optJSONArray("levelScaledStats")?.let { arr ->
+                    for (i in 0 until arr.length()) {
+                        val s = arr.optString(i).trim()
+                        if (s.isNotEmpty()) add(s)
+                    }
+                }
+            }.ifEmpty { PoiseScalingRules.DEFAULT_LEVEL_SCALED_STATS }
+            val schoolHit = buildList {
+                rObj.optJSONArray("schoolHitRules")?.let { arr ->
+                    for (i in 0 until arr.length()) {
+                        val o = arr.optJSONObject(i) ?: continue
+                        val wc = runCatching { WowClass.valueOf(o.optString("wowClass")) }.getOrNull() ?: continue
+                        val sk = o.optString("scaleKey").trim()
+                        val tal = o.optString("talent").trim()
+                        val perRank = o.optDouble("perRank", Double.NaN)
+                        val share = o.optDouble("share", Double.NaN)
+                        if (sk.isNotEmpty() && tal.isNotEmpty() && perRank.isFinite() && share.isFinite()) {
+                            add(PoiseSchoolHitRule(wc, sk, tal, perRank, share))
+                        }
+                    }
+                }
+            }
+            PoiseScalingRules(
+                levelScaledStats = levelScaled,
+                meleeUntilLevel = rObj.optInt("meleeUntilLevel", 20),
+                wandLevelingMultiplier = rObj.optDouble("wandLevelingMultiplier", 2.5),
+                spellHitCap60 = rObj.optDouble("spellHitCap60", 17.0),
+                spellHitCapLeveling = rObj.optDouble("spellHitCapLeveling", 4.0),
+                physicalHitCap60 = rObj.optDouble("physicalHitCap60", 8.0),
+                physicalHitCapLeveling = rObj.optDouble("physicalHitCapLeveling", 6.0),
+                dualWieldBeyond = rObj.optDouble("dualWieldBeyond", 0.4),
+                tankHealthRef = rObj.optDouble("tankHealthRef", 6000.0),
+                tankArmorRef = rObj.optDouble("tankArmorRef", 6000.0),
+                tankHealthMaxMult = rObj.optDouble("tankHealthMaxMult", 2.0),
+                healthPerStamina = rObj.optDouble("healthPerStamina", 15.0),
+                schoolHitRules = schoolHit
+            )
+        } else {
+            PoiseScalingRules()
+        }
+
+        val tocOrder = buildList {
+            root.optJSONArray("tocFileOrder")?.let { arr ->
+                for (i in 0 until arr.length()) {
+                    val s = arr.optString(i).trim()
+                    if (s.isNotEmpty()) add(s)
+                }
+            }
+        }
+
+        PoiseWeightPackage(
+            addonVersion = version,
+            interfaceVersion = root.optString("interfaceVersion", ""),
+            author = root.optString("author", ""),
+            defaultsRevision = revision,
+            importedAtMs = root.optLong("importedAtMs", 0L),
+            sourceFileName = root.optString("sourceFileName", ""),
+            tocFileOrder = tocOrder,
+            scalesByClass = scalesByClass,
+            talentWeightsByClass = talentWeightsByClass,
+            scalingRules = scalingRules,
+            contentHash = root.optString("contentHash", "")
+        )
+    }.getOrNull()
+}
+
+internal fun encodePoiseSelectionsJson(map: Map<String, CharacterPoiseSelection>): String {
+    val obj = JSONObject()
+    map.forEach { (charId, sel) ->
+        if (charId.isNotBlank()) {
+            obj.put(
+                charId,
+                JSONObject()
+                    .put("usePoiseWeights", sel.usePoiseWeights)
+                    .put("selectedScaleKey", sel.selectedScaleKey ?: JSONObject.NULL)
+            )
+        }
+    }
+    return obj.toString()
+}
+
+internal fun decodePoiseSelectionsJson(raw: String?): Map<String, CharacterPoiseSelection> {
+    if (raw.isNullOrBlank()) return emptyMap()
+    return runCatching {
+        val obj = JSONObject(raw)
+        buildMap {
+            obj.keys().forEach { charId ->
+                val sObj = obj.optJSONObject(charId) ?: return@forEach
+                val usePoise = sObj.optBoolean("usePoiseWeights", false)
+                val scaleKey = if (sObj.isNull("selectedScaleKey")) null
+                else sObj.optString("selectedScaleKey").takeIf { it.isNotBlank() && it != "null" }
+                put(charId, CharacterPoiseSelection(usePoiseWeights = usePoise, selectedScaleKey = scaleKey))
             }
         }
     }.getOrDefault(emptyMap())

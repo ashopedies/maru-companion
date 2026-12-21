@@ -34,6 +34,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.FileUpload
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Button
@@ -47,6 +48,7 @@ import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -130,6 +132,10 @@ fun SimScreen(
     onScanAhUpgrades: ((Boolean) -> Unit)? = null,
     onLoadItemPriceHistory: (suspend (Int) -> com.example.domain.ItemPriceHistoryRecord?)? = null,
     onToggleWatchItem: ((Int) -> Unit)? = null,
+    onImportPoiseZip: (() -> Unit)? = null,
+    onSetUsePoiseWeights: ((Boolean) -> Unit)? = null,
+    onSetPoiseScaleKey: ((String?) -> Unit)? = null,
+    onClearPoiseImportError: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
     listState: androidx.compose.foundation.lazy.LazyListState = androidx.compose.foundation.lazy.rememberLazyListState(),
     currentEpochDay: Long? = null,
@@ -190,8 +196,22 @@ fun SimScreen(
                 .takeUnless { s -> s.equals("Unknown", ignoreCase = true) }
         }
     }
-    val activeScorer = remember(activeChar, effectiveConfig, activeSaved, uiState.activePlayIntent) {
-        gearScoreFor(activeChar, effectiveConfig, activeSaved, uiState.activePlayIntent)
+    val activeScorer = remember(
+        activeChar,
+        effectiveConfig,
+        activeSaved,
+        uiState.activePlayIntent,
+        uiState.poisePackage,
+        uiState.activePoiseSelection
+    ) {
+        gearScoreFor(
+            hero = activeChar,
+            config = effectiveConfig,
+            savedProfile = activeSaved,
+            intent = uiState.activePlayIntent,
+            poisePackage = uiState.poisePackage,
+            poiseSelection = uiState.activePoiseSelection
+        )
     }
 
     val context = LocalContext.current.applicationContext
@@ -202,16 +222,44 @@ fun SimScreen(
         MakeGoldEngine.ensureForeverDropRatesLoaded(context.assets)
     }
 
-    var localScan by remember(activeChar, effectiveConfig, uiState.savedArmoryProfile, uiState.activePlayIntent) {
+    var localScan by remember(
+        activeChar,
+        effectiveConfig,
+        uiState.savedArmoryProfile,
+        uiState.activePlayIntent,
+        uiState.poisePackage,
+        uiState.activePoiseSelection
+    ) {
         mutableStateOf<UpgradeScanResult?>(null)
     }
-    var request by remember(activeChar, effectiveConfig, uiState.savedArmoryProfile, uiState.activePlayIntent) {
+    var request by remember(
+        activeChar,
+        effectiveConfig,
+        uiState.savedArmoryProfile,
+        uiState.activePlayIntent,
+        uiState.poisePackage,
+        uiState.activePoiseSelection
+    ) {
         mutableIntStateOf(0)
     }
-    var localLoading by remember(activeChar, effectiveConfig, uiState.savedArmoryProfile, uiState.activePlayIntent) {
+    var localLoading by remember(
+        activeChar,
+        effectiveConfig,
+        uiState.savedArmoryProfile,
+        uiState.activePlayIntent,
+        uiState.poisePackage,
+        uiState.activePoiseSelection
+    ) {
         mutableStateOf(false)
     }
-    var localError by remember(activeChar, effectiveConfig, uiState.savedArmoryProfile, uiState.activePlayIntent) {
+    var localError by remember(
+        activeChar,
+        effectiveConfig,
+        uiState.savedArmoryProfile,
+        uiState.activePlayIntent,
+        uiState.poisePackage,
+        uiState.activePoiseSelection
+    ) {
         mutableStateOf<String?>(null)
     }
 
@@ -220,6 +268,8 @@ fun SimScreen(
         effectiveConfig,
         uiState.savedArmoryProfile,
         uiState.activePlayIntent,
+        uiState.poisePackage,
+        uiState.activePoiseSelection,
         request
     ) {
         if (onScanAhUpgrades != null) {
@@ -242,12 +292,14 @@ fun SimScreen(
                     }
                 }
                 localScan = scanner.run(
-                    activeChar,
-                    effectiveConfig,
-                    request > 0,
-                    uiState.savedArmoryProfile,
-                    uiState.activePlayIntent,
-                    observedItemNames = observedNames
+                    hero = activeChar,
+                    config = effectiveConfig,
+                    refresh = request > 0,
+                    savedProfile = uiState.savedArmoryProfile,
+                    intent = uiState.activePlayIntent,
+                    observedItemNames = observedNames,
+                    poisePackage = uiState.poisePackage,
+                    poiseSelection = uiState.activePoiseSelection
                 )
             } catch (e: CancellationException) {
                 throw e
@@ -1142,11 +1194,167 @@ fun SimScreen(
         item(key = "gear_score_weights") {
             MaruCard(modifier = Modifier.testTag("gear_weights_card")) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    val scoringHeaderSubtitle = "${if (isLeveling) "Leveling" else "Endgame"} · Lv ${activeChar.level}"
+                    val poiseCtx = activeScorer.poiseContext
+                    val importedPoise = uiState.poisePackage
+                    val scoringHeaderSubtitle = buildString {
+                        append(if (isLeveling) "Leveling" else "Endgame")
+                        append(" · Lv ${activeChar.level}")
+                        if (poiseCtx != null) {
+                            append(" · Poise weights")
+                        }
+                    }
                     SectionHeader(
                         title = "How gear is scored",
                         subtitle = scoringHeaderSubtitle
                     )
+                    if (importedPoise != null && onSetUsePoiseWeights != null) {
+                        val classScales = importedPoise.scalesFor(activeChar.wowClass)
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                            border = BorderStroke(1.dp, MaterialTheme.maruColors.cardBorder),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("gear_poise_controls")
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .padding(end = 10.dp)
+                                    ) {
+                                        Text(
+                                            text = "Poise weights",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                        Text(
+                                            text = "Poise v${importedPoise.addonVersion} · Defaults rev ${importedPoise.defaultsRevision}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    Switch(
+                                        checked = uiState.activePoiseSelection.usePoiseWeights,
+                                        onCheckedChange = onSetUsePoiseWeights,
+                                        modifier = Modifier.testTag("gear_switch_poise_weights")
+                                    )
+                                }
+                                if (uiState.activePoiseSelection.usePoiseWeights &&
+                                    classScales.isNotEmpty() &&
+                                    onSetPoiseScaleKey != null
+                                ) {
+                                    val selectedKey = uiState.activePoiseSelection.selectedScaleKey
+                                    FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        FilterChip(
+                                            selected = selectedKey.isNullOrBlank(),
+                                            onClick = { onSetPoiseScaleKey(null) },
+                                            label = { Text("Auto") },
+                                            modifier = Modifier.testTag("gear_poise_scale_auto")
+                                        )
+                                        classScales.forEach { scale ->
+                                            FilterChip(
+                                                selected = selectedKey.equals(scale.key, ignoreCase = true),
+                                                onClick = { onSetPoiseScaleKey(scale.key) },
+                                                label = { Text(scale.name) },
+                                                modifier = Modifier.testTag("gear_poise_scale_${scale.key}")
+                                            )
+                                        }
+                                    }
+                                }
+                                if (onImportPoiseZip != null) {
+                                    TextButton(
+                                        onClick = onImportPoiseZip,
+                                        modifier = Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag("gear_import_poise_zip")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.FileUpload,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text("Update Poise ZIP")
+                                    }
+                                }
+                            }
+                        }
+                    } else if (onImportPoiseZip != null) {
+                        OutlinedButton(
+                            onClick = onImportPoiseZip,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("gear_import_poise_zip")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.FileUpload,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Import Poise ZIP")
+                        }
+                    }
+                    if (!uiState.poiseImportError.isNullOrBlank()) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.7f),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.5f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("gear_poise_import_error")
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text(
+                                    text = "Could not apply Poise ZIP",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onErrorContainer
+                                )
+                                Text(
+                                    text = uiState.poiseImportError,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onErrorContainer
+                                )
+                                if (importedPoise != null) {
+                                    Text(
+                                        text = "Keeping your last working Poise v${importedPoise.addonVersion} profile active.",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onErrorContainer
+                                    )
+                                }
+                                if (onClearPoiseImportError != null) {
+                                    TextButton(
+                                        onClick = onClearPoiseImportError,
+                                        modifier = Modifier.align(Alignment.End)
+                                    ) {
+                                        Text("Dismiss")
+                                    }
+                                }
+                            }
+                        }
+                    }
                     Text(
                         text = activeScorer.profile.assumptionsNote,
                         style = MaterialTheme.typography.bodySmall,
@@ -1192,8 +1400,30 @@ fun SimScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
+                    if (poiseCtx != null && poiseCtx.untrackedPoiseWeights.isNotEmpty()) {
+                        val untrackedSummary = poiseCtx.untrackedPoiseWeights.joinToString(", ") { (stat, weight) ->
+                            "$stat (${"%.2f".format(weight)})"
+                        }
+                        Text(
+                            text = "Poise stats not tracked on Maru items: $untrackedSummary.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.maruColors.mutedText,
+                            modifier = Modifier.testTag("gear_poise_untracked_note")
+                        )
+                    }
+                    if (poiseCtx?.tankScalingNote != null) {
+                        Text(
+                            text = poiseCtx.tankScalingNote,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.maruColors.mutedText
+                        )
+                    }
                     Text(
-                        text = "Active scorer: Maru Forever stat weight model",
+                        text = if (poiseCtx != null) {
+                            "Active scorer: Poise weights v${poiseCtx.addonVersion} (rev ${poiseCtx.defaultsRevision}) · ${poiseCtx.scaleName}"
+                        } else {
+                            "Active scorer: Maru Forever stat weight model"
+                        },
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.maruColors.mutedText,
                         modifier = Modifier.testTag("gear_active_scorer_footer")

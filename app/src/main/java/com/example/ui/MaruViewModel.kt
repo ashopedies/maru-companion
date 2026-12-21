@@ -651,7 +651,9 @@ class MaruViewModel(
             activeSyndicatorSnapshot = activeChar?.id?.let { personal.syndicatorSnapshots[it] },
             journalatorStatsSnapshot = personal.journalatorStatsSnapshot,
             marketRadarPrefs = personal.marketRadar,
-            watchedItems = personal.watchedItems
+            watchedItems = personal.watchedItems,
+            poisePackage = personal.poisePackage,
+            activePoiseSelection = personal.poiseSelectionFor(activeChar?.id)
         )
     }
 
@@ -696,10 +698,12 @@ class MaruViewModel(
         val activeChar = state.activeCharacter
         val scanKey = activeChar?.let {
             gearSimController.upgradeScanKey(
-                it,
-                state.simConfig,
-                state.activePlayIntent,
-                state.savedArmoryProfile
+                character = it,
+                config = state.simConfig,
+                intent = state.activePlayIntent,
+                savedArmoryProfile = state.savedArmoryProfile,
+                poisePackage = state.poisePackage,
+                poiseSelection = state.activePoiseSelection
             )
         }
         val fullScan = scanKey?.let { scanState.scansByKey[it] }
@@ -710,7 +714,9 @@ class MaruViewModel(
                 saved = state.savedArmoryProfile,
                 intent = state.activePlayIntent,
                 marketItems = state.marketItems,
-                observedFallbackMs = state.marketLastSyncedMs
+                observedFallbackMs = state.marketLastSyncedMs,
+                poisePackage = state.poisePackage,
+                poiseSelection = state.activePoiseSelection
             )
         } else null
         val effectiveScan = (fullScan ?: fallbackScan)?.let { scan ->
@@ -744,6 +750,9 @@ class MaruViewModel(
             isAhUpgradeScanFromFullIndex = fullScan != null,
             isScanningAhUpgrades = scanKey != null && scanState.scanningKey == scanKey,
             ahUpgradeScanError = scanKey?.let { scanState.errorByKey[it] },
+            pendingPoiseImport = scanState.pendingPoiseImport,
+            poiseImportError = scanState.poiseImportError,
+            isImportingPoiseZip = scanState.isImportingPoiseZip,
             campfireGearFinds = finds,
             activeCampfireFindIndex = clampedIndex,
             latestNewAhUpgradeMs = activeChar?.let { scanState.latestNewUpgradeMsByCharId[it.id] },
@@ -806,7 +815,8 @@ class MaruViewModel(
                 linkedLuaFiles = personalStore.state.value.linkedLuaFiles,
                 journalatorStatsSnapshot = personalStore.state.value.journalatorStatsSnapshot,
                 marketRadarPrefs = personalStore.state.value.marketRadar,
-                watchedItems = personalStore.state.value.watchedItems
+                watchedItems = personalStore.state.value.watchedItems,
+                poisePackage = personalStore.state.value.poisePackage
             )
         )
 
@@ -1016,6 +1026,23 @@ class MaruViewModel(
 
     fun setIgnoreRareTrinketsRingsRelicsForUpgradePrompts(enabled: Boolean) =
         gearSimController.setIgnoreRareTrinketsRingsRelicsForUpgradePrompts(enabled)
+
+    fun previewPoiseZipImport(zipBytes: ByteArray, sourceFileName: String) =
+        gearSimController.previewPoiseZipImport(zipBytes, sourceFileName)
+
+    fun confirmPendingPoiseImport() = gearSimController.confirmPendingPoiseImport()
+
+    fun dismissPendingPoiseImport() = gearSimController.dismissPendingPoiseImport()
+
+    fun clearPoiseImportError() = gearSimController.clearPoiseImportError()
+
+    fun setPoiseImportError(message: String) = gearSimController.setPoiseImportError(message)
+
+    fun setUsePoiseWeights(characterId: String, enabled: Boolean) =
+        gearSimController.setUsePoiseWeights(characterId, enabled)
+
+    fun setPoiseScaleKey(characterId: String, scaleKey: String?) =
+        gearSimController.setPoiseScaleKey(characterId, scaleKey)
 
     // -------------------------------------------------------------------------
     // Armory & Character Roster Delegation

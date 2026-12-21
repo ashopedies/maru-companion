@@ -333,12 +333,22 @@ fun CampfireScreen(
     val levelGain = remember(gearMemory, hasConfirmedBaseline) {
         if (hasConfirmedBaseline) gearMemory.levelGain else null
     }
-    val perItemEvaluations = remember(gearMemory, uiState.simConfig, uiState.activePlayIntent, uiState.savedArmoryProfile, resolvedChanges) {
+    val perItemEvaluations = remember(
+        gearMemory,
+        uiState.simConfig,
+        uiState.activePlayIntent,
+        uiState.savedArmoryProfile,
+        uiState.poisePackage,
+        uiState.activePoiseSelection,
+        resolvedChanges
+    ) {
         if (resolvedChanges.isNotEmpty() && gearMemory != null) {
             gearMemory.evaluateEachChange(
                 config = uiState.simConfig,
                 intent = uiState.activePlayIntent,
-                savedProfile = uiState.savedArmoryProfile
+                savedProfile = uiState.savedArmoryProfile,
+                poisePackage = uiState.poisePackage,
+                poiseSelection = uiState.activePoiseSelection
             )
         } else emptyList()
     }
@@ -808,8 +818,24 @@ fun CampfireScreen(
     val activeSaved = remember(activeHero, uiState.savedArmoryProfile) {
         activeHero?.let { matchingScoreProfile(it, uiState.savedArmoryProfile) }
     }
-    val activeScorer = remember(activeHero, uiState.simConfig, activeSaved, uiState.activePlayIntent) {
-        activeHero?.let { gearScoreFor(it, uiState.simConfig, activeSaved, uiState.activePlayIntent) }
+    val activeScorer = remember(
+        activeHero,
+        uiState.simConfig,
+        activeSaved,
+        uiState.activePlayIntent,
+        uiState.poisePackage,
+        uiState.activePoiseSelection
+    ) {
+        activeHero?.let {
+            gearScoreFor(
+                hero = it,
+                config = uiState.simConfig,
+                savedProfile = activeSaved,
+                intent = uiState.activePlayIntent,
+                poisePackage = uiState.poisePackage,
+                poiseSelection = uiState.activePoiseSelection
+            )
+        }
     }
     val activeProfileLabel = remember(activeHero, uiState.ahUpgradeScan, activeScorer) {
         uiState.ahUpgradeScan?.profileLabel?.takeIf { it.isNotBlank() }
@@ -2578,22 +2604,27 @@ private fun CampfireAccomplishCard(
             modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Row(
+            Column(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 Text(
-                    text = "Confirmed progress · ${hero.name}",
+                    text = "Confirmed progress",
                     style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.onSurface
                 )
                 val observedTs = gearMemory?.observed?.takeIf { it > 0L } ?: summary?.checked?.takeIf { it > 0L }
-                if (observedTs != null) {
+                val headerMeta = listOfNotNull(
+                    hero.name.takeIf { it.isNotBlank() },
+                    observedTs?.let { formatRelativeAge(it, nowMs) }
+                ).joinToString(" · ")
+                if (headerMeta.isNotBlank()) {
                     Text(
-                        text = formatRelativeAge(observedTs, nowMs),
+                        text = headerMeta,
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.maruColors.mutedText
+                        color = MaterialTheme.maruColors.mutedText,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
@@ -4112,18 +4143,14 @@ private fun CampfireLedgerMilestonesCard(
             modifier = Modifier.padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Row(
+            Column(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 Text(
                     text = "Hearth & Ledger Milestones",
                     style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
+                    color = MaterialTheme.colorScheme.onSurface
                 )
                 val headerMeta = if (resolved != null) {
                     val scopeBadge = if (

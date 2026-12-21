@@ -39,8 +39,10 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDropDown
@@ -49,6 +51,8 @@ import androidx.compose.material.icons.filled.PersonSearch
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -67,6 +71,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -104,6 +109,9 @@ import com.example.data.SharedPreferencesPersonalStore
 import com.example.data.local.LocalWorkspaceRepository
 import com.example.data.local.MaruLocalDatabase
 import com.example.data.PhoneTransferCodec
+import com.example.data.PoiseZipImporter
+import com.example.domain.PoisePackageDiff
+import com.example.domain.PoiseScaleDiffKind
 import com.example.domain.ResetTimerInfo
 import com.example.domain.formatDurationCountdown
 import com.example.ui.MaruTab
@@ -359,6 +367,56 @@ internal fun MaruCompanionShell(viewModel: MaruViewModel) {
             }
         }
     }
+
+    val importPoiseZipLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        coroutineScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching {
+                val displayName = runCatching {
+                    context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+                        ?.use { cursor ->
+                            if (cursor.moveToFirst()) cursor.getString(0) else null
+                        }
+                }.getOrNull().orEmpty()
+                val input = context.contentResolver.openInputStream(uri)
+                    ?: error("Could not open selected Poise ZIP.")
+                val bytes = input.use { stream ->
+                    val buffer = java.io.ByteArrayOutputStream()
+                    val chunk = ByteArray(16 * 1024)
+                    var total = 0
+                    while (true) {
+                        val read = stream.read(chunk)
+                        if (read <= 0) break
+                        total += read
+                        require(total <= PoiseZipImporter.MAX_ZIP_BYTES) {
+                            "Selected ZIP exceeds the 10 MB safety limit."
+                        }
+                        buffer.write(chunk, 0, read)
+                    }
+                    buffer.toByteArray()
+                }
+                bytes to displayName
+            }.onSuccess { (bytes, displayName) ->
+                viewModel.previewPoiseZipImport(bytes, displayName)
+            }.onFailure { err ->
+                viewModel.setPoiseImportError(
+                    err.localizedMessage ?: "Could not read selected Poise ZIP."
+                )
+            }
+        }
+    }
+    val launchImportPoiseZip = {
+        importPoiseZipLauncher.launch(
+            arrayOf(
+                "application/zip",
+                "application/x-zip-compressed",
+                "application/octet-stream",
+                "*/*"
+            )
+        )
+    }
     val openCharacters = {
         if (uiState.selectedTab != MaruTab.ARMORY) returnTab = uiState.selectedTab
         addAltRequestNonce = 0
@@ -602,6 +660,14 @@ internal fun MaruCompanionShell(viewModel: MaruViewModel) {
                                                     sourceKind = com.example.domain.WatchSourceKind.GEAR
                                                 )
                                             },
+                                            onImportPoiseZip = launchImportPoiseZip,
+                                            onSetUsePoiseWeights = { enabled ->
+                                                uiState.activeCharacter?.let { viewModel.setUsePoiseWeights(it.id, enabled) }
+                                            },
+                                            onSetPoiseScaleKey = { scaleKey ->
+                                                uiState.activeCharacter?.let { viewModel.setPoiseScaleKey(it.id, scaleKey) }
+                                            },
+                                            onClearPoiseImportError = viewModel::clearPoiseImportError,
                                             listState = simListState
                                         )
 
@@ -907,7 +973,160 @@ internal fun MaruCompanionShell(viewModel: MaruViewModel) {
                     linkedLuaSyncSummary = uiState.linkedLuaSyncSummary,
                     onPickLinkedLuaFiles = { linkedLuaFilesLauncher.launch(arrayOf("*/*")) },
                     onSyncAllLinkedLuaFiles = { viewModel.syncAllLinkedLuaFiles() },
-                    onRemoveLinkedLuaFile = viewModel::removeLinkedLuaFile
+                    onRemoveLinkedLuaFile = viewModel::removeLinkedLuaFile,
+                    poisePackage = uiState.poisePackage,
+                    activePoiseSelection = uiState.activePoiseSelection,
+                    poiseImportError = uiState.poiseImportError,
+                    isImportingPoiseZip = uiState.isImportingPoiseZip,
+                    onImportPoiseZip = launchImportPoiseZip,
+                    onSetUsePoiseWeights = { enabled ->
+                        uiState.activeCharacter?.let { viewModel.setUsePoiseWeights(it.id, enabled) }
+                    },
+                    onSetPoiseScaleKey = { scaleKey ->
+                        uiState.activeCharacter?.let { viewModel.setPoiseScaleKey(it.id, scaleKey) }
+                    },
+                    onClearPoiseImportError = viewModel::clearPoiseImportError
+                )
+            }
+
+            uiState.pendingPoiseImport?.let { pending ->
+                val diff = pending.diff
+                val isUpdate = diff.previousVersion != null
+                AlertDialog(
+                    onDismissRequest = viewModel::dismissPendingPoiseImport,
+                    modifier = Modifier.testTag("poise_import_confirm_dialog"),
+                    title = {
+                        Text(
+                            text = if (isUpdate) "Update Poise weights?" else "Import Poise weights?",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                    },
+                    text = {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = if (isUpdate) {
+                                    "Version: v${diff.previousVersion} → v${diff.incomingVersion}\n" +
+                                        "Defaults revision: ${diff.previousDefaultsRevision} → ${diff.incomingDefaultsRevision}\n" +
+                                        "Scales loaded: ${pending.incomingPackage.totalScaleCount}"
+                                } else {
+                                    "Version: v${diff.incomingVersion}\n" +
+                                        "Defaults revision: ${diff.incomingDefaultsRevision}\n" +
+                                        "Scales loaded: ${pending.incomingPackage.totalScaleCount}"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            if (pending.sourceFileName.isNotBlank()) {
+                                Text(
+                                    text = "File: ${pending.sourceFileName}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            if (isUpdate) {
+                                HorizontalDivider(color = MaterialTheme.maruColors.cardBorder)
+                                if (diff.changedScales.isEmpty() && !diff.scalingRulesChanged) {
+                                    Text(
+                                        text = "No scale weight or rule changes detected compared to your current Poise weights.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                } else {
+                                    if (diff.changedScales.isNotEmpty()) {
+                                        Text(
+                                            text = "Changed scales (${diff.changedScales.size}):",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                        diff.changedScales.take(12).forEach { scaleDiff ->
+                                            val kindPrefix = when (scaleDiff.changeKind) {
+                                                PoiseScaleDiffKind.ADDED -> "Added"
+                                                PoiseScaleDiffKind.UPDATED -> "Updated"
+                                                PoiseScaleDiffKind.REMOVED -> "Removed"
+                                            }
+                                            val detailSummary = buildList {
+                                                scaleDiff.weightChanges.take(4).forEach { wc ->
+                                                    val oldTxt = wc.previous?.let { PoisePackageDiff.formatWeight(it) } ?: "—"
+                                                    val newTxt = wc.incoming?.let { PoisePackageDiff.formatWeight(it) } ?: "—"
+                                                    add("${wc.statKey} $oldTxt→$newTxt")
+                                                }
+                                                if (scaleDiff.weightChanges.size > 4) {
+                                                    add("+${scaleDiff.weightChanges.size - 4} more")
+                                                }
+                                                scaleDiff.talentChanges.take(2).forEach { add(it) }
+                                            }.joinToString(", ")
+                                            Text(
+                                                text = buildString {
+                                                    append("• $kindPrefix ${scaleDiff.wowClass.displayName} ${scaleDiff.scaleName}")
+                                                    if (detailSummary.isNotBlank()) append(": $detailSummary")
+                                                },
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        if (diff.changedScales.size > 12) {
+                                            Text(
+                                                text = "+${diff.changedScales.size - 12} more scale changes",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+                                    if (diff.scalingRuleNotes.isNotEmpty()) {
+                                        Text(
+                                            text = "Scaling rules:",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                        diff.scalingRuleNotes.forEach { note ->
+                                            Text(
+                                                text = "• $note",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+                                }
+                                Text(
+                                    text = "Your per-character Poise selections will be kept, and Gear & Campfire AH recommendations will refresh with the new weights.",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            } else {
+                                Text(
+                                    text = "Stored locally on this phone. After importing, toggle Poise weights on for any character (Shaman, Priest, or other classes) in Settings or Gear.",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    },
+                    confirmButton = {
+                        Button(
+                            onClick = viewModel::confirmPendingPoiseImport,
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("poise_import_confirm_apply")
+                        ) {
+                            Text(if (isUpdate) "Apply update" else "Apply Poise weights")
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(
+                            onClick = viewModel::dismissPendingPoiseImport,
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("poise_import_confirm_cancel")
+                        ) {
+                            Text("Cancel")
+                        }
+                    }
                 )
             }
         }

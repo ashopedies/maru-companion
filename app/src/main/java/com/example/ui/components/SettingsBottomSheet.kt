@@ -75,9 +75,11 @@ import com.example.data.GuildLedger
 import com.example.data.LinkedLuaFile
 import com.example.domain.AppearanceSettings
 import com.example.domain.CharacterPlayIntent
+import com.example.domain.CharacterPoiseSelection
 import com.example.domain.ForeverCharacter
 import com.example.domain.GearScore
 import com.example.domain.MaruFontChoice
+import com.example.domain.PoiseWeightPackage
 import com.example.domain.WowClass
 import com.example.domain.WowFaction
 import com.example.domain.WowRegion
@@ -155,7 +157,15 @@ fun SettingsBottomSheet(
     activePairing: GuildCharacterPairing? = null,
     pairedMember: ResolvedGuildMember? = null,
     partnerCandidates: List<ResolvedGuildMember> = emptyList(),
-    onSetGuildPairing: ((guildKey: String, activeCharacterId: String, partnerSlug: String?, nextPlayNote: String) -> Unit)? = null
+    onSetGuildPairing: ((guildKey: String, activeCharacterId: String, partnerSlug: String?, nextPlayNote: String) -> Unit)? = null,
+    poisePackage: PoiseWeightPackage? = null,
+    activePoiseSelection: CharacterPoiseSelection = CharacterPoiseSelection(),
+    poiseImportError: String? = null,
+    isImportingPoiseZip: Boolean = false,
+    onImportPoiseZip: (() -> Unit)? = null,
+    onSetUsePoiseWeights: ((Boolean) -> Unit)? = null,
+    onSetPoiseScaleKey: ((String?) -> Unit)? = null,
+    onClearPoiseImportError: (() -> Unit)? = null
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val context = LocalContext.current
@@ -338,6 +348,203 @@ fun SettingsBottomSheet(
                                 label = { Text(label) },
                                 modifier = Modifier.testTag("settings_play_intent_${intent.name.lowercase()}")
                             )
+                        }
+                    }
+                }
+            }
+
+            // --- POISE WEIGHTS (CURSEFORGE ZIP IMPORT) ---
+            if (onImportPoiseZip != null || poisePackage != null) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("settings_poise_weights_section"),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "Poise weights",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "Import an official Poise CurseForge ZIP to use Poise’s stat weights, talent rules, and level scaling across Gear and Campfire. Stored locally on this phone; full addon tooltip/set-bonus parity is not claimed.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                        border = BorderStroke(1.dp, MaterialTheme.maruColors.cardBorder),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            if (poisePackage != null) {
+                                Text(
+                                    text = "Imported: Poise v${poisePackage.addonVersion} · Defaults rev ${poisePackage.defaultsRevision} · ${poisePackage.totalScaleCount} scales",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.testTag("settings_poise_imported_summary")
+                                )
+                                if (poisePackage.sourceFileName.isNotBlank()) {
+                                    Text(
+                                        text = "Source: ${poisePackage.sourceFileName}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            } else {
+                                Text(
+                                    text = "No Poise ZIP imported yet. Download the Poise release ZIP from CurseForge, then import it here.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+
+                            if (onImportPoiseZip != null) {
+                                OutlinedButton(
+                                    onClick = onImportPoiseZip,
+                                    enabled = !isImportingPoiseZip,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
+                                        .testTag("settings_import_poise_zip")
+                                ) {
+                                    if (isImportingPoiseZip) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(16.dp),
+                                            strokeWidth = 2.dp
+                                        )
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text("Reading Poise ZIP…")
+                                    } else {
+                                        Icon(
+                                            imageVector = Icons.Filled.FileUpload,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text(if (poisePackage == null) "Import Poise ZIP" else "Import Poise ZIP (Update)")
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if (!poiseImportError.isNullOrBlank()) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.7f),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.5f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("settings_poise_import_error")
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text(
+                                    text = "Could not apply Poise ZIP",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onErrorContainer
+                                )
+                                Text(
+                                    text = poiseImportError,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onErrorContainer
+                                )
+                                if (poisePackage != null) {
+                                    Text(
+                                        text = "Keeping your last working Poise v${poisePackage.addonVersion} profile active.",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onErrorContainer
+                                    )
+                                }
+                                if (onClearPoiseImportError != null) {
+                                    TextButton(
+                                        onClick = onClearPoiseImportError,
+                                        modifier = Modifier.align(Alignment.End)
+                                    ) {
+                                        Text("Dismiss")
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if (poisePackage != null && activeClass != null && onSetUsePoiseWeights != null) {
+                        val classScales = poisePackage.scalesFor(activeClass)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(end = 12.dp)
+                            ) {
+                                Text(
+                                    text = "Use Poise weights · ${activeCharacterName ?: activeClass.displayName}",
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    text = if (activePoiseSelection.usePoiseWeights) {
+                                        "Active in Gear and Campfire AH recommendations."
+                                    } else {
+                                        "Off — using Maru’s built-in stat weights."
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Switch(
+                                checked = activePoiseSelection.usePoiseWeights,
+                                onCheckedChange = onSetUsePoiseWeights,
+                                modifier = Modifier.testTag("settings_switch_poise_weights")
+                            )
+                        }
+
+                        if (activePoiseSelection.usePoiseWeights && classScales.isNotEmpty() && onSetPoiseScaleKey != null) {
+                            val selectedKey = activePoiseSelection.selectedScaleKey
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text(
+                                    text = "Poise scale (${activeClass.displayName})",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    FilterChip(
+                                        selected = selectedKey.isNullOrBlank(),
+                                        onClick = { onSetPoiseScaleKey(null) },
+                                        label = { Text("Auto") },
+                                        modifier = Modifier.testTag("settings_poise_scale_auto")
+                                    )
+                                    classScales.forEach { scale ->
+                                        val isSelected = selectedKey.equals(scale.key, ignoreCase = true)
+                                        FilterChip(
+                                            selected = isSelected,
+                                            onClick = { onSetPoiseScaleKey(scale.key) },
+                                            label = { Text(scale.name) },
+                                            modifier = Modifier.testTag("settings_poise_scale_${scale.key}")
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }

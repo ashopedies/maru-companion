@@ -143,12 +143,16 @@ data class CampfireMemory(
         change: ResolvedGearChange,
         config: SimConfig,
         intent: CharacterPlayIntent = CharacterPlayIntent.AUTO,
-        savedProfile: SavedArmoryProfileRecord? = null
+        savedProfile: SavedArmoryProfileRecord? = null,
+        poisePackage: PoiseWeightPackage? = null,
+        poiseSelection: CharacterPoiseSelection? = null
     ): GearChangeEvaluation = evaluateChangesList(
         resolved = listOf(change),
         config = config,
         intent = intent,
-        savedProfile = savedProfile
+        savedProfile = savedProfile,
+        poisePackage = poisePackage,
+        poiseSelection = poiseSelection
     )
 
     /**
@@ -158,10 +162,12 @@ data class CampfireMemory(
     fun evaluateEachChange(
         config: SimConfig,
         intent: CharacterPlayIntent = CharacterPlayIntent.AUTO,
-        savedProfile: SavedArmoryProfileRecord? = null
+        savedProfile: SavedArmoryProfileRecord? = null,
+        poisePackage: PoiseWeightPackage? = null,
+        poiseSelection: CharacterPoiseSelection? = null
     ): List<Pair<ResolvedGearChange, GearChangeEvaluation>> =
         resolvedChanges().map { change ->
-            change to evaluateSingleChange(change, config, intent, savedProfile)
+            change to evaluateSingleChange(change, config, intent, savedProfile, poisePackage, poiseSelection)
         }
 
     /**
@@ -172,19 +178,23 @@ data class CampfireMemory(
     fun evaluateGearChanges(
         config: SimConfig,
         intent: CharacterPlayIntent = CharacterPlayIntent.AUTO,
-        savedProfile: SavedArmoryProfileRecord? = null
+        savedProfile: SavedArmoryProfileRecord? = null,
+        poisePackage: PoiseWeightPackage? = null,
+        poiseSelection: CharacterPoiseSelection? = null
     ): GearChangeEvaluation? {
         if (previous == null) return null
         val resolved = resolvedChanges()
         if (resolved.isEmpty()) return null
-        return evaluateChangesList(resolved, config, intent, savedProfile)
+        return evaluateChangesList(resolved, config, intent, savedProfile, poisePackage, poiseSelection)
     }
 
     private fun evaluateChangesList(
         resolved: List<ResolvedGearChange>,
         config: SimConfig,
         intent: CharacterPlayIntent,
-        savedProfile: SavedArmoryProfileRecord?
+        savedProfile: SavedArmoryProfileRecord?,
+        poisePackage: PoiseWeightPackage? = null,
+        poiseSelection: CharacterPoiseSelection? = null
     ): GearChangeEvaluation {
         val matchingSaved = matchingScoreProfile(latest, savedProfile)
         val talentsAvailable = !matchingSaved?.talentTrees.isNullOrEmpty()
@@ -203,16 +213,30 @@ data class CampfireMemory(
             acc + change.incoming.stats
         }
 
+        val usingPoise = poisePackage != null && poiseSelection?.usePoiseWeights == true
         val roles = GearScore.resolveRoles(latest, intent)
-        val unknownRole = GearScore.isAmbiguousHybridRole(latest, intent)
+        val unknownRole = if (usingPoise) false else GearScore.isAmbiguousHybridRole(latest, intent)
         val singleArrivalSlot = resolved.singleOrNull()?.incoming?.slot
 
-        fun scoreRole(role: GearScoreRole): Pair<GearScore, GearChangeRoleVerdict> {
-            val scorer = GearScore.forRole(latest, config, role, ranks, talentsAvailable, talentNames)
-            val label = role.displayLabel(latest.wowClass)
+        fun scoreRole(role: GearScoreRole, usePoise: Boolean): Pair<GearScore, GearChangeRoleVerdict> {
+            val scorer = GearScore.forRole(
+                hero = latest,
+                config = config,
+                role = role,
+                ranks = ranks,
+                talentsAvailable = talentsAvailable,
+                talentNames = talentNames,
+                poisePackage = if (usePoise) poisePackage else null,
+                poiseSelection = if (usePoise) poiseSelection else null,
+                intent = intent,
+                hasWandEquipped = characterHasWandEquipped(latest),
+                dualWielding = characterIsDualWielding(latest),
+                reportedArmor = matchingSaved?.reportedStats?.armor?.takeIf { it > 0.0 }
+            )
+            val label = scorer.poiseContext?.scaleName ?: role.displayLabel(latest.wowClass)
             if (statsMissing) {
                 return scorer to GearChangeRoleVerdict(
-                    role = role,
+                    role = scorer.role,
                     roleLabel = label,
                     deltaPoints = null,
                     breakdown = emptyList(),
@@ -222,7 +246,7 @@ data class CampfireMemory(
             val breakdown = scorer.compare(oldStats, newStats, currentHit, slot = singleArrivalSlot)
             if (breakdown == null) {
                 return scorer to GearChangeRoleVerdict(
-                    role = role,
+                    role = scorer.role,
                     roleLabel = label,
                     deltaPoints = null,
                     breakdown = emptyList(),
@@ -230,7 +254,7 @@ data class CampfireMemory(
                 )
             }
             return scorer to GearChangeRoleVerdict(
-                role = role,
+                role = scorer.role,
                 roleLabel = label,
                 deltaPoints = breakdown.sumOf { it.second },
                 breakdown = breakdown,
@@ -238,13 +262,15 @@ data class CampfireMemory(
             )
         }
 
-        val (primaryScorer, primaryVerdict) = scoreRole(roles.first())
-        val altRole: GearScoreRole? = if (roles.size > 1) {
+        val (primaryScorer, primaryVerdict) = scoreRole(roles.first(), usePoise = usingPoise)
+        val altRole: GearScoreRole? = if (primaryScorer.isUsingPoiseWeights) {
+            null
+        } else if (roles.size > 1) {
             roles[1]
         } else {
             GearScore.alternateHybridRole(latest, roles.first(), intent)
         }
-        val altVerdict = altRole?.let { scoreRole(it).second }
+        val altVerdict = altRole?.let { scoreRole(it, usePoise = false).second }
         val pDelta = primaryVerdict.deltaPoints
         val aDelta = altVerdict?.deltaPoints
         val disagree = pDelta != null && aDelta != null &&
