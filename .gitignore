@@ -45,3 +45,4 @@ debug.keystore.base64
 dist/
 node_modules/
 .aistudio/
+/public/assets/aistudio/
