@@ -562,6 +562,11 @@ class GearMaruCalloutAndSettingsTest {
                 .fetchSemanticsNodes().isEmpty()
         )
 
+        // Switch to AH tab (sorted by pts/gold so Ring of Saviors is #1 and Mass of McGowan triggers PowerJump)
+        composeRule.onNodeWithTag("sim_lazy_column").performScrollToNode(hasTestTag("gear_source_toggle"))
+        composeRule.onNodeWithTag("gear_source_ah").performClick()
+        composeRule.waitForIdle()
+
         // Single-item top Maru callout renders at top of Gear list and points only to Mass of McGowan
         composeRule.onNodeWithTag("sim_lazy_column").performScrollToNode(hasTestTag("gear_top_maru_callout"))
         composeRule.onNodeWithTag("gear_top_maru_callout", useUnmergedTree = true).assertIsDisplayed()

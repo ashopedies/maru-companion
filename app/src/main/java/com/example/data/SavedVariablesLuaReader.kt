@@ -131,12 +131,14 @@ internal class LuaTableReader(private val src: String) {
         val map = linkedMapOf<LuaKey, LuaValue>()
         val array = mutableListOf<LuaValue>()
         var nextArrayIndex = 1L
+        var closed = false
 
         while (pos < src.length) {
             skipWhitespaceAndComments()
             if (pos >= src.length) break
             if (src[pos] == '}') {
                 pos++
+                closed = true
                 break
             }
 
@@ -146,9 +148,15 @@ internal class LuaTableReader(private val src: String) {
                 skipWhitespaceAndComments()
                 val rawKey = readValue()
                 skipWhitespaceAndComments()
-                if (pos < src.length && src[pos] == ']') pos++
+                if (pos >= src.length || src[pos] != ']') {
+                    throw IllegalArgumentException("Malformed Lua table key: missing ']' at $pos")
+                }
+                pos++
                 skipWhitespaceAndComments()
-                if (pos < src.length && src[pos] == '=') pos++
+                if (pos >= src.length || src[pos] != '=') {
+                    throw IllegalArgumentException("Malformed Lua table entry: missing '=' at $pos")
+                }
+                pos++
                 val value = readValue()
                 val luaKey = when (rawKey) {
                     is LuaValue.Str -> LuaKey.StrKey(rawKey.value)
@@ -199,6 +207,9 @@ internal class LuaTableReader(private val src: String) {
             if (pos < src.length && (src[pos] == ',' || src[pos] == ';')) {
                 pos++
             }
+        }
+        if (!closed) {
+            throw IllegalArgumentException("Unterminated Lua table at $pos")
         }
         return LuaValue.Table(map, array)
     }

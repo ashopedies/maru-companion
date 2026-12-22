@@ -654,6 +654,9 @@ class MaruGoldGearRenderTest {
         composeRule.onNodeWithTag("downrank_section").assertIsDisplayed()
 
         // 5. Gear - AH upgrades (single-item top Maru callout, clean AHledger alignment, Pawn % badges, 1-tap comparison sheet)
+        composeRule.onNodeWithTag("sim_lazy_column").performScrollToNode(hasTestTag("gear_source_toggle"))
+        composeRule.onNodeWithTag("gear_source_ah").performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("sim_lazy_column").performScrollToNode(hasTestTag("gear_top_maru_callout"))
         composeRule.onNodeWithTag("gear_top_maru_callout", useUnmergedTree = true).assertIsDisplayed()
         assertTrue(composeRule.onAllNodes(hasTestTag("gear_single_maru_observation"), useUnmergedTree = true).fetchSemanticsNodes().isEmpty())

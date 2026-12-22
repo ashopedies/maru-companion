@@ -288,7 +288,7 @@ class GearTabOverhaulTest {
 
         val byValue = GearUpgradeBrowser.filterAndSortEntries(
             entries = ahEntries,
-            sourceFilter = GearUpgradeSourceFilter.ALL,
+            sourceFilter = GearUpgradeSourceFilter.AH,
             slotFilter = GearFilterSlot.ALL,
             categoryFilter = GearCategoryFilter.ALL,
             weaponSubtypeFilter = null,
@@ -299,7 +299,7 @@ class GearTabOverhaulTest {
 
         val macesOnly = GearUpgradeBrowser.filterAndSortEntries(
             entries = ahEntries,
-            sourceFilter = GearUpgradeSourceFilter.ALL,
+            sourceFilter = GearUpgradeSourceFilter.AH,
             categoryFilter = GearCategoryFilter.WEAPONS,
             sortOrder = GearUpgradeSortOrder.BEST_VALUE
         )
@@ -307,7 +307,7 @@ class GearTabOverhaulTest {
 
         val armorAndAccessories = GearUpgradeBrowser.filterAndSortEntries(
             entries = ahEntries,
-            sourceFilter = GearUpgradeSourceFilter.ALL,
+            sourceFilter = GearUpgradeSourceFilter.AH,
             categoryFilter = GearCategoryFilter.ARMOR,
             sortOrder = GearUpgradeSortOrder.BEST_VALUE
         )
@@ -365,10 +365,8 @@ class GearTabOverhaulTest {
 
         // Curating by BEST_VALUE keeps the highest pts/g rings (5.15-5.25 pts/g) under the per-slot cap
         // and sorts unpriced drops after priced AH items
-        val curatedByValue = GearUpgradeBrowser.filterAndSortEntries(
+        val curatedByValue = GearUpgradeBrowser.curateUpgradeEntries(
             entries = floodedPool,
-            sourceFilter = GearUpgradeSourceFilter.ALL,
-            categoryFilter = GearCategoryFilter.ALL,
             sortOrder = GearUpgradeSortOrder.BEST_VALUE
         )
         val curatedByValueIds = curatedByValue.map { it.offer.item.itemId }.toSet()

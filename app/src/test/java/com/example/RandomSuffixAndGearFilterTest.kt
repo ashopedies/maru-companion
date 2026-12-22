@@ -556,7 +556,7 @@ class RandomSuffixAndGearFilterTest {
         // BEST_VALUE order puts the positively priced item first, ahead of null and zero-priced entries
         val sorted = GearUpgradeBrowser.filterAndSortEntries(
             entries = listOf(unpricedEntry, pricedEntry, zeroEntry),
-            sourceFilter = GearUpgradeSourceFilter.ALL,
+            sourceFilter = GearUpgradeSourceFilter.AH,
             categoryFilter = GearCategoryFilter.ALL,
             sortOrder = GearUpgradeSortOrder.BEST_VALUE
         )
@@ -567,7 +567,7 @@ class RandomSuffixAndGearFilterTest {
         // Disjoint category filter on only armor items returns empty list cleanly
         val weaponsOnly = GearUpgradeBrowser.filterAndSortEntries(
             entries = listOf(unpricedEntry, pricedEntry),
-            sourceFilter = GearUpgradeSourceFilter.ALL,
+            sourceFilter = GearUpgradeSourceFilter.AH,
             categoryFilter = GearCategoryFilter.WEAPONS,
             sortOrder = GearUpgradeSortOrder.LARGEST_GAIN
         )

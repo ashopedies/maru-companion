@@ -1321,7 +1321,7 @@ class HearthCompanionRedesignTest {
             nowMs = sampleNowMs + 60_000L
         )
         assertTrue(afterPartial.isEmpty())
-        assertEquals(33, store.state.value.hearthKeepsakes.size)
+        assertEquals(HearthKeepsakeKind.activeEntries.size, store.state.value.hearthKeepsakes.size)
 
         // Strict painter's z-order: BACKGROUND -> MIDGROUND -> FOREGROUND
         val orderedLayers = HearthKeepsakeKind.painterOrdered.map { it.layer.ordinal }
@@ -1962,8 +1962,9 @@ class HearthCompanionRedesignTest {
             .assert(hasAnyDescendant(hasText("0/${HearthKeepsakeKind.activeEntries.size}")))
         composeRule.onNodeWithTag("campfire_sketchbook_btn").performClick()
         composeRule.onNodeWithTag("maru_sketchbook_sheet").assertIsDisplayed()
-        composeRule.onNodeWithTag("sketchbook_lazy_list").performScrollToKey("keepsake_category_economy_ah")
+        composeRule.onNodeWithTag("sketchbook_lazy_list").performScrollToKey("hearth_table_keepsakes_header")
         composeRule.onNodeWithText("0 / ${HearthKeepsakeKind.activeEntries.size} unlocked", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("sketchbook_lazy_list").performScrollToKey("keepsake_category_economy_ah")
         composeRule.onAllNodesWithTag("sketchbook_keepsake_slot_suffix_scavenger", useUnmergedTree = true).assertCountEquals(0)
         composeRule.onAllNodesWithText("Auctionator", substring = true, useUnmergedTree = true).assertCountEquals(0)
 

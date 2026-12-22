@@ -755,7 +755,10 @@ class MaruCompanionCorrectionTest {
         composeRule.onNodeWithTag("gear_mode_leveling").assertIsSelected()
         composeRule.onNodeWithTag("gear_cap_summary").assertIsDisplayed()
 
-        // 3. AH Upgrades prominent with Leveling mode and Pawn % badge
+        // 3. AH Upgrades prominent with Leveling mode and Pawn % badge (AH tab defaults to Best value)
+        composeRule.onNodeWithTag("sim_lazy_column").performScrollToNode(hasTestTag("gear_source_toggle"))
+        composeRule.onNodeWithTag("gear_source_ah").performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("sim_lazy_column").performScrollToNode(hasTestTag("gear_upgrade_card_${staffItem.itemId}"))
         composeRule.onNodeWithTag("gear_upgrade_card_${staffItem.itemId}").assertIsDisplayed()
         composeRule.onAllNodes(
