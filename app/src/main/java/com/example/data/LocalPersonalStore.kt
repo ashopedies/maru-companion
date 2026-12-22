@@ -123,6 +123,7 @@ data class PersonalLocalState(
     val linkedLuaFiles: List<LinkedLuaFile> = emptyList(),
     val syndicatorSnapshots: Map<String, SyndicatorCharacterSnapshot> = emptyMap(),
     val journalatorStatsSnapshot: JournalatorStatsSnapshot? = null,
+    val attuneSnapshot: AttuneSnapshot? = null,
     val marketRadar: MarketRadarPreferences = MarketRadarPreferences(),
     val watchedItems: List<WatchedItemRecord> = emptyList(),
     val poisePackage: PoiseWeightPackage? = null,
@@ -253,6 +254,7 @@ interface PersonalStore {
     fun removeLinkedLuaFile(uriString: String) {}
     fun saveSyndicatorSnapshot(snapshot: SyndicatorCharacterSnapshot) {}
     fun saveJournalatorStatsSnapshot(snapshot: JournalatorStatsSnapshot?) {}
+    fun saveAttuneSnapshot(snapshot: AttuneSnapshot?) {}
     fun updateMarketRadar(transform: (MarketRadarPreferences) -> MarketRadarPreferences) {}
     fun saveWatchedItem(record: WatchedItemRecord) {}
     fun removeWatchedItem(itemId: Int) {}
@@ -702,6 +704,10 @@ class InMemoryPersonalStore(
 
     override fun saveJournalatorStatsSnapshot(snapshot: JournalatorStatsSnapshot?) {
         _state.update { cur -> cur.copy(journalatorStatsSnapshot = snapshot) }
+    }
+
+    override fun saveAttuneSnapshot(snapshot: AttuneSnapshot?) {
+        _state.update { cur -> cur.copy(attuneSnapshot = snapshot) }
     }
 
     override fun updateMarketRadar(transform: (MarketRadarPreferences) -> MarketRadarPreferences) {
@@ -1326,6 +1332,17 @@ class SharedPreferencesPersonalStore(
         editor.apply()
     }
 
+    override fun saveAttuneSnapshot(snapshot: AttuneSnapshot?) {
+        _state.update { cur -> cur.copy(attuneSnapshot = snapshot) }
+        val editor = prefs.edit()
+        if (snapshot == null) {
+            editor.remove(KEY_ATTUNE_SNAPSHOT)
+        } else {
+            editor.putString(KEY_ATTUNE_SNAPSHOT, encodeAttuneSnapshotJson(snapshot))
+        }
+        editor.apply()
+    }
+
     override fun updateMarketRadar(transform: (MarketRadarPreferences) -> MarketRadarPreferences) {
         val current = _state.value
         val updated = transform(current.marketRadar)
@@ -1686,6 +1703,9 @@ class SharedPreferencesPersonalStore(
             syndicatorSnapshots = decodeSyndicatorSnapshotsJson(prefs.getString(KEY_SYNDICATOR_SNAPSHOTS, null)),
             journalatorStatsSnapshot = decodeJournalatorStatsSnapshotJson(
                 prefs.getString(KEY_JOURNALATOR_STATS_SNAPSHOT, null)
+            ),
+            attuneSnapshot = decodeAttuneSnapshotJson(
+                prefs.getString(KEY_ATTUNE_SNAPSHOT, null)
             ),
             marketRadar = resolvedRadar,
             watchedItems = resolvedWatched,
@@ -2591,6 +2611,7 @@ class SharedPreferencesPersonalStore(
         private const val KEY_LINKED_LUA_FILES = "linked_lua_files_json"
         private const val KEY_SYNDICATOR_SNAPSHOTS = "syndicator_snapshots_json"
         private const val KEY_JOURNALATOR_STATS_SNAPSHOT = "journalator_stats_snapshot_json"
+        private const val KEY_ATTUNE_SNAPSHOT = "attune_snapshot_v1_json"
         private const val KEY_MARKET_RADAR_PREFS = "market_radar_prefs_json"
         private const val KEY_MAIN_CHARACTER_ID = "roster_main_character_id"
         private const val KEY_CHARACTER_ORDER = "roster_character_order_json"
@@ -3798,4 +3819,130 @@ internal fun decodePoiseSelectionsJson(raw: String?): Map<String, CharacterPoise
             }
         }
     }.getOrDefault(emptyMap())
+}
+
+internal fun encodeAttuneSnapshotJson(snapshot: AttuneSnapshot): String {
+    val root = JSONObject()
+        .put("addonVersion", snapshot.addonVersion ?: JSONObject.NULL)
+        .put("websiteUrl", snapshot.websiteUrl ?: JSONObject.NULL)
+        .put("syncedAtMs", snapshot.syncedAtMs)
+    val toonsArr = JSONArray()
+    snapshot.toons.forEach { toon ->
+        val attunedObj = JSONObject()
+        toon.attunedPercentages.forEach { (chainId, pct) ->
+            attunedObj.put(chainId, pct)
+        }
+        toonsArr.put(
+            JSONObject()
+                .put("tableKey", toon.tableKey)
+                .put("name", toon.name)
+                .put("guild", toon.guild)
+                .put("wowClass", toon.wowClass?.name ?: JSONObject.NULL)
+                .put("rawClass", toon.rawClass ?: JSONObject.NULL)
+                .put("level", toon.level)
+                .put("faction", toon.faction?.name ?: JSONObject.NULL)
+                .put("rawFaction", toon.rawFaction ?: JSONObject.NULL)
+                .put("race", toon.race)
+                .put("ownerRaw", toon.ownerRaw ?: JSONObject.NULL)
+                .put("surveyEpochSec", toon.surveyEpochSec)
+                .put("addonVersion", toon.addonVersion)
+                .put("attunedPercentages", attunedObj)
+                .put("doneSteps", JSONArray(toon.doneSteps.toList()))
+                .put("nextSteps", JSONArray(toon.nextSteps.toList()))
+                .put("skippedChains", JSONArray(toon.skippedChains.toList()))
+        )
+    }
+    root.put("toons", toonsArr)
+    return root.toString()
+}
+
+internal fun decodeAttuneSnapshotJson(raw: String?): AttuneSnapshot? {
+    if (raw.isNullOrBlank()) return null
+    return runCatching {
+        val root = JSONObject(raw)
+        val addonVersion = if (root.isNull("addonVersion")) null
+        else root.optString("addonVersion").trim().takeIf { it.isNotEmpty() && it != "null" }
+        val websiteUrl = if (root.isNull("websiteUrl")) null
+        else root.optString("websiteUrl").trim().takeIf { it.isNotEmpty() && it != "null" }
+        val syncedAtMs = root.optLong("syncedAtMs", 0L)
+        val toonsArr = root.optJSONArray("toons") ?: JSONArray()
+        val toons = buildList {
+            for (i in 0 until toonsArr.length()) {
+                val obj = toonsArr.optJSONObject(i) ?: continue
+                val name = obj.optString("name").trim()
+                val tableKey = obj.optString("tableKey").trim().ifBlank { name }
+                if (name.isBlank()) continue
+                val rawClass = if (obj.isNull("rawClass")) null
+                else obj.optString("rawClass").trim().takeIf { it.isNotEmpty() && it != "null" }
+                val wowClass = if (obj.isNull("wowClass")) {
+                    SavedVariablesIdentity.parseClassOrNull(rawClass)
+                } else {
+                    runCatching { WowClass.valueOf(obj.optString("wowClass")) }.getOrNull()
+                        ?: SavedVariablesIdentity.parseClassOrNull(rawClass)
+                }
+                val rawFaction = if (obj.isNull("rawFaction")) null
+                else obj.optString("rawFaction").trim().takeIf { it.isNotEmpty() && it != "null" }
+                val faction = if (obj.isNull("faction")) {
+                    SavedVariablesIdentity.parseFactionOrNull(rawFaction)
+                } else {
+                    runCatching { WowFaction.valueOf(obj.optString("faction")) }.getOrNull()
+                        ?: SavedVariablesIdentity.parseFactionOrNull(rawFaction)
+                }
+                val ownerRaw = if (obj.isNull("ownerRaw")) null else obj.optInt("ownerRaw")
+                val attunedMap = linkedMapOf<String, Int>()
+                obj.optJSONObject("attunedPercentages")?.let { aObj ->
+                    aObj.keys().forEach { chainId ->
+                        attunedMap[chainId] = aObj.optInt(chainId, 0).coerceIn(0, 100)
+                    }
+                }
+                val doneSteps = linkedSetOf<String>()
+                obj.optJSONArray("doneSteps")?.let { arr ->
+                    for (j in 0 until arr.length()) {
+                        val s = arr.optString(j).trim()
+                        if (s.isNotEmpty()) doneSteps += s
+                    }
+                }
+                val nextSteps = linkedSetOf<String>()
+                obj.optJSONArray("nextSteps")?.let { arr ->
+                    for (j in 0 until arr.length()) {
+                        val s = arr.optString(j).trim()
+                        if (s.isNotEmpty()) nextSteps += s
+                    }
+                }
+                val skippedChains = linkedSetOf<String>()
+                obj.optJSONArray("skippedChains")?.let { arr ->
+                    for (j in 0 until arr.length()) {
+                        val s = arr.optString(j).trim()
+                        if (s.isNotEmpty()) skippedChains += s
+                    }
+                }
+                add(
+                    AttuneToonRecord(
+                        tableKey = tableKey,
+                        name = name,
+                        guild = obj.optString("guild", "").trim(),
+                        wowClass = wowClass,
+                        rawClass = rawClass,
+                        level = obj.optInt("level", 0).coerceAtLeast(0),
+                        faction = faction,
+                        rawFaction = rawFaction,
+                        race = obj.optString("race", "").trim(),
+                        ownerRaw = ownerRaw,
+                        surveyEpochSec = obj.optLong("surveyEpochSec", 0L).coerceAtLeast(0L),
+                        addonVersion = obj.optString("addonVersion", "").trim(),
+                        attunedPercentages = attunedMap,
+                        doneSteps = doneSteps,
+                        nextSteps = nextSteps,
+                        skippedChains = skippedChains
+                    )
+                )
+            }
+        }
+        AttuneSnapshot(
+            addonVersion = addonVersion,
+            websiteUrl = websiteUrl,
+            toons = toons,
+            syncedAtMs = syncedAtMs
+        )
+    }.getOrNull()
 }

@@ -2,6 +2,9 @@ package com.example.ui.controllers
 
 import android.net.Uri
 import com.example.data.AhLedgerMarket
+import com.example.data.AttuneCampfirePlanner
+import com.example.data.AttuneCharacterMatch
+import com.example.data.AttuneParseResult
 import com.example.data.JournalatorStatisticsParseResult
 import com.example.data.LinkedLuaFile
 import com.example.data.MarketFetchBundle
@@ -576,14 +579,15 @@ internal class GoldController(
             is SavedVariablesImportResult.Syndicator -> importSyndicatorLua(routed.data, silent) to null
             is SavedVariablesImportResult.TrainerSpells -> importTrainerSpellsLua(routed.data, silent) to null
             is SavedVariablesImportResult.JournalatorStatistics -> importJournalatorStatisticsLua(routed.data, silent) to null
+            is SavedVariablesImportResult.Attune -> importAttuneLua(routed.data, silent)
             is SavedVariablesImportResult.Unsupported -> {
                 val msg = when {
                     routed.isLegacyMaruBridge ->
-                        "MaruBridge.lua is retired. Please link Syndicator.lua, TrainerSpells.lua, or Journalator_Statistics.lua instead."
+                        "MaruBridge.lua is retired. Please link Syndicator.lua, TrainerSpells.lua, Journalator_Statistics.lua, or Attune.lua instead."
                     routed.isIgnoredJournalatorArchive ->
                         "Journalator.lua archive data is ignored. Link Journalator_Statistics.lua instead."
                     else ->
-                        "No supported SavedVariables data (Syndicator, TrainerSpells, or Journalator_Statistics) found in that .lua file."
+                        "No supported SavedVariables data (Syndicator, TrainerSpells, Journalator_Statistics, or Attune) found in that .lua file."
                 }
                 if (!silent) {
                     localState.update { it.copy(errorBanner = msg) }
@@ -774,6 +778,40 @@ internal class GoldController(
         }
         if (!silent) localState.update { it.copy(statusMessage = summary, errorBanner = null) }
         return Result.success(summary)
+    }
+
+    private fun importAttuneLua(
+        parsed: AttuneParseResult,
+        silent: Boolean
+    ): Pair<Result<String>, String?> {
+        if (!parsed.isRecognized || parsed.toons.isEmpty()) {
+            val keptSuffix = if (personalStore.state.value.attuneSnapshot?.hasUsableData == true) {
+                " Kept last saved Attune snapshot."
+            } else {
+                ""
+            }
+            val msg = "No Attune character progress found in that .lua file.$keptSuffix"
+            if (!silent) localState.update { it.copy(errorBanner = msg) }
+            // Preserve the last usable Attune snapshot on failed/empty refresh.
+            return Result.failure<String>(IllegalArgumentException(msg)) to null
+        }
+        val syncedAtMs = clockMillis()
+        val snapshot = parsed.toSnapshot(syncedAtMs = syncedAtMs)
+        personalStore.saveAttuneSnapshot(snapshot)
+
+        val activeHero = uiStateProvider().activeCharacter
+        val countLabel = "${parsed.toons.size} character${if (parsed.toons.size == 1) "" else "s"}"
+        val syncNote = when (val match = AttuneCampfirePlanner.matchCharacter(snapshot, activeHero)) {
+            is AttuneCharacterMatch.Matched -> {
+                val age = AttuneCampfirePlanner.formatSurveyAge(match.record, syncedAtMs)
+                "$countLabel · $age"
+            }
+            is AttuneCharacterMatch.Ambiguous -> "$countLabel · Match ambiguous for ${activeHero?.name}"
+            AttuneCharacterMatch.NotFound -> countLabel
+        }
+        val summary = "Imported Attune progress ($syncNote)."
+        if (!silent) localState.update { it.copy(statusMessage = summary, errorBanner = null) }
+        return Result.success(summary) to syncNote
     }
 
     fun linkAndSyncLuaUris(uriStrings: List<String>) {

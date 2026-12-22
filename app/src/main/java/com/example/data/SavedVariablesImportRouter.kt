@@ -4,6 +4,7 @@ enum class SavedVariablesFormat(val displayName: String) {
     SYNDICATOR("Syndicator"),
     TRAINER_SPELLS("TrainerSpells"),
     JOURNALATOR_STATISTICS("Journalator"),
+    ATTUNE("Attune"),
     UNKNOWN("Unknown")
 }
 
@@ -22,6 +23,10 @@ sealed interface SavedVariablesImportResult {
         override val format: SavedVariablesFormat = SavedVariablesFormat.JOURNALATOR_STATISTICS
     }
 
+    data class Attune(val data: AttuneParseResult) : SavedVariablesImportResult {
+        override val format: SavedVariablesFormat = SavedVariablesFormat.ATTUNE
+    }
+
     data class Unsupported(
         val detectedTopLevelKeys: Set<String>,
         val isLegacyMaruBridge: Boolean = false,
@@ -33,10 +38,10 @@ sealed interface SavedVariablesImportResult {
 
 /**
  * Auto-detects WoW: Forever SavedVariables `.lua` files (`SYNDICATOR_DATA` / `SYNDICATOR_SUMMARIES`,
- * `TrainerSpells_Global` / `TrainerSpells_Data` / `TrainerSpells_ProfessionData`, and
- * `JOURNALATOR_STATISTICS`) and routes them to the matching parser. Legacy `MaruBridgeDB` files and
- * compressed `Journalator.lua` (`JOURNALATOR_ARCHIVE` / `JOURNALATOR_CONFIG`) files are flagged as
- * unsupported without crashing.
+ * `TrainerSpells_Global` / `TrainerSpells_Data` / `TrainerSpells_ProfessionData`,
+ * `JOURNALATOR_STATISTICS`, and `Attune_DB`) and routes them to the matching parser in a single
+ * pass. Legacy `MaruBridgeDB` files and compressed `Journalator.lua` (`JOURNALATOR_ARCHIVE` /
+ * `JOURNALATOR_CONFIG`) files are flagged as unsupported without crashing.
  */
 object SavedVariablesImportRouter {
 
@@ -47,8 +52,9 @@ object SavedVariablesImportRouter {
         "TrainerSpells_ProfessionData"
     )
     private val JOURNALATOR_STATS_KEYS = setOf("JOURNALATOR_STATISTICS")
+    private val ATTUNE_KEYS = setOf("Attune_DB")
     private val SUPPORTED_TOP_LEVEL_REGEX = Regex(
-        """(?m)^\s*(?:local\s+)?(SYNDICATOR_DATA|SYNDICATOR_SUMMARIES|TrainerSpells_Global|TrainerSpells_Data|TrainerSpells_ProfessionData|JOURNALATOR_STATISTICS)\s*="""
+        """(?m)^\s*(?:local\s+)?(SYNDICATOR_DATA|SYNDICATOR_SUMMARIES|TrainerSpells_Global|TrainerSpells_Data|TrainerSpells_ProfessionData|JOURNALATOR_STATISTICS|Attune_DB)\s*="""
     )
 
     fun detectFormat(rawLua: String): SavedVariablesFormat {
@@ -90,6 +96,8 @@ object SavedVariablesImportRouter {
                         ignoredArchiveDetected = archiveKeys.isNotEmpty()
                     )
                 )
+            SavedVariablesFormat.ATTUNE ->
+                SavedVariablesImportResult.Attune(AttuneLuaParser.parseAssignments(assignments))
             SavedVariablesFormat.UNKNOWN -> {
                 val isLegacy = assignments.keys.any {
                     it == "MaruBridgeDB" || it.contains("MaruBridge", ignoreCase = true)
@@ -114,6 +122,7 @@ object SavedVariablesImportRouter {
         keys.any { it in SYNDICATOR_KEYS } -> SavedVariablesFormat.SYNDICATOR
         keys.any { it in TRAINER_SPELLS_KEYS } -> SavedVariablesFormat.TRAINER_SPELLS
         keys.any { it in JOURNALATOR_STATS_KEYS } -> SavedVariablesFormat.JOURNALATOR_STATISTICS
+        keys.any { it in ATTUNE_KEYS } -> SavedVariablesFormat.ATTUNE
         else -> SavedVariablesFormat.UNKNOWN
     }
 }

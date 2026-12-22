@@ -111,6 +111,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import com.example.data.AttuneCampfireEvaluation
+import com.example.data.AttuneCampfirePlanner
+import com.example.data.AttuneChainDefinition
+import com.example.data.AttuneForeverCatalog
 import com.example.data.CampfireDestinationKind
 import com.example.data.CampfireMemory
 import com.example.data.CampfireSync
@@ -152,6 +156,8 @@ import com.example.domain.gainPerGold
 import com.example.ui.CampfirePinnedGreeting
 import com.example.ui.MaruTab
 import com.example.ui.MaruUiState
+import com.example.ui.components.CampfireAttuneBreakdownSheet
+import com.example.ui.components.CampfireAttuneCard
 import com.example.ui.components.CampfireHearthPropTouchLayer
 import com.example.ui.components.CampfireMaruMood
 import com.example.ui.components.ChronicleBadgeCornerRadius
@@ -295,6 +301,7 @@ fun CampfireScreen(
     isOfflineOverride: Boolean? = null,
     initialBlinkPreview: Boolean = false,
     nowMs: Long? = null,
+    attuneChainDefinition: AttuneChainDefinition? = AttuneForeverCatalog.verifiedChain,
     listState: androidx.compose.foundation.lazy.LazyListState = androidx.compose.foundation.lazy.rememberLazyListState()
 ) {
     val context = LocalContext.current
@@ -604,6 +611,15 @@ fun CampfireScreen(
         }
     }
     var sketchbookOpen by remember(activeHero?.id) { mutableStateOf(false) }
+    var attuneBreakdownOpen by remember(activeHero?.id) { mutableStateOf(false) }
+    val attuneEvaluation = remember(uiState.attuneSnapshot, activeHero, attuneChainDefinition, currentNowMs) {
+        AttuneCampfirePlanner.evaluate(
+            snapshot = uiState.attuneSnapshot,
+            character = activeHero,
+            chainDefinition = attuneChainDefinition,
+            nowMs = currentNowMs
+        )
+    }
     var selectedSketchMemoryId by rememberSaveable(activeHero?.id) { mutableStateOf<String?>(null) }
     var reopenSketchbookAfterDetailDismiss by remember(activeHero?.id) { mutableStateOf(false) }
     var localSeenKeepsakeIds by remember { mutableStateOf(emptySet<String>()) }
@@ -774,6 +790,16 @@ fun CampfireScreen(
                 markOpenKeepsakesSeen()
                 sketchbookOpen = false
             }
+        )
+    }
+
+    val verifiedAttuneEval = attuneEvaluation as? AttuneCampfireEvaluation.VerifiedStepAvailable
+    if (attuneBreakdownOpen && verifiedAttuneEval != null) {
+        CampfireAttuneBreakdownSheet(
+            evaluation = verifiedAttuneEval,
+            onDismiss = { attuneBreakdownOpen = false },
+            onSync = onSync,
+            busySyncing = busySyncing
         )
     }
 
@@ -1867,6 +1893,18 @@ fun CampfireScreen(
                         )
                     }
                 }
+            }
+        }
+
+        // 3b. Compact Attune progress card (only when matched with a verified next step, stale last-known state, ambiguous match, or awaiting verified definitions)
+        if (attuneEvaluation.shouldShowCampfireCard) {
+            item(key = "campfire_attune_card") {
+                CampfireAttuneCard(
+                    evaluation = attuneEvaluation,
+                    onOpenBreakdown = { attuneBreakdownOpen = true },
+                    onSync = onSync,
+                    busySyncing = busySyncing
+                )
             }
         }
 

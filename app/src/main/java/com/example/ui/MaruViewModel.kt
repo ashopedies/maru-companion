@@ -651,6 +651,7 @@ class MaruViewModel(
             linkedLuaFiles = personal.linkedLuaFiles,
             activeSyndicatorSnapshot = activeChar?.id?.let { personal.syndicatorSnapshots[it] },
             journalatorStatsSnapshot = personal.journalatorStatsSnapshot,
+            attuneSnapshot = personal.attuneSnapshot,
             marketRadarPrefs = personal.marketRadar,
             watchedItems = personal.watchedItems,
             poisePackage = personal.poisePackage,
@@ -819,6 +820,7 @@ class MaruViewModel(
                 cloudBackupMetadata = personalStore.state.value.cloudBackup,
                 linkedLuaFiles = personalStore.state.value.linkedLuaFiles,
                 journalatorStatsSnapshot = personalStore.state.value.journalatorStatsSnapshot,
+                attuneSnapshot = personalStore.state.value.attuneSnapshot,
                 marketRadarPrefs = personalStore.state.value.marketRadar,
                 watchedItems = personalStore.state.value.watchedItems,
                 poisePackage = personalStore.state.value.poisePackage

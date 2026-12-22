@@ -71,7 +71,7 @@ fun LinkedLuaFilesCard(
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Text(
-                text = "Link Syndicator.lua, TrainerSpells.lua, or Journalator_Statistics.lua once, then tap Sync all now whenever you want fresh data. If they live under Google Drive → My Computer, Star them once in Drive so Android's picker shows them.",
+                text = "Link Syndicator.lua, TrainerSpells.lua, Journalator_Statistics.lua, or Attune.lua once, then tap Sync all now whenever you want fresh data. If they live under Google Drive → My Computer, Star them once in Drive so Android's picker shows them.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.testTag("${testTagPrefix}_helper_note")
@@ -165,8 +165,11 @@ fun LinkedLuaFilesCard(
                         val statusLine = when {
                             isSyncing -> "Syncing…"
                             hasError -> file.lastError!!
-                            file.lastSyncedAtMs != null ->
-                                "Synced ${formatRelativeAge(file.lastSyncedAtMs, nowMs)}"
+                            file.lastSyncedAtMs != null -> {
+                                val syncedPart = "Synced ${formatRelativeAge(file.lastSyncedAtMs, nowMs)}"
+                                val note = file.syncNote?.trim()?.takeIf { it.isNotEmpty() }
+                                if (note != null) "$syncedPart · $note" else syncedPart
+                            }
                             else -> "Linked · tap Sync all now"
                         }
                         Surface(

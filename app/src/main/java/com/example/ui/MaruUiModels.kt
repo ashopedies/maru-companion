@@ -138,6 +138,7 @@ data class MaruUiState(
     val linkedLuaSyncSummary: String? = null,
     val activeSyndicatorSnapshot: SyndicatorCharacterSnapshot? = null,
     val journalatorStatsSnapshot: JournalatorStatsSnapshot? = null,
+    val attuneSnapshot: com.example.data.AttuneSnapshot? = null,
     val ahUpgradeScan: com.example.data.UpgradeScanResult? = null,
     val isAhUpgradeScanFromFullIndex: Boolean = false,
     val isScanningAhUpgrades: Boolean = false,
