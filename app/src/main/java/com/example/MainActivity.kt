@@ -53,7 +53,6 @@ import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -100,7 +99,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
-import com.example.data.BlizzardApiClient
 import com.example.data.CloudBackupAndMigrationManager
 import com.example.data.ForeverArmoryLinkClient
 import com.example.data.MaruFirestoreRepository
@@ -183,7 +181,6 @@ private fun MaruRootApp() {
                     currentUserId = "local",
                     personalStore = personalStore,
                     armoryLinkClient = ForeverArmoryLinkClient(),
-                    blizzardApiClient = BlizzardApiClient(),
                     cloudBackupManager = backupManager,
                     initialSignedInUid = existingUid,
                     upgradeScanner = com.example.data.AuctionUpgradeScan(appContext, sharedAhLedger),
@@ -231,54 +228,6 @@ private fun MaruRootApp() {
     }
 
     MaruCompanionShell(viewModel = vm)
-}
-
-@Composable
-internal fun MaruAuthGate(
-    isCheckingAuth: Boolean,
-    authenticatedUid: String?,
-    authContent: @Composable () -> Unit,
-    authenticatedContent: @Composable (String) -> Unit
-) {
-    when {
-        isCheckingAuth -> {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(MaterialTheme.colorScheme.background),
-                contentAlignment = Alignment.Center
-            ) {
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(14.dp)
-                ) {
-                    Image(
-                        painter = painterResource(id = R.drawable.ic_maru_anime_icon_1796557521353),
-                        contentDescription = "Maru logo",
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .size(84.dp)
-                            .clip(CircleShape)
-                            .border(2.dp, MaterialTheme.colorScheme.primary, CircleShape)
-                    )
-                    CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
-                    Text(
-                        text = "Waking up Maru…",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-        }
-
-        authenticatedUid.isNullOrBlank() -> {
-            authContent()
-        }
-
-        else -> {
-            authenticatedContent(authenticatedUid)
-        }
-    }
 }
 
 @Composable

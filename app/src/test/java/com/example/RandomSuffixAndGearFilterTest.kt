@@ -456,7 +456,16 @@ class RandomSuffixAndGearFilterTest {
         assertEquals("Nightshade Boots of the Gorilla", nightshadeSheet.baseItem.name)
         assertEquals("Nightshade Boots of the Gorilla", nightshadeSheet.swapComparison?.candidateName)
 
-        // Switch segmented filter to Armor -> Nightshade Boots + Mail Hauberk stay visible, Totem relic is hidden
+        // All tab keeps combined AH + Suffix view unfiltered (secondary category filters are hidden)
+        assertTrue(
+            composeRule.onAllNodes(hasTestTag("gear_category_filters"), useUnmergedTree = true)
+                .fetchSemanticsNodes().isEmpty()
+        )
+
+        // Switch to Suffix tab -> Armor filter keeps Nightshade Boots and hides Totem relic
+        composeRule.onNodeWithTag("sim_lazy_column").performScrollToNode(hasTestTag("gear_source_toggle"))
+        composeRule.onNodeWithTag("gear_source_suffix").performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("sim_lazy_column").performScrollToNode(hasTestTag("gear_category_armor"))
         composeRule.onNodeWithTag("gear_category_armor").performClick()
         composeRule.waitForIdle()
@@ -464,7 +473,10 @@ class RandomSuffixAndGearFilterTest {
         composeRule.onNodeWithTag("gear_upgrade_card_10222", useUnmergedTree = true).assertIsDisplayed()
         assertTrue(composeRule.onAllNodes(hasTestTag("gear_upgrade_card_70002"), useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
 
-        // Switch segmented filter to Weapons -> Totem relic appears, Armor pieces are hidden
+        // Switch to AH tab + Weapons filter -> Totem relic appears, Armor pieces are hidden
+        composeRule.onNodeWithTag("sim_lazy_column").performScrollToNode(hasTestTag("gear_source_toggle"))
+        composeRule.onNodeWithTag("gear_source_ah").performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("sim_lazy_column").performScrollToNode(hasTestTag("gear_category_weapons"))
         composeRule.onNodeWithTag("gear_category_weapons").performClick()
         composeRule.waitForIdle()

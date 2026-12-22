@@ -158,7 +158,8 @@ enum class HearthKeepsakeKind(
     val placementLabel: String,
     val flavorText: String,
     val professionCanonicalName: String? = null,
-    val isFutureGoal: Boolean = false
+    val isFutureGoal: Boolean = false,
+    val isRetired: Boolean = false
 ) {
     LEVEL_10_SIGNPOST(
         defaultTitle = "Trailblazer's Road Signpost",
@@ -558,10 +559,10 @@ enum class HearthKeepsakeKind(
         yFraction = 0.76f,
         sizeScale = 0.86f,
         hasGroundContactShadow = true,
-        unlockRequirement = "Match an Auctionator random-suffix price",
+        unlockRequirement = "Legacy random-suffix keepsake (retired)",
         placementLabel = "Resting on the corner of the map scroll",
         flavorText = "Fine magnifying glass for spotting prized 'of the Monkey' and 'of Healing' rolls.",
-        isFutureGoal = true
+        isRetired = true
     ),
     FIRST_LUA_IMPORT(
         defaultTitle = "Wax-Sealed SavedVariables Scroll",
@@ -604,6 +605,12 @@ enum class HearthKeepsakeKind(
     );
 
     companion object {
+        val activeEntries: List<HearthKeepsakeKind> =
+            entries.filterNot { it.isRetired }
+
+        fun visibleEntries(unlockedKinds: Set<HearthKeepsakeKind>): List<HearthKeepsakeKind> =
+            entries.filter { !it.isRetired || it in unlockedKinds }
+
         val painterOrdered: List<HearthKeepsakeKind> =
             entries.sortedWith(compareBy<HearthKeepsakeKind> { it.layer.zIndex }.thenBy { it.ordinal })
 
@@ -621,7 +628,6 @@ data class HearthKeepsakeEvalContext(
     val hasProfitableCraftVerdict: Boolean = false,
     val verifiedAhDealCount: Int = 0,
     val characterGoldCopper: Long = 0L,
-    val hasSuffixPriceMatch: Boolean = false,
     val hasSuccessfulLuaImport: Boolean = false,
     val lastCharacterSyncMs: Long? = null,
     val lastGuildSyncMs: Long? = null,
@@ -1009,14 +1015,6 @@ object HearthCompanion {
             }
         }
 
-        if (context.hasSuffixPriceMatch) {
-            maybeAdd(
-                kind = HearthKeepsakeKind.SUFFIX_SCAVENGER,
-                isCrossing = false,
-                story = "Maru matched an Auctionator random-suffix price for ${hero.name} on $dateText."
-            )
-        }
-
         // 5. Habits & Hearth Syncs
         if (context.hasSuccessfulLuaImport) {
             maybeAdd(
@@ -1178,10 +1176,10 @@ object HearthCompanion {
                 label = "${wholeGold}g / 1,000g"
             )
             HearthKeepsakeKind.SUFFIX_SCAVENGER -> HearthKeepsakeProgress(
-                current = if (context.hasSuffixPriceMatch) 1 else 0,
+                current = 0,
                 target = 1,
-                label = if (context.hasSuffixPriceMatch) "1 / 1 matched" else "Upcoming · Auctionator suffix data",
-                isFutureGoal = !context.hasSuffixPriceMatch
+                label = "Retired",
+                isFutureGoal = false
             )
             HearthKeepsakeKind.FIRST_LUA_IMPORT -> HearthKeepsakeProgress(
                 current = if (context.hasSuccessfulLuaImport) 1 else 0,

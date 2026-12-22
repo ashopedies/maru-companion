@@ -211,7 +211,7 @@ internal fun keepsakeUnlockTriggerLabel(keepsake: HearthKeepsakeRecord): String 
             HearthKeepsakeKind.COFFERS_100G -> "$prefix · Reached 100g coffers"
             HearthKeepsakeKind.COFFERS_500G -> "$prefix · Reached 500g coffers"
             HearthKeepsakeKind.COFFERS_1000G -> "$prefix · Reached 1,000g coffers"
-            HearthKeepsakeKind.SUFFIX_SCAVENGER -> "$prefix · Auctionator suffix price matched"
+            HearthKeepsakeKind.SUFFIX_SCAVENGER -> "$prefix · Legacy suffix price matched"
             else -> "$prefix · ${keepsake.kind.unlockRequirement}"
         }
         HearthKeepsakeCategory.HABITS_SYNCS -> when (keepsake.kind) {
@@ -954,7 +954,10 @@ fun MaruSketchbookSheet(
             val unlockedByKind = remember(visibleKeepsakes) {
                 visibleKeepsakes.associateBy { it.kind }
             }
-            val totalKinds = HearthKeepsakeKind.entries.size
+            val visibleKinds = remember(unlockedByKind) {
+                HearthKeepsakeKind.visibleEntries(unlockedByKind.keys)
+            }
+            val totalKinds = visibleKinds.size
             val keepsakeProgress = if (totalKinds > 0) {
                 unlockedByKind.size.toFloat() / totalKinds.toFloat()
             } else {
@@ -1433,7 +1436,7 @@ fun MaruSketchbookSheet(
                 }
 
                 HearthKeepsakeCategory.entries.forEach { category ->
-                    val categoryKinds = HearthKeepsakeKind.entries.filter { it.category == category }
+                    val categoryKinds = visibleKinds.filter { it.category == category }
                     val categoryUnlockedCount = categoryKinds.count { it in unlockedByKind }
 
                     item(key = "keepsake_category_${category.name.lowercase()}") {

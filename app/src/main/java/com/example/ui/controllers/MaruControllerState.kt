@@ -39,7 +39,6 @@ internal data class LocalWorkspaceState(
     val quickPriceSheetOpen: Boolean = false,
     val inspectingMarketItemId: Int? = null,
     val pendingCraftJump: CraftJumpTarget? = null,
-    val isArmorySearching: Boolean = false,
     val armoryPreview: ArmoryProfilePreview? = null,
     val isPreviewingArmoryUrl: Boolean = false,
     val armoryPreviewError: String? = null,

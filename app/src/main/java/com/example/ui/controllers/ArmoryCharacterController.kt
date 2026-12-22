@@ -2,7 +2,6 @@ package com.example.ui.controllers
 
 import com.example.data.ArmoryFetchResult
 import com.example.data.ArmoryProfilePreview
-import com.example.data.BlizzardApiClient
 import com.example.data.CampfireMemory
 import com.example.data.CampfireSync
 import com.example.data.ForeverArmoryLinkClient
@@ -34,7 +33,6 @@ internal class ArmoryCharacterController(
     private val repository: MaruRepository,
     private val personalStore: PersonalStore,
     private val armoryLinkClient: ForeverArmoryLinkClient,
-    private val blizzardApiClient: BlizzardApiClient,
     private val autoFetchOnInit: Boolean,
     private val clockMillis: () -> Long,
     private val localState: MutableStateFlow<LocalWorkspaceState>,
@@ -467,34 +465,6 @@ internal class ArmoryCharacterController(
                 activeCharacterId = characterId
             )
             onRefreshInspectedItemHistoryIfOpen(selected.region, selected.ruleset, selected.faction)
-        }
-    }
-
-    fun lookupBlizzardCharacter(name: String, region: WowRegion, ruleset: WowRuleset) {
-        scope.launch {
-            localState.update { it.copy(isArmorySearching = true, errorBanner = null) }
-            blizzardApiClient.fetchCharacterFromArmory(name, region, ruleset)
-                .onSuccess { character ->
-                    repository.saveCharacter(character).onSuccess { savedId ->
-                        localActiveCharOverride.value = savedId
-                        repository.ensureOrUpdatePreferences(region, ruleset, character.faction, savedId)
-                        localState.update {
-                            it.copy(
-                                isArmorySearching = false,
-                                statusMessage = "Synced ${character.name} from Armory!"
-                            )
-                        }
-                    }.onFailure { err ->
-                        localState.update {
-                            it.copy(isArmorySearching = false, errorBanner = err.message)
-                        }
-                    }
-                }
-                .onFailure { err ->
-                    localState.update {
-                        it.copy(isArmorySearching = false, errorBanner = err.message)
-                    }
-                }
         }
     }
 

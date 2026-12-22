@@ -1,12 +1,9 @@
 package com.example
 
-import androidx.compose.material3.Text
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -16,12 +13,14 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.credentials.exceptions.GetCredentialCancellationException
 import androidx.credentials.exceptions.GetCredentialCustomException
 import androidx.credentials.exceptions.NoCredentialException
-import com.example.ui.AuthScreen
+import com.example.domain.AppearanceSettings
+import com.example.domain.WowClass
 import com.example.ui.SignInActionResult
 import com.example.ui.SignInFailurePhase
 import com.example.ui.TwoPhaseSignInOutcome
 import com.example.ui.classifyFirebaseSignInFailure
 import com.example.ui.classifyGoogleCredentialFailure
+import com.example.ui.components.SettingsBottomSheet
 import com.example.ui.executeTwoPhaseSignIn
 import com.example.ui.sanitizeSafeErrorCode
 import com.example.ui.theme.MaruTheme
@@ -140,39 +139,39 @@ class AuthSignInDiagnosisTest {
     }
 
     @Test
-    fun `auth screen shows visible retry message near button when picker closes and enters Maru on success`() {
+    fun `settings google backup shows retry hint on picker close, safe error code on Firebase failure, and connects on success`() {
         var attemptCount = 0
+        var connectedUid: String? = null
 
         composeRule.setContent {
             MaruTheme {
                 var signedInUid by remember { mutableStateOf<String?>(null) }
-                MaruAuthGate(
-                    isCheckingAuth = false,
-                    authenticatedUid = signedInUid,
-                    authContent = {
-                        AuthScreen(
-                            onSignInCompleted = { signedInUid = "uid-maru-42" },
-                            signInAction = {
-                                attemptCount += 1
-                                when (attemptCount) {
-                                    1 -> SignInActionResult.Failure(
-                                        classifyGoogleCredentialFailure(GetCredentialCancellationException("closed"))
-                                    )
-                                    2 -> SignInActionResult.Failure(
-                                        classifyFirebaseSignInFailure(
-                                            FirebaseAuthException("ERROR_INVALID_CREDENTIAL", "secret@example.com")
-                                        )
-                                    )
-                                    else -> SignInActionResult.Success(user = null)
-                                }
-                            }
-                        )
+                SettingsBottomSheet(
+                    appearance = AppearanceSettings(),
+                    activeClass = WowClass.SHAMAN,
+                    activeCharacterName = "Drug Freeyth",
+                    onSetUseClassColor = {},
+                    onSetMatchMaruLook = {},
+                    onSetDarkTheme = {},
+                    onDismiss = {},
+                    signedInGoogleUid = signedInUid,
+                    onGoogleSignedInForBackup = { uid ->
+                        connectedUid = uid
+                        signedInUid = uid
                     },
-                    authenticatedContent = { uid ->
-                        Text(
-                            text = "Entered Maru ($uid)",
-                            modifier = Modifier.testTag("maru_authenticated_shell")
-                        )
+                    signInForBackupAction = {
+                        attemptCount += 1
+                        when (attemptCount) {
+                            1 -> SignInActionResult.Failure(
+                                classifyGoogleCredentialFailure(GetCredentialCancellationException("closed"))
+                            )
+                            2 -> SignInActionResult.Failure(
+                                classifyFirebaseSignInFailure(
+                                    FirebaseAuthException("ERROR_INVALID_CREDENTIAL", "secret@example.com")
+                                )
+                            )
+                            else -> SignInActionResult.Success(user = null)
+                        }
                     }
                 )
             }
@@ -180,22 +179,28 @@ class AuthSignInDiagnosisTest {
 
         composeRule.waitForIdle()
 
-        // Attempt 1: interactive picker closes -> visible retry message near button
-        composeRule.onNodeWithTag("google_sign_in_button").performScrollTo().performClick()
+        // Attempt 1: interactive picker closes -> visible retry hint in Settings backup card
+        composeRule.onNodeWithTag("settings_backup_with_google_button").performScrollTo().performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("auth_status_banner").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("auth_status_message").assertTextContains("try again", substring = true, ignoreCase = true)
+        composeRule.onNodeWithTag("settings_backup_error_text")
+            .performScrollTo()
+            .assertIsDisplayed()
+            .assertTextContains("try again", substring = true, ignoreCase = true)
 
-        // Attempt 2: Firebase sign-in fails -> shows Firebase step + safe error code only
-        composeRule.onNodeWithTag("google_sign_in_button").performScrollTo().performClick()
+        // Attempt 2: Firebase sign-in fails -> shows safe error code without leaking email
+        composeRule.onNodeWithTag("settings_backup_with_google_button").performScrollTo().performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("auth_status_phase").assertTextContains("Firebase sign-in step", substring = true)
-        composeRule.onNodeWithTag("auth_status_title").assertTextContains("ERROR_INVALID_CREDENTIAL", substring = true)
+        composeRule.onNodeWithTag("settings_backup_error_text")
+            .performScrollTo()
+            .assertIsDisplayed()
+            .assertTextContains("ERROR_INVALID_CREDENTIAL", substring = true)
 
-        // Attempt 3: Firebase sign-in succeeds -> transitions out of AuthScreen into Maru
-        composeRule.onNodeWithTag("google_sign_in_button").performScrollTo().performClick()
+        // Attempt 3: Google backup sign-in succeeds -> unlocks backup, restore, and disconnect controls
+        composeRule.onNodeWithTag("settings_backup_with_google_button").performScrollTo().performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("maru_authenticated_shell").assertIsDisplayed()
-        composeRule.onNodeWithTag("maru_authenticated_shell").assertTextContains("uid-maru-42", substring = true)
+        assertEquals("google_connected", connectedUid)
+        composeRule.onNodeWithTag("settings_backup_now_button").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_restore_from_google_button").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_disconnect_google_button").performScrollTo().assertIsDisplayed()
     }
 }

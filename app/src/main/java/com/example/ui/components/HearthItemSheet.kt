@@ -463,6 +463,7 @@ fun HearthItemSummaryRow(
     marketLabel: String? = null,
     quoteAgeLabel: String? = null,
     pointsDeltaLabel: String? = null,
+    pointsDeltaTag: String? = null,
     isVerifiedPositiveDelta: Boolean? = null,
     sourceLabel: String? = null,
     itemLevelLabel: String? = null,
@@ -557,7 +558,8 @@ fun HearthItemSummaryRow(
                             TrendDeltaBadge(
                                 deltaText = pointsDeltaLabel,
                                 isPositive = positive,
-                                isNeutral = neutral
+                                isNeutral = neutral,
+                                modifier = pointsDeltaTag?.let { Modifier.testTag(it) } ?: Modifier
                             )
                         }
                     }

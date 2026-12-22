@@ -1101,13 +1101,13 @@ class MaruVisualPolishTest {
         ).assertIsDisplayed()
         composeRule.onNodeWithTag("sketchbook_snapshot_card", useUnmergedTree = true)
             .assertIsDisplayed()
-            .assert(hasAnyDescendant(hasText("1 / ${HearthKeepsakeKind.entries.size} keepsakes", substring = true)))
+            .assert(hasAnyDescendant(hasText("1 / ${HearthKeepsakeKind.activeEntries.size} keepsakes", substring = true)))
             .assert(hasAnyDescendant(hasText("Lv 42 Shaman · EU Normal · Horde", substring = true)))
         composeRule.onNodeWithTag("sketchbook_lazy_list")
             .performScrollToKey("hearth_table_keepsakes_header")
         composeRule.onNodeWithTag("sketchbook_keepsakes_section", useUnmergedTree = true)
             .assertIsDisplayed()
-            .assert(hasAnyDescendant(hasText("1 / ${HearthKeepsakeKind.entries.size} unlocked", substring = true)))
+            .assert(hasAnyDescendant(hasText("1 / ${HearthKeepsakeKind.activeEntries.size} unlocked", substring = true)))
     }
 
     @Test
@@ -1155,7 +1155,7 @@ class MaruVisualPolishTest {
             .assert(SemanticsMatcher.expectValue(HearthChronicleSemantics.badgeStyle, "chronicle_chip_v1"))
         composeRule.onNodeWithTag("campfire_sketchbook_keepsake_pill", useUnmergedTree = true)
             .assertIsDisplayed()
-            .assert(hasAnyDescendant(hasText("1/${HearthKeepsakeKind.entries.size}")))
+            .assert(hasAnyDescendant(hasText("1/${HearthKeepsakeKind.activeEntries.size}")))
             .assert(SemanticsMatcher.expectValue(HearthChronicleSemantics.badgeStyle, "chronicle_chip_v1"))
     }
 }

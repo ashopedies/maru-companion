@@ -83,7 +83,8 @@ internal class GoldController(
     private val preferencesFlow: StateFlow<UserPreferences?>,
     private val uiStateProvider: () -> MaruUiState,
     private val onObserveHeroProfessionsAndBank: (ForeverCharacter, List<CharacterProfessionEntry>, Map<Int, Int>, Long) -> Unit,
-    private val savedVariablesReader: SavedVariablesDocumentReader? = null
+    private val savedVariablesReader: SavedVariablesDocumentReader? = null,
+    private val savedVariablesParser: (String) -> SavedVariablesImportResult = SavedVariablesImportRouter::parse
 ) {
     val marketAndNews = MutableStateFlow(MarketAndNewsState())
     val hasSavedVariablesReader: Boolean
@@ -565,10 +566,13 @@ internal class GoldController(
     }
 
     fun importSavedVariablesLua(rawLua: String, silent: Boolean = false): Result<String> =
-        importSavedVariablesLuaWithNote(rawLua, silent).first
+        importParsedSavedVariables(savedVariablesParser(rawLua), silent).first
 
-    private fun importSavedVariablesLuaWithNote(rawLua: String, silent: Boolean = false): Pair<Result<String>, String?> {
-        return when (val routed = SavedVariablesImportRouter.parse(rawLua)) {
+    private fun importParsedSavedVariables(
+        routed: SavedVariablesImportResult,
+        silent: Boolean = false
+    ): Pair<Result<String>, String?> {
+        return when (routed) {
             is SavedVariablesImportResult.Syndicator -> importSyndicatorLua(routed.data, silent) to null
             is SavedVariablesImportResult.TrainerSpells -> importTrainerSpellsLua(routed.data, silent) to null
             is SavedVariablesImportResult.JournalatorStatistics -> importJournalatorStatisticsLua(routed.data, silent) to null
@@ -856,8 +860,9 @@ internal class GoldController(
                     is SavedVariablesReadResult.Success -> {
                         val snap = read.snapshot
                         val name = snap.displayName.takeIf { it.isNotBlank() } ?: file.displayName
-                        val detectedFormat = SavedVariablesImportRouter.detectFormat(snap.content)
-                        val (imported, syncNote) = importSavedVariablesLuaWithNote(snap.content, silent = true)
+                        val routed = savedVariablesParser(snap.content)
+                        val detectedFormat = routed.format
+                        val (imported, syncNote) = importParsedSavedVariables(routed, silent = true)
                         val resolvedKind = if (detectedFormat != SavedVariablesFormat.UNKNOWN) {
                             detectedFormat.displayName
                         } else {

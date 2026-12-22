@@ -52,6 +52,7 @@ import com.example.domain.GearUpgradeSortOrder
 import com.example.domain.GearUpgradeSourceFilter
 import com.example.domain.StatCapStatus
 import com.example.ui.theme.maruColors
+import com.example.ui.theme.maruSegmentedButtonColors
 import com.example.ui.theme.maruTabularFontFamily
 import java.util.Locale
 
@@ -239,6 +240,7 @@ internal fun GearSourceAndSortBar(
     onSelectSource: (GearUpgradeSourceFilter) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val segmentColors = maruSegmentedButtonColors()
     SingleChoiceSegmentedButtonRow(
         modifier = modifier
             .fillMaxWidth()
@@ -246,16 +248,19 @@ internal fun GearSourceAndSortBar(
     ) {
         val sources = GearUpgradeSourceFilter.entries
         sources.forEachIndexed { idx, source ->
+            val selected = sourceFilter == source
             SegmentedButton(
-                selected = sourceFilter == source,
+                selected = selected,
                 onClick = { onSelectSource(source) },
                 shape = SegmentedButtonDefaults.itemShape(index = idx, count = sources.size),
+                colors = segmentColors,
                 icon = {},
                 modifier = Modifier.testTag("gear_source_${source.name.lowercase()}")
             ) {
                 Text(
                     text = source.label,
                     style = MaterialTheme.typography.labelMedium,
+                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -274,6 +279,7 @@ internal fun GearCategorySegmentedRow(
     modifier: Modifier = Modifier
 ) {
     var sortMenuExpanded by remember { mutableStateOf(false) }
+    val segmentColors = maruSegmentedButtonColors()
     val availableSortOrders = remember(sourceFilter) {
         GearUpgradeBrowser.availableSortOrders(sourceFilter)
     }
@@ -292,16 +298,19 @@ internal fun GearCategorySegmentedRow(
         ) {
             val categories = GearCategoryFilter.entries
             categories.forEachIndexed { idx, category ->
+                val selected = categoryFilter == category
                 SegmentedButton(
-                    selected = categoryFilter == category,
+                    selected = selected,
                     onClick = { onSelectCategory(category) },
                     shape = SegmentedButtonDefaults.itemShape(index = idx, count = categories.size),
+                    colors = segmentColors,
                     icon = {},
                     modifier = Modifier.testTag("gear_category_${category.name.lowercase()}")
                 ) {
                     Text(
                         text = category.label,
                         style = MaterialTheme.typography.labelMedium,
+                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -313,10 +322,10 @@ internal fun GearCategorySegmentedRow(
             Surface(
                 onClick = { sortMenuExpanded = true },
                 shape = RoundedCornerShape(10.dp),
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
                 border = BorderStroke(0.75.dp, MaterialTheme.maruColors.cardBorder),
                 modifier = Modifier
-                    .heightIn(min = 38.dp)
+                    .heightIn(min = 40.dp)
                     .testTag("gear_sort_toggle")
             ) {
                 Row(
@@ -335,7 +344,8 @@ internal fun GearCategorySegmentedRow(
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1
+                        maxLines = 1,
+                        softWrap = false
                     )
                 }
             }

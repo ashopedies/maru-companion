@@ -18,6 +18,7 @@ import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getBoundsInRoot
+import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -43,6 +44,7 @@ import com.example.data.HearthKeepsakeRecord
 import com.example.data.InMemoryPersonalStore
 import com.example.data.MaruRepository
 import com.example.data.MaruTransferBundle
+import com.example.data.PersonalLocalState
 import com.example.data.PhoneTransferCodec
 import com.example.data.SaddlebagAndNewsClient
 import com.example.data.SharedPreferencesPersonalStore
@@ -1196,7 +1198,8 @@ class HearthCompanionRedesignTest {
         composeRule.onNodeWithTag("sketchbook_lazy_list").performScrollToKey("hearth_table_keepsakes_header")
         composeRule.onNodeWithTag("sketchbook_keepsakes_section", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithText("Hearth Keepsakes", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNodeWithText("4 / ${HearthKeepsakeKind.entries.size} unlocked", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("4 / ${HearthKeepsakeKind.activeEntries.size} unlocked", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onAllNodesWithTag("sketchbook_keepsake_slot_suffix_scavenger", useUnmergedTree = true).assertCountEquals(0)
 
         // Category 1: Level Milestones (10 – 60)
         composeRule.onNodeWithTag("sketchbook_lazy_list").performScrollToKey("keepsake_category_level_milestones")
@@ -1281,7 +1284,6 @@ class HearthCompanionRedesignTest {
             hasProfitableCraftVerdict = true,
             verifiedAhDealCount = 2,
             characterGoldCopper = 1_250L * 10_000L,
-            hasSuffixPriceMatch = true,
             hasSuccessfulLuaImport = true,
             lastCharacterSyncMs = sampleNowMs - 60_000L,
             lastGuildSyncMs = sampleNowMs - 120_000L,
@@ -1290,7 +1292,7 @@ class HearthCompanionRedesignTest {
             hearthVisitDays = sevenConsecutiveDays
         )
 
-        // Evaluate all 33 rules from a single full sync + context
+        // Evaluate all active rules from a single full sync + context (retired SUFFIX_SCAVENGER is never newly unlocked)
         val earned = HearthCompanion.evaluateCharacterKeepsakes(
             hero = fullHero,
             professions = all12Professions,
@@ -1301,8 +1303,9 @@ class HearthCompanionRedesignTest {
             nowMs = sampleNowMs,
             context = fullContext
         )
-        assertEquals(33, earned.size)
-        assertEquals(HearthKeepsakeKind.entries.toSet(), earned.map { it.kind }.toSet())
+        assertEquals(HearthKeepsakeKind.activeEntries.size, earned.size)
+        assertEquals(HearthKeepsakeKind.activeEntries.toSet(), earned.map { it.kind }.toSet())
+        assertFalse(earned.any { it.kind == HearthKeepsakeKind.SUFFIX_SCAVENGER })
         assertFalse(earned.first { it.kind == HearthKeepsakeKind.LEVEL_60_CREST }.isBaselineSighting)
         assertFalse(earned.first { it.kind == HearthKeepsakeKind.EPIC_GEAR_TOME }.isBaselineSighting)
         assertFalse(earned.first { it.kind == HearthKeepsakeKind.PROF_ENGINEERING_300 }.isBaselineSighting)
@@ -1827,7 +1830,6 @@ class HearthCompanionRedesignTest {
             hasProfitableCraftVerdict = false,
             verifiedAhDealCount = 0,
             characterGoldCopper = 250L * 10_000L,
-            hasSuffixPriceMatch = false,
             hasSuccessfulLuaImport = true,
             lastCharacterSyncMs = sampleNowMs - 60_000L,
             lastGuildSyncMs = null,
@@ -1845,9 +1847,17 @@ class HearthCompanionRedesignTest {
         assertEquals("3 / 4 fresh (<24h)", fullKitProgress.label)
         assertEquals("Waiting on: Guild", fullKitProgress.detail)
 
+        assertTrue(HearthKeepsakeKind.SUFFIX_SCAVENGER.isRetired)
+        assertFalse(HearthKeepsakeKind.SUFFIX_SCAVENGER in HearthKeepsakeKind.activeEntries)
+        assertFalse(HearthKeepsakeKind.SUFFIX_SCAVENGER in HearthKeepsakeKind.visibleEntries(emptySet()))
+        assertTrue(
+            HearthKeepsakeKind.SUFFIX_SCAVENGER in HearthKeepsakeKind.visibleEntries(
+                setOf(HearthKeepsakeKind.SUFFIX_SCAVENGER)
+            )
+        )
         val suffixProgress = HearthCompanion.resolveKeepsakeProgress(HearthKeepsakeKind.SUFFIX_SCAVENGER, hero, professions, context, nowMs = sampleNowMs)
-        assertTrue(suffixProgress.isFutureGoal)
-        assertEquals("Upcoming · Auctionator suffix data", suffixProgress.label)
+        assertFalse(suffixProgress.isFutureGoal)
+        assertEquals("Retired", suffixProgress.label)
 
         val streakProgress = HearthCompanion.resolveKeepsakeProgress(HearthKeepsakeKind.HEARTH_STREAK_7D, hero, professions, context, nowMs = sampleNowMs)
         assertEquals(4, streakProgress.current)
@@ -1881,5 +1891,91 @@ class HearthCompanionRedesignTest {
         )
         val decoded = PhoneTransferCodec.decodeBundle(encoded).getOrThrow()
         assertEquals(reloaded.state.value.hearthVisitDays, decoded.personalState.hearthVisitDays)
+    }
+
+    @Test
+    fun retired_suffix_scavenger_hidden_for_new_workspace_and_preserved_for_existing_earned_and_restored_backups() {
+        val hero = drugHero()
+        val legacyRecord = HearthKeepsakeRecord(
+            id = "ks_legacy_suffix",
+            kind = HearthKeepsakeKind.SUFFIX_SCAVENGER,
+            title = HearthKeepsakeKind.SUFFIX_SCAVENGER.defaultTitle,
+            story = "Matched a rare random-suffix listing before Auctionator sync retired.",
+            characterId = hero.id,
+            characterName = hero.name,
+            earnedAtEpochMs = sampleNowMs - 86_400_000L
+        )
+
+        // 1. Existing stored identifier ("SUFFIX_SCAVENGER") survives backup encode/decode round-trip
+        val bundle = MaruTransferBundle(
+            exportedAtEpochMs = sampleNowMs,
+            preferences = null,
+            characters = listOf(hero),
+            simProfiles = emptyList(),
+            personalState = PersonalLocalState(
+                hearthKeepsakes = mapOf(legacyRecord.id to legacyRecord)
+            )
+        )
+        val encoded = PhoneTransferCodec.encodeBundle(bundle)
+        assertTrue(encoded.contains("\"SUFFIX_SCAVENGER\""))
+        val restored = PhoneTransferCodec.decodeBundle(encoded).getOrThrow()
+        val restoredRecord = restored.personalState.hearthKeepsakes[legacyRecord.id]
+        assertNotNull(restoredRecord)
+        assertEquals(HearthKeepsakeKind.SUFFIX_SCAVENGER, restoredRecord!!.kind)
+        assertEquals(legacyRecord.story, restoredRecord.story)
+
+        // 2. New workspace hides retired SUFFIX_SCAVENGER from active keepsake list and totals;
+        //    existing/restored workspace displays the earned record in the Sketchbook.
+        val includeLegacy = mutableStateOf(false)
+        composeRule.setContent {
+            MaruTheme(darkTheme = true, activeClass = hero.wowClass, useClassColor = false) {
+                CompositionLocalProvider(LocalMaruMascot provides MaruMascotContext(hero.wowClass, true)) {
+                    val activeKeepsakes = if (includeLegacy.value) {
+                        mapOf(restoredRecord.id to restoredRecord)
+                    } else {
+                        emptyMap()
+                    }
+                    CampfireScreen(
+                        uiState = MaruUiState(
+                            activeCharacter = hero,
+                            characters = listOf(hero),
+                            campfireMemory = CampfireMemory(hero, null, sampleNowMs - 60_000L, null),
+                            hearthKeepsakes = activeKeepsakes
+                        ),
+                        onNavigateTab = {},
+                        onOpenGold = {},
+                        onPreviewFixInSim = { _, _ -> },
+                        onInspectMarketItem = {},
+                        onOpenQuickPriceCheck = {},
+                        reducedMotionOverride = true,
+                        isOfflineOverride = false,
+                        nowMs = sampleNowMs
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        // New workspace: pill shows 0/32 (active count only) and Sketchbook hides Suffix Scavenger
+        composeRule.onNodeWithTag("campfire_list").performScrollToKey("campfire_prompt_controls")
+        composeRule.onNodeWithTag("campfire_sketchbook_keepsake_pill", useUnmergedTree = true)
+            .assert(hasAnyDescendant(hasText("0/${HearthKeepsakeKind.activeEntries.size}")))
+        composeRule.onNodeWithTag("campfire_sketchbook_btn").performClick()
+        composeRule.onNodeWithTag("maru_sketchbook_sheet").assertIsDisplayed()
+        composeRule.onNodeWithTag("sketchbook_lazy_list").performScrollToKey("keepsake_category_economy_ah")
+        composeRule.onNodeWithText("0 / ${HearthKeepsakeKind.activeEntries.size} unlocked", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onAllNodesWithTag("sketchbook_keepsake_slot_suffix_scavenger", useUnmergedTree = true).assertCountEquals(0)
+        composeRule.onAllNodesWithText("Auctionator", substring = true, useUnmergedTree = true).assertCountEquals(0)
+
+        // Restored/existing workspace: earned Suffix Scavenger record renders and opens its story dialog
+        includeLegacy.value = true
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("sketchbook_lazy_list").performScrollToKey("keepsake_${restoredRecord.id}")
+        composeRule.onNodeWithTag("sketchbook_keepsake_${restoredRecord.id}", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Appraiser's Brass Loupe", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Legacy suffix price matched", substring = true, useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("sketchbook_keepsake_${restoredRecord.id}", useUnmergedTree = true).performClick()
+        composeRule.onNodeWithTag("hearth_keepsake_dialog_story", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("hearth_keepsake_dialog_close", useUnmergedTree = true).performClick()
     }
 }

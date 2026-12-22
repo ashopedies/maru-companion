@@ -730,7 +730,6 @@ fun CampfireScreen(
             hasProfitableCraftVerdict = hasProfitableCraftVerdict,
             verifiedAhDealCount = uiState.campfireGearFinds.size,
             characterGoldCopper = uiState.activeSyndicatorSnapshot?.moneyCopper ?: 0L,
-            hasSuffixPriceMatch = false,
             hasSuccessfulLuaImport = hasSuccessfulLuaImport,
             lastCharacterSyncMs = characterSyncObservedMs,
             lastGuildSyncMs = guildSyncObservedMs,
@@ -1473,9 +1472,12 @@ fun CampfireScreen(
                 val sketchLabel = if (sketchCount > 0) "Sketchbook ($sketchCount)" else "Sketchbook"
                 val sketchBadge = if (unseenKeepsakeIds.isNotEmpty()) "New" else null
                 val unlockedKeepsakeKinds = remember(hearthKeepsakesList) {
-                    hearthKeepsakesList.mapTo(mutableSetOf()) { it.kind }.size
+                    hearthKeepsakesList.mapTo(mutableSetOf()) { it.kind }
                 }
-                val keepsakeCountPill = "$unlockedKeepsakeKinds/${HearthKeepsakeKind.entries.size}"
+                val totalVisibleKeepsakeKinds = remember(unlockedKeepsakeKinds) {
+                    HearthKeepsakeKind.visibleEntries(unlockedKeepsakeKinds).size
+                }
+                val keepsakeCountPill = "${unlockedKeepsakeKinds.size}/$totalVisibleKeepsakeKinds"
                 val openSketchbookAction = {
                     unseenKeepsakesAtSheetOpen = unseenKeepsakeIds
                     sketchbookOpen = true

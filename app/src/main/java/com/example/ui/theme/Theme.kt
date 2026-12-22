@@ -2,6 +2,8 @@ package com.example.ui.theme
 
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SegmentedButtonColors
+import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SwitchColors
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.darkColorScheme
@@ -397,5 +399,24 @@ fun maruSwitchColors(): SwitchColors {
         disabledUncheckedThumbColor = scheme.onSurfaceVariant.copy(alpha = 0.68f),
         disabledUncheckedTrackColor = scheme.surfaceContainerLow.copy(alpha = 0.72f),
         disabledUncheckedBorderColor = scheme.onSurfaceVariant.copy(alpha = 0.50f)
+    )
+}
+
+/**
+ * High-contrast Material 3 [SegmentedButtonColors] so active vs. inactive Gear source tabs
+ * (`AH`, `Suffix`, `Dungeons`, `All`), category segments, and mode toggles are immediately
+ * distinguishable in both dark and light themes across every class palette.
+ */
+@Composable
+fun maruSegmentedButtonColors(): SegmentedButtonColors {
+    val scheme = MaterialTheme.colorScheme
+    val maru = MaterialTheme.maruColors
+    return SegmentedButtonDefaults.colors(
+        activeContainerColor = scheme.primary,
+        activeContentColor = scheme.onPrimary,
+        activeBorderColor = scheme.primary,
+        inactiveContainerColor = scheme.surfaceContainerLow,
+        inactiveContentColor = scheme.onSurfaceVariant,
+        inactiveBorderColor = maru.cardBorder
     )
 }

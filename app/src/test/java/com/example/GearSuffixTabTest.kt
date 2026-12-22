@@ -7,6 +7,10 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasAnyAncestor
@@ -22,6 +26,7 @@ import com.example.data.UpgradeScanResult
 import com.example.data.gearScoreFor
 import com.example.domain.ArmorType
 import com.example.domain.CatalogItem
+import com.example.domain.CharacterPoiseSelection
 import com.example.domain.CharacterSourceType
 import com.example.domain.CharacterStats
 import com.example.domain.EquippedSlotItem
@@ -35,6 +40,8 @@ import com.example.domain.GearUpgradeSourceFilter
 import com.example.domain.ItemAcquireType
 import com.example.domain.ItemRarity
 import com.example.domain.MarketItemSnapshot
+import com.example.domain.PoiseScaleDefinition
+import com.example.domain.PoiseWeightPackage
 import com.example.domain.QuoteProvenance
 import com.example.domain.RandomSuffixRollConfidence
 import com.example.domain.SimConfig
@@ -268,24 +275,40 @@ class GearSuffixTabTest {
             GearUpgradeBrowser.availableSortOrders(GearUpgradeSourceFilter.SUFFIX)
         )
         assertEquals(
+            listOf(GearUpgradeSortOrder.LARGEST_GAIN),
+            GearUpgradeBrowser.availableSortOrders(GearUpgradeSourceFilter.DUNGEONS)
+        )
+        assertEquals(
+            listOf(GearUpgradeSortOrder.LARGEST_GAIN),
+            GearUpgradeBrowser.availableSortOrders(GearUpgradeSourceFilter.ALL)
+        )
+        assertEquals(
             listOf(GearUpgradeSortOrder.BEST_VALUE, GearUpgradeSortOrder.LARGEST_GAIN),
             GearUpgradeBrowser.availableSortOrders(GearUpgradeSourceFilter.AH)
         )
         assertFalse(GearUpgradeSortOrder.entries.any { it.name == "LOWEST_GOLD" || it.label.equals("Lowest gold", ignoreCase = true) })
         assertEquals(GearUpgradeSortOrder.BEST_VALUE, GearUpgradeBrowser.defaultSortOrder(GearUpgradeSourceFilter.AH))
         assertEquals(GearUpgradeSortOrder.LARGEST_GAIN, GearUpgradeBrowser.defaultSortOrder(GearUpgradeSourceFilter.SUFFIX))
-        assertEquals(GearUpgradeSortOrder.BEST_VALUE, GearUpgradeBrowser.defaultSortOrder(GearUpgradeSourceFilter.DUNGEONS))
-        assertEquals(GearUpgradeSortOrder.BEST_VALUE, GearUpgradeBrowser.defaultSortOrder(GearUpgradeSourceFilter.ALL))
+        assertEquals(GearUpgradeSortOrder.LARGEST_GAIN, GearUpgradeBrowser.defaultSortOrder(GearUpgradeSourceFilter.DUNGEONS))
+        assertEquals(GearUpgradeSortOrder.LARGEST_GAIN, GearUpgradeBrowser.defaultSortOrder(GearUpgradeSourceFilter.ALL))
+        assertFalse(GearUpgradeBrowser.showsSecondaryFilterBar(GearUpgradeSourceFilter.ALL))
+        assertTrue(GearUpgradeBrowser.showsSecondaryFilterBar(GearUpgradeSourceFilter.AH))
+        assertTrue(GearUpgradeBrowser.showsSecondaryFilterBar(GearUpgradeSourceFilter.SUFFIX))
+        assertTrue(GearUpgradeBrowser.showsSecondaryFilterBar(GearUpgradeSourceFilter.DUNGEONS))
         assertEquals(
             GearUpgradeSortOrder.LARGEST_GAIN,
             GearUpgradeBrowser.effectiveSortOrder(GearUpgradeSourceFilter.SUFFIX, GearUpgradeSortOrder.BEST_VALUE)
         )
+        assertEquals(
+            GearUpgradeSortOrder.LARGEST_GAIN,
+            GearUpgradeBrowser.effectiveSortOrder(GearUpgradeSourceFilter.ALL, GearUpgradeSortOrder.BEST_VALUE)
+        )
         val decoded = GearUpgradeBrowser.decodeSortOrdersBySource(
-            "AH=LOWEST_GOLD,SUFFIX=BEST_VALUE,DUNGEONS=LOWEST_GOLD,ALL=LARGEST_GAIN"
+            "AH=LOWEST_GOLD,SUFFIX=BEST_VALUE,DUNGEONS=LOWEST_GOLD,ALL=BEST_VALUE"
         )
         assertEquals(GearUpgradeSortOrder.BEST_VALUE, decoded[GearUpgradeSourceFilter.AH])
         assertEquals(GearUpgradeSortOrder.LARGEST_GAIN, decoded[GearUpgradeSourceFilter.SUFFIX])
-        assertEquals(GearUpgradeSortOrder.BEST_VALUE, decoded[GearUpgradeSourceFilter.DUNGEONS])
+        assertEquals(GearUpgradeSortOrder.LARGEST_GAIN, decoded[GearUpgradeSourceFilter.DUNGEONS])
         assertEquals(GearUpgradeSortOrder.LARGEST_GAIN, decoded[GearUpgradeSourceFilter.ALL])
     }
 
@@ -518,13 +541,26 @@ class GearSuffixTabTest {
             useUnmergedTree = true
         ).assertIsDisplayed()
 
-        // Switch to All -> keeps its own default (pts / gold) without being overwritten by AH
+        // Switch to All -> hides secondary filter/sort bar (unfiltered +pts view) and merges AH + Suffix items
         composeRule.onNodeWithTag("gear_source_all").performClick()
         composeRule.waitForIdle()
+        assertTrue(
+            "All tab must hide the secondary category filter bar",
+            composeRule.onAllNodes(hasTestTag("gear_category_filters"), useUnmergedTree = true)
+                .fetchSemanticsNodes().isEmpty()
+        )
+        assertTrue(
+            "All tab must hide the secondary sort toggle",
+            composeRule.onAllNodes(hasTestTag("gear_sort_toggle"), useUnmergedTree = true)
+                .fetchSemanticsNodes().isEmpty()
+        )
         composeRule.onNode(
-            hasAnyAncestor(hasTestTag("gear_sort_toggle")) and hasText("pts / gold"),
+            hasTestTag("gear_active_tab_summary") and hasText("All · +pts"),
             useUnmergedTree = true
         ).assertIsDisplayed()
+        composeRule.onNodeWithTag("sim_lazy_column").performScrollToNode(hasTestTag("gear_upgrade_card_10258"))
+        composeRule.onNodeWithTag("gear_upgrade_card_10258", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("sim_lazy_column").performScrollToNode(hasTestTag("gear_source_toggle"))
 
         // Switch back to AH -> restores AH's chosen Largest +pts, then set AH back to pts / gold
         composeRule.onNodeWithTag("gear_source_ah").performClick()
@@ -633,5 +669,546 @@ class GearSuffixTabTest {
                 useUnmergedTree = true
             ).fetchSemanticsNodes().isEmpty()
         )
+    }
+
+    @Test
+    fun allTab_mergesAhSuffixAndDungeons_sortsByPointsGain_andFormatsAccurateCounts() {
+        val shaman = testShaman()
+        val config = SimConfig(FightStyle.PATCHWERK, levelingMode = true, leveling = true, bossLevelDelta = 0)
+        val scorer = gearScoreFor(shaman, config, saved = null)
+        val equippedBySlot = shaman.equippedItems.associateBy { it.slot }
+
+        val cheapAhRing = CatalogItem(
+            itemId = 2001,
+            name = "Simple Band",
+            slot = GearSlot.FINGER1,
+            itemLevel = 46,
+            requiredLevel = 44,
+            rarity = ItemRarity.UNCOMMON,
+            acquireType = ItemAcquireType.AH_BOE,
+            sourceLocation = "Auction House",
+            bossOrQuestName = "World Drop",
+            suitableClasses = setOf(WowClass.SHAMAN),
+            expectedOutscaleLevel = 54,
+            stats = CharacterStats(strength = 4.0, stamina = 4.0)
+        )
+        val suffixGloves = CatalogItem(
+            itemId = 2002,
+            name = "Brigade Gauntlets",
+            slot = GearSlot.HANDS,
+            itemLevel = 52,
+            requiredLevel = 48,
+            rarity = ItemRarity.UNCOMMON,
+            armorType = ArmorType.MAIL,
+            acquireType = ItemAcquireType.AH_BOE,
+            sourceLocation = "Auction House",
+            bossOrQuestName = "World Drop",
+            suitableClasses = setOf(WowClass.SHAMAN),
+            expectedOutscaleLevel = 58,
+            stats = CharacterStats(armor = 150.0, strength = 12.0, agility = 12.0)
+        )
+        val dungeonHelm = CatalogItem(
+            itemId = 2003,
+            name = "Helm of the Mountain",
+            slot = GearSlot.HEAD,
+            itemLevel = 55,
+            requiredLevel = 50,
+            rarity = ItemRarity.RARE,
+            armorType = ArmorType.MAIL,
+            acquireType = ItemAcquireType.DUNGEON,
+            sourceLocation = "Blackrock Depths",
+            bossOrQuestName = "Lord Roccor",
+            suitableClasses = setOf(WowClass.SHAMAN),
+            expectedOutscaleLevel = 60,
+            stats = CharacterStats(armor = 220.0, strength = 16.0, agility = 10.0, stamina = 12.0)
+        )
+
+        val ahEntry = GearUpgradeBrowser.wrapAhOffer(
+            offer = UpgradeCandidateResult(
+                item = cheapAhRing,
+                currentItemName = "Band of Dust",
+                metricDelta = 12.0,
+                pctGain = 0.0, // Intentionally zero despite positive baseline to verify real % calculation
+                metricUnit = "pts",
+                longevityLabel = "",
+                ahPriceCopper = 2_000L, // Very high pts/gold
+                copperPerDps = 167L,
+                equippedScore = 24.0,
+                candidateScore = 36.0
+            ),
+            scorer = scorer,
+            equippedBySlot = equippedBySlot,
+            currentHit = null
+        )
+        val suffixEntry = GearUpgradeBrowser.wrapAhOffer(
+            offer = UpgradeCandidateResult(
+                item = suffixGloves,
+                currentItemName = "Worn Mail Gloves",
+                metricDelta = 48.0,
+                pctGain = 0.0, // Intentionally zero to verify real % calculation
+                metricUnit = "pts",
+                longevityLabel = "Best roll: of the Tiger (+12 Str, +12 Agi) · Also good: of the Bear",
+                ahPriceCopper = 50_000L,
+                copperPerDps = null,
+                equippedScore = 30.0,
+                candidateScore = 78.0,
+                isRandomSuffixRollEstimate = true,
+                randomSuffixConfidence = RandomSuffixRollConfidence.OBSERVED_FOREVER_POOL,
+                baseMarketCopper = 50_000L
+            ),
+            scorer = scorer,
+            equippedBySlot = equippedBySlot,
+            currentHit = null
+        )
+        val dungeonEntry = GearUpgradeBrowser.buildDungeonCatalogEntries(
+            character = shaman,
+            scorer = scorer,
+            currentHit = null,
+            catalog = listOf(dungeonHelm)
+        ).single()
+
+        // Verify evaluateOffer / wrap* computes real positive percentage gain when equippedScore > 0 and pctGain == 0.0
+        assertTrue("Fixed AH entry must compute positive gainPercent", ahEntry.gainPercent > 0.0)
+        assertTrue("Suffix entry must compute positive gainPercent", suffixEntry.gainPercent > 0.0)
+        assertTrue("Dungeon entry must compute positive gainPercent", dungeonEntry.gainPercent > 0.0)
+
+        val pool = listOf(ahEntry, suffixEntry, dungeonEntry)
+
+        // All tab ignores categoryFilter/sortOrder, merges AH + Suffix + Dungeons, and sorts strictly by +pts descending
+        val allMerged = GearUpgradeBrowser.filterAndSortEntries(
+            entries = pool,
+            sourceFilter = GearUpgradeSourceFilter.ALL,
+            categoryFilter = GearCategoryFilter.WEAPONS,
+            sortOrder = GearUpgradeSortOrder.BEST_VALUE
+        )
+        val expectedOrderByPoints = pool
+            .sortedByDescending { it.displayedDelta }
+            .map { it.offer.item.itemId }
+        assertEquals(
+            "All tab must include Dungeon, Suffix, and AH items sorted by raw +pts descending",
+            expectedOrderByPoints,
+            allMerged.map { it.offer.item.itemId }
+        )
+        assertTrue(allMerged[0].displayedDelta >= allMerged[1].displayedDelta)
+        assertTrue(allMerged[1].displayedDelta >= allMerged[2].displayedDelta)
+
+        // Count helpers accurately reflect active pool and capping
+        assertEquals(
+            3,
+            GearUpgradeBrowser.countPositiveMatches(
+                entries = pool,
+                sourceFilter = GearUpgradeSourceFilter.ALL,
+                categoryFilter = GearCategoryFilter.WEAPONS
+            )
+        )
+        assertEquals(
+            1,
+            GearUpgradeBrowser.countPositiveMatches(
+                entries = pool,
+                sourceFilter = GearUpgradeSourceFilter.SUFFIX,
+                categoryFilter = GearCategoryFilter.ALL
+            )
+        )
+        assertEquals("0 upgrades", GearUpgradeBrowser.formatUpgradeCountSummary(0, 0))
+        assertEquals("Top 1 upgrade", GearUpgradeBrowser.formatUpgradeCountSummary(1, 1))
+        assertEquals("Top 3 upgrades", GearUpgradeBrowser.formatUpgradeCountSummary(3, 3))
+        assertEquals("Top 18 of 24 upgrades", GearUpgradeBrowser.formatUpgradeCountSummary(18, 24))
+    }
+
+    @Test
+    fun simScreen_allTabHeaderCountsAndGainBadges_stayConsistentAcrossTabsAndPoiseToggle() {
+        val priest = ForeverCharacter(
+            id = "wita_pargur_test_priest",
+            name = "Wita Pargur",
+            region = WowRegion.EU,
+            ruleset = WowRuleset.Normal,
+            faction = WowFaction.HORDE,
+            wowClass = WowClass.PRIEST,
+            spec = "Shadow",
+            level = 20,
+            averageItemLevel = 16,
+            sourceType = CharacterSourceType.BLIZZARD_ARMORY,
+            equippedItems = listOf(
+                EquippedSlotItem(
+                    slot = GearSlot.LEGS,
+                    itemId = 19101,
+                    name = "Spellbinder Pants",
+                    itemLevel = 12,
+                    rarity = ItemRarity.UNCOMMON,
+                    stats = CharacterStats(intellect = 2.0, spirit = 1.0)
+                ),
+                EquippedSlotItem(
+                    slot = GearSlot.CHEST,
+                    itemId = 19102,
+                    name = "Robe of Evocation",
+                    itemLevel = 13,
+                    rarity = ItemRarity.UNCOMMON,
+                    stats = CharacterStats(intellect = 2.0, stamina = 2.0)
+                ),
+                EquippedSlotItem(
+                    slot = GearSlot.HANDS,
+                    itemId = 19103,
+                    name = "Frayed Cloth Gloves",
+                    itemLevel = 11,
+                    rarity = ItemRarity.COMMON,
+                    stats = CharacterStats(stamina = 1.0)
+                ),
+                EquippedSlotItem(
+                    slot = GearSlot.RANGED,
+                    itemId = 19104,
+                    name = "Greater Magic Wand",
+                    itemLevel = 13,
+                    rarity = ItemRarity.UNCOMMON,
+                    stats = CharacterStats(weaponDps = 17.5)
+                ),
+                EquippedSlotItem(
+                    slot = GearSlot.FINGER1,
+                    itemId = 19105,
+                    name = "Depleted Ritual Band",
+                    itemLevel = 12,
+                    rarity = ItemRarity.COMMON,
+                    stats = CharacterStats(spirit = 1.0)
+                )
+            )
+        )
+        val nowMs = 1_796_560_000_000L
+
+        val simpleKilt = CatalogItem(
+            itemId = 21001,
+            name = "Simple Kilt",
+            slot = GearSlot.LEGS,
+            itemLevel = 15,
+            requiredLevel = 14,
+            rarity = ItemRarity.UNCOMMON,
+            armorType = ArmorType.CLOTH,
+            acquireType = ItemAcquireType.AH_BOE,
+            sourceLocation = "Auction House",
+            bossOrQuestName = "Crafted",
+            suitableClasses = setOf(WowClass.PRIEST),
+            expectedOutscaleLevel = 24,
+            stats = CharacterStats(intellect = 4.0, spirit = 5.0, armor = 28.0)
+        )
+        val greenWoolenVest = CatalogItem(
+            itemId = 21002,
+            name = "Green Woolen Vest",
+            slot = GearSlot.CHEST,
+            itemLevel = 17,
+            requiredLevel = 15,
+            rarity = ItemRarity.UNCOMMON,
+            armorType = ArmorType.CLOTH,
+            acquireType = ItemAcquireType.AH_BOE,
+            sourceLocation = "Auction House",
+            bossOrQuestName = "Crafted",
+            suitableClasses = setOf(WowClass.PRIEST),
+            expectedOutscaleLevel = 25,
+            stats = CharacterStats(intellect = 5.0, stamina = 4.0, spirit = 3.0, armor = 36.0)
+        )
+        val suffixGloves = CatalogItem(
+            itemId = 21003,
+            name = "Abjurer's Gloves",
+            slot = GearSlot.HANDS,
+            itemLevel = 20,
+            requiredLevel = 18,
+            rarity = ItemRarity.UNCOMMON,
+            armorType = ArmorType.CLOTH,
+            acquireType = ItemAcquireType.AH_BOE,
+            sourceLocation = "Auction House",
+            bossOrQuestName = "World Drop",
+            suitableClasses = setOf(WowClass.PRIEST),
+            expectedOutscaleLevel = 28,
+            stats = CharacterStats(intellect = 6.0, spirit = 6.0, spellPower = 12.0, armor = 24.0)
+        )
+
+        val fixedOffer1 = UpgradeCandidateResult(
+            item = simpleKilt,
+            currentItemName = "Spellbinder Pants",
+            metricDelta = 15.0,
+            pctGain = 0.0,
+            metricUnit = "pts",
+            longevityLabel = "",
+            ahPriceCopper = 189L,
+            copperPerDps = 13L
+        )
+        val fixedOffer2 = UpgradeCandidateResult(
+            item = greenWoolenVest,
+            currentItemName = "Robe of Evocation",
+            metricDelta = 18.0,
+            pctGain = 0.0,
+            metricUnit = "pts",
+            longevityLabel = "",
+            ahPriceCopper = 530L,
+            copperPerDps = 29L
+        )
+        val suffixOffer = UpgradeCandidateResult(
+            item = suffixGloves,
+            currentItemName = "Frayed Cloth Gloves",
+            metricDelta = 42.0,
+            pctGain = 0.0,
+            metricUnit = "pts",
+            longevityLabel = "Best roll: of the Owl (+6 Int, +6 Spi) · Also good: of Shadow Wrath (+12 SP)",
+            ahPriceCopper = 12_500L,
+            copperPerDps = null,
+            isRandomSuffixRollEstimate = true,
+            randomSuffixConfidence = RandomSuffixRollConfidence.OBSERVED_FOREVER_POOL,
+            baseMarketCopper = 12_500L,
+            baseMedianCopper = 14_000L
+        )
+        val scan = UpgradeScanResult(
+            observed = nowMs - 4 * 60 * 60 * 1000L,
+            scored = 12,
+            positive = 3,
+            skipReasons = emptyMap(),
+            offers = listOf(fixedOffer1, fixedOffer2),
+            unverifiedOffers = listOf(suffixOffer),
+            refreshFailed = false,
+            profileLabel = "Priest · Leveling",
+            totalListedEligible = 12
+        )
+        val market = mapOf(
+            21001 to MarketItemSnapshot(
+                itemId = 21001,
+                name = "Simple Kilt",
+                category = "Armor",
+                rarity = ItemRarity.UNCOMMON,
+                minBuyoutCopper = 189L,
+                marketAvg7dCopper = 220L,
+                quantity = 3,
+                volatilityPct = 5.0,
+                pctVsAvg = -14.0,
+                dealScore = null,
+                provenance = QuoteProvenance.VERIFIED_UNIT_BUYOUT,
+                observedRegion = WowRegion.EU,
+                observedRuleset = WowRuleset.Normal,
+                observedAtEpochMs = nowMs - 4 * 60 * 60 * 1000L,
+                sourceLabel = "AHledger"
+            ),
+            21002 to MarketItemSnapshot(
+                itemId = 21002,
+                name = "Green Woolen Vest",
+                category = "Armor",
+                rarity = ItemRarity.UNCOMMON,
+                minBuyoutCopper = 530L,
+                marketAvg7dCopper = 600L,
+                quantity = 2,
+                volatilityPct = 6.0,
+                pctVsAvg = -12.0,
+                dealScore = null,
+                provenance = QuoteProvenance.VERIFIED_UNIT_BUYOUT,
+                observedRegion = WowRegion.EU,
+                observedRuleset = WowRuleset.Normal,
+                observedAtEpochMs = nowMs - 4 * 60 * 60 * 1000L,
+                sourceLabel = "AHledger"
+            ),
+            21003 to MarketItemSnapshot(
+                itemId = 21003,
+                name = "Abjurer's Gloves",
+                category = "Armor",
+                rarity = ItemRarity.UNCOMMON,
+                minBuyoutCopper = 12_500L,
+                marketAvg7dCopper = 13_500L,
+                quantity = 4,
+                volatilityPct = null,
+                pctVsAvg = null,
+                dealScore = null,
+                provenance = QuoteProvenance.VERIFIED_UNIT_BUYOUT,
+                observedRegion = WowRegion.EU,
+                observedRuleset = WowRuleset.Normal,
+                observedAtEpochMs = nowMs - 4 * 60 * 60 * 1000L,
+                sourceLabel = "AHledger",
+                marketValueCopper = 12_500L,
+                marketMedianCopper = 14_000L
+            )
+        )
+        val poisePkg = PoiseWeightPackage(
+            addonVersion = "1.12.1",
+            defaultsRevision = 4,
+            scalesByClass = mapOf(
+                WowClass.PRIEST to listOf(
+                    PoiseScaleDefinition(
+                        wowClass = WowClass.PRIEST,
+                        key = "SHADOW",
+                        name = "Shadow",
+                        tab = 3,
+                        leveling = true,
+                        spell = true,
+                        weights = mapOf(
+                            "SPELL_POWER" to 1.0,
+                            "INTELLECT" to 0.75,
+                            "SPIRIT" to 0.6,
+                            "STAMINA" to 0.4,
+                            "WAND_DPS" to 2.2
+                        )
+                    )
+                )
+            )
+        )
+
+        val config = SimConfig(FightStyle.PATCHWERK, levelingMode = true, leveling = true, bossLevelDelta = 0)
+        val simResult = SimEngine.simulate(priest, config, market)
+
+        fun expectedSummary(
+            usePoise: Boolean,
+            source: GearUpgradeSourceFilter
+        ): String {
+            val selection = CharacterPoiseSelection(usePoiseWeights = usePoise, selectedScaleKey = null)
+            val scorer = gearScoreFor(
+                character = priest,
+                config = config,
+                saved = null,
+                poisePackage = poisePkg,
+                poiseSelection = selection
+            )
+            val equippedMap = priest.equippedItems.associateBy { it.slot }
+            val ahEntries = listOf(fixedOffer1, fixedOffer2, suffixOffer).map { offer ->
+                val eval = GearUpgradeBrowser.evaluateOffer(offer, scorer, equippedMap[offer.item.slot], null)
+                val synced = offer.copy(
+                    metricDelta = eval.deltaPoints,
+                    pctGain = eval.gainPercent,
+                    equippedScore = eval.equippedScore,
+                    candidateScore = eval.candidateScore
+                )
+                GearUpgradeBrowser.wrapAhOffer(synced, scorer, equippedMap, null)
+            }.filter { GearUpgradeBrowser.isPositiveUpgrade(it.displayedDelta, it.gainPercent) }
+            val dungeonEntries = GearUpgradeBrowser.buildDungeonCatalogEntries(
+                character = priest,
+                scorer = scorer,
+                currentHit = null,
+                maxSoonLevels = 3,
+                excludeItemIds = ahEntries.map { it.offer.item.itemId }.toSet()
+            )
+            val combined = ahEntries + dungeonEntries
+            val displayed = GearUpgradeBrowser.filterAndSortEntries(
+                entries = combined,
+                sourceFilter = source,
+                categoryFilter = GearCategoryFilter.ALL,
+                sortOrder = GearUpgradeBrowser.defaultSortOrder(source)
+            )
+            val total = GearUpgradeBrowser.countPositiveMatches(
+                entries = combined,
+                sourceFilter = source,
+                categoryFilter = GearCategoryFilter.ALL
+            )
+            return GearUpgradeBrowser.formatUpgradeCountSummary(displayed.size, total)
+        }
+
+        composeRule.setContent {
+            var usePoise by remember { mutableStateOf(false) }
+            MaruTheme(darkTheme = true, activeClass = WowClass.PRIEST, useClassColor = false) {
+                CompositionLocalProvider(LocalMaruMascot provides MaruMascotContext(WowClass.PRIEST, true)) {
+                    Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+                        SimScreen(
+                            uiState = MaruUiState(
+                                activeCharacter = priest,
+                                characters = listOf(priest),
+                                simConfig = config,
+                                simResult = simResult,
+                                ahUpgradeScan = scan,
+                                marketItems = market,
+                                poisePackage = poisePkg,
+                                activePoiseSelection = CharacterPoiseSelection(usePoiseWeights = usePoise)
+                            ),
+                            listState = LazyListState(),
+                            onOpenArmory = {},
+                            onScanAhUpgrades = {},
+                            onSetUsePoiseWeights = { usePoise = it },
+                            currentEpochDay = 20_500L,
+                            nowMs = nowMs
+                        )
+                    }
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        // 1. Default All tab: metadata row intact, exact Top N count, secondary filters hidden, AH + Suffix merged with +% badges
+        composeRule.onNodeWithTag("sim_lazy_column").performScrollToNode(hasTestTag("gear_upgrade_meta_header"))
+        composeRule.onNode(
+            hasTestTag("gear_upgrade_meta_row") and hasText("EU Normal · Horde · Leveling"),
+            useUnmergedTree = true
+        ).assertIsDisplayed()
+        composeRule.onNode(
+            hasAnyAncestor(hasTestTag("ah_upgrade_scan_age")) and hasText(expectedSummary(false, GearUpgradeSourceFilter.ALL), substring = true),
+            useUnmergedTree = true
+        ).assertIsDisplayed()
+        assertTrue(
+            composeRule.onAllNodes(hasTestTag("gear_category_filters"), useUnmergedTree = true)
+                .fetchSemanticsNodes().isEmpty()
+        )
+        composeRule.onNodeWithTag("sim_lazy_column").performScrollToNode(hasTestTag("gear_upgrade_card_21003"))
+        composeRule.onNode(
+            hasAnyAncestor(hasTestTag("gear_gain_pct_21003")) and hasText("%", substring = true),
+            useUnmergedTree = true
+        ).assertIsDisplayed()
+        composeRule.onNode(
+            hasTestTag("gear_delta_pts_21003") and hasText("pts", substring = true),
+            useUnmergedTree = true
+        ).assertIsDisplayed()
+
+        // 2. Switch to AH -> count updates accurately to AH count, secondary filters visible, +% badge shown
+        composeRule.onNodeWithTag("sim_lazy_column").performScrollToNode(hasTestTag("gear_source_toggle"))
+        composeRule.onNodeWithTag("gear_source_ah").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNode(
+            hasTestTag("gear_upgrade_meta_row") and hasText("EU Normal · Horde · Leveling"),
+            useUnmergedTree = true
+        ).assertIsDisplayed()
+        composeRule.onNode(
+            hasAnyAncestor(hasTestTag("ah_upgrade_scan_age")) and hasText(expectedSummary(false, GearUpgradeSourceFilter.AH), substring = true),
+            useUnmergedTree = true
+        ).assertIsDisplayed()
+        composeRule.onNodeWithTag("gear_category_filters", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("sim_lazy_column").performScrollToNode(hasTestTag("gear_upgrade_card_21001"))
+        composeRule.onNode(
+            hasAnyAncestor(hasTestTag("gear_gain_pct_21001")) and hasText("%", substring = true),
+            useUnmergedTree = true
+        ).assertIsDisplayed()
+
+        // 3. Switch to Suffix -> count updates to Suffix count, metadata row stays visible, +% badge shown
+        composeRule.onNodeWithTag("sim_lazy_column").performScrollToNode(hasTestTag("gear_source_toggle"))
+        composeRule.onNodeWithTag("gear_source_suffix").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNode(
+            hasAnyAncestor(hasTestTag("ah_upgrade_scan_age")) and hasText(expectedSummary(false, GearUpgradeSourceFilter.SUFFIX), substring = true),
+            useUnmergedTree = true
+        ).assertIsDisplayed()
+        composeRule.onNodeWithTag("sim_lazy_column").performScrollToNode(hasTestTag("gear_upgrade_card_21003"))
+        composeRule.onNode(
+            hasAnyAncestor(hasTestTag("gear_gain_pct_21003")) and hasText("%", substring = true),
+            useUnmergedTree = true
+        ).assertIsDisplayed()
+
+        // 4. Switch to Dungeons -> count updates to Dungeons count and metadata row remains consistent
+        composeRule.onNodeWithTag("sim_lazy_column").performScrollToNode(hasTestTag("gear_source_toggle"))
+        composeRule.onNodeWithTag("gear_source_dungeons").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNode(
+            hasTestTag("gear_upgrade_meta_row") and hasText("EU Normal · Horde · Leveling"),
+            useUnmergedTree = true
+        ).assertIsDisplayed()
+        composeRule.onNode(
+            hasAnyAncestor(hasTestTag("ah_upgrade_scan_age")) and hasText(expectedSummary(false, GearUpgradeSourceFilter.DUNGEONS), substring = true),
+            useUnmergedTree = true
+        ).assertIsDisplayed()
+
+        // 5. Switch back to All, toggle Poise weights ON -> scorer badge & Top N count update cleanly
+        composeRule.onNodeWithTag("gear_source_all").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("sim_lazy_column").performScrollToNode(hasTestTag("gear_switch_poise_weights"))
+        composeRule.onNodeWithTag("gear_switch_poise_weights").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("sim_lazy_column").performScrollToNode(hasTestTag("gear_scoring_source_badge"))
+        composeRule.onNode(
+            hasTestTag("gear_scoring_source_badge") and hasText("Poise v1.12.1", substring = true),
+            useUnmergedTree = true
+        ).assertIsDisplayed()
+        composeRule.onNodeWithTag("sim_lazy_column").performScrollToNode(hasTestTag("gear_upgrade_meta_header"))
+        composeRule.onNode(
+            hasTestTag("gear_upgrade_meta_row") and hasText("EU Normal · Horde · Leveling"),
+            useUnmergedTree = true
+        ).assertIsDisplayed()
+        composeRule.onNode(
+            hasAnyAncestor(hasTestTag("ah_upgrade_scan_age")) and hasText(expectedSummary(true, GearUpgradeSourceFilter.ALL), substring = true),
+            useUnmergedTree = true
+        ).assertIsDisplayed()
     }
 }

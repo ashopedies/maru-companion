@@ -1,6 +1,5 @@
 package com.example
 
-import com.example.data.BlizzardApiClient
 import com.example.data.MaruRepository
 import com.example.data.SaddlebagAndNewsClient
 import com.example.domain.CatalogCraftRecipe
@@ -84,17 +83,6 @@ class MaruPatchOneTest {
         sourceType = CharacterSourceType.SIMC_IMPORT,
         baseStats = CharacterStats(strength = 120.0, hitPct = 6.0, critPct = 18.0)
     )
-
-    // --- Fix 1: Direct Blizzard OAuth disabled ---
-
-    @Test
-    fun directBlizzardOAuthIsDisabled() = runTest {
-        val client = BlizzardApiClient()
-        assertFalse(client.hasConfiguredCredentials())
-        val lookup = client.fetchCharacterFromArmory("Marublade", WowRegion.EU, WowRuleset.PvP)
-        assertTrue(lookup.isFailure)
-        assertTrue(lookup.exceptionOrNull()?.message?.contains("/simc") == true)
-    }
 
     // --- Fix 2: Provenance, staleness, batch yield craft math, and pool isolation ---
 
@@ -329,7 +317,6 @@ class MaruPatchOneTest {
             )
             val vm = MaruViewModel(
                 repository = repo,
-                blizzardApiClient = BlizzardApiClient(),
                 marketClient = marketClient,
                 currentUserId = "u1",
                 clockMillis = { 1_700_000_000_000L + testScheduler.currentTime },
@@ -401,7 +388,6 @@ class MaruPatchOneTest {
             )
             val vm = MaruViewModel(
                 repository = repo,
-                blizzardApiClient = BlizzardApiClient(),
                 marketClient = marketClient,
                 currentUserId = "u1",
                 simulateFn = { char, cfg, market, slot, item ->

@@ -21,6 +21,7 @@ import com.example.data.MaruRepository
 import com.example.data.PersonalLocalState
 import com.example.data.SavedVariablesDocumentReader
 import com.example.data.SavedVariablesDocumentSnapshot
+import com.example.data.SavedVariablesImportRouter
 import com.example.data.SavedVariablesReadResult
 import com.example.data.SaddlebagAndNewsClient
 import com.example.data.SavedArmoryProfileRecord
@@ -622,6 +623,133 @@ class LinkedLuaSyncTest {
             assertEquals(CampfireDestinationKind.VIEW_GOLD, mailSummary.destinationKind)
             assertEquals("Something landed in your mailbox.", mailSummary.reactionLine)
             assertTrue(mailSummary.lines.first().contains("Mailbox: +4 Dreamfoil"))
+
+            collectJob.cancel()
+            vmStore.clear()
+        } finally {
+            Dispatchers.resetMain()
+        }
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun syncAllLinkedLuaFiles_parsesEachFileOnceAcrossSupportedUnsupportedAndMalformedFiles() = runTest {
+        val dispatcher = UnconfinedTestDispatcher(testScheduler)
+        Dispatchers.setMain(dispatcher)
+        val vmStore = androidx.lifecycle.ViewModelStore()
+        try {
+            val hero = drugHero()
+            val store = InMemoryPersonalStore()
+            val uriSyn = "content://drive/doc/single_pass_syn"
+            val uriTrn = "content://drive/doc/single_pass_trn"
+            val uriJrn = "content://drive/doc/single_pass_jrn"
+            val uriUns = "content://drive/doc/single_pass_unsupported"
+            val uriBad = "content://drive/doc/single_pass_malformed"
+
+            val journalatorLua = """
+                JOURNALATOR_STATISTICS = {
+                    ["RealmConversion"] = {
+                        ["CAMWOW EU5 Realm 7 PvE"] = "PvE",
+                    },
+                    ["Items"] = {
+                        ["PvE"] = {
+                            ["3575"] = {
+                                ["maxSold"] = 4500,
+                                ["totalSold"] = {
+                                    ["value"] = 180000,
+                                    ["count"] = 60,
+                                },
+                                ["successes"] = 18,
+                                ["failures"] = 2,
+                                ["lastSold"] = 1796600111,
+                            },
+                        },
+                    },
+                }
+            """.trimIndent()
+            val unsupportedLua = """SomeOtherAddonDB = { ["enabled"] = true }"""
+            val malformedLua = """SYNDICATOR_DATA = { ["Characters"] = { [broken"""
+
+            val reader = MultiFileFakeReader(
+                displayNamesByUri = mapOf(
+                    uriSyn to "Syndicator.lua",
+                    uriTrn to "TrainerSpells.lua",
+                    uriJrn to "Journalator_Statistics.lua",
+                    uriUns to "OtherAddon.lua",
+                    uriBad to "Broken.lua"
+                ),
+                resultsByUri = mutableMapOf(
+                    uriSyn to SavedVariablesReadResult.Success(
+                        SavedVariablesDocumentSnapshot("Syndicator.lua", 10_000L, syndicatorLua(), sha256Hex(syndicatorLua()))
+                    ),
+                    uriTrn to SavedVariablesReadResult.Success(
+                        SavedVariablesDocumentSnapshot("TrainerSpells.lua", 20_000L, trainerSpellsLua(), sha256Hex(trainerSpellsLua()))
+                    ),
+                    uriJrn to SavedVariablesReadResult.Success(
+                        SavedVariablesDocumentSnapshot("Journalator_Statistics.lua", 30_000L, journalatorLua, sha256Hex(journalatorLua))
+                    ),
+                    uriUns to SavedVariablesReadResult.Success(
+                        SavedVariablesDocumentSnapshot("OtherAddon.lua", 40_000L, unsupportedLua, sha256Hex(unsupportedLua))
+                    ),
+                    uriBad to SavedVariablesReadResult.Success(
+                        SavedVariablesDocumentSnapshot("Broken.lua", 50_000L, malformedLua, sha256Hex(malformedLua))
+                    )
+                )
+            )
+
+            val parseCountsByContent = linkedMapOf<String, Int>()
+            val nowMs = 1_796_602_000_000L
+            val vm = MaruViewModel(
+                repository = FakeRepo(hero),
+                marketClient = SaddlebagAndNewsClient(ioDispatcher = dispatcher),
+                personalStore = store,
+                clockMillis = { nowMs },
+                tickIntervalMs = 0L,
+                autoFetchOnInit = false,
+                savedVariablesReader = reader,
+                savedVariablesParser = { raw ->
+                    parseCountsByContent[raw] = (parseCountsByContent[raw] ?: 0) + 1
+                    SavedVariablesImportRouter.parse(raw)
+                }
+            )
+            vmStore.put("vm", vm)
+            val collectJob = backgroundScope.launch(dispatcher) { vm.uiState.collect {} }
+            advanceUntilIdle()
+
+            val result = vm.linkAndSyncLuaUrisSuspend(listOf(uriSyn, uriTrn, uriJrn, uriUns, uriBad))
+            advanceUntilIdle()
+
+            assertTrue(result.isSuccess)
+            val summary = result.getOrThrow()
+            assertTrue("Expected 3/5 summary, got: $summary", summary.startsWith("Synced 3/5 Lua files · 2 need attention"))
+            assertTrue("Expected Journalator summary suffix, got: $summary", summary.contains("Journalator:"))
+            assertEquals(5, parseCountsByContent.size)
+            parseCountsByContent.values.forEach { count ->
+                assertEquals("Each linked SavedVariables file should be parsed exactly once per sync", 1, count)
+            }
+
+            val linkedByUri = store.state.value.linkedLuaFiles.associateBy { it.uriString }
+            assertEquals("Syndicator", linkedByUri.getValue(uriSyn).detectedKind)
+            assertEquals(nowMs, linkedByUri.getValue(uriSyn).lastSyncedAtMs)
+            assertNull(linkedByUri.getValue(uriSyn).lastError)
+
+            assertEquals("TrainerSpells", linkedByUri.getValue(uriTrn).detectedKind)
+            assertEquals(nowMs, linkedByUri.getValue(uriTrn).lastSyncedAtMs)
+            assertNull(linkedByUri.getValue(uriTrn).lastError)
+
+            assertEquals("Journalator", linkedByUri.getValue(uriJrn).detectedKind)
+            assertEquals(nowMs, linkedByUri.getValue(uriJrn).lastSyncedAtMs)
+            assertNull(linkedByUri.getValue(uriJrn).lastError)
+            assertNotNull(store.state.value.journalatorStatsSnapshot)
+            assertEquals(180_000L, store.state.value.journalatorStatsSnapshot!!.totalGrossSoldCopper)
+
+            assertNull(linkedByUri.getValue(uriUns).detectedKind)
+            assertNull(linkedByUri.getValue(uriUns).lastSyncedAtMs)
+            assertTrue(linkedByUri.getValue(uriUns).lastError!!.contains("No supported SavedVariables data"))
+
+            assertNull(linkedByUri.getValue(uriBad).detectedKind)
+            assertNull(linkedByUri.getValue(uriBad).lastSyncedAtMs)
+            assertTrue(linkedByUri.getValue(uriBad).lastError!!.contains("No supported SavedVariables data"))
 
             collectJob.cancel()
             vmStore.clear()

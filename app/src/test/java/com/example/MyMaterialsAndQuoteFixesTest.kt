@@ -10,7 +10,6 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.AhLedgerMarket
-import com.example.data.BlizzardApiClient
 import com.example.data.InMemoryPersonalStore
 import com.example.data.MaruRepository
 import com.example.data.local.InMemoryMarketHistoryStore
@@ -215,7 +214,6 @@ class MyMaterialsAndQuoteFixesTest {
             repository = repo,
             marketClient = com.example.data.SaddlebagAndNewsClient(),
             personalStore = InMemoryPersonalStore(),
-            blizzardApiClient = BlizzardApiClient(),
             clockMillis = { fixedNowMs },
             tickIntervalMs = Long.MAX_VALUE,
             autoFetchOnInit = false,
@@ -415,7 +413,6 @@ class MyMaterialsAndQuoteFixesTest {
                 repository = repo,
                 marketClient = com.example.data.SaddlebagAndNewsClient(),
                 personalStore = personal,
-                blizzardApiClient = BlizzardApiClient(),
                 clockMillis = { fixedNowMs },
                 tickIntervalMs = Long.MAX_VALUE,
                 autoFetchOnInit = false,

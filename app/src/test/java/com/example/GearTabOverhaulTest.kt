@@ -505,17 +505,27 @@ class GearTabOverhaulTest {
         assertEquals(95_051, bestValueAh.first().offer.item.itemId)
         assertTrue("Slot diversity keeps other slot upgrade", bestValueAh.any { it.offer.item.itemId == 95_100 })
 
-        // 2. Price-based view keeps unpriced entries behind all priced AH entries
-        val bestValueMixed = GearUpgradeBrowser.filterAndSortEntries(
+        // 2. Price-based curation keeps unpriced entries behind priced entries, while All tab sorts merged pool by raw +pts
+        val bestValueCurated = GearUpgradeBrowser.curateUpgradeEntries(
+            entries = mixedPool,
+            sortOrder = GearUpgradeSortOrder.BEST_VALUE
+        )
+        assertTrue(bestValueCurated.any { it.offer.item.itemId == 95_051 })
+        val firstUnpricedInValue = bestValueCurated.indexOfFirst { it.offer.ahPriceCopper == null }
+        val lastPricedInValue = bestValueCurated.indexOfLast { it.offer.ahPriceCopper != null }
+        assertTrue(firstUnpricedInValue == -1 || firstUnpricedInValue > lastPricedInValue)
+
+        val allMergedByPoints = GearUpgradeBrowser.filterAndSortEntries(
             entries = mixedPool,
             sourceFilter = GearUpgradeSourceFilter.ALL,
             categoryFilter = GearCategoryFilter.ALL,
             sortOrder = GearUpgradeSortOrder.BEST_VALUE
         )
-        assertTrue(bestValueMixed.any { it.offer.item.itemId == 95_051 })
-        val firstUnpricedInValue = bestValueMixed.indexOfFirst { it.offer.ahPriceCopper == null }
-        val lastPricedInValue = bestValueMixed.indexOfLast { it.offer.ahPriceCopper != null }
-        assertTrue(firstUnpricedInValue == -1 || firstUnpricedInValue > lastPricedInValue)
+        assertTrue(allMergedByPoints.isNotEmpty())
+        assertTrue(
+            "All tab must sort merged upgrades strictly by descending +pts gain",
+            allMergedByPoints.zipWithNext().all { (a, b) -> a.displayedDelta >= b.displayedDelta }
+        )
 
         // 3. Largest +pts still selects the three strongest items in the waist slot (excluding Lv 51)
         val largestGainAh = GearUpgradeBrowser.filterAndSortEntries(
@@ -603,13 +613,36 @@ class GearTabOverhaulTest {
 
         composeRule.waitForIdle()
 
-        // Part 1 checks WITHOUT scrolling: no duplicate Maru avatar inside spec card, accurate cap header, and Card 1 visible above the fold
+        // Part 1 checks WITHOUT scrolling: no duplicate Maru avatar inside spec card, accurate cap header, metadata row, and All tab hides secondary filters
         assertTrue(composeRule.onAllNodes(hasTestTag("sim_spec_class_aura"), useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
         composeRule.onNodeWithTag("gear_spec_profile_title", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNode(
             hasTestTag("gear_cap_summary_title") and hasText("Melee & Spell Hit / Crit Caps"),
             useUnmergedTree = true
         ).assertIsDisplayed()
+        composeRule.onNode(
+            hasTestTag("gear_upgrade_meta_row") and hasText("EU Normal · Horde · Leveling"),
+            useUnmergedTree = true
+        ).assertIsDisplayed()
+        composeRule.onNode(
+            hasAnyAncestor(hasTestTag("ah_upgrade_scan_age")) and hasText("Top ", substring = true),
+            useUnmergedTree = true
+        ).assertIsDisplayed()
+
+        // De-cluttered UI checks: no EquippedGearStrip, no per-slot chip row, no Filters popup button, and All tab stays unfiltered
+        assertTrue(composeRule.onAllNodes(hasTestTag("equipped_gear_strip"), useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
+        assertTrue(composeRule.onAllNodes(hasTestTag("ah_upgrade_slot_filters"), useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
+        assertTrue(composeRule.onAllNodes(hasTestTag("gear_filters_sheet_button"), useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
+        assertTrue(composeRule.onAllNodes(hasTestTag("gear_category_filters"), useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
+        assertTrue(composeRule.onAllNodes(hasTestTag("gear_sort_toggle"), useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
+
+        // Switch to AH tab -> secondary All | Armor | Weapons bar appears and Ring of Saviors (1447) is Card 1 above the fold
+        composeRule.onNodeWithTag("gear_source_ah").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("gear_category_filters", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("gear_category_all", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("gear_category_armor", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("gear_category_weapons", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithTag("gear_upgrade_card_1447", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNode(
             hasAnyAncestor(hasTestTag("gear_item_level_1447")) and hasText("ilvl 56"),
@@ -617,19 +650,6 @@ class GearTabOverhaulTest {
         ).assertIsDisplayed()
         composeRule.onNode(
             hasAnyAncestor(hasTestTag("gear_req_level_1447")) and hasText("Equip now"),
-            useUnmergedTree = true
-        ).assertIsDisplayed()
-
-        // De-cluttered UI checks: no EquippedGearStrip, no per-slot chip row, no Filters popup button, clean All | Armor | Weapons row
-        assertTrue(composeRule.onAllNodes(hasTestTag("equipped_gear_strip"), useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
-        assertTrue(composeRule.onAllNodes(hasTestTag("ah_upgrade_slot_filters"), useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
-        assertTrue(composeRule.onAllNodes(hasTestTag("gear_filters_sheet_button"), useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
-        composeRule.onNodeWithTag("gear_category_filters", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNodeWithTag("gear_category_all", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNodeWithTag("gear_category_armor", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNodeWithTag("gear_category_weapons", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNode(
-            hasAnyAncestor(hasTestTag("ah_upgrade_scan_age")) and hasText("Top ", substring = true),
             useUnmergedTree = true
         ).assertIsDisplayed()
 
@@ -645,7 +665,7 @@ class GearTabOverhaulTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("gear_cap_bars_expanded", useUnmergedTree = true).assertIsDisplayed()
 
-        // Part 2 checks: Weapons segmented filter hides Ring of Saviors and keeps Mass of McGowan; Watch toggle fires
+        // Part 2 checks: Weapons segmented filter on AH hides Ring of Saviors and keeps Mass of McGowan; Watch toggle fires
         composeRule.onNodeWithTag("sim_lazy_column").performScrollToNode(hasTestTag("gear_category_weapons"))
         composeRule.onNodeWithTag("gear_category_weapons").performClick()
         composeRule.waitForIdle()

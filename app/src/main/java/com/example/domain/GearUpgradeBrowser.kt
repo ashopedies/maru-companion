@@ -319,7 +319,7 @@ object GearUpgradeBrowser {
         val gainPercent = when {
             isSyntheticZeroBaselineFixture -> offer.pctGain
             useLiveScores -> liveSwap.gainPercent
-            offer.gainPercent != 0.0 || offer.equippedScore > 0.0 -> offer.gainPercent
+            offer.gainPercent != 0.0 -> offer.gainPercent
             liveSwap != null -> liveSwap.gainPercent
             else -> GearScore.computeGainPercent(equippedScore, candidateScore)
         }
@@ -377,18 +377,28 @@ object GearUpgradeBrowser {
         entry.isAhOffer && isRandomSuffixOffer(entry.offer)
 
     fun defaultSortOrder(sourceFilter: GearUpgradeSourceFilter): GearUpgradeSortOrder = when (sourceFilter) {
-        GearUpgradeSourceFilter.SUFFIX -> GearUpgradeSortOrder.LARGEST_GAIN
-        GearUpgradeSourceFilter.AH,
+        GearUpgradeSourceFilter.AH -> GearUpgradeSortOrder.BEST_VALUE
+        GearUpgradeSourceFilter.SUFFIX,
         GearUpgradeSourceFilter.DUNGEONS,
-        GearUpgradeSourceFilter.ALL -> GearUpgradeSortOrder.BEST_VALUE
+        GearUpgradeSourceFilter.ALL -> GearUpgradeSortOrder.LARGEST_GAIN
     }
 
-    fun availableSortOrders(sourceFilter: GearUpgradeSourceFilter): List<GearUpgradeSortOrder> =
-        if (sourceFilter == GearUpgradeSourceFilter.SUFFIX) {
-            listOf(GearUpgradeSortOrder.LARGEST_GAIN)
-        } else {
-            GearUpgradeSortOrder.entries
-        }
+    fun availableSortOrders(sourceFilter: GearUpgradeSourceFilter): List<GearUpgradeSortOrder> = when (sourceFilter) {
+        GearUpgradeSourceFilter.AH -> GearUpgradeSortOrder.entries
+        GearUpgradeSourceFilter.SUFFIX,
+        GearUpgradeSourceFilter.DUNGEONS,
+        GearUpgradeSourceFilter.ALL -> listOf(GearUpgradeSortOrder.LARGEST_GAIN)
+    }
+
+    fun showsSecondaryFilterBar(sourceFilter: GearUpgradeSourceFilter): Boolean =
+        sourceFilter != GearUpgradeSourceFilter.ALL
+
+    fun formatUpgradeCountSummary(displayedCount: Int, totalMatchingCount: Int = displayedCount): String = when {
+        displayedCount <= 0 -> "0 upgrades"
+        totalMatchingCount > displayedCount -> "Top $displayedCount of $totalMatchingCount upgrades"
+        displayedCount == 1 -> "Top 1 upgrade"
+        else -> "Top $displayedCount upgrades"
+    }
 
     fun effectiveSortOrder(
         sourceFilter: GearUpgradeSourceFilter,
@@ -593,6 +603,34 @@ object GearUpgradeBrowser {
             .map { it.second }
     }
 
+    fun countPositiveMatches(
+        entries: List<GearBrowserEntry>,
+        sourceFilter: GearUpgradeSourceFilter,
+        slotFilter: GearFilterSlot = GearFilterSlot.ALL,
+        categoryFilter: GearCategoryFilter = GearCategoryFilter.ALL,
+        weaponSubtypeFilter: GearEquipmentSubtype? = null,
+        maxGoldFilter: Int? = null,
+        armorTypeFilter: ArmorType? = null
+    ): Int {
+        val isUnfilteredAll = sourceFilter == GearUpgradeSourceFilter.ALL
+        val resolvedCategory = if (isUnfilteredAll) GearCategoryFilter.ALL else categoryFilter
+        val resolvedWeaponSubtype = if (isUnfilteredAll) null else weaponSubtypeFilter
+        val resolvedMaxGold = if (isUnfilteredAll) null else maxGoldFilter
+        val resolvedArmorType = if (isUnfilteredAll) null else armorTypeFilter
+        return entries.count { entry ->
+            isPositiveUpgrade(entry.displayedDelta, entry.gainPercent) &&
+                matchesNonSlotFilters(
+                    entry = entry,
+                    sourceFilter = sourceFilter,
+                    categoryFilter = resolvedCategory,
+                    weaponSubtypeFilter = resolvedWeaponSubtype,
+                    maxGoldFilter = resolvedMaxGold,
+                    armorTypeFilter = resolvedArmorType
+                ) &&
+                (slotFilter == GearFilterSlot.ALL || entry.filterSlot == slotFilter)
+        }
+    }
+
     fun filterAndSortEntries(
         entries: List<GearBrowserEntry>,
         sourceFilter: GearUpgradeSourceFilter,
@@ -605,10 +643,22 @@ object GearUpgradeBrowser {
         maxTotal: Int = CURATED_UPGRADE_LIMIT,
         maxPerSlot: Int = CURATED_PER_SLOT_LIMIT
     ): List<GearBrowserEntry> {
+        val isUnfilteredAll = sourceFilter == GearUpgradeSourceFilter.ALL
         val resolvedSortOrder = effectiveSortOrder(sourceFilter, sortOrder)
+        val resolvedCategory = if (isUnfilteredAll) GearCategoryFilter.ALL else categoryFilter
+        val resolvedWeaponSubtype = if (isUnfilteredAll) null else weaponSubtypeFilter
+        val resolvedMaxGold = if (isUnfilteredAll) null else maxGoldFilter
+        val resolvedArmorType = if (isUnfilteredAll) null else armorTypeFilter
         val filtered = entries.filter { entry ->
             isPositiveUpgrade(entry.displayedDelta, entry.gainPercent) &&
-                matchesNonSlotFilters(entry, sourceFilter, categoryFilter, weaponSubtypeFilter, maxGoldFilter, armorTypeFilter) &&
+                matchesNonSlotFilters(
+                    entry = entry,
+                    sourceFilter = sourceFilter,
+                    categoryFilter = resolvedCategory,
+                    weaponSubtypeFilter = resolvedWeaponSubtype,
+                    maxGoldFilter = resolvedMaxGold,
+                    armorTypeFilter = resolvedArmorType
+                ) &&
                 (slotFilter == GearFilterSlot.ALL || entry.filterSlot == slotFilter)
         }
         return curateUpgradeEntries(

@@ -244,7 +244,6 @@ internal class CampfireController(
             hasProfitableCraftVerdict = hasProfitableCraftVerdict,
             verifiedAhDealCount = verifiedAhDealCount,
             characterGoldCopper = characterGoldCopper,
-            hasSuffixPriceMatch = false,
             hasSuccessfulLuaImport = hasSuccessfulLuaImport,
             lastCharacterSyncMs = characterSyncMs,
             lastGuildSyncMs = guildSyncMs,

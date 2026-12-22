@@ -7,7 +7,6 @@ import com.example.data.ArmoryCharacterSearchResult
 import com.example.data.ArmoryFetchResult
 import com.example.data.ArmoryGuildSearchResult
 import com.example.data.AuctionUpgradeScan
-import com.example.data.BlizzardApiClient
 import com.example.data.CampfireMemory
 import com.example.data.CloudBackupAndMigrationManager
 import com.example.data.FollowedGuildRecord
@@ -22,6 +21,8 @@ import com.example.data.InMemoryPersonalStore
 import com.example.data.MarketFetchBundle
 import com.example.data.MarketRefreshOutcome
 import com.example.data.SavedVariablesDocumentReader
+import com.example.data.SavedVariablesImportResult
+import com.example.data.SavedVariablesImportRouter
 import com.example.data.MaruRepository
 import com.example.data.MaterialVerdictObservation
 import com.example.data.PersonalLocalState
@@ -112,7 +113,6 @@ class MaruViewModel(
     private val personalStore: PersonalStore = InMemoryPersonalStore(),
     private val armoryLinkClient: ForeverArmoryLinkClient = ForeverArmoryLinkClient(),
     private val armorySearchAndGuildClient: ForeverArmorySearchAndGuildClient = ForeverArmorySearchAndGuildClient(),
-    private val blizzardApiClient: BlizzardApiClient = BlizzardApiClient(),
     private val cloudBackupManager: CloudBackupAndMigrationManager? = null,
     initialSignedInUid: String? = null,
     private val simulateFn: (
@@ -135,7 +135,8 @@ class MaruViewModel(
     private val guildProfileFetcher: (suspend (String) -> ArmoryFetchResult)? = null,
     private val marketHistoryStore: MarketHistoryStore = InMemoryMarketHistoryStore(),
     private val wowheadReagentLookupClient: WowheadReagentLookupClient = WowheadReagentLookupClient(),
-    private val savedVariablesReader: SavedVariablesDocumentReader? = null
+    private val savedVariablesReader: SavedVariablesDocumentReader? = null,
+    private val savedVariablesParser: (String) -> SavedVariablesImportResult = SavedVariablesImportRouter::parse
 ) : ViewModel() {
 
     internal fun currentClockMillis(): Long = clockMillis()
@@ -181,7 +182,8 @@ class MaruViewModel(
         onObserveHeroProfessionsAndBank = { hero, entries, ownedMaterials, nowMs ->
             observeHeroProfessionsAndBankInternal(hero, entries, ownedMaterials, nowMs)
         },
-        savedVariablesReader = savedVariablesReader
+        savedVariablesReader = savedVariablesReader,
+        savedVariablesParser = savedVariablesParser
     )
 
     private val gearSimController: GearSimController = GearSimController(
@@ -230,7 +232,6 @@ class MaruViewModel(
         repository = repository,
         personalStore = personalStore,
         armoryLinkClient = armoryLinkClient,
-        blizzardApiClient = blizzardApiClient,
         autoFetchOnInit = autoFetchOnInit,
         clockMillis = clockMillis,
         localState = localState,
@@ -1079,9 +1080,6 @@ class MaruViewModel(
     ) = armoryCharacterController.updateRegionRulesetFaction(region, ruleset, faction)
 
     fun selectCharacter(characterId: String) = armoryCharacterController.selectCharacter(characterId)
-
-    fun lookupBlizzardCharacter(name: String, region: WowRegion, ruleset: WowRuleset) =
-        armoryCharacterController.lookupBlizzardCharacter(name, region, ruleset)
 
     fun importCharacterFromText(rawText: String) = armoryCharacterController.importCharacterFromText(rawText)
 

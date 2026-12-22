@@ -16,7 +16,6 @@ import androidx.compose.ui.test.performScrollToKey
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.AhLedgerMarket
 import com.example.data.AuctionUpgradeScan
-import com.example.data.BlizzardApiClient
 import com.example.data.InMemoryPersonalStore
 import com.example.data.LedgerScanStore
 import com.example.data.LedgerTable
@@ -312,9 +311,6 @@ class AhQuoteFallbackAndRecipesTest {
         context.getSharedPreferences("ahledger_tables_v1", Context.MODE_PRIVATE).edit().clear().commit()
         java.io.File(context.filesDir, "auction-scans").deleteRecursively()
 
-        // Confirm zero secrets are required: direct Blizzard OAuth stays disabled
-        assertFalse(BlizzardApiClient().hasConfiguredCredentials())
-
         val observedSec = 1_796_570_085L
         val observedMs = observedSec * 1000L
         val nowMs = observedMs + 10_000L
@@ -420,7 +416,6 @@ class AhQuoteFallbackAndRecipesTest {
                 repository = repo,
                 marketClient = com.example.data.SaddlebagAndNewsClient(ioDispatcher = dispatcher),
                 personalStore = personal,
-                blizzardApiClient = BlizzardApiClient(),
                 clockMillis = { nowMs },
                 tickIntervalMs = 0L,
                 autoFetchOnInit = false,
@@ -587,7 +582,6 @@ class AhQuoteFallbackAndRecipesTest {
                 repository = repo,
                 marketClient = com.example.data.SaddlebagAndNewsClient(httpClient = http, ioDispatcher = dispatcher),
                 personalStore = personal,
-                blizzardApiClient = BlizzardApiClient(),
                 clockMillis = { nowMs },
                 tickIntervalMs = 0L,
                 autoFetchOnInit = false,
@@ -747,7 +741,6 @@ class AhQuoteFallbackAndRecipesTest {
                 repository = repo,
                 marketClient = com.example.data.SaddlebagAndNewsClient(httpClient = http, ioDispatcher = dispatcher),
                 personalStore = personal,
-                blizzardApiClient = BlizzardApiClient(),
                 clockMillis = { nowMs },
                 tickIntervalMs = 0L,
                 autoFetchOnInit = false,
