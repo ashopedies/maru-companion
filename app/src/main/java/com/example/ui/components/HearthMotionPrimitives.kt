@@ -16,7 +16,6 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.LocalTextStyle
@@ -377,59 +376,6 @@ fun HearthInkStampBadge(
             scaleY = s
         }
     ) {
-        content()
-    }
-}
-
-/**
- * Warm radial lantern glow reflecting a guildmate's sync freshness behind their avatar or icon.
- */
-@Composable
-fun HearthLanternFreshnessHalo(
-    freshnessIntensity: Float,
-    glowColor: Color = WarmHearthAmber,
-    reducedMotion: Boolean = rememberReducedMotion(),
-    modifier: Modifier = Modifier,
-    content: @Composable BoxScope.() -> Unit
-) {
-    val pulse = if (reducedMotion || freshnessIntensity <= 0.1f) {
-        1f
-    } else {
-        val transition = rememberInfiniteTransition(label = "guild_lantern_pulse")
-        val value by transition.animateFloat(
-            initialValue = 0.90f,
-            targetValue = 1.08f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 2600, easing = FastOutSlowInEasing),
-                repeatMode = RepeatMode.Reverse
-            ),
-            label = "guild_lantern_alpha"
-        )
-        value
-    }
-    Box(
-        contentAlignment = Alignment.Center,
-        modifier = modifier
-    ) {
-        if (freshnessIntensity > 0.02f) {
-            Canvas(modifier = Modifier.matchParentSize()) {
-                val radius = (maxOf(size.width, size.height) * 0.85f) * pulse
-                val alpha = (0.42f * freshnessIntensity).coerceIn(0f, 0.45f)
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(
-                            glowColor.copy(alpha = alpha),
-                            glowColor.copy(alpha = alpha * 0.45f),
-                            Color.Transparent
-                        ),
-                        center = center,
-                        radius = radius
-                    ),
-                    radius = radius,
-                    center = center
-                )
-            }
-        }
         content()
     }
 }

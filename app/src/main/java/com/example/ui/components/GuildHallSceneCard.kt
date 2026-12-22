@@ -114,9 +114,9 @@ private const val LEVEL_UP_WARMTH_HOLD_MS = 620L
 
 /**
  * Explicit Guild Hall drawable keys isolated from Campfire artwork (Tank, Healer, DPS + 1 sleeping
- * dog naturally painted into the Guild Hall). Dropping `guild_hall_idle.webp` (or `.png`) and
- * `guild_hall_event_awake.webp` (or `.png`) into `app/src/main/res/drawable/` activates both frames
- * automatically while `keep.xml` protects `@drawable/guild_*`.
+ * dog naturally painted into the Guild Hall). Both `guild_hall_idle.webp` and
+ * `guild_hall_event_awake.webp` are referenced directly via `R.drawable.*`, while `keep.xml`
+ * protects optional dynamic `@drawable/guild_prop_*` overlays.
  */
 internal const val GUILD_HALL_IDLE_DRAWABLE_NAME = "guild_hall_idle"
 internal const val GUILD_HALL_EVENT_AWAKE_DRAWABLE_NAME = "guild_hall_event_awake"

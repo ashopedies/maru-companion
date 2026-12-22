@@ -23,19 +23,33 @@ Offline-first Android companion for **World of Warcraft: Forever**, built with K
 
 ## Highlights
 
-- **Local-First Workspace**: Opens directly offline with durable on-device storage for characters, professions, pinned plans, and appearance, plus optional Google Backup & Restore in Settings.
-- **Armory & Sim**: Official WoW: Forever Armory link preview, offline snapshot caching, and 1-tap refresh as the primary character source, with `/simc` and WoWSims JSON as optional alternatives.
-- **Make Gold**: Sourced Farm cards (item, creature/gathering source, zone, drop-rate basis, and exact drop-table link kept separate from auction price and demand), Craft margins with owned materials, and offline pinned plans.
+- **Local-First Workspace**: Opens directly offline with durable on-device storage for characters, professions, pinned plans, and appearance, plus optional Google Backup & Restore in Settings. Four primary tabs — **Campfire**, **Gold**, **Gear**, and **Guild** — with **Armory** accessible from the top character switcher.
+- **Armory & Character Roster**: Official WoW: Forever Armory link preview, offline snapshot caching, and 1-tap refresh as the primary character source, with `/simc` and WoWSims JSON as optional alternatives.
+- **Gold (Craft & Farm)**: Sourced Farm cards (item, creature/gathering source, zone, drop-rate basis, and exact drop-table link kept separate from auction price and demand), Craft margins with owned materials, and offline pinned plans.
 - **Auctions & Price History**: Observed quote tracking with explicit EU Normal status diagnostics, staleness preservation, and quick price checks. Observed auction prices are recorded automatically on each sync on a rolling 35-day window (1W default, plus 1D and 1M views). **Save snapshot** on a craft or farm plan pins that calculation with its date and prices separately so it persists after live history rolls off.
 - **Appearance**: Independent class-colored UI accents, class-specific Maru artwork, and dark/light mode.
 
-## AH Gear Scoring
+## Gear Upgrades & Scoring
 
-In **Sim → AH upgrades**, scan the selected character's market and compare the top five positive swaps with the highest Maru score gain per gold. Tap **Why this upgrade?** for stat contributions, or check **Sim → Sim & Weights** for the active scale.
+In **Gear → Gear upgrades**, scan the selected character's Forever market to browse ranked upgrades across fixed Auction House listings, random-suffix AH rolls, and dungeon drops, with source (`AH`, `Suffix`, `Dungeons`, `All`), category (`All`, `Armor`, `Weapons`), slot, and sort filters. Tap any item to open the comparison sheet with stat-by-stat contributions against your equipped piece, or scroll to **Gear → How gear is scored**, **Stat caps**, and **Downrank helper** (for mana classes).
 
-Maru uses local class and role preferences, character level, and supported talent ranks from a matching Armory snapshot—producing relative points independent of estimated DPS without requiring a native runtime.
+By default, Maru scores gear with its built-in **Maru Forever stat weight model** using local class and role preferences, character level, and supported talent ranks from a matching Armory snapshot—producing relative points without requiring a native sim runtime.
 
-- Compares fixed, unenchanted item stats from the Forever KB on both sides of a swap.
-- Scales percentage-stat weights with character level and uses Maru's selected encounter cap and reported current hit.
-- Counts unsupported effects, unidentified bonuses, and uncertain comparisons in scan details.
-- Linked `SavedVariables` `.lua` sync (`Syndicator.lua`, `TrainerSpells.lua`, `Poise.lua`) and the lightweight scenario guide remain available offline.
+- Compares fixed, unenchanted item stats from the downloaded Forever KB database on both sides of a swap.
+- Scales percentage-stat weights with character level and uses Maru's selected encounter hit cap and reported current hit.
+- Counts unsupported effects, unidentified bonuses, and uncertain comparisons in the expandable **Details** scan breakdown.
+
+### Poise ZIP Import
+
+To use Poise's stat weights and pick up Forever balance updates, download an official Poise release `.zip` from CurseForge and tap **Import Poise ZIP** (or **Update Poise ZIP**) under **Settings → Gear scoring → Poise weights** or **Gear → How gear is scored**.
+
+- Maru locates `Poise.toc`, `Defaults.lua`, and `Scales.lua` inside the archive and parses supported Lua tables as pure data (no Lua execution).
+- Imported weights are stored locally on your phone, preview changed scales before replacing an existing package, and can be toggled on/off or assigned a class scale per character (falling back cleanly to Maru weights when off or unavailable for a class).
+
+### Linked SavedVariables `.lua` Sync
+
+Link your WoW: Forever `SavedVariables` `.lua` files once (locally or via Google Drive → My Computer), then tap **Sync all now** whenever you want fresh offline data:
+
+- **`Syndicator.lua`** (`SYNDICATOR_DATA` / `SYNDICATOR_SUMMARIES`): bags, bank, mail material stock, and character gold.
+- **`TrainerSpells.lua`** (`TrainerSpells_Global` / `TrainerSpells_Data` / `TrainerSpells_ProfessionData`): known spells and profession recipes.
+- **`Journalator_Statistics.lua`** (`JOURNALATOR_STATISTICS`): lifetime auction volume, biggest sale, top staple, and clean-sheet reliability on **Campfire → Hearth & Ledger Milestones**. *(Compressed `Journalator.lua` archives and legacy `MaruBridge.lua` files are ignored.)*
