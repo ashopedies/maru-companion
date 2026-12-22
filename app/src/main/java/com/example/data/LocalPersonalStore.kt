@@ -124,6 +124,7 @@ data class PersonalLocalState(
     val syndicatorSnapshots: Map<String, SyndicatorCharacterSnapshot> = emptyMap(),
     val journalatorStatsSnapshot: JournalatorStatsSnapshot? = null,
     val attuneSnapshot: AttuneSnapshot? = null,
+    val attunePackage: AttuneDefinitionPackage? = null,
     val marketRadar: MarketRadarPreferences = MarketRadarPreferences(),
     val watchedItems: List<WatchedItemRecord> = emptyList(),
     val poisePackage: PoiseWeightPackage? = null,
@@ -255,6 +256,7 @@ interface PersonalStore {
     fun saveSyndicatorSnapshot(snapshot: SyndicatorCharacterSnapshot) {}
     fun saveJournalatorStatsSnapshot(snapshot: JournalatorStatsSnapshot?) {}
     fun saveAttuneSnapshot(snapshot: AttuneSnapshot?) {}
+    fun saveAttunePackage(pkg: AttuneDefinitionPackage?) {}
     fun updateMarketRadar(transform: (MarketRadarPreferences) -> MarketRadarPreferences) {}
     fun saveWatchedItem(record: WatchedItemRecord) {}
     fun removeWatchedItem(itemId: Int) {}
@@ -708,6 +710,10 @@ class InMemoryPersonalStore(
 
     override fun saveAttuneSnapshot(snapshot: AttuneSnapshot?) {
         _state.update { cur -> cur.copy(attuneSnapshot = snapshot) }
+    }
+
+    override fun saveAttunePackage(pkg: AttuneDefinitionPackage?) {
+        _state.update { cur -> cur.copy(attunePackage = pkg) }
     }
 
     override fun updateMarketRadar(transform: (MarketRadarPreferences) -> MarketRadarPreferences) {
@@ -1343,6 +1349,17 @@ class SharedPreferencesPersonalStore(
         editor.apply()
     }
 
+    override fun saveAttunePackage(pkg: AttuneDefinitionPackage?) {
+        _state.update { cur -> cur.copy(attunePackage = pkg) }
+        val editor = prefs.edit()
+        if (pkg == null) {
+            editor.remove(KEY_ATTUNE_PACKAGE)
+        } else {
+            editor.putString(KEY_ATTUNE_PACKAGE, encodeAttunePackageJson(pkg))
+        }
+        editor.apply()
+    }
+
     override fun updateMarketRadar(transform: (MarketRadarPreferences) -> MarketRadarPreferences) {
         val current = _state.value
         val updated = transform(current.marketRadar)
@@ -1706,6 +1723,9 @@ class SharedPreferencesPersonalStore(
             ),
             attuneSnapshot = decodeAttuneSnapshotJson(
                 prefs.getString(KEY_ATTUNE_SNAPSHOT, null)
+            ),
+            attunePackage = decodeAttunePackageJson(
+                prefs.getString(KEY_ATTUNE_PACKAGE, null)
             ),
             marketRadar = resolvedRadar,
             watchedItems = resolvedWatched,
@@ -2612,6 +2632,7 @@ class SharedPreferencesPersonalStore(
         private const val KEY_SYNDICATOR_SNAPSHOTS = "syndicator_snapshots_json"
         private const val KEY_JOURNALATOR_STATS_SNAPSHOT = "journalator_stats_snapshot_json"
         private const val KEY_ATTUNE_SNAPSHOT = "attune_snapshot_v1_json"
+        private const val KEY_ATTUNE_PACKAGE = "attune_definition_package_v1_json"
         private const val KEY_MARKET_RADAR_PREFS = "market_radar_prefs_json"
         private const val KEY_MAIN_CHARACTER_ID = "roster_main_character_id"
         private const val KEY_CHARACTER_ORDER = "roster_character_order_json"
@@ -3843,6 +3864,8 @@ internal fun encodeAttuneSnapshotJson(snapshot: AttuneSnapshot): String {
                 .put("faction", toon.faction?.name ?: JSONObject.NULL)
                 .put("rawFaction", toon.rawFaction ?: JSONObject.NULL)
                 .put("race", toon.race)
+                .put("realm", toon.realm ?: JSONObject.NULL)
+                .put("region", toon.region?.name ?: JSONObject.NULL)
                 .put("ownerRaw", toon.ownerRaw ?: JSONObject.NULL)
                 .put("surveyEpochSec", toon.surveyEpochSec)
                 .put("addonVersion", toon.addonVersion)
@@ -3916,6 +3939,10 @@ internal fun decodeAttuneSnapshotJson(raw: String?): AttuneSnapshot? {
                         if (s.isNotEmpty()) skippedChains += s
                     }
                 }
+                val realm = if (obj.isNull("realm")) null
+                else obj.optString("realm").trim().takeIf { it.isNotEmpty() && it != "null" }
+                val region = if (obj.isNull("region")) null
+                else SavedVariablesIdentity.parseRegionOrNull(obj.optString("region"))
                 add(
                     AttuneToonRecord(
                         tableKey = tableKey,
@@ -3927,6 +3954,8 @@ internal fun decodeAttuneSnapshotJson(raw: String?): AttuneSnapshot? {
                         faction = faction,
                         rawFaction = rawFaction,
                         race = obj.optString("race", "").trim(),
+                        realm = realm,
+                        region = region,
                         ownerRaw = ownerRaw,
                         surveyEpochSec = obj.optLong("surveyEpochSec", 0L).coerceAtLeast(0L),
                         addonVersion = obj.optString("addonVersion", "").trim(),
@@ -3943,6 +3972,127 @@ internal fun decodeAttuneSnapshotJson(raw: String?): AttuneSnapshot? {
             websiteUrl = websiteUrl,
             toons = toons,
             syncedAtMs = syncedAtMs
+        )
+    }.getOrNull()
+}
+
+internal fun encodeAttunePackageJson(pkg: AttuneDefinitionPackage): String {
+    val stepsArr = JSONArray()
+    pkg.chain.steps.forEach { step ->
+        stepsArr.put(
+            JSONObject()
+                .put("stepKey", step.stepKey)
+                .put("questTitle", step.questTitle)
+                .put("actionSummary", step.actionSummary)
+                .put("minLevel", step.minLevel)
+                .put("questId", step.questId ?: JSONObject.NULL)
+                .put("giverHint", step.giverHint ?: JSONObject.NULL)
+                .put("factionGate", step.factionGate?.name ?: JSONObject.NULL)
+                .put("prerequisiteStepKeys", JSONArray(step.prerequisiteStepKeys))
+                .put("stepKind", step.stepKind?.name ?: JSONObject.NULL)
+                .put("refType", step.refType?.name ?: JSONObject.NULL)
+                .put("refId", step.refId ?: JSONObject.NULL)
+                .put("zoneName", step.zoneName ?: JSONObject.NULL)
+        )
+    }
+    val chainObj = JSONObject()
+        .put("chainId", pkg.chain.chainId)
+        .put("chainName", pkg.chain.chainName)
+        .put("minLevel", pkg.chain.minLevel)
+        .put("factionGate", pkg.chain.factionGate?.name ?: JSONObject.NULL)
+        .put("verifiedSource", pkg.chain.verifiedSource)
+        .put("steps", stepsArr)
+    return JSONObject()
+        .put("addonVersion", pkg.addonVersion)
+        .put("interfaceVersions", JSONArray(pkg.interfaceVersions))
+        .put("author", pkg.author)
+        .put("sourceFileName", pkg.sourceFileName)
+        .put("importedAtMs", pkg.importedAtMs)
+        .put("contentHash", pkg.contentHash)
+        .put("chain", chainObj)
+        .toString()
+}
+
+internal fun decodeAttunePackageJson(raw: String?): AttuneDefinitionPackage? {
+    if (raw.isNullOrBlank()) return null
+    return runCatching {
+        val root = JSONObject(raw)
+        val addonVersion = root.optString("addonVersion").trim()
+        if (addonVersion.isBlank()) return@runCatching null
+        val interfaces = buildList {
+            val arr = root.optJSONArray("interfaceVersions") ?: JSONArray()
+            for (i in 0 until arr.length()) {
+                val token = arr.optString(i).trim()
+                if (token.isNotEmpty()) add(token)
+            }
+        }
+        val chainObj = root.optJSONObject("chain") ?: return@runCatching null
+        val chainId = chainObj.optString("chainId").trim()
+        val chainName = chainObj.optString("chainName").trim()
+        if (chainId.isBlank() || chainName.isBlank()) return@runCatching null
+        val chainFaction = if (chainObj.isNull("factionGate")) null
+        else runCatching { WowFaction.valueOf(chainObj.optString("factionGate")) }.getOrNull()
+        val stepsArr = chainObj.optJSONArray("steps") ?: JSONArray()
+        val steps = buildList {
+            for (i in 0 until stepsArr.length()) {
+                val sObj = stepsArr.optJSONObject(i) ?: continue
+                val stepKey = sObj.optString("stepKey").trim()
+                val questTitle = sObj.optString("questTitle").trim()
+                val actionSummary = sObj.optString("actionSummary").trim()
+                if (stepKey.isBlank() || actionSummary.isBlank()) continue
+                val prereqs = buildList {
+                    val pArr = sObj.optJSONArray("prerequisiteStepKeys") ?: JSONArray()
+                    for (j in 0 until pArr.length()) {
+                        val p = pArr.optString(j).trim()
+                        if (p.isNotEmpty()) add(p)
+                    }
+                }
+                val stepFaction = if (sObj.isNull("factionGate")) null
+                else runCatching { WowFaction.valueOf(sObj.optString("factionGate")) }.getOrNull()
+                val stepKind = if (sObj.isNull("stepKind")) null
+                else runCatching { AttuneStepKind.valueOf(sObj.optString("stepKind")) }.getOrNull()
+                val refType = if (sObj.isNull("refType")) null
+                else runCatching { AttuneStepRefType.valueOf(sObj.optString("refType")) }.getOrNull()
+                val questId = if (sObj.isNull("questId")) null else sObj.optInt("questId").takeIf { it > 0 }
+                val refId = if (sObj.isNull("refId")) null else sObj.optInt("refId").takeIf { it > 0 }
+                val giverHint = if (sObj.isNull("giverHint")) null
+                else sObj.optString("giverHint").trim().takeIf { it.isNotEmpty() && it != "null" }
+                val zoneName = if (sObj.isNull("zoneName")) null
+                else sObj.optString("zoneName").trim().takeIf { it.isNotEmpty() && it != "null" }
+                add(
+                    AttuneStepDefinition(
+                        stepKey = stepKey,
+                        questTitle = questTitle.ifBlank { actionSummary },
+                        actionSummary = actionSummary,
+                        minLevel = sObj.optInt("minLevel", 1).coerceAtLeast(1),
+                        questId = questId,
+                        giverHint = giverHint,
+                        factionGate = stepFaction,
+                        prerequisiteStepKeys = prereqs,
+                        stepKind = stepKind,
+                        refType = refType,
+                        refId = refId,
+                        zoneName = zoneName
+                    )
+                )
+            }
+        }
+        if (steps.isEmpty()) return@runCatching null
+        AttuneDefinitionPackage(
+            addonVersion = addonVersion,
+            interfaceVersions = interfaces,
+            author = root.optString("author", "").trim(),
+            sourceFileName = root.optString("sourceFileName", "").trim(),
+            importedAtMs = root.optLong("importedAtMs", 0L).coerceAtLeast(0L),
+            contentHash = root.optString("contentHash", "").trim(),
+            chain = AttuneChainDefinition(
+                chainId = chainId,
+                chainName = chainName,
+                minLevel = chainObj.optInt("minLevel", 1).coerceAtLeast(1),
+                factionGate = chainFaction,
+                verifiedSource = chainObj.optString("verifiedSource", "Attune Forever v$addonVersion").trim(),
+                steps = steps
+            )
         )
     }.getOrNull()
 }

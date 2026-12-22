@@ -4,7 +4,10 @@ import android.net.Uri
 import com.example.data.AhLedgerMarket
 import com.example.data.AttuneCampfirePlanner
 import com.example.data.AttuneCharacterMatch
+import com.example.data.AttunePackageDiff
 import com.example.data.AttuneParseResult
+import com.example.data.AttuneZipImportResult
+import com.example.data.AttuneZipImporter
 import com.example.data.JournalatorStatisticsParseResult
 import com.example.data.LinkedLuaFile
 import com.example.data.MarketFetchBundle
@@ -58,7 +61,9 @@ import com.example.domain.formatGoldCompact
 import com.example.domain.marketHistoryKey
 import com.example.domain.marketHistoryLabel
 import com.example.domain.professionKey
+import com.example.ui.AttuneImportState
 import com.example.ui.CraftJumpTarget
+import com.example.ui.PendingAttuneImport
 import com.example.ui.MaruTab
 import com.example.ui.MaruUiState
 import kotlinx.coroutines.CancellationException
@@ -812,6 +817,127 @@ internal class GoldController(
         val summary = "Imported Attune progress ($syncNote)."
         if (!silent) localState.update { it.copy(statusMessage = summary, errorBanner = null) }
         return Result.success(summary) to syncNote
+    }
+
+    fun beginAttuneZipImport(message: String = "Importing Attune ZIP…") {
+        localState.update {
+            it.copy(
+                isImportingAttuneZip = true,
+                attuneImportError = null,
+                attuneImportState = AttuneImportState.Importing(message)
+            )
+        }
+    }
+
+    fun previewAttuneZipImport(zipBytes: ByteArray, sourceFileName: String) {
+        localState.update {
+            it.copy(
+                isImportingAttuneZip = true,
+                attuneImportError = null,
+                attuneImportState = AttuneImportState.Importing("Validating Attune Forever ZIP…")
+            )
+        }
+        val parsed = AttuneZipImporter.importFromBytes(
+            zipBytes = zipBytes,
+            sourceFileName = sourceFileName,
+            importedAtMs = clockMillis()
+        )
+        when (parsed) {
+            is AttuneZipImportResult.Error -> {
+                // Keep last working Attune definition package, linked files, and progress untouched.
+                localState.update {
+                    it.copy(
+                        isImportingAttuneZip = false,
+                        pendingAttuneImport = null,
+                        attuneImportError = parsed.message,
+                        attuneImportState = AttuneImportState.Error(parsed.message)
+                    )
+                }
+            }
+            is AttuneZipImportResult.Success -> {
+                val previous = personalStore.state.value.attunePackage
+                val diff = AttunePackageDiff.compute(previous, parsed.pkg)
+                localState.update {
+                    it.copy(
+                        isImportingAttuneZip = false,
+                        attuneImportError = null,
+                        attuneImportState = AttuneImportState.Idle,
+                        pendingAttuneImport = PendingAttuneImport(
+                            incomingPackage = parsed.pkg,
+                            diff = diff,
+                            sourceFileName = sourceFileName
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    fun confirmPendingAttuneImport() {
+        val pending = localState.value.pendingAttuneImport ?: return
+        val incoming = pending.incomingPackage
+        // Persist only validated definitions; never overwrite linked files, progress, or survey timestamp.
+        personalStore.saveAttunePackage(incoming)
+        val summary = "Imported Attune v${incoming.addonVersion} · ${incoming.chain.chainName} (${incoming.actionableStepCount} steps)"
+        localState.update {
+            it.copy(
+                pendingAttuneImport = null,
+                attuneImportError = null,
+                isImportingAttuneZip = false,
+                attuneImportState = AttuneImportState.Success(summary),
+                statusMessage = summary
+            )
+        }
+    }
+
+    fun dismissPendingAttuneImport() {
+        localState.update {
+            it.copy(
+                pendingAttuneImport = null,
+                isImportingAttuneZip = false,
+                attuneImportState = if (it.attuneImportState is AttuneImportState.Importing) {
+                    AttuneImportState.Idle
+                } else {
+                    it.attuneImportState
+                }
+            )
+        }
+    }
+
+    fun setAttuneImportError(message: String) {
+        localState.update {
+            it.copy(
+                isImportingAttuneZip = false,
+                pendingAttuneImport = null,
+                attuneImportError = message,
+                attuneImportState = AttuneImportState.Error(message)
+            )
+        }
+    }
+
+    fun clearAttuneImportError() {
+        localState.update {
+            it.copy(
+                attuneImportError = null,
+                attuneImportState = if (it.attuneImportState is AttuneImportState.Error) {
+                    AttuneImportState.Idle
+                } else {
+                    it.attuneImportState
+                }
+            )
+        }
+    }
+
+    fun clearAttuneImportStatus() {
+        localState.update {
+            it.copy(
+                attuneImportState = if (it.attuneImportState is AttuneImportState.Success) {
+                    AttuneImportState.Idle
+                } else {
+                    it.attuneImportState
+                }
+            )
+        }
     }
 
     fun linkAndSyncLuaUris(uriStrings: List<String>) {

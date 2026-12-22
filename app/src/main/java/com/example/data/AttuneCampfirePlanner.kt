@@ -18,7 +18,11 @@ data class AttuneStepDefinition(
     val questId: Int? = null,
     val giverHint: String? = null,
     val factionGate: WowFaction? = null,
-    val prerequisiteStepKeys: List<String> = emptyList()
+    val prerequisiteStepKeys: List<String> = emptyList(),
+    val stepKind: AttuneStepKind? = null,
+    val refType: AttuneStepRefType? = null,
+    val refId: Int? = null,
+    val zoneName: String? = null
 )
 
 /**
@@ -176,15 +180,21 @@ object AttuneCampfirePlanner {
         if (targetNorm.isEmpty()) return AttuneCharacterMatch.NotFound
 
         val nameMatches = snapshot.toons.filter { toon ->
+            val keyName = SavedVariablesIdentity.splitCharacterRealmKey(toon.tableKey).first
             SavedVariablesIdentity.normalizeCharacterName(toon.name) == targetNorm ||
+                SavedVariablesIdentity.normalizeCharacterName(keyName) == targetNorm ||
                 SavedVariablesIdentity.normalizeCharacterName(toon.tableKey) == targetNorm
         }
         if (nameMatches.isEmpty()) return AttuneCharacterMatch.NotFound
 
+        val targetRealmNorm = SavedVariablesIdentity.normalizeRealmKey(character.realmName)
         val compatible = nameMatches.filter { toon ->
             val classOk = toon.wowClass == null || toon.wowClass == character.wowClass
             val factionOk = toon.faction == null || toon.faction == character.faction
-            classOk && factionOk
+            val regionOk = toon.region == null || toon.region == character.region
+            val toonRealmNorm = SavedVariablesIdentity.normalizeRealmKey(toon.realm)
+            val realmOk = toonRealmNorm.isEmpty() || targetRealmNorm.isEmpty() || toonRealmNorm == targetRealmNorm
+            classOk && factionOk && regionOk && realmOk
         }
 
         if (compatible.isEmpty()) {
@@ -196,21 +206,31 @@ object AttuneCampfirePlanner {
                 if (sample.faction != null && sample.faction != character.faction) {
                     add("faction ${sample.faction.label} vs ${character.faction.label}")
                 }
+                if (sample.region != null && sample.region != character.region) {
+                    add("region ${sample.region.name} vs ${character.region.name}")
+                }
+                val sampleRealmNorm = SavedVariablesIdentity.normalizeRealmKey(sample.realm)
+                if (sampleRealmNorm.isNotEmpty() && targetRealmNorm.isNotEmpty() && sampleRealmNorm != targetRealmNorm) {
+                    add("realm ${sample.realm} vs ${character.realmName}")
+                }
             }.joinToString(", ")
             val detail = if (mismatchBits.isNotEmpty()) " ($mismatchBits)" else ""
             return AttuneCharacterMatch.Ambiguous(
-                reason = "Attune.lua has a same-name record for ${character.name} with different traits$detail and no realm field.",
+                reason = "Attune.lua has a same-name record for ${character.name} with different traits$detail.",
                 candidateCount = nameMatches.size
             )
         }
 
         if (nameMatches.size > 1) {
             val explicitOwners = compatible.filter { it.isExplicitOwner }
+            if (explicitOwners.size == 1 && compatible.size == 1) {
+                return AttuneCharacterMatch.Matched(explicitOwners.first())
+            }
             if (explicitOwners.size == 1 && compatible.size == nameMatches.size) {
                 return AttuneCharacterMatch.Matched(explicitOwners.first())
             }
             return AttuneCharacterMatch.Ambiguous(
-                reason = "Multiple Attune.lua entries share the name ${character.name} without realm info.",
+                reason = "Multiple Attune.lua entries share the name ${character.name} without a unique owner/realm match.",
                 candidateCount = nameMatches.size
             )
         }
@@ -277,9 +297,19 @@ object AttuneCampfirePlanner {
             return AttuneCampfireEvaluation.FactionMismatch(chainDefinition.chainName)
         }
 
+        val terminalSteps = applicableSteps.filter { it.stepKind == AttuneStepKind.END }
+        val actionableSteps = applicableSteps.filter { it.stepKind != AttuneStepKind.END }
+        if (actionableSteps.isEmpty()) {
+            return AttuneCampfireEvaluation.NoVerifiedReadyStep(
+                chainName = chainDefinition.chainName,
+                reason = "No actionable steps defined for ${chainDefinition.chainName}."
+            )
+        }
+
         val reportedPct = record.attunedPercentages[chainDefinition.chainId]
-        val allStepsDone = applicableSteps.all { it.stepKey in record.doneSteps }
-        if (reportedPct == 100 || allStepsDone) {
+        val terminalDone = terminalSteps.any { it.stepKey in record.doneSteps }
+        val allActionableDone = actionableSteps.all { it.stepKey in record.doneSteps }
+        if (reportedPct == 100 || terminalDone || allActionableDone) {
             return AttuneCampfireEvaluation.Completed(chainDefinition.chainName)
         }
 
@@ -292,8 +322,8 @@ object AttuneCampfirePlanner {
             )
         }
 
-        val titleByStepKey = applicableSteps.associate { it.stepKey to it.questTitle }
-        val evaluatedSteps = applicableSteps.map { step ->
+        val titleByStepKey = actionableSteps.associate { it.stepKey to it.questTitle }
+        val evaluatedSteps = actionableSteps.map { step ->
             when {
                 step.stepKey in record.doneSteps ->
                     EvaluatedAttuneStep(step = step, state = AttuneStepState.DONE)
@@ -317,7 +347,10 @@ object AttuneCampfirePlanner {
             }
         }
 
-        val readyStep = evaluatedSteps.firstOrNull { it.state == AttuneStepState.READY_NEXT }
+        // Confirm next candidates against verified eligibility and prerequisites; unfamiliar keys are ignored.
+        val readySteps = evaluatedSteps.filter { it.state == AttuneStepState.READY_NEXT }
+        val readyStep = readySteps.firstOrNull { it.step.stepKey in record.nextSteps }
+            ?: readySteps.firstOrNull()
         if (readyStep == null) {
             val levelLockedStep = evaluatedSteps.firstOrNull { it.state == AttuneStepState.LOCKED_LEVEL }
             if (levelLockedStep != null) {

@@ -788,6 +788,7 @@ class AttuneCampfireTest {
         val nowMs = (surveySec + 1_800L) * 1000L // 30m ago
         val parsed = AttuneLuaParser.parse(syntheticAttuneLua(talanSurveyEpochSec = surveySec))
         val snapshot = AttuneSnapshot(syncedAtMs = nowMs, addonVersion = parsed.addonVersion, toons = parsed.toons)
+        var importShortcutClicks = 0
 
         composeRule.setContent {
             MaruTheme(darkTheme = true, activeClass = WowClass.SHAMAN, useClassColor = false) {
@@ -802,6 +803,7 @@ class AttuneCampfireTest {
                     onPreviewFixInSim = { _, _ -> },
                     onInspectMarketItem = {},
                     onOpenQuickPriceCheck = {},
+                    onImportAttuneZip = { importShortcutClicks += 1 },
                     reducedMotionOverride = true,
                     isOfflineOverride = false,
                     nowMs = nowMs
@@ -820,7 +822,18 @@ class AttuneCampfireTest {
             .assertTextContains("Surveyed 30m ago")
         composeRule.onNodeWithTag("campfire_attune_awaiting_definitions")
             .assertIsDisplayed()
-            .assertTextContains("Attune_Data.lua", substring = true)
+            .assertTextContains("Import the Attune Forever ZIP in Settings", substring = true)
         composeRule.onNodeWithTag("campfire_attune_next_action").assertDoesNotExist()
+
+        // Opening Attune status before the first successful ZIP import offers an Import Attune ZIP shortcut
+        composeRule.onNodeWithTag("campfire_attune_open_status").performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("campfire_attune_status_sheet").assertIsDisplayed()
+        composeRule.onNodeWithTag("campfire_attune_import_zip_shortcut")
+            .assertIsDisplayed()
+            .performClick()
+        composeRule.waitForIdle()
+        assertEquals(1, importShortcutClicks)
     }
 }

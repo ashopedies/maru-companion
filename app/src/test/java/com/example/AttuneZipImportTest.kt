@@ -1,0 +1,916 @@
+package com.example
+
+import android.content.Context
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
+import androidx.lifecycle.ViewModelStore
+import androidx.test.core.app.ApplicationProvider
+import com.example.data.AttuneCampfireEvaluation
+import com.example.data.AttuneCampfirePlanner
+import com.example.data.AttuneDefinitionPackage
+import com.example.data.AttuneLuaParser
+import com.example.data.AttuneSnapshot
+import com.example.data.AttuneStepDiffKind
+import com.example.data.AttuneStepKind
+import com.example.data.AttuneStepRefType
+import com.example.data.AttuneStepState
+import com.example.data.AttuneZipImportResult
+import com.example.data.AttuneZipImporter
+import com.example.data.InMemoryPersonalStore
+import com.example.data.MaruRepository
+import com.example.data.SaddlebagAndNewsClient
+import com.example.data.SavedVariablesDocumentReader
+import com.example.data.SavedVariablesDocumentSnapshot
+import com.example.data.SavedVariablesImportRouter
+import com.example.data.SavedVariablesReadResult
+import com.example.data.SharedPreferencesPersonalStore
+import com.example.data.sha256Hex
+import com.example.domain.AppearanceSettings
+import com.example.domain.CharacterSourceType
+import com.example.domain.FightStyle
+import com.example.domain.ForeverCharacter
+import com.example.domain.SimProfileDoc
+import com.example.domain.UserPreferences
+import com.example.domain.WowClass
+import com.example.domain.WowFaction
+import com.example.domain.WowRegion
+import com.example.domain.WowRuleset
+import com.example.ui.AttuneImportState
+import com.example.ui.MaruUiState
+import com.example.ui.MaruViewModel
+import com.example.ui.components.SettingsBottomSheet
+import com.example.ui.screens.CampfireScreen
+import com.example.ui.theme.MaruTheme
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import java.io.ByteArrayOutputStream
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], qualifiers = "w411dp-h891dp-xxhdpi")
+@OptIn(ExperimentalCoroutinesApi::class)
+class AttuneZipImportTest {
+
+    @get:Rule
+    val composeRule = createComposeRule()
+
+    private class FakeRepo(
+        initialCharacters: List<ForeverCharacter>,
+        activeId: String
+    ) : MaruRepository {
+        private val prefs = MutableStateFlow<UserPreferences?>(
+            UserPreferences("local", "local", "EU", "Normal", "HORDE", activeId)
+        )
+        private val chars = MutableStateFlow(initialCharacters)
+        private val sims = MutableStateFlow<List<SimProfileDoc>>(emptyList())
+
+        override fun observePreferences(userId: String): Flow<UserPreferences?> = prefs
+        override fun observeCharacters(userId: String): Flow<List<ForeverCharacter>> = chars
+        override fun observeSimProfiles(userId: String): Flow<List<SimProfileDoc>> = sims
+        override suspend fun ensureOrUpdatePreferences(
+            region: WowRegion,
+            ruleset: WowRuleset,
+            faction: WowFaction,
+            activeCharacterId: String?
+        ): Result<Unit> = Result.success(Unit)
+
+        override suspend fun saveCharacter(character: ForeverCharacter): Result<String> {
+            chars.update { list -> list.filterNot { it.id == character.id } + character }
+            return Result.success(character.id)
+        }
+
+        override suspend fun deleteCharacter(characterId: String): Result<Unit> = Result.success(Unit)
+        override suspend fun saveSimProfile(
+            characterId: String,
+            label: String,
+            fightStyle: FightStyle,
+            fightDurationSec: Int,
+            buffFlags: List<String>,
+            simulatedDps: Double,
+            overrideSlot: String?,
+            overrideItemId: Int?
+        ): Result<Unit> = Result.success(Unit)
+    }
+
+    private class FakeDocumentReader(
+        private val displayNamesByUri: Map<String, String>,
+        val resultsByUri: MutableMap<String, SavedVariablesReadResult>
+    ) : SavedVariablesDocumentReader {
+        override fun takePersistableReadPermission(uriString: String): Boolean = true
+        override fun releasePersistableReadPermission(uriString: String) = Unit
+        override fun resolveDisplayName(uriString: String): String? = displayNamesByUri[uriString]
+        override suspend fun readDocument(uriString: String): SavedVariablesReadResult =
+            resultsByUri[uriString] ?: SavedVariablesReadResult.Unavailable("Linked file could not be opened.")
+    }
+
+    private fun buildZipBytes(entries: Map<String, String>): ByteArray {
+        val baos = ByteArrayOutputStream()
+        ZipOutputStream(baos).use { zos ->
+            entries.forEach { (path, content) ->
+                zos.putNextEntry(ZipEntry(path))
+                zos.write(content.toByteArray(Charsets.UTF_8))
+                zos.closeEntry()
+            }
+        }
+        return baos.toByteArray()
+    }
+
+    private fun sampleShaman(
+        level: Int = 57,
+        realmName: String = "Everlook",
+        region: WowRegion = WowRegion.EU
+    ) = ForeverCharacter(
+        id = "char_sample_shaman",
+        name = "SampleShaman",
+        realmName = realmName,
+        wowClass = WowClass.SHAMAN,
+        spec = "Restoration",
+        level = level,
+        averageItemLevel = 56,
+        region = region,
+        ruleset = WowRuleset.Normal,
+        faction = WowFaction.HORDE,
+        sourceType = CharacterSourceType.BLIZZARD_ARMORY
+    )
+
+    private fun briefAttuneSavedVariablesLua(
+        surveyEpochSec: Long = 1_700_000_000L,
+        doneEntries: List<String> = listOf("120-10"),
+        nextEntries: List<String> = listOf("120-20", "120-40"),
+        attunedPct: Int = 12,
+        skippedChains: List<String> = emptyList(),
+        owner: Int = 1,
+        realmField: String? = null,
+        regionField: String? = null,
+        tableKey: String = "SampleShaman"
+    ): String {
+        val doneLua = doneEntries.joinToString("\n") { """["$it"] = 1,""" }
+        val nextLua = nextEntries.joinToString("\n") { """["$it"] = 1,""" }
+        val skipLua = skippedChains.joinToString("\n") { """["$it"] = true,""" }
+        val realmLine = realmField?.let { """["realm"] = "$it",""" }.orEmpty()
+        val regionLine = regionField?.let { """["region"] = "$it",""" }.orEmpty()
+        return """
+            Attune_DB = {
+                ["version"] = "16001-52",
+                ["toons"] = {
+                    ["$tableKey"] = {
+                        ["name"] = "SampleShaman",
+                        ["class"] = "SHAMAN",
+                        ["faction"] = "Horde",
+                        ["level"] = "57",
+                        ["owner"] = $owner,
+                        $realmLine
+                        $regionLine
+                        ["survey"] = $surveyEpochSec,
+                        ["version"] = "16001-52",
+                        ["attuned"] = { ["120"] = $attunedPct },
+                        ["done"] = {
+                            $doneLua
+                        },
+                        ["next"] = {
+                            $nextLua
+                        },
+                        ["skip"] = {
+                            $skipLua
+                        },
+                    },
+                },
+            }
+        """.trimIndent()
+    }
+
+    private fun syntheticForeverAttuneZip(
+        version: String = "16001-52",
+        interfaceHeader: String = "16001",
+        step12020ActionTextOverride: String? = null,
+        extraStep12020Fields: String = "",
+        step12020KindOverride: String = "Interact",
+        includeEndStep: Boolean = true,
+        cycle12020To12030: Boolean = false
+    ): ByteArray {
+        val toc = """
+            ## Interface: $interfaceHeader
+            ## Title: |cFF00FF00Attune|r
+            ## Author: Cixi
+            ## Version: $version
+            ## SavedVariables: Attune_DB
+            Locales\enUS.lua
+            AttuneData.lua
+            AttuneQuestGivers.lua
+        """.trimIndent()
+
+        val enUs = """
+            local Lang = {}
+            Lang["C_120"] = "Blackrock Depths Key"
+            Lang["N1_8888"] = "Franclorn Forgewright"
+            Lang["N1_9056"] = "Fineous Darkvire"
+            Lang["Q1_3801"] = "Dark Iron Legacy"
+            Lang["Q1_3802"] = "Dark Iron Legacy"
+            Lang["O1_3"] = "Shrine of Thaurissan"
+        """.trimIndent()
+
+        val actionTextLine = step12020ActionTextOverride?.let { """ACTION_TEXT = "$it",""" }.orEmpty()
+        val prereq12020 = if (cycle12020To12030) """"120-30"""" else """"120-10""""
+        val endStepBlock = if (includeEndStep) {
+            """
+                { ID = "120-70", ATTUNE = "120", ACTION = "End", PREREQ = "120-65" },
+            """.trimIndent()
+        } else {
+            ""
+        }
+
+        val dataLua = """
+            Attune_Data = {
+                attunes = {
+                    -- Disabled older definition should stay disabled:
+                    -- { ID = "120", NAME = "Commented Out BRD", FACTION = "Horde" },
+                    --[[
+                    { ID = "120", NAME = "Block Commented BRD", FACTION = "Alliance" },
+                    ]]
+                    {
+                        ID = "120",
+                        NAME = Lang["C_120"] or "Blackrock Depths Key",
+                        FACTION = "Both",
+                        MIN_LEVEL = 48,
+                    },
+                },
+                steps = {
+                    { ID = "120-10", ATTUNE = "120", ACTION = "Level", LEVEL = 48 },
+                    -- { ID = "120-15", ATTUNE = "120", ACTION = "Kill", NPC = 99999, PREREQ = "120-10" },
+                    --[[
+                    { ID = "120-18", ATTUNE = "120", ACTION = "Quest", QUEST = 99998, PREREQ = "120-10" },
+                    ]]
+                    {
+                        ID = "120-20",
+                        ATTUNE = "120",
+                        ACTION = "$step12020KindOverride",
+                        NPC = 8888,
+                        ZONE = "Blackrock Mountain",
+                        PREREQ = $prereq12020,
+                        $actionTextLine
+                        $extraStep12020Fields
+                    },
+                    { ID = "120-30", ATTUNE = "120", ACTION = "Quest", QUEST = 3801, ZONE = "Blackrock Mountain", PREREQ = "120-20" },
+                    { ID = "120-40", ATTUNE = "120", ACTION = "Pick Up", QUEST = 3802, ZONE = "Blackrock Mountain", PREREQ = "120-30" },
+                    { ID = "120-50", ATTUNE = "120", ACTION = "Kill", NPC = 9056, ZONE = "Blackrock Depths", PREREQ = "120-40" },
+                    { ID = "120-60", ATTUNE = "120", ACTION = "Click", CLICK = 3, ZONE = "Blackrock Depths", PREREQ = "120-50" },
+                    { ID = "120-65", ATTUNE = "120", ACTION = "Turn In", QUEST = 3802, PREREQ = "120-60" },
+                    $endStepBlock
+                },
+            }
+        """.trimIndent()
+
+        val questGivers = """
+            Attune_QuestGivers = {
+                [3801] = { NAME = "Franclorn Forgewright", ZONE = "Blackrock Mountain" },
+                [3802] = { NAME = "Franclorn Forgewright", ZONE = "Blackrock Mountain" },
+            }
+        """.trimIndent()
+
+        return buildZipBytes(
+            mapOf(
+                "Attune/Attune.toc" to toc,
+                "Attune/Locales/enUS.lua" to enUs,
+                "Attune/AttuneData.lua" to dataLua,
+                "Attune/AttuneQuestGivers.lua" to questGivers,
+                "__MACOSX/Attune/._Attune.toc" to "junk"
+            )
+        )
+    }
+
+    @Test
+    fun validForever16001Zip_parsesBrdChain120_preservesQuestIds3801And3802_ignoresComments_andEvaluatesBriefFixture() {
+        val result = AttuneZipImporter.importFromBytes(
+            zipBytes = syntheticForeverAttuneZip(),
+            sourceFileName = "Attune-Forever-v16001-52.zip",
+            importedAtMs = 1_700_003_600_000L
+        )
+        assertTrue("Expected successful Forever 16001 import, got $result", result is AttuneZipImportResult.Success)
+        val pkg = (result as AttuneZipImportResult.Success).pkg
+
+        assertEquals("16001-52", pkg.addonVersion)
+        assertEquals(listOf("16001"), pkg.interfaceVersions)
+        assertEquals("120", pkg.chain.chainId)
+        assertEquals("Blackrock Depths Key", pkg.chain.chainName)
+        assertEquals(48, pkg.chain.minLevel)
+        assertNull("BRD Key chain is open to both factions", pkg.chain.factionGate)
+        assertEquals(8, pkg.chain.steps.size)
+        assertEquals(7, pkg.actionableStepCount)
+
+        // Commented-out steps 120-15 and 120-18 must stay disabled
+        val keys = pkg.chain.steps.map { it.stepKey }
+        assertEquals(
+            listOf("120-10", "120-20", "120-30", "120-40", "120-50", "120-60", "120-65", "120-70"),
+            keys
+        )
+
+        val stepByKey = pkg.chain.steps.associateBy { it.stepKey }
+        assertEquals(AttuneStepKind.LEVEL, stepByKey.getValue("120-10").stepKind)
+        assertEquals("Reach level 48", stepByKey.getValue("120-10").actionSummary)
+        assertEquals(emptyList<String>(), stepByKey.getValue("120-10").prerequisiteStepKeys)
+
+        assertEquals(AttuneStepKind.INTERACT, stepByKey.getValue("120-20").stepKind)
+        assertEquals(AttuneStepRefType.NPC, stepByKey.getValue("120-20").refType)
+        assertEquals(8888, stepByKey.getValue("120-20").refId)
+        assertEquals("Talk to Franclorn Forgewright in Blackrock Mountain", stepByKey.getValue("120-20").actionSummary)
+        assertEquals(listOf("120-10"), stepByKey.getValue("120-20").prerequisiteStepKeys)
+
+        // Distinct quest IDs 3801 and 3802 preserved despite identical English title "Dark Iron Legacy"
+        assertEquals(AttuneStepKind.QUEST, stepByKey.getValue("120-30").stepKind)
+        assertEquals(3801, stepByKey.getValue("120-30").questId)
+        assertEquals("Complete Dark Iron Legacy (quest 3801) in Blackrock Mountain", stepByKey.getValue("120-30").actionSummary)
+
+        assertEquals(AttuneStepKind.PICK_UP, stepByKey.getValue("120-40").stepKind)
+        assertEquals(3802, stepByKey.getValue("120-40").questId)
+        assertEquals("Pick up Dark Iron Legacy (quest 3802) in Blackrock Mountain", stepByKey.getValue("120-40").actionSummary)
+
+        assertEquals(AttuneStepKind.KILL, stepByKey.getValue("120-50").stepKind)
+        assertEquals(9056, stepByKey.getValue("120-50").refId)
+        assertEquals("Defeat Fineous Darkvire in Blackrock Depths", stepByKey.getValue("120-50").actionSummary)
+
+        assertEquals(AttuneStepKind.CLICK, stepByKey.getValue("120-60").stepKind)
+        assertEquals(AttuneStepRefType.REFERENCE, stepByKey.getValue("120-60").refType)
+        assertEquals(3, stepByKey.getValue("120-60").refId)
+        assertEquals("Interact with the Shrine of Thaurissan in Blackrock Depths", stepByKey.getValue("120-60").actionSummary)
+
+        assertEquals(AttuneStepKind.TURN_IN, stepByKey.getValue("120-65").stepKind)
+        assertEquals(3802, stepByKey.getValue("120-65").questId)
+        assertEquals("Turn in Dark Iron Legacy", stepByKey.getValue("120-65").actionSummary)
+
+        assertEquals(AttuneStepKind.END, stepByKey.getValue("120-70").stepKind)
+        assertEquals("Chain complete", stepByKey.getValue("120-70").actionSummary)
+
+        // Evaluate against brief's exact synthetic fixture + unfamiliar keys
+        val surveySec = 1_700_000_000L
+        val nowMs = (surveySec + 3_600L) * 1000L // 1h after survey
+        val parsedSv = AttuneLuaParser.parse(
+            briefAttuneSavedVariablesLua(
+                surveyEpochSec = surveySec,
+                doneEntries = listOf("120-10", "400-10"),
+                nextEntries = listOf("120-20", "120-40", "120-999"),
+                attunedPct = 12
+            )
+        )
+        val snapshot = parsedSv.toSnapshot(syncedAtMs = nowMs)
+        val eval = AttuneCampfirePlanner.evaluate(
+            snapshot = snapshot,
+            character = sampleShaman(level = 57),
+            chainDefinition = pkg.chain,
+            nowMs = nowMs
+        )
+        assertTrue("Expected VerifiedStepAvailable, got $eval", eval is AttuneCampfireEvaluation.VerifiedStepAvailable)
+        val available = eval as AttuneCampfireEvaluation.VerifiedStepAvailable
+        assertFalse(available.isStale)
+        assertEquals("120-20", available.nextStep.stepKey)
+        assertEquals("Talk to Franclorn Forgewright in Blackrock Mountain", available.nextStep.actionSummary)
+        assertEquals(1, available.completedCount)
+        assertEquals(7, available.totalCount)
+        assertEquals(
+            AttuneStepState.LOCKED_PREREQ,
+            available.steps.first { it.step.stepKey == "120-40" }.state
+        )
+
+        // Completing 120-65 (or terminal 120-70) completes chain without ever suggesting "Chain complete"
+        val doneAllActionable = AttuneLuaParser.parse(
+            briefAttuneSavedVariablesLua(
+                surveyEpochSec = surveySec,
+                doneEntries = listOf("120-10", "120-20", "120-30", "120-40", "120-50", "120-60", "120-65"),
+                nextEntries = listOf("120-70"),
+                attunedPct = 95
+            )
+        ).toSnapshot(nowMs)
+        val completedEval = AttuneCampfirePlanner.evaluate(
+            snapshot = doneAllActionable,
+            character = sampleShaman(level = 57),
+            chainDefinition = pkg.chain,
+            nowMs = nowMs
+        )
+        assertTrue("Expected Completed, got $completedEval", completedEval is AttuneCampfireEvaluation.Completed)
+        assertFalse(completedEval.shouldShowCampfireCard)
+    }
+
+    @Test
+    fun importingNewerSupportedZip_showsDiff_updatesCampfireCard_andPreservesLinkedProgressAndSurveyTimestamp() = runTest {
+        val dispatcher = UnconfinedTestDispatcher(testScheduler)
+        Dispatchers.setMain(dispatcher)
+        val vmStore = ViewModelStore()
+        try {
+            val context = ApplicationProvider.getApplicationContext<Context>()
+            val prefsName = "test_attune_zip_update_${System.nanoTime()}"
+            val store = SharedPreferencesPersonalStore(context, prefsName)
+            val hero = sampleShaman(level = 57)
+            val uriAttune = "content://drive/doc/attune_brd"
+            val surveySec = 1_700_000_000L
+            val nowMs = (surveySec + 7_200L) * 1000L // 2h after survey
+            val initialLua = briefAttuneSavedVariablesLua(surveyEpochSec = surveySec)
+
+            val reader = FakeDocumentReader(
+                displayNamesByUri = mapOf(uriAttune to "Attune.lua"),
+                resultsByUri = mutableMapOf(
+                    uriAttune to SavedVariablesReadResult.Success(
+                        SavedVariablesDocumentSnapshot("Attune.lua", 4096L, initialLua, sha256Hex(initialLua))
+                    )
+                )
+            )
+
+            val vm = MaruViewModel(
+                repository = FakeRepo(listOf(hero), hero.id),
+                marketClient = SaddlebagAndNewsClient(ioDispatcher = dispatcher),
+                personalStore = store,
+                clockMillis = { nowMs },
+                tickIntervalMs = 0L,
+                autoFetchOnInit = false,
+                savedVariablesReader = reader
+            )
+            vmStore.put("vm", vm)
+            val collectJob = backgroundScope.launch(dispatcher) { vm.uiState.collect {} }
+            advanceUntilIdle()
+
+            // 1. Link & sync Attune.lua first
+            assertTrue(vm.linkAndSyncLuaUrisSuspend(listOf(uriAttune)).isSuccess)
+            advanceUntilIdle()
+            val originalLinkedFiles = store.state.value.linkedLuaFiles
+            val originalSnapshot = store.state.value.attuneSnapshot
+            assertNotNull(originalSnapshot)
+            assertEquals(surveySec, originalSnapshot!!.toons.single().surveyEpochSec)
+
+            // 2. Import Forever ZIP v16001-52
+            vm.previewAttuneZipImport(
+                zipBytes = syntheticForeverAttuneZip(version = "16001-52"),
+                sourceFileName = "Attune-Forever-v16001-52.zip"
+            )
+            advanceUntilIdle()
+            val firstPending = vm.uiState.value.pendingAttuneImport
+            assertNotNull(firstPending)
+            assertNull(firstPending!!.diff.previousVersion)
+            assertEquals("16001-52", firstPending.diff.incomingVersion)
+
+            vm.confirmPendingAttuneImport()
+            advanceUntilIdle()
+            assertEquals("16001-52", vm.uiState.value.attunePackage?.addonVersion)
+            assertEquals(originalLinkedFiles, store.state.value.linkedLuaFiles)
+            assertEquals(originalSnapshot, store.state.value.attuneSnapshot)
+
+            // 3. Import newer Forever ZIP v16001-53 with updated 120-20 wording
+            val updatedAction = "Speak with Franclorn Forgewright while dead in Blackrock Mountain"
+            vm.previewAttuneZipImport(
+                zipBytes = syntheticForeverAttuneZip(
+                    version = "16001-53",
+                    step12020ActionTextOverride = updatedAction
+                ),
+                sourceFileName = "Attune-Forever-v16001-53.zip"
+            )
+            advanceUntilIdle()
+
+            val updatePending = vm.uiState.value.pendingAttuneImport
+            assertNotNull(updatePending)
+            assertEquals("16001-52", updatePending!!.diff.previousVersion)
+            assertEquals("16001-53", updatePending.diff.incomingVersion)
+            assertTrue(updatePending.diff.hasDefinitionChanges)
+            assertEquals(
+                listOf("120-20" to AttuneStepDiffKind.UPDATED),
+                updatePending.diff.stepChanges.map { it.stepKey to it.changeKind }
+            )
+
+            vm.confirmPendingAttuneImport()
+            advanceUntilIdle()
+
+            // Verify definitions updated while linked files, progress snapshot, survey timestamp, and active character stayed intact
+            assertEquals("16001-53", vm.uiState.value.attunePackage?.addonVersion)
+            assertEquals(hero.id, vm.uiState.value.activeCharacter?.id)
+            assertEquals(originalLinkedFiles, store.state.value.linkedLuaFiles)
+            assertEquals(originalSnapshot, store.state.value.attuneSnapshot)
+            assertEquals(surveySec, store.state.value.attuneSnapshot?.toons?.single()?.surveyEpochSec)
+
+            val recomputed = AttuneCampfirePlanner.evaluate(
+                snapshot = vm.uiState.value.attuneSnapshot,
+                character = vm.uiState.value.activeCharacter,
+                chainDefinition = vm.uiState.value.attunePackage?.chain,
+                nowMs = nowMs
+            )
+            assertTrue(recomputed is AttuneCampfireEvaluation.VerifiedStepAvailable)
+            assertEquals(updatedAction, (recomputed as AttuneCampfireEvaluation.VerifiedStepAvailable).nextStep.actionSummary)
+
+            // Verify SharedPreferences persistence round-trips validated AttuneDefinitionPackage cleanly
+            val reopened = SharedPreferencesPersonalStore(context, prefsName)
+            val restoredPkg = reopened.state.value.attunePackage
+            assertNotNull(restoredPkg)
+            assertEquals("16001-53", restoredPkg!!.addonVersion)
+            assertEquals(updatedAction, restoredPkg.chain.steps.first { it.stepKey == "120-20" }.actionSummary)
+
+            collectJob.cancel()
+            vmStore.clear()
+        } finally {
+            Dispatchers.resetMain()
+        }
+    }
+
+    @Test
+    fun rejectedZips_20400Port_malformed_unsafePath_unsupportedKindOrGating_preserveWorkingDefinition() = runTest {
+        val dispatcher = UnconfinedTestDispatcher(testScheduler)
+        Dispatchers.setMain(dispatcher)
+        val vmStore = ViewModelStore()
+        try {
+            val hero = sampleShaman(level = 57)
+            val store = InMemoryPersonalStore()
+            val vm = MaruViewModel(
+                repository = FakeRepo(listOf(hero), hero.id),
+                marketClient = SaddlebagAndNewsClient(ioDispatcher = dispatcher),
+                personalStore = store,
+                clockMillis = { 1_700_003_600_000L },
+                tickIntervalMs = 0L,
+                autoFetchOnInit = false
+            )
+            vmStore.put("vm", vm)
+            val collectJob = backgroundScope.launch(dispatcher) { vm.uiState.collect {} }
+            advanceUntilIdle()
+
+            // Establish working 16001-52 definitions first
+            vm.previewAttuneZipImport(syntheticForeverAttuneZip(version = "16001-52"), "Attune-Forever-v16001-52.zip")
+            advanceUntilIdle()
+            vm.confirmPendingAttuneImport()
+            advanceUntilIdle()
+            val workingPkg = vm.uiState.value.attunePackage
+            assertNotNull(workingPkg)
+            assertEquals("16001-52", workingPkg!!.addonVersion)
+
+            // 1. Reject 20400 TBC port explicitly
+            vm.previewAttuneZipImport(
+                syntheticForeverAttuneZip(version = "20400-10", interfaceHeader = "20400"),
+                "Attune-TBC-20400.zip"
+            )
+            advanceUntilIdle()
+            assertNull(vm.uiState.value.pendingAttuneImport)
+            assertTrue(
+                "Expected clear 20400 rejection message, got: ${vm.uiState.value.attuneImportError}",
+                vm.uiState.value.attuneImportError?.contains("20400") == true
+            )
+            assertEquals(workingPkg, vm.uiState.value.attunePackage)
+
+            // 2. Reject non-ZIP / malformed bytes
+            vm.previewAttuneZipImport("not a zip archive".toByteArray(), "corrupt.zip")
+            advanceUntilIdle()
+            assertNull(vm.uiState.value.pendingAttuneImport)
+            assertNotNull(vm.uiState.value.attuneImportError)
+            assertEquals(workingPkg, vm.uiState.value.attunePackage)
+
+            // 3. Reject path traversal ZIP entry
+            val unsafeZip = buildZipBytes(mapOf("../evil.lua" to "return {}"))
+            vm.previewAttuneZipImport(unsafeZip, "unsafe.zip")
+            advanceUntilIdle()
+            assertTrue(vm.uiState.value.attuneImportError?.contains("unsafe entry path", ignoreCase = true) == true)
+            assertEquals(workingPkg, vm.uiState.value.attunePackage)
+
+            // 4. Reject unsupported step kind
+            vm.previewAttuneZipImport(
+                syntheticForeverAttuneZip(version = "16001-54", step12020KindOverride = "Reputation"),
+                "Attune-unsupported-kind.zip"
+            )
+            advanceUntilIdle()
+            assertTrue(vm.uiState.value.attuneImportError?.contains("Unsupported step kind", ignoreCase = true) == true)
+            assertEquals(workingPkg, vm.uiState.value.attunePackage)
+
+            // 5. Reject unsupported gating field (REPUTATION)
+            vm.previewAttuneZipImport(
+                syntheticForeverAttuneZip(version = "16001-55", extraStep12020Fields = """REPUTATION = "Revered","""),
+                "Attune-unsupported-gate.zip"
+            )
+            advanceUntilIdle()
+            assertTrue(vm.uiState.value.attuneImportError?.contains("Unsupported gating field", ignoreCase = true) == true)
+            assertEquals(workingPkg, vm.uiState.value.attunePackage)
+
+            // 6. Reject missing terminal End step
+            vm.previewAttuneZipImport(
+                syntheticForeverAttuneZip(version = "16001-56", includeEndStep = false),
+                "Attune-no-end.zip"
+            )
+            advanceUntilIdle()
+            assertTrue(vm.uiState.value.attuneImportError?.contains("terminal End step", ignoreCase = true) == true)
+            assertEquals(workingPkg, vm.uiState.value.attunePackage)
+
+            // 7. Reject prerequisite cycle
+            vm.previewAttuneZipImport(
+                syntheticForeverAttuneZip(version = "16001-57", cycle12020To12030 = true),
+                "Attune-cycle.zip"
+            )
+            advanceUntilIdle()
+            assertTrue(vm.uiState.value.attuneImportError?.contains("cycle", ignoreCase = true) == true)
+            assertEquals(workingPkg, vm.uiState.value.attunePackage)
+
+            collectJob.cancel()
+            vmStore.clear()
+        } finally {
+            Dispatchers.resetMain()
+        }
+    }
+
+    @Test
+    fun invalidLuaRefresh_onLinkedAttuneFile_parsesOnceAndPreservesLastGoodSnapshot() = runTest {
+        val dispatcher = UnconfinedTestDispatcher(testScheduler)
+        Dispatchers.setMain(dispatcher)
+        val vmStore = ViewModelStore()
+        try {
+            val hero = sampleShaman(level = 57)
+            val store = InMemoryPersonalStore()
+            val uriAttune = "content://drive/doc/attune_invalid_lua"
+            val surveySec = 1_700_000_000L
+            val nowMs = (surveySec + 3_600L) * 1000L
+            val validLua = briefAttuneSavedVariablesLua(surveyEpochSec = surveySec)
+
+            val reader = FakeDocumentReader(
+                displayNamesByUri = mapOf(uriAttune to "Attune.lua"),
+                resultsByUri = mutableMapOf(
+                    uriAttune to SavedVariablesReadResult.Success(
+                        SavedVariablesDocumentSnapshot("Attune.lua", 2048L, validLua, sha256Hex(validLua))
+                    )
+                )
+            )
+            var parseCalls = 0
+            val vm = MaruViewModel(
+                repository = FakeRepo(listOf(hero), hero.id),
+                marketClient = SaddlebagAndNewsClient(ioDispatcher = dispatcher),
+                personalStore = store,
+                clockMillis = { nowMs },
+                tickIntervalMs = 0L,
+                autoFetchOnInit = false,
+                savedVariablesReader = reader,
+                savedVariablesParser = { raw ->
+                    parseCalls += 1
+                    SavedVariablesImportRouter.parse(raw)
+                }
+            )
+            vmStore.put("vm", vm)
+            val collectJob = backgroundScope.launch(dispatcher) { vm.uiState.collect {} }
+            advanceUntilIdle()
+
+            assertTrue(vm.linkAndSyncLuaUrisSuspend(listOf(uriAttune)).isSuccess)
+            advanceUntilIdle()
+            assertEquals(1, parseCalls)
+            val goodSnapshot = store.state.value.attuneSnapshot
+            assertNotNull(goodSnapshot)
+
+            // Refresh with syntactically invalid Lua -> parsed once, fails cleanly, keeps last good snapshot
+            val brokenLua = """Attune_DB = { ["toons"] = { ["SampleShaman"] = { [broken """
+            reader.resultsByUri[uriAttune] = SavedVariablesReadResult.Success(
+                SavedVariablesDocumentSnapshot("Attune.lua", 64L, brokenLua, sha256Hex(brokenLua))
+            )
+            val failedSync = vm.syncAllLinkedLuaFilesSuspend()
+            advanceUntilIdle()
+            assertTrue(failedSync.isFailure)
+            assertEquals("Invalid Lua file must still be parsed at most once per sync", 2, parseCalls)
+            assertEquals(goodSnapshot, store.state.value.attuneSnapshot)
+            assertEquals(surveySec, store.state.value.attuneSnapshot?.toons?.single()?.surveyEpochSec)
+
+            collectJob.cancel()
+            vmStore.clear()
+        } finally {
+            Dispatchers.resetMain()
+        }
+    }
+
+    @Test
+    fun identityMatching_respectsRealmAndRegionWhenPresent_andWithholdsOnConflict() {
+        val pkg = (AttuneZipImporter.importFromBytes(syntheticForeverAttuneZip()) as AttuneZipImportResult.Success).pkg
+        val surveySec = 1_700_000_000L
+        val nowMs = (surveySec + 3_600L) * 1000L
+
+        val matchingRealmSnapshot = AttuneLuaParser.parse(
+            briefAttuneSavedVariablesLua(
+                surveyEpochSec = surveySec,
+                tableKey = "SampleShaman-Everlook",
+                realmField = "Everlook",
+                regionField = "EU"
+            )
+        ).toSnapshot(nowMs)
+
+        val matchedEval = AttuneCampfirePlanner.evaluate(
+            snapshot = matchingRealmSnapshot,
+            character = sampleShaman(level = 57, realmName = "Everlook", region = WowRegion.EU),
+            chainDefinition = pkg.chain,
+            nowMs = nowMs
+        )
+        assertTrue(matchedEval is AttuneCampfireEvaluation.VerifiedStepAvailable)
+
+        val wrongRealmEval = AttuneCampfirePlanner.evaluate(
+            snapshot = matchingRealmSnapshot,
+            character = sampleShaman(level = 57, realmName = "Pyrewood Village", region = WowRegion.EU),
+            chainDefinition = pkg.chain,
+            nowMs = nowMs
+        )
+        assertTrue("Realm conflict must withhold recommendation", wrongRealmEval is AttuneCampfireEvaluation.AmbiguousMatch)
+
+        val wrongRegionEval = AttuneCampfirePlanner.evaluate(
+            snapshot = matchingRealmSnapshot,
+            character = sampleShaman(level = 57, realmName = "Everlook", region = WowRegion.US),
+            chainDefinition = pkg.chain,
+            nowMs = nowMs
+        )
+        assertTrue("Region conflict must withhold recommendation", wrongRegionEval is AttuneCampfireEvaluation.AmbiguousMatch)
+    }
+
+    @Test
+    fun settingsBottomSheet_rendersAttuneZipSection_updatesSummary_andShowsErrorKeepingWorkingVersion() {
+        val pkg52 = (AttuneZipImporter.importFromBytes(
+            zipBytes = syntheticForeverAttuneZip(version = "16001-52"),
+            sourceFileName = "Attune-Forever-v16001-52.zip"
+        ) as AttuneZipImportResult.Success).pkg
+
+        var currentPkg by mutableStateOf<AttuneDefinitionPackage?>(null)
+        var currentError by mutableStateOf<String?>(null)
+        var importClicks = 0
+
+        composeRule.setContent {
+            MaruTheme(darkTheme = true, activeClass = WowClass.SHAMAN, useClassColor = false) {
+                SettingsBottomSheet(
+                    appearance = AppearanceSettings(),
+                    activeClass = WowClass.SHAMAN,
+                    activeCharacterName = "SampleShaman",
+                    onSetUseClassColor = {},
+                    onSetMatchMaruLook = {},
+                    onSetDarkTheme = {},
+                    onDismiss = {},
+                    attunePackage = currentPkg,
+                    attuneImportState = AttuneImportState.Idle,
+                    attuneImportError = currentError,
+                    onImportAttuneZip = { importClicks += 1 }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("settings_import_attune_zip")
+            .performScrollTo()
+            .assertIsDisplayed()
+            .assertTextContains("Import Attune ZIP")
+            .performClick()
+        assertEquals(1, importClicks)
+
+        // Apply imported v16001-52 and simulate a subsequent rejected update error
+        composeRule.runOnIdle {
+            currentPkg = pkg52
+            currentError = "Unsupported Attune variant: this ZIP targets Interface 20400."
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("settings_attune_imported_summary")
+            .performScrollTo()
+            .assertIsDisplayed()
+            .assertTextContains("Attune v16001-52 · Blackrock Depths Key (7 steps)", substring = true)
+        composeRule.onNodeWithTag("settings_import_attune_zip")
+            .assertTextContains("Import Attune ZIP (Update)")
+        composeRule.onNodeWithTag("settings_attune_import_error")
+            .performScrollTo()
+            .assertIsDisplayed()
+            .assertTextContains("20400", substring = true)
+            .assertTextContains("Keeping your last working Attune v16001-52 definitions active.", substring = true)
+    }
+
+    @Test
+    fun campfireScreen_withImportedAttunePackage_rendersBrdKeyCard_recomputesOnUpdate_andSuppressesInvalidStates() {
+        val pkg52 = (AttuneZipImporter.importFromBytes(
+            syntheticForeverAttuneZip(version = "16001-52"),
+            sourceFileName = "Attune-Forever-v16001-52.zip"
+        ) as AttuneZipImportResult.Success).pkg
+        val updatedText = "Speak with Franclorn Forgewright at the Blackrock anvil"
+        val pkg53 = (AttuneZipImporter.importFromBytes(
+            syntheticForeverAttuneZip(version = "16001-53", step12020ActionTextOverride = updatedText),
+            sourceFileName = "Attune-Forever-v16001-53.zip"
+        ) as AttuneZipImportResult.Success).pkg
+
+        val surveySec = 1_700_000_000L
+        val freshNowMs = (surveySec + 7_200L) * 1000L // 2h ago
+        val staleNowMs = (surveySec + 10L * 24L * 3600L) * 1000L // 10d ago
+
+        val freshSnapshot = AttuneLuaParser.parse(briefAttuneSavedVariablesLua(surveyEpochSec = surveySec))
+            .toSnapshot(freshNowMs)
+        val skippedSnapshot = AttuneLuaParser.parse(
+            briefAttuneSavedVariablesLua(surveyEpochSec = surveySec, skippedChains = listOf("120"))
+        ).toSnapshot(freshNowMs)
+        val completedSnapshot = AttuneLuaParser.parse(
+            briefAttuneSavedVariablesLua(
+                surveyEpochSec = surveySec,
+                doneEntries = listOf("120-10", "120-20", "120-30", "120-40", "120-50", "120-60", "120-65"),
+                nextEntries = emptyList(),
+                attunedPct = 100
+            )
+        ).toSnapshot(freshNowMs)
+        val ambiguousSnapshot = AttuneLuaParser.parse(
+            briefAttuneSavedVariablesLua(surveyEpochSec = surveySec, owner = 0)
+        ).toSnapshot(freshNowMs)
+
+        var activeHero by mutableStateOf(sampleShaman(level = 57))
+        var activePkg by mutableStateOf<AttuneDefinitionPackage?>(pkg52)
+        var activeSnapshot by mutableStateOf<AttuneSnapshot?>(freshSnapshot)
+        var clockMs by mutableStateOf(freshNowMs)
+
+        composeRule.setContent {
+            MaruTheme(darkTheme = true, activeClass = WowClass.SHAMAN, useClassColor = false) {
+                CampfireScreen(
+                    uiState = MaruUiState(
+                        activeCharacter = activeHero,
+                        characters = listOf(activeHero),
+                        attuneSnapshot = activeSnapshot,
+                        attunePackage = activePkg
+                    ),
+                    onNavigateTab = {},
+                    onOpenGold = {},
+                    onPreviewFixInSim = { _, _ -> },
+                    onInspectMarketItem = {},
+                    onOpenQuickPriceCheck = {},
+                    reducedMotionOverride = true,
+                    isOfflineOverride = false,
+                    nowMs = clockMs
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // 1. Fresh verified step from imported v16001-52 ZIP suggests talking to Franclorn
+        composeRule.onNodeWithTag("campfire_list")
+            .performScrollToNode(hasTestTag("campfire_attune_card"))
+        composeRule.onNodeWithTag("campfire_attune_chain_name")
+            .assertIsDisplayed()
+            .assertTextContains("Blackrock Depths Key")
+        composeRule.onNodeWithTag("campfire_attune_next_action")
+            .assertIsDisplayed()
+            .assertTextContains("Next: Talk to Franclorn Forgewright in Blackrock Mountain")
+        composeRule.onNodeWithTag("campfire_attune_survey_age")
+            .assertTextContains("Surveyed 2h ago")
+
+        // 2. Newer supported ZIP v16001-53 recomputes the Campfire card without touching linked progress
+        composeRule.runOnIdle { activePkg = pkg53 }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("campfire_attune_next_action")
+            .assertIsDisplayed()
+            .assertTextContains("Next: $updatedText")
+        composeRule.onNodeWithTag("campfire_attune_survey_age")
+            .assertTextContains("Surveyed 2h ago")
+
+        // 3. Stale data suppresses current suggestion
+        composeRule.runOnIdle { clockMs = staleNowMs }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("campfire_attune_next_action").assertDoesNotExist()
+        composeRule.onNodeWithTag("campfire_attune_stale_notice").assertIsDisplayed()
+
+        // 4. Skipped chain hides suggestion
+        composeRule.runOnIdle {
+            clockMs = freshNowMs
+            activeSnapshot = skippedSnapshot
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("campfire_attune_card").assertDoesNotExist()
+
+        // 5. Complete chain hides suggestion
+        composeRule.runOnIdle { activeSnapshot = completedSnapshot }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("campfire_attune_card").assertDoesNotExist()
+
+        // 6. Under-level character (Lv 47 < 48) hides suggestion
+        composeRule.runOnIdle {
+            activeSnapshot = freshSnapshot
+            activeHero = sampleShaman(level = 47)
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("campfire_attune_card").assertDoesNotExist()
+
+        // 7. Ambiguous data suppresses current suggestion
+        composeRule.runOnIdle {
+            activeHero = sampleShaman(level = 57)
+            activeSnapshot = ambiguousSnapshot
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("campfire_list")
+            .performScrollToNode(hasTestTag("campfire_attune_card"))
+        composeRule.onNodeWithTag("campfire_attune_ambiguous_status").assertIsDisplayed()
+        composeRule.onNodeWithTag("campfire_attune_next_action").assertDoesNotExist()
+    }
+}

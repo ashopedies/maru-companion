@@ -69,6 +69,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.data.ArmoryGuildSearchCandidate
+import com.example.data.AttuneDefinitionPackage
 import com.example.data.CloudBackupMetadata
 import com.example.data.FollowedGuildRecord
 import com.example.data.GuildLedger
@@ -85,6 +86,7 @@ import com.example.domain.WowFaction
 import com.example.domain.WowRegion
 import com.example.domain.WowRuleset
 import com.example.domain.formatRelativeAge
+import com.example.ui.AttuneImportState
 import com.example.ui.PoiseImportState
 import com.example.ui.SignInActionResult
 import com.example.ui.SignInFailureUi
@@ -170,7 +172,15 @@ fun SettingsBottomSheet(
     onSetUsePoiseWeights: ((Boolean) -> Unit)? = null,
     onSetPoiseScaleKey: ((String?) -> Unit)? = null,
     onClearPoiseImportError: (() -> Unit)? = null,
-    onClearPoiseImportStatus: (() -> Unit)? = null
+    onClearPoiseImportStatus: (() -> Unit)? = null,
+    attunePackage: AttuneDefinitionPackage? = null,
+    attuneImportState: AttuneImportState = AttuneImportState.Idle,
+    attuneImportStatus: String? = null,
+    attuneImportError: String? = null,
+    isImportingAttuneZip: Boolean = false,
+    onImportAttuneZip: (() -> Unit)? = null,
+    onClearAttuneImportError: (() -> Unit)? = null,
+    onClearAttuneImportStatus: (() -> Unit)? = null
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val context = LocalContext.current
@@ -605,6 +615,181 @@ fun SettingsBottomSheet(
                                             label = { Text(scale.name) },
                                             modifier = Modifier.testTag("settings_poise_scale_${scale.key}")
                                         )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // --- ATTUNE DEFINITIONS (CURSEFORGE ZIP IMPORT) ---
+            if (onImportAttuneZip != null || attunePackage != null) {
+                val attuneImportingState = attuneImportState as? AttuneImportState.Importing
+                val isBusyImportingAttune = isImportingAttuneZip || attuneImportingState != null
+                val attuneImportingMessage = attuneImportingState?.message ?: "Importing Attune ZIP…"
+                val attuneSuccessSummary = attuneImportStatus
+                    ?: (attuneImportState as? AttuneImportState.Success)?.summary
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("settings_attune_definitions_section"),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "Attune definitions",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "Import an official Attune Forever CurseForge ZIP to verify quest definitions for Campfire independently of your linked Attune.lua character progress.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                        border = BorderStroke(1.dp, MaterialTheme.maruColors.cardBorder),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            if (attunePackage != null) {
+                                Text(
+                                    text = "Imported: Attune v${attunePackage.addonVersion} · ${attunePackage.chain.chainName} (${attunePackage.actionableStepCount} steps)",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.testTag("settings_attune_imported_summary")
+                                )
+                                if (attunePackage.sourceFileName.isNotBlank()) {
+                                    Text(
+                                        text = "Source: ${attunePackage.sourceFileName}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            } else {
+                                Text(
+                                    text = "No Attune ZIP imported yet. Download the Attune Forever release ZIP (Interface 16001) from CurseForge, then import it here.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+
+                            if (onImportAttuneZip != null) {
+                                OutlinedButton(
+                                    onClick = onImportAttuneZip,
+                                    enabled = !isBusyImportingAttune,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
+                                        .testTag("settings_import_attune_zip")
+                                ) {
+                                    if (isBusyImportingAttune) {
+                                        Row(
+                                            modifier = Modifier.testTag("settings_attune_importing_indicator"),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            CircularProgressIndicator(
+                                                modifier = Modifier.size(16.dp),
+                                                strokeWidth = 2.dp
+                                            )
+                                            Text(attuneImportingMessage)
+                                        }
+                                    } else {
+                                        Icon(
+                                            imageVector = Icons.Filled.FileUpload,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text(if (attunePackage == null) "Import Attune ZIP" else "Import Attune ZIP (Update)")
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if (!attuneSuccessSummary.isNullOrBlank() && !isBusyImportingAttune) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("settings_attune_import_success")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = attuneSuccessSummary,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                if (onClearAttuneImportStatus != null) {
+                                    TextButton(
+                                        onClick = onClearAttuneImportStatus,
+                                        modifier = Modifier.heightIn(min = 48.dp)
+                                    ) {
+                                        Text("Dismiss")
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if (!attuneImportError.isNullOrBlank()) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.7f),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.5f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("settings_attune_import_error")
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text(
+                                    text = "Could not apply Attune ZIP",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onErrorContainer
+                                )
+                                Text(
+                                    text = attuneImportError,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onErrorContainer
+                                )
+                                if (attunePackage != null) {
+                                    Text(
+                                        text = "Keeping your last working Attune v${attunePackage.addonVersion} definitions active.",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onErrorContainer
+                                    )
+                                }
+                                if (onClearAttuneImportError != null) {
+                                    TextButton(
+                                        onClick = onClearAttuneImportError,
+                                        modifier = Modifier.align(Alignment.End)
+                                    ) {
+                                        Text("Dismiss")
                                     }
                                 }
                             }

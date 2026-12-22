@@ -19,12 +19,14 @@ import com.example.domain.UserPreferences
 import com.example.domain.WowFaction
 import com.example.domain.WowRegion
 import com.example.domain.WowRuleset
+import com.example.ui.AttuneImportState
 import com.example.ui.CampfirePinnedGreeting
 import com.example.ui.CraftJumpTarget
 import com.example.ui.GuildRosterRefreshProgress
 import com.example.ui.GuildmateInspectionState
 import com.example.ui.MaruTab
 import com.example.ui.MaruUiState
+import com.example.ui.PendingAttuneImport
 import com.example.ui.PendingPoiseImport
 import com.example.ui.PoiseImportState
 
@@ -47,6 +49,10 @@ internal data class LocalWorkspaceState(
     val armoryRefreshError: String? = null,
     val isSyncingLinkedLuaFiles: Boolean = false,
     val linkedLuaSyncSummary: String? = null,
+    val pendingAttuneImport: PendingAttuneImport? = null,
+    val attuneImportState: AttuneImportState = AttuneImportState.Idle,
+    val attuneImportError: String? = null,
+    val isImportingAttuneZip: Boolean = false,
     val statusMessage: String? = null,
     val errorBanner: String? = null
 )

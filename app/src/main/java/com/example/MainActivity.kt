@@ -106,6 +106,7 @@ import com.example.data.SaddlebagAndNewsClient
 import com.example.data.SharedPreferencesPersonalStore
 import com.example.data.local.LocalWorkspaceRepository
 import com.example.data.local.MaruLocalDatabase
+import com.example.data.AttuneZipImporter
 import com.example.data.PhoneTransferCodec
 import com.example.data.PoiseZipImporter
 import com.example.domain.PoisePackageDiff
@@ -317,6 +318,40 @@ internal fun MaruCompanionShell(viewModel: MaruViewModel) {
         }
     }
 
+    fun readBoundedZipFromUri(uri: android.net.Uri, maxBytes: Int, label: String): Pair<ByteArray, String> {
+        val displayName = runCatching {
+            context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+                ?.use { cursor ->
+                    if (cursor.moveToFirst()) cursor.getString(0) else null
+                }
+        }.getOrNull().orEmpty()
+        val input = context.contentResolver.openInputStream(uri)
+            ?: error("Could not open selected $label ZIP.")
+        val bytes = input.use { stream ->
+            val buffer = java.io.ByteArrayOutputStream()
+            val chunk = ByteArray(16 * 1024)
+            var total = 0
+            while (true) {
+                val read = stream.read(chunk)
+                if (read <= 0) break
+                total += read
+                require(total <= maxBytes) {
+                    "Selected ZIP exceeds the ${maxBytes / (1024 * 1024)} MB safety limit."
+                }
+                buffer.write(chunk, 0, read)
+            }
+            buffer.toByteArray()
+        }
+        return bytes to displayName
+    }
+
+    val zipPickerMimeTypes = arrayOf(
+        "application/zip",
+        "application/x-zip-compressed",
+        "application/octet-stream",
+        "*/*"
+    )
+
     val importPoiseZipLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
@@ -324,30 +359,7 @@ internal fun MaruCompanionShell(viewModel: MaruViewModel) {
         viewModel.beginPoiseZipImport("Importing Poise ZIP…")
         coroutineScope.launch(kotlinx.coroutines.Dispatchers.IO) {
             runCatching {
-                val displayName = runCatching {
-                    context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
-                        ?.use { cursor ->
-                            if (cursor.moveToFirst()) cursor.getString(0) else null
-                        }
-                }.getOrNull().orEmpty()
-                val input = context.contentResolver.openInputStream(uri)
-                    ?: error("Could not open selected Poise ZIP.")
-                val bytes = input.use { stream ->
-                    val buffer = java.io.ByteArrayOutputStream()
-                    val chunk = ByteArray(16 * 1024)
-                    var total = 0
-                    while (true) {
-                        val read = stream.read(chunk)
-                        if (read <= 0) break
-                        total += read
-                        require(total <= PoiseZipImporter.MAX_ZIP_BYTES) {
-                            "Selected ZIP exceeds the 10 MB safety limit."
-                        }
-                        buffer.write(chunk, 0, read)
-                    }
-                    buffer.toByteArray()
-                }
-                bytes to displayName
+                readBoundedZipFromUri(uri, PoiseZipImporter.MAX_ZIP_BYTES, "Poise")
             }.onSuccess { (bytes, displayName) ->
                 viewModel.previewPoiseZipImport(bytes, displayName)
             }.onFailure { err ->
@@ -358,14 +370,28 @@ internal fun MaruCompanionShell(viewModel: MaruViewModel) {
         }
     }
     val launchImportPoiseZip = {
-        importPoiseZipLauncher.launch(
-            arrayOf(
-                "application/zip",
-                "application/x-zip-compressed",
-                "application/octet-stream",
-                "*/*"
-            )
-        )
+        importPoiseZipLauncher.launch(zipPickerMimeTypes)
+    }
+
+    val importAttuneZipLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        viewModel.beginAttuneZipImport("Importing Attune ZIP…")
+        coroutineScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching {
+                readBoundedZipFromUri(uri, AttuneZipImporter.MAX_ZIP_BYTES, "Attune")
+            }.onSuccess { (bytes, displayName) ->
+                viewModel.previewAttuneZipImport(bytes, displayName)
+            }.onFailure { err ->
+                viewModel.setAttuneImportError(
+                    err.localizedMessage ?: "Could not read selected Attune ZIP."
+                )
+            }
+        }
+    }
+    val launchImportAttuneZip = {
+        importAttuneZipLauncher.launch(zipPickerMimeTypes)
     }
     val openCharacters = {
         if (uiState.selectedTab != MaruTab.ARMORY) returnTab = uiState.selectedTab
@@ -534,6 +560,7 @@ internal fun MaruCompanionShell(viewModel: MaruViewModel) {
                                                 onRecordMaruGreeting = viewModel::recordMaruGreetingVisible,
                                                 onLoadItemPriceHistory = viewModel::loadItemPriceHistory,
                                                 onLinkLuaFiles = { linkedLuaFilesLauncher.launch(arrayOf("*/*")) },
+                                                onImportAttuneZip = launchImportAttuneZip,
                                                 nowMs = campfireNowMs,
                                                 listState = campfireListState
                                             )
@@ -939,7 +966,15 @@ internal fun MaruCompanionShell(viewModel: MaruViewModel) {
                         uiState.activeCharacter?.let { viewModel.setPoiseScaleKey(it.id, scaleKey) }
                     },
                     onClearPoiseImportError = viewModel::clearPoiseImportError,
-                    onClearPoiseImportStatus = viewModel::clearPoiseImportStatus
+                    onClearPoiseImportStatus = viewModel::clearPoiseImportStatus,
+                    attunePackage = uiState.attunePackage,
+                    attuneImportState = uiState.attuneImportState,
+                    attuneImportStatus = uiState.attuneImportStatus,
+                    attuneImportError = uiState.attuneImportError,
+                    isImportingAttuneZip = uiState.isImportingAttuneZip,
+                    onImportAttuneZip = launchImportAttuneZip,
+                    onClearAttuneImportError = viewModel::clearAttuneImportError,
+                    onClearAttuneImportStatus = viewModel::clearAttuneImportStatus
                 )
             }
 
@@ -1077,6 +1112,128 @@ internal fun MaruCompanionShell(viewModel: MaruViewModel) {
                             modifier = Modifier
                                 .heightIn(min = 48.dp)
                                 .testTag("poise_import_confirm_cancel")
+                        ) {
+                            Text("Cancel")
+                        }
+                    }
+                )
+            }
+
+            uiState.pendingAttuneImport?.let { pending ->
+                val diff = pending.diff
+                val isUpdate = diff.previousVersion != null
+                AlertDialog(
+                    onDismissRequest = viewModel::dismissPendingAttuneImport,
+                    modifier = Modifier.testTag("attune_import_confirm_dialog"),
+                    title = {
+                        Text(
+                            text = if (isUpdate) "Update Attune definitions?" else "Import Attune definitions?",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                    },
+                    text = {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = if (isUpdate) {
+                                    "Version: v${diff.previousVersion} → v${diff.incomingVersion}\n" +
+                                        "Chain: ${pending.incomingPackage.chain.chainName} (Lv ${pending.incomingPackage.chain.minLevel}+)\n" +
+                                        "Verified steps: ${pending.incomingPackage.actionableStepCount}"
+                                } else {
+                                    "Version: v${diff.incomingVersion}\n" +
+                                        "Chain: ${pending.incomingPackage.chain.chainName} (Lv ${pending.incomingPackage.chain.minLevel}+)\n" +
+                                        "Verified steps: ${pending.incomingPackage.actionableStepCount}"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            if (pending.sourceFileName.isNotBlank()) {
+                                Text(
+                                    text = "File: ${pending.sourceFileName}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            if (isUpdate) {
+                                HorizontalDivider(color = MaterialTheme.maruColors.cardBorder)
+                                if (!diff.hasDefinitionChanges) {
+                                    Text(
+                                        text = "No chain definition changes detected compared to your current Attune definitions.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                } else {
+                                    if (diff.chainNameChanged) {
+                                        Text(
+                                            text = "• Chain name: ${diff.previousChainName} → ${diff.incomingChainName}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    if (diff.minLevelChanged) {
+                                        Text(
+                                            text = "• Minimum level: Lv ${diff.previousMinLevel} → Lv ${diff.incomingMinLevel}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    if (diff.stepChanges.isNotEmpty()) {
+                                        Text(
+                                            text = "Changed steps (${diff.stepChanges.size}):",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                        diff.stepChanges.take(12).forEach { stepDiff ->
+                                            Text(
+                                                text = "• ${stepDiff.summary}",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        if (diff.stepChanges.size > 12) {
+                                            Text(
+                                                text = "+${diff.stepChanges.size - 12} more step changes",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+                                }
+                                Text(
+                                    text = "Your linked Attune.lua file, character progress, and survey timestamp will be kept untouched.",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            } else {
+                                Text(
+                                    text = "Only the validated chain definitions and addon version are saved on this phone. Your linked Attune.lua progress stays untouched.",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    },
+                    confirmButton = {
+                        Button(
+                            onClick = viewModel::confirmPendingAttuneImport,
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("attune_import_confirm_apply")
+                        ) {
+                            Text(if (isUpdate) "Apply update" else "Apply Attune definitions")
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(
+                            onClick = viewModel::dismissPendingAttuneImport,
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("attune_import_confirm_cancel")
                         ) {
                             Text("Cancel")
                         }

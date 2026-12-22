@@ -18,6 +18,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.FileUpload
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
@@ -161,11 +162,32 @@ fun CampfireAttuneCard(
                         modifier = Modifier.testTag("campfire_attune_survey_age")
                     )
                     Text(
-                        text = "SavedVariables synced (${evaluation.completedStepCount} completed steps recorded). Attach your Forever Attune addon data file (Attune_Data.lua) to verify quest names and prerequisites.",
+                        text = "SavedVariables synced (${evaluation.completedStepCount} completed steps recorded). Import the Attune Forever ZIP in Settings to enable Blackrock Depths Key quest steps.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.testTag("campfire_attune_awaiting_definitions")
                     )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        TextButton(
+                            onClick = onOpenBreakdown,
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("campfire_attune_open_status")
+                        ) {
+                            Text("Attune status")
+                            Spacer(modifier = Modifier.width(2.dp))
+                            Icon(
+                                imageVector = Icons.Rounded.ChevronRight,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
                 }
 
                 is AttuneCampfireEvaluation.VerifiedStepAvailable -> {
@@ -261,8 +283,9 @@ fun CampfireAttuneCard(
                             }
                         }
                     } else {
+                        val nextActionLine = formatAttuneStepHeadline("Next", evaluation.nextStep.questTitle, evaluation.nextStep.actionSummary)
                         Text(
-                            text = "Next: ${evaluation.nextStep.questTitle} — ${evaluation.nextStep.actionSummary}",
+                            text = nextActionLine,
                             style = MaterialTheme.typography.bodyMedium,
                             fontWeight = FontWeight.Medium,
                             color = MaterialTheme.colorScheme.onSurface,
@@ -375,7 +398,7 @@ fun CampfireAttuneBreakdownSheet(
                             color = MaterialTheme.maruColors.volatilityAmber
                         )
                         Text(
-                            text = "Last known step: ${evaluation.nextStep.questTitle} — ${evaluation.nextStep.actionSummary}. Refresh Attune.lua to confirm whether this is still current.",
+                            text = "${formatAttuneStepHeadline("Last known step", evaluation.nextStep.questTitle, evaluation.nextStep.actionSummary)}. Refresh Attune.lua to confirm whether this is still current.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.testTag("campfire_attune_sheet_last_known_step")
@@ -521,6 +544,117 @@ private fun AttuneStepBreakdownRow(
                     )
                 }
             }
+        }
+    }
+}
+
+private fun formatAttuneStepHeadline(prefix: String, title: String, actionSummary: String): String {
+    val cleanTitle = title.trim()
+    val cleanAction = actionSummary.trim()
+    return if (cleanTitle.isEmpty() || cleanAction.contains(cleanTitle, ignoreCase = true)) {
+        "$prefix: $cleanAction"
+    } else {
+        "$prefix: $cleanTitle — $cleanAction"
+    }
+}
+
+/**
+ * Status sheet shown when Attune.lua progress is linked before the user has imported a Forever
+ * Attune ZIP in Settings. Offers a direct shortcut to import the ZIP without leaving Campfire.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun CampfireAttuneStatusSheet(
+    evaluation: AttuneCampfireEvaluation.AwaitingVerifiedDefinitions,
+    onDismiss: () -> Unit,
+    onImportAttuneZip: (() -> Unit)?,
+    onSync: () -> Unit,
+    busySyncing: Boolean
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = MaterialTheme.colorScheme.surface
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 8.dp)
+                .testTag("campfire_attune_status_sheet"),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = "Attune status · ${evaluation.characterName}",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.testTag("campfire_attune_status_sheet_title")
+                )
+                Text(
+                    text = buildString {
+                        if (evaluation.isStale) append("Stale · ")
+                        append(evaluation.surveyAgeLabel)
+                        append(" · ${evaluation.completedStepCount} completed steps recorded")
+                        evaluation.addonVersion?.takeIf { it.isNotBlank() }?.let { append(" · save v$it") }
+                    },
+                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = maruTabularFontFamily()),
+                    color = if (evaluation.isStale) {
+                        MaterialTheme.maruColors.volatilityAmber
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    }
+                )
+            }
+
+            Text(
+                text = "Your Attune.lua progress is linked and saved locally. Import the official CurseForge Attune Forever ZIP (e.g. Attune-Forever-v16001-52.zip) to verify Blackrock Depths Key quest names, level gates, and prerequisites. Importing definitions never clears your linked progress.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            if (onImportAttuneZip != null) {
+                OutlinedButton(
+                    onClick = {
+                        onDismiss()
+                        onImportAttuneZip()
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("campfire_attune_import_zip_shortcut")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.FileUpload,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Import Attune ZIP")
+                }
+            }
+
+            TextButton(
+                onClick = onSync,
+                enabled = !busySyncing,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .testTag("campfire_attune_status_refresh_btn")
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Refresh,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(if (busySyncing) "Syncing…" else "Refresh Linked Lua Files")
+            }
+
+            Spacer(modifier = Modifier.size(8.dp))
         }
     }
 }

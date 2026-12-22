@@ -2,13 +2,15 @@ package com.example.data
 
 import com.example.domain.WowClass
 import com.example.domain.WowFaction
+import com.example.domain.WowRegion
 
 /**
  * Single character entry extracted from `Attune_DB.toons` in `Attune.lua` SavedVariables.
  *
- * `Attune_DB.toons` is keyed by character name only (no realm or region field is stored).
- * Step keys inside [doneSteps] and [nextSteps] are opaque numeric `"<chainId>-<stepId>"` pairs
- * that require verified Attune addon definitions before titles, level/faction gates, or
+ * `Attune_DB.toons` is typically keyed by character name only (no realm or region field is stored
+ * in standard Forever 16001-52 saves, though optional `realm`, `region`, or `"Name-Realm"` keys are
+ * preserved when present). Step keys inside [doneSteps] and [nextSteps] are opaque `"<chainId>-<stepId>"`
+ * pairs that require verified Attune addon definitions before titles, level/faction gates, or
  * prerequisites can be trusted.
  */
 data class AttuneToonRecord(
@@ -21,6 +23,8 @@ data class AttuneToonRecord(
     val faction: WowFaction? = null,
     val rawFaction: String? = null,
     val race: String = "",
+    val realm: String? = null,
+    val region: WowRegion? = null,
     val ownerRaw: Int? = null,
     val surveyEpochSec: Long = 0L,
     val addonVersion: String = "",
@@ -103,7 +107,8 @@ object AttuneLuaParser {
         toonsTable.entries().forEach { (toonKey, toonVal) ->
             val tableKey = toonKey.toString().trim()
             val toonTable = toonVal as? LuaValue.Table ?: return@forEach
-            val name = toonTable.string("name")?.trim()?.takeIf { it.isNotEmpty() } ?: tableKey
+            val (keyName, keyRealm) = SavedVariablesIdentity.splitCharacterRealmKey(tableKey)
+            val name = toonTable.string("name")?.trim()?.takeIf { it.isNotEmpty() } ?: keyName
             if (name.isBlank()) return@forEach
 
             val guild = toonTable.string("guild")?.trim().orEmpty()
@@ -113,6 +118,9 @@ object AttuneLuaParser {
             val rawFaction = toonTable.string("faction")?.trim()?.takeIf { it.isNotEmpty() }
             val faction = SavedVariablesIdentity.parseFactionOrNull(rawFaction)
             val race = toonTable.string("race")?.trim().orEmpty()
+            val realm = toonTable.string("realm")?.trim()?.takeIf { it.isNotEmpty() } ?: keyRealm
+            val region = SavedVariablesIdentity.parseRegionOrNull(toonTable.string("region"))
+                ?: inferRegionFromRealm(realm)
             val ownerRaw = toonTable.int("owner")
             val surveyEpochSec = toonTable.long("survey")?.takeIf { it > 0L } ?: 0L
             val toonVersion = toonTable.string("version")?.trim().orEmpty()
@@ -129,7 +137,7 @@ object AttuneLuaParser {
             val doneSteps = linkedSetOf<String>()
             toonTable.table("done")?.entries()?.forEach { (k, v) ->
                 val stepKey = k.toString().trim()
-                if (stepKey.isNotEmpty() && isLuaTruthyFlag(v)) {
+                if (stepKey.isNotEmpty() && isRecordedFlag(v)) {
                     doneSteps += stepKey
                 }
             }
@@ -137,7 +145,7 @@ object AttuneLuaParser {
             val nextSteps = linkedSetOf<String>()
             toonTable.table("next")?.entries()?.forEach { (k, v) ->
                 val stepKey = k.toString().trim()
-                if (stepKey.isNotEmpty() && isLuaTruthyFlag(v)) {
+                if (stepKey.isNotEmpty() && isRecordedFlag(v)) {
                     nextSteps += stepKey
                 }
             }
@@ -145,7 +153,7 @@ object AttuneLuaParser {
             val skippedChains = linkedSetOf<String>()
             toonTable.table("skip")?.entries()?.forEach { (k, v) ->
                 val chainId = k.toString().trim()
-                if (chainId.isNotEmpty() && isLuaTruthyFlag(v)) {
+                if (chainId.isNotEmpty() && isRecordedFlag(v)) {
                     skippedChains += chainId
                 }
             }
@@ -160,6 +168,8 @@ object AttuneLuaParser {
                 faction = faction,
                 rawFaction = rawFaction,
                 race = race,
+                realm = realm,
+                region = region,
                 ownerRaw = ownerRaw,
                 surveyEpochSec = surveyEpochSec,
                 addonVersion = toonVersion,
@@ -178,10 +188,19 @@ object AttuneLuaParser {
         )
     }
 
-    private fun isLuaTruthyFlag(value: LuaValue): Boolean = when (value) {
+    private fun inferRegionFromRealm(realm: String?): WowRegion? {
+        val raw = realm?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        return when {
+            Regex("""\bEU\d*\b""", RegexOption.IGNORE_CASE).containsMatchIn(raw) -> WowRegion.EU
+            Regex("""\bUS\d*\b""", RegexOption.IGNORE_CASE).containsMatchIn(raw) -> WowRegion.US
+            else -> null
+        }
+    }
+
+    private fun isRecordedFlag(value: LuaValue): Boolean = when (value) {
         is LuaValue.Bool -> value.value
-        is LuaValue.Num -> value.value != 0.0
-        is LuaValue.Str -> value.value.equals("true", ignoreCase = true) || value.value == "1"
+        is LuaValue.Num -> value.value == 1.0
+        is LuaValue.Str -> value.value.equals("true", ignoreCase = true) || value.value.trim() == "1"
         LuaValue.Nil, is LuaValue.Table -> false
     }
 }

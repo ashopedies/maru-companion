@@ -158,6 +158,7 @@ import com.example.ui.MaruTab
 import com.example.ui.MaruUiState
 import com.example.ui.components.CampfireAttuneBreakdownSheet
 import com.example.ui.components.CampfireAttuneCard
+import com.example.ui.components.CampfireAttuneStatusSheet
 import com.example.ui.components.CampfireHearthPropTouchLayer
 import com.example.ui.components.CampfireMaruMood
 import com.example.ui.components.ChronicleBadgeCornerRadius
@@ -296,12 +297,13 @@ fun CampfireScreen(
     onRecordMaruGreeting: (CampfirePinnedGreeting, Long) -> Unit = { _, _ -> },
     onLoadItemPriceHistory: (suspend (Int) -> com.example.domain.ItemPriceHistoryRecord?)? = null,
     onLinkLuaFiles: (() -> Unit)? = null,
+    onImportAttuneZip: (() -> Unit)? = null,
     initialPrompt: CampfirePromptMode? = null,
     reducedMotionOverride: Boolean? = null,
     isOfflineOverride: Boolean? = null,
     initialBlinkPreview: Boolean = false,
     nowMs: Long? = null,
-    attuneChainDefinition: AttuneChainDefinition? = AttuneForeverCatalog.verifiedChain,
+    attuneChainDefinition: AttuneChainDefinition? = null,
     listState: androidx.compose.foundation.lazy.LazyListState = androidx.compose.foundation.lazy.rememberLazyListState()
 ) {
     val context = LocalContext.current
@@ -612,11 +614,12 @@ fun CampfireScreen(
     }
     var sketchbookOpen by remember(activeHero?.id) { mutableStateOf(false) }
     var attuneBreakdownOpen by remember(activeHero?.id) { mutableStateOf(false) }
-    val attuneEvaluation = remember(uiState.attuneSnapshot, activeHero, attuneChainDefinition, currentNowMs) {
+    val resolvedAttuneChain = attuneChainDefinition ?: uiState.attunePackage?.chain ?: AttuneForeverCatalog.verifiedChain
+    val attuneEvaluation = remember(uiState.attuneSnapshot, activeHero, resolvedAttuneChain, currentNowMs) {
         AttuneCampfirePlanner.evaluate(
             snapshot = uiState.attuneSnapshot,
             character = activeHero,
-            chainDefinition = attuneChainDefinition,
+            chainDefinition = resolvedAttuneChain,
             nowMs = currentNowMs
         )
     }
@@ -794,10 +797,19 @@ fun CampfireScreen(
     }
 
     val verifiedAttuneEval = attuneEvaluation as? AttuneCampfireEvaluation.VerifiedStepAvailable
+    val awaitingAttuneEval = attuneEvaluation as? AttuneCampfireEvaluation.AwaitingVerifiedDefinitions
     if (attuneBreakdownOpen && verifiedAttuneEval != null) {
         CampfireAttuneBreakdownSheet(
             evaluation = verifiedAttuneEval,
             onDismiss = { attuneBreakdownOpen = false },
+            onSync = onSync,
+            busySyncing = busySyncing
+        )
+    } else if (attuneBreakdownOpen && awaitingAttuneEval != null) {
+        CampfireAttuneStatusSheet(
+            evaluation = awaitingAttuneEval,
+            onDismiss = { attuneBreakdownOpen = false },
+            onImportAttuneZip = onImportAttuneZip,
             onSync = onSync,
             busySyncing = busySyncing
         )

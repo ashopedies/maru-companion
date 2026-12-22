@@ -3,6 +3,8 @@ package com.example.ui
 import com.example.data.ArmoryCharacterSearchCandidate
 import com.example.data.ArmoryGuildSearchCandidate
 import com.example.data.ArmoryProfilePreview
+import com.example.data.AttuneDefinitionPackage
+import com.example.data.AttunePackageDiff
 import com.example.data.CampfireSync
 import com.example.data.CloudBackupMetadata
 import com.example.data.FollowedGuildRecord
@@ -66,6 +68,19 @@ sealed class PoiseImportState {
     data class Importing(val message: String = "Importing Poise ZIP…") : PoiseImportState()
     data class Success(val summary: String) : PoiseImportState()
     data class Error(val message: String) : PoiseImportState()
+}
+
+data class PendingAttuneImport(
+    val incomingPackage: AttuneDefinitionPackage,
+    val diff: AttunePackageDiff,
+    val sourceFileName: String
+)
+
+sealed class AttuneImportState {
+    data object Idle : AttuneImportState()
+    data class Importing(val message: String = "Importing Attune ZIP…") : AttuneImportState()
+    data class Success(val summary: String) : AttuneImportState()
+    data class Error(val message: String) : AttuneImportState()
 }
 
 data class MaruUiState(
@@ -139,6 +154,12 @@ data class MaruUiState(
     val activeSyndicatorSnapshot: SyndicatorCharacterSnapshot? = null,
     val journalatorStatsSnapshot: JournalatorStatsSnapshot? = null,
     val attuneSnapshot: com.example.data.AttuneSnapshot? = null,
+    val attunePackage: AttuneDefinitionPackage? = null,
+    val pendingAttuneImport: PendingAttuneImport? = null,
+    val attuneImportState: AttuneImportState = AttuneImportState.Idle,
+    val attuneImportStatus: String? = null,
+    val attuneImportError: String? = null,
+    val isImportingAttuneZip: Boolean = false,
     val ahUpgradeScan: com.example.data.UpgradeScanResult? = null,
     val isAhUpgradeScanFromFullIndex: Boolean = false,
     val isScanningAhUpgrades: Boolean = false,

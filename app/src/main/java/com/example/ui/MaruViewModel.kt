@@ -440,6 +440,13 @@ class MaruViewModel(
             pendingCraftJump = local.pendingCraftJump,
             isSyncingLinkedLuaFiles = local.isSyncingLinkedLuaFiles,
             linkedLuaSyncSummary = local.linkedLuaSyncSummary,
+            pendingAttuneImport = local.pendingAttuneImport,
+            attuneImportState = local.attuneImportState,
+            attuneImportStatus = (local.attuneImportState as? AttuneImportState.Success)?.summary,
+            attuneImportError = local.attuneImportError
+                ?: (local.attuneImportState as? AttuneImportState.Error)?.message,
+            isImportingAttuneZip = local.isImportingAttuneZip ||
+                local.attuneImportState is AttuneImportState.Importing,
             statusMessage = local.statusMessage,
             errorBanner = local.errorBanner ?: repoError
         )
@@ -652,6 +659,7 @@ class MaruViewModel(
             activeSyndicatorSnapshot = activeChar?.id?.let { personal.syndicatorSnapshots[it] },
             journalatorStatsSnapshot = personal.journalatorStatsSnapshot,
             attuneSnapshot = personal.attuneSnapshot,
+            attunePackage = personal.attunePackage,
             marketRadarPrefs = personal.marketRadar,
             watchedItems = personal.watchedItems,
             poisePackage = personal.poisePackage,
@@ -821,6 +829,7 @@ class MaruViewModel(
                 linkedLuaFiles = personalStore.state.value.linkedLuaFiles,
                 journalatorStatsSnapshot = personalStore.state.value.journalatorStatsSnapshot,
                 attuneSnapshot = personalStore.state.value.attuneSnapshot,
+                attunePackage = personalStore.state.value.attunePackage,
                 marketRadarPrefs = personalStore.state.value.marketRadar,
                 watchedItems = personalStore.state.value.watchedItems,
                 poisePackage = personalStore.state.value.poisePackage
@@ -1055,6 +1064,22 @@ class MaruViewModel(
 
     fun setPoiseScaleKey(characterId: String, scaleKey: String?) =
         gearSimController.setPoiseScaleKey(characterId, scaleKey)
+
+    fun beginAttuneZipImport(message: String = "Importing Attune ZIP…") =
+        goldController.beginAttuneZipImport(message)
+
+    fun previewAttuneZipImport(zipBytes: ByteArray, sourceFileName: String) =
+        goldController.previewAttuneZipImport(zipBytes, sourceFileName)
+
+    fun confirmPendingAttuneImport() = goldController.confirmPendingAttuneImport()
+
+    fun dismissPendingAttuneImport() = goldController.dismissPendingAttuneImport()
+
+    fun setAttuneImportError(message: String) = goldController.setAttuneImportError(message)
+
+    fun clearAttuneImportError() = goldController.clearAttuneImportError()
+
+    fun clearAttuneImportStatus() = goldController.clearAttuneImportStatus()
 
     // -------------------------------------------------------------------------
     // Armory & Character Roster Delegation
