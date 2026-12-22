@@ -26,6 +26,7 @@ import com.example.ui.GuildmateInspectionState
 import com.example.ui.MaruTab
 import com.example.ui.MaruUiState
 import com.example.ui.PendingPoiseImport
+import com.example.ui.PoiseImportState
 
 internal data class LocalWorkspaceState(
     val syncingKeys: Set<String> = emptySet(),
@@ -79,6 +80,8 @@ internal data class AhUpgradeScanState(
     val lastUpgradeItemIdsByCharId: Map<String, Set<Int>> = emptyMap(),
     val latestNewUpgradeMsByCharId: Map<String, Long> = emptyMap(),
     val pendingPoiseImport: PendingPoiseImport? = null,
+    val poiseImportState: PoiseImportState = PoiseImportState.Idle,
+    val pendingAppliedPoiseSuccessMessage: String? = null,
     val poiseImportError: String? = null,
     val isImportingPoiseZip: Boolean = false
 )

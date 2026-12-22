@@ -23,6 +23,7 @@ import com.example.domain.SimConfig
 import com.example.domain.UpgradeActivity
 import com.example.ui.MaruUiState
 import com.example.ui.PendingPoiseImport
+import com.example.ui.PoiseImportState
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -198,12 +199,20 @@ internal class GearSimController(
                     } else {
                         current.latestNewUpgradeMsByCharId
                     }
+                    val completedPoiseSuccess = current.pendingAppliedPoiseSuccessMessage
                     current.copy(
                         scansByKey = nextScans,
                         scanningKey = if (current.scanningKey == key) null else current.scanningKey,
                         errorByKey = current.errorByKey - key - resolvedKey,
                         lastUpgradeItemIdsByCharId = nextLastIds,
-                        latestNewUpgradeMsByCharId = nextNewUpgradeMs
+                        latestNewUpgradeMsByCharId = nextNewUpgradeMs,
+                        isImportingPoiseZip = if (completedPoiseSuccess != null) false else current.isImportingPoiseZip,
+                        poiseImportState = if (completedPoiseSuccess != null) {
+                            PoiseImportState.Success(completedPoiseSuccess)
+                        } else {
+                            current.poiseImportState
+                        },
+                        pendingAppliedPoiseSuccessMessage = null
                     )
                 }
             } catch (e: CancellationException) {
@@ -218,22 +227,46 @@ internal class GearSimController(
                     activePoiseSelection
                 )
                 ahUpgradeScanFlow.update { current ->
+                    val completedPoiseSuccess = current.pendingAppliedPoiseSuccessMessage
                     current.copy(
                         scanningKey = if (current.scanningKey == key) null else current.scanningKey,
                         errorByKey = if (refresh) {
                             current.errorByKey + (resolvedKey to (e.localizedMessage ?: "Scan unavailable"))
                         } else {
                             current.errorByKey
-                        }
+                        },
+                        isImportingPoiseZip = if (completedPoiseSuccess != null) false else current.isImportingPoiseZip,
+                        poiseImportState = if (completedPoiseSuccess != null) {
+                            PoiseImportState.Success(completedPoiseSuccess)
+                        } else {
+                            current.poiseImportState
+                        },
+                        pendingAppliedPoiseSuccessMessage = null
                     )
                 }
             }
         }
     }
 
+    fun beginPoiseZipImport(message: String = "Importing Poise ZIP…") {
+        ahUpgradeScanFlow.update {
+            it.copy(
+                isImportingPoiseZip = true,
+                poiseImportError = null,
+                pendingAppliedPoiseSuccessMessage = null,
+                poiseImportState = PoiseImportState.Importing(message)
+            )
+        }
+    }
+
     fun previewPoiseZipImport(zipBytes: ByteArray, sourceFileName: String) {
         ahUpgradeScanFlow.update {
-            it.copy(isImportingPoiseZip = true, poiseImportError = null)
+            it.copy(
+                isImportingPoiseZip = true,
+                poiseImportError = null,
+                pendingAppliedPoiseSuccessMessage = null,
+                poiseImportState = PoiseImportState.Importing("Parsing Poise scales…")
+            )
         }
         val parsed = PoiseZipImporter.importFromBytes(
             zipBytes = zipBytes,
@@ -247,7 +280,9 @@ internal class GearSimController(
                     it.copy(
                         isImportingPoiseZip = false,
                         pendingPoiseImport = null,
-                        poiseImportError = parsed.message
+                        pendingAppliedPoiseSuccessMessage = null,
+                        poiseImportError = parsed.message,
+                        poiseImportState = PoiseImportState.Error(parsed.message)
                     )
                 }
             }
@@ -258,6 +293,8 @@ internal class GearSimController(
                     it.copy(
                         isImportingPoiseZip = false,
                         poiseImportError = null,
+                        pendingAppliedPoiseSuccessMessage = null,
+                        poiseImportState = PoiseImportState.Idle,
                         pendingPoiseImport = PendingPoiseImport(
                             incomingPackage = parsed.pkg,
                             diff = diff,
@@ -303,27 +340,69 @@ internal class GearSimController(
         // Update scoring profile keys on existing sync records without manufacturing gear milestones.
         refreshAllSyncScoringProfileKeys()
 
+        val successSummary = "Imported Poise v${incoming.addonVersion} · Defaults rev ${incoming.defaultsRevision}"
+        val activeChar = uiStateProvider().activeCharacter
+        val willRecalculate = activeChar != null && (upgradeScanner != null || upgradeScanRunner != null)
+
         // Invalidate cached AH upgrade scans so Gear and Campfire immediately use the updated weights.
         ahUpgradeScanFlow.update {
             it.copy(
                 scansByKey = emptyMap(),
                 errorByKey = emptyMap(),
                 pendingPoiseImport = null,
-                poiseImportError = null
+                poiseImportError = null,
+                isImportingPoiseZip = willRecalculate,
+                poiseImportState = if (willRecalculate) {
+                    PoiseImportState.Importing("Parsing scales & recalculating…")
+                } else {
+                    PoiseImportState.Success(successSummary)
+                },
+                pendingAppliedPoiseSuccessMessage = if (willRecalculate) successSummary else null
             )
         }
-        val activeChar = uiStateProvider().activeCharacter
-        if (activeChar != null && (upgradeScanner != null || upgradeScanRunner != null)) {
+        if (willRecalculate) {
             scanAhUpgrades(refresh = false)
         }
     }
 
     fun dismissPendingPoiseImport() {
-        ahUpgradeScanFlow.update { it.copy(pendingPoiseImport = null) }
+        ahUpgradeScanFlow.update {
+            it.copy(
+                pendingPoiseImport = null,
+                isImportingPoiseZip = false,
+                pendingAppliedPoiseSuccessMessage = null,
+                poiseImportState = if (it.poiseImportState is PoiseImportState.Importing) {
+                    PoiseImportState.Idle
+                } else {
+                    it.poiseImportState
+                }
+            )
+        }
     }
 
     fun clearPoiseImportError() {
-        ahUpgradeScanFlow.update { it.copy(poiseImportError = null) }
+        ahUpgradeScanFlow.update {
+            it.copy(
+                poiseImportError = null,
+                poiseImportState = if (it.poiseImportState is PoiseImportState.Error) {
+                    PoiseImportState.Idle
+                } else {
+                    it.poiseImportState
+                }
+            )
+        }
+    }
+
+    fun clearPoiseImportStatus() {
+        ahUpgradeScanFlow.update {
+            it.copy(
+                poiseImportState = if (it.poiseImportState is PoiseImportState.Success) {
+                    PoiseImportState.Idle
+                } else {
+                    it.poiseImportState
+                }
+            )
+        }
     }
 
     fun setPoiseImportError(message: String) {
@@ -331,7 +410,9 @@ internal class GearSimController(
             it.copy(
                 isImportingPoiseZip = false,
                 pendingPoiseImport = null,
-                poiseImportError = message
+                pendingAppliedPoiseSuccessMessage = null,
+                poiseImportError = message,
+                poiseImportState = PoiseImportState.Error(message)
             )
         }
     }
@@ -339,7 +420,9 @@ internal class GearSimController(
     fun setUsePoiseWeights(characterId: String, enabled: Boolean) {
         if (characterId.isBlank()) return
         val pkg = personalStore.state.value.poisePackage
-        val effectiveEnabled = enabled && pkg != null
+        val hero = uiStateProvider().characters.firstOrNull { it.id == characterId }
+        val hasScalesForClass = pkg != null && (hero == null || pkg.scalesFor(hero.wowClass).isNotEmpty())
+        val effectiveEnabled = enabled && hasScalesForClass
         val current = personalStore.state.value.poiseSelectionFor(characterId)
         val updated = current.copy(usePoiseWeights = effectiveEnabled)
         personalStore.setCharacterPoiseSelection(characterId, updated)

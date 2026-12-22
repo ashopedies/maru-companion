@@ -751,8 +751,12 @@ class MaruViewModel(
             isScanningAhUpgrades = scanKey != null && scanState.scanningKey == scanKey,
             ahUpgradeScanError = scanKey?.let { scanState.errorByKey[it] },
             pendingPoiseImport = scanState.pendingPoiseImport,
-            poiseImportError = scanState.poiseImportError,
-            isImportingPoiseZip = scanState.isImportingPoiseZip,
+            poiseImportState = scanState.poiseImportState,
+            poiseImportStatus = (scanState.poiseImportState as? PoiseImportState.Success)?.summary,
+            poiseImportError = scanState.poiseImportError
+                ?: (scanState.poiseImportState as? PoiseImportState.Error)?.message,
+            isImportingPoiseZip = scanState.isImportingPoiseZip ||
+                scanState.poiseImportState is PoiseImportState.Importing,
             campfireGearFinds = finds,
             activeCampfireFindIndex = clampedIndex,
             latestNewAhUpgradeMs = activeChar?.let { scanState.latestNewUpgradeMsByCharId[it.id] },
@@ -1027,6 +1031,9 @@ class MaruViewModel(
     fun setIgnoreRareTrinketsRingsRelicsForUpgradePrompts(enabled: Boolean) =
         gearSimController.setIgnoreRareTrinketsRingsRelicsForUpgradePrompts(enabled)
 
+    fun beginPoiseZipImport(message: String = "Importing Poise ZIP…") =
+        gearSimController.beginPoiseZipImport(message)
+
     fun previewPoiseZipImport(zipBytes: ByteArray, sourceFileName: String) =
         gearSimController.previewPoiseZipImport(zipBytes, sourceFileName)
 
@@ -1035,6 +1042,8 @@ class MaruViewModel(
     fun dismissPendingPoiseImport() = gearSimController.dismissPendingPoiseImport()
 
     fun clearPoiseImportError() = gearSimController.clearPoiseImportError()
+
+    fun clearPoiseImportStatus() = gearSimController.clearPoiseImportStatus()
 
     fun setPoiseImportError(message: String) = gearSimController.setPoiseImportError(message)
 

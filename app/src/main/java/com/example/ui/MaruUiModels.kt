@@ -61,6 +61,13 @@ data class PendingPoiseImport(
     val sourceFileName: String
 )
 
+sealed class PoiseImportState {
+    data object Idle : PoiseImportState()
+    data class Importing(val message: String = "Importing Poise ZIP…") : PoiseImportState()
+    data class Success(val summary: String) : PoiseImportState()
+    data class Error(val message: String) : PoiseImportState()
+}
+
 data class MaruUiState(
     val selectedTab: MaruTab = MaruTab.CAMPFIRE,
     val region: WowRegion = WowRegion.EU,
@@ -138,6 +145,8 @@ data class MaruUiState(
     val poisePackage: PoiseWeightPackage? = null,
     val activePoiseSelection: CharacterPoiseSelection = CharacterPoiseSelection(),
     val pendingPoiseImport: PendingPoiseImport? = null,
+    val poiseImportState: PoiseImportState = PoiseImportState.Idle,
+    val poiseImportStatus: String? = null,
     val poiseImportError: String? = null,
     val isImportingPoiseZip: Boolean = false,
     val ignoredFindItemIds: Set<Int> = emptySet(),

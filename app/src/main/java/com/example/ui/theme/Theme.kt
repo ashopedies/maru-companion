@@ -2,6 +2,8 @@ package com.example.ui.theme
 
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SwitchColors
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
@@ -373,3 +375,27 @@ fun MaruTheme(
 val MaterialTheme.maruColors: MaruExtendedColors
     @Composable
     get() = LocalMaruColors.current
+
+/**
+ * High-contrast Material 3 [SwitchColors] for both dark and light Maru themes.
+ * Keeps the thumb, track, and outline clearly distinguishable when unchecked,
+ * checked, or temporarily disabled (e.g., during Poise ZIP import).
+ */
+@Composable
+fun maruSwitchColors(): SwitchColors {
+    val scheme = MaterialTheme.colorScheme
+    return SwitchDefaults.colors(
+        checkedThumbColor = scheme.onPrimary,
+        checkedTrackColor = scheme.primary,
+        checkedBorderColor = scheme.primary,
+        uncheckedThumbColor = scheme.onSurfaceVariant,
+        uncheckedTrackColor = scheme.surfaceContainerLow,
+        uncheckedBorderColor = scheme.onSurfaceVariant.copy(alpha = 0.72f),
+        disabledCheckedThumbColor = scheme.onPrimary.copy(alpha = 0.78f),
+        disabledCheckedTrackColor = scheme.primary.copy(alpha = 0.45f),
+        disabledCheckedBorderColor = scheme.primary.copy(alpha = 0.45f),
+        disabledUncheckedThumbColor = scheme.onSurfaceVariant.copy(alpha = 0.68f),
+        disabledUncheckedTrackColor = scheme.surfaceContainerLow.copy(alpha = 0.72f),
+        disabledUncheckedBorderColor = scheme.onSurfaceVariant.copy(alpha = 0.50f)
+    )
+}

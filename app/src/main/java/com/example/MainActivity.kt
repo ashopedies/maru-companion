@@ -372,6 +372,7 @@ internal fun MaruCompanionShell(viewModel: MaruViewModel) {
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
+        viewModel.beginPoiseZipImport("Importing Poise ZIP…")
         coroutineScope.launch(kotlinx.coroutines.Dispatchers.IO) {
             runCatching {
                 val displayName = runCatching {
@@ -668,6 +669,7 @@ internal fun MaruCompanionShell(viewModel: MaruViewModel) {
                                                 uiState.activeCharacter?.let { viewModel.setPoiseScaleKey(it.id, scaleKey) }
                                             },
                                             onClearPoiseImportError = viewModel::clearPoiseImportError,
+                                            onClearPoiseImportStatus = viewModel::clearPoiseImportStatus,
                                             listState = simListState
                                         )
 
@@ -976,6 +978,8 @@ internal fun MaruCompanionShell(viewModel: MaruViewModel) {
                     onRemoveLinkedLuaFile = viewModel::removeLinkedLuaFile,
                     poisePackage = uiState.poisePackage,
                     activePoiseSelection = uiState.activePoiseSelection,
+                    poiseImportState = uiState.poiseImportState,
+                    poiseImportStatus = uiState.poiseImportStatus,
                     poiseImportError = uiState.poiseImportError,
                     isImportingPoiseZip = uiState.isImportingPoiseZip,
                     onImportPoiseZip = launchImportPoiseZip,
@@ -985,7 +989,8 @@ internal fun MaruCompanionShell(viewModel: MaruViewModel) {
                     onSetPoiseScaleKey = { scaleKey ->
                         uiState.activeCharacter?.let { viewModel.setPoiseScaleKey(it.id, scaleKey) }
                     },
-                    onClearPoiseImportError = viewModel::clearPoiseImportError
+                    onClearPoiseImportError = viewModel::clearPoiseImportError,
+                    onClearPoiseImportStatus = viewModel::clearPoiseImportStatus
                 )
             }
 

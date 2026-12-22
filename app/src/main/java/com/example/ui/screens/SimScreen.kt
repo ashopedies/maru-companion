@@ -38,6 +38,7 @@ import androidx.compose.material.icons.filled.FileUpload
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -92,6 +93,7 @@ import com.example.domain.GearUpgradeSortOrder
 import com.example.domain.GearUpgradeSourceFilter
 import com.example.domain.ItemDisplayResolver
 import com.example.domain.MakeGoldEngine
+import com.example.domain.PoiseWeightsResolver
 import com.example.domain.RandomSuffixResolver
 import com.example.domain.SimEngine
 import com.example.domain.UpgradeCandidateResult
@@ -99,6 +101,7 @@ import com.example.domain.formatGoldCompact
 import com.example.domain.formatRelativeAge
 import com.example.domain.gainPerGold
 import com.example.ui.MaruUiState
+import com.example.ui.PoiseImportState
 import com.example.ui.components.AnimatedRollUpMetricText
 import com.example.ui.components.CompactExternalLinkButton
 import com.example.ui.components.CompactStatCapsSummary
@@ -116,6 +119,7 @@ import com.example.ui.components.SpecMicroIcon
 import com.example.ui.components.buildUpgradeOfferSheetData
 import com.example.ui.components.rememberReducedMotion
 import com.example.ui.theme.maruColors
+import com.example.ui.theme.maruSwitchColors
 import com.example.ui.theme.maruTabularFontFamily
 import java.text.DateFormat
 import java.util.Date
@@ -136,6 +140,7 @@ fun SimScreen(
     onSetUsePoiseWeights: ((Boolean) -> Unit)? = null,
     onSetPoiseScaleKey: ((String?) -> Unit)? = null,
     onClearPoiseImportError: (() -> Unit)? = null,
+    onClearPoiseImportStatus: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
     listState: androidx.compose.foundation.lazy.LazyListState = androidx.compose.foundation.lazy.rememberLazyListState(),
     currentEpochDay: Long? = null,
@@ -1207,8 +1212,40 @@ fun SimScreen(
                         title = "How gear is scored",
                         subtitle = scoringHeaderSubtitle
                     )
+                    val importingState = uiState.poiseImportState as? PoiseImportState.Importing
+                    val isBusyImporting = uiState.isImportingPoiseZip || importingState != null
+                    val importingMessage = importingState?.message ?: "Importing Poise ZIP…"
+                    val successSummary = uiState.poiseImportStatus
+                        ?: (uiState.poiseImportState as? PoiseImportState.Success)?.summary
                     if (importedPoise != null && onSetUsePoiseWeights != null) {
                         val classScales = importedPoise.scalesFor(activeChar.wowClass)
+                        val hasClassScales = classScales.isNotEmpty()
+                        val isPoiseEffectivelyChecked = hasClassScales && uiState.activePoiseSelection.usePoiseWeights
+                        val resolvedPreviewScale = remember(
+                            importedPoise,
+                            activeChar,
+                            uiState.activePlayIntent,
+                            uiState.activePoiseSelection
+                        ) {
+                            PoiseWeightsResolver.resolveScaleForCharacter(
+                                pkg = importedPoise,
+                                hero = activeChar,
+                                intent = uiState.activePlayIntent,
+                                selection = uiState.activePoiseSelection
+                            )
+                        }
+                        val poiseStatusCaption = when {
+                            !hasClassScales ->
+                                "Unavailable for ${activeChar.wowClass.displayName} in Poise v${importedPoise.addonVersion} — using Maru weights."
+                            isPoiseEffectivelyChecked -> {
+                                val modeLabel = if (uiState.activePoiseSelection.selectedScaleKey.isNullOrBlank()) "Auto" else "Custom"
+                                "On for ${activeChar.name} · ${resolvedPreviewScale?.name ?: "Auto"} ($modeLabel)"
+                            }
+                            else -> {
+                                val previewName = resolvedPreviewScale?.name ?: classScales.first().name
+                                "Off for ${activeChar.name} (per-character) · ${classScales.size} ${activeChar.wowClass.displayName} scales ready ($previewName)"
+                            }
+                        }
                         Surface(
                             shape = RoundedCornerShape(12.dp),
                             color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
@@ -1231,7 +1268,8 @@ fun SimScreen(
                                     Column(
                                         modifier = Modifier
                                             .weight(1f)
-                                            .padding(end = 10.dp)
+                                            .padding(end = 10.dp),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp)
                                     ) {
                                         Text(
                                             text = "Poise weights",
@@ -1244,15 +1282,45 @@ fun SimScreen(
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
+                                        Text(
+                                            text = poiseStatusCaption,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = if (isPoiseEffectivelyChecked) {
+                                                MaterialTheme.colorScheme.primary
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurfaceVariant
+                                            },
+                                            modifier = Modifier.testTag("gear_poise_status_caption")
+                                        )
                                     }
                                     Switch(
-                                        checked = uiState.activePoiseSelection.usePoiseWeights,
+                                        checked = isPoiseEffectivelyChecked,
                                         onCheckedChange = onSetUsePoiseWeights,
+                                        enabled = !isBusyImporting && hasClassScales,
+                                        colors = maruSwitchColors(),
                                         modifier = Modifier.testTag("gear_switch_poise_weights")
                                     )
                                 }
-                                if (uiState.activePoiseSelection.usePoiseWeights &&
-                                    classScales.isNotEmpty() &&
+                                if (isBusyImporting) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("gear_poise_importing_indicator"),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(16.dp),
+                                            strokeWidth = 2.dp
+                                        )
+                                        Text(
+                                            text = importingMessage,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+                                }
+                                if (isPoiseEffectivelyChecked &&
                                     onSetPoiseScaleKey != null
                                 ) {
                                     val selectedKey = uiState.activePoiseSelection.selectedScaleKey
@@ -1263,6 +1331,7 @@ fun SimScreen(
                                         FilterChip(
                                             selected = selectedKey.isNullOrBlank(),
                                             onClick = { onSetPoiseScaleKey(null) },
+                                            enabled = !isBusyImporting,
                                             label = { Text("Auto") },
                                             modifier = Modifier.testTag("gear_poise_scale_auto")
                                         )
@@ -1270,6 +1339,7 @@ fun SimScreen(
                                             FilterChip(
                                                 selected = selectedKey.equals(scale.key, ignoreCase = true),
                                                 onClick = { onSetPoiseScaleKey(scale.key) },
+                                                enabled = !isBusyImporting,
                                                 label = { Text(scale.name) },
                                                 modifier = Modifier.testTag("gear_poise_scale_${scale.key}")
                                             )
@@ -1279,6 +1349,7 @@ fun SimScreen(
                                 if (onImportPoiseZip != null) {
                                     TextButton(
                                         onClick = onImportPoiseZip,
+                                        enabled = !isBusyImporting,
                                         modifier = Modifier
                                             .heightIn(min = 48.dp)
                                             .testTag("gear_import_poise_zip")
@@ -1297,18 +1368,67 @@ fun SimScreen(
                     } else if (onImportPoiseZip != null) {
                         OutlinedButton(
                             onClick = onImportPoiseZip,
+                            enabled = !isBusyImporting,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .heightIn(min = 48.dp)
                                 .testTag("gear_import_poise_zip")
                         ) {
-                            Icon(
-                                imageVector = Icons.Filled.FileUpload,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text("Import Poise ZIP")
+                            if (isBusyImporting) {
+                                Row(
+                                    modifier = Modifier.testTag("gear_poise_importing_indicator"),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(16.dp),
+                                        strokeWidth = 2.dp
+                                    )
+                                    Text(importingMessage)
+                                }
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Filled.FileUpload,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text("Import Poise ZIP")
+                            }
+                        }
+                    }
+                    if (!successSummary.isNullOrBlank() && !isBusyImporting) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("gear_poise_import_success")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = successSummary,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                if (onClearPoiseImportStatus != null) {
+                                    TextButton(
+                                        onClick = onClearPoiseImportStatus,
+                                        modifier = Modifier.heightIn(min = 48.dp)
+                                    ) {
+                                        Text("Dismiss")
+                                    }
+                                }
+                            }
                         }
                     }
                     if (!uiState.poiseImportError.isNullOrBlank()) {

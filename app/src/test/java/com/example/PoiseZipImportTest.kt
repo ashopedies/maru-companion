@@ -36,8 +36,37 @@ import com.example.domain.WowClass
 import com.example.domain.WowFaction
 import com.example.domain.WowRegion
 import com.example.domain.WowRuleset
-import com.example.ui.MaruViewModel
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performScrollToNode
 import androidx.lifecycle.ViewModelStore
+import com.example.data.UpgradeScanResult
+import com.example.ui.MaruUiState
+import com.example.ui.MaruViewModel
+import com.example.ui.PoiseImportState
+import com.example.ui.components.LocalMaruMascot
+import com.example.ui.components.MaruMascotContext
+import com.example.ui.screens.SimScreen
+import com.example.ui.theme.MaruTheme
+import com.example.ui.theme.maruSwitchColors
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
@@ -55,6 +84,7 @@ import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -64,9 +94,12 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34])
+@Config(sdk = [34], qualifiers = "w411dp-h891dp-xxhdpi")
 @OptIn(ExperimentalCoroutinesApi::class)
 class PoiseZipImportTest {
+
+    @get:Rule
+    val composeRule = createComposeRule()
 
     private class FakeMultiCharRepo(
         initialCharacters: List<ForeverCharacter>,
@@ -927,5 +960,401 @@ class PoiseZipImportTest {
             vmStore.clear()
             Dispatchers.resetMain()
         }
+    }
+
+    @Test
+    fun poiseZipImport_loadingStateTransitionsCleanly_throughReadingParsingRecalculatingAndSuccess() = runTest {
+        val dispatcher = UnconfinedTestDispatcher(testScheduler)
+        Dispatchers.setMain(dispatcher)
+        val vmStore = ViewModelStore()
+        try {
+            val shaman = makeShaman(id = "char_shaman", level = 52, spec = "Enhancement")
+            val repo = FakeMultiCharRepo(listOf(shaman), activeCharacterId = shaman.id)
+            val store = InMemoryPersonalStore()
+            val scanDeferred = CompletableDeferred<UpgradeScanResult?>()
+
+            val vm = MaruViewModel(
+                repository = repo,
+                marketClient = SaddlebagAndNewsClient(ioDispatcher = dispatcher),
+                personalStore = store,
+                autoFetchOnInit = false,
+                tickIntervalMs = 0L,
+                clockMillis = { 1_700_000_000_000L },
+                upgradeScanRunner = { _, _, _, _, _ -> scanDeferred.await() }
+            )
+            vmStore.put("vm", vm)
+            val collector = backgroundScope.launch(dispatcher) { vm.uiState.collect {} }
+            runCurrent()
+
+            assertEquals(PoiseImportState.Idle, vm.uiState.value.poiseImportState)
+            assertFalse(vm.uiState.value.isImportingPoiseZip)
+
+            // 1. Document picker starts reading ZIP -> immediately shows Importing state
+            vm.beginPoiseZipImport("Importing Poise ZIP…")
+            runCurrent()
+            assertTrue(vm.uiState.value.isImportingPoiseZip)
+            assertEquals(
+                PoiseImportState.Importing("Importing Poise ZIP…"),
+                vm.uiState.value.poiseImportState
+            )
+
+            // 2. Preview parsed -> returns to Idle while confirmation dialog is open
+            val validZip = buildValidPoiseZip(version = "1.12.1", revision = 4)
+            vm.previewPoiseZipImport(validZip, "Poise-1.12.1.zip")
+            runCurrent()
+            assertFalse(vm.uiState.value.isImportingPoiseZip)
+            assertEquals(PoiseImportState.Idle, vm.uiState.value.poiseImportState)
+            assertNotNull(vm.uiState.value.pendingPoiseImport)
+
+            // 3. Confirm import -> stays in Importing while recalculating AH upgrades
+            vm.confirmPendingPoiseImport()
+            runCurrent()
+            assertTrue(vm.uiState.value.isImportingPoiseZip)
+            assertEquals(
+                PoiseImportState.Importing("Parsing scales & recalculating…"),
+                vm.uiState.value.poiseImportState
+            )
+            assertNull(vm.uiState.value.pendingPoiseImport)
+
+            // 4. Recalculation completes -> transitions to Success and clears isImportingPoiseZip
+            scanDeferred.complete(null)
+            runCurrent()
+            assertFalse(vm.uiState.value.isImportingPoiseZip)
+            val expectedSummary = "Imported Poise v1.12.1 · Defaults rev 4"
+            assertEquals(PoiseImportState.Success(expectedSummary), vm.uiState.value.poiseImportState)
+            assertEquals(expectedSummary, vm.uiState.value.poiseImportStatus)
+
+            // Dismissing confirmation returns to Idle
+            vm.clearPoiseImportStatus()
+            runCurrent()
+            assertEquals(PoiseImportState.Idle, vm.uiState.value.poiseImportState)
+            assertNull(vm.uiState.value.poiseImportStatus)
+
+            // 5. Failed import transitions Importing -> Error while preserving working v1.12.1 profile
+            vm.beginPoiseZipImport("Importing Poise ZIP…")
+            runCurrent()
+            assertTrue(vm.uiState.value.isImportingPoiseZip)
+            vm.previewPoiseZipImport("corrupt-bytes".toByteArray(), "bad.zip")
+            runCurrent()
+            assertFalse(vm.uiState.value.isImportingPoiseZip)
+            assertTrue(vm.uiState.value.poiseImportState is PoiseImportState.Error)
+            assertNotNull(vm.uiState.value.poiseImportError)
+            assertEquals("1.12.1", vm.uiState.value.poisePackage?.addonVersion)
+
+            vm.clearPoiseImportError()
+            runCurrent()
+            assertEquals(PoiseImportState.Idle, vm.uiState.value.poiseImportState)
+            assertNull(vm.uiState.value.poiseImportError)
+
+            collector.cancel()
+        } finally {
+            vmStore.clear()
+            Dispatchers.resetMain()
+        }
+    }
+
+    @Test
+    fun gearScreenPoiseCard_disablesControlsWhileImporting_showsProgressAndConfirmation_andUsesDistinctDarkSwitchColors() {
+        val shaman = makeShaman(id = "char_shaman", level = 52, spec = "Enhancement")
+        val imported = (PoiseZipImporter.importFromBytes(
+            buildValidPoiseZip(version = "1.12.1", revision = 4),
+            sourceFileName = "Poise-1.12.1.zip"
+        ) as PoiseZipImportResult.Success).pkg
+
+        var importState by mutableStateOf<PoiseImportState>(PoiseImportState.Idle)
+        var isBusy by mutableStateOf(false)
+        var capturedDarkSwitchColors: androidx.compose.material3.SwitchColors? = null
+
+        composeRule.setContent {
+            MaruTheme(darkTheme = true, activeClass = WowClass.SHAMAN, useClassColor = false) {
+                capturedDarkSwitchColors = maruSwitchColors()
+                CompositionLocalProvider(LocalMaruMascot provides MaruMascotContext(WowClass.SHAMAN, true)) {
+                    Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+                        SimScreen(
+                            uiState = MaruUiState(
+                                activeCharacter = shaman,
+                                characters = listOf(shaman),
+                                poisePackage = imported,
+                                activePoiseSelection = CharacterPoiseSelection(
+                                    usePoiseWeights = false,
+                                    selectedScaleKey = null
+                                ),
+                                poiseImportState = importState,
+                                poiseImportStatus = (importState as? PoiseImportState.Success)?.summary,
+                                isImportingPoiseZip = isBusy
+                            ),
+                            listState = LazyListState(),
+                            onOpenArmory = {},
+                            onImportPoiseZip = {},
+                            onSetUsePoiseWeights = {},
+                            onSetPoiseScaleKey = {},
+                            onClearPoiseImportStatus = { importState = PoiseImportState.Idle }
+                        )
+                    }
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Dark-mode Switch colors must keep unchecked thumb distinct from unchecked track
+        val darkColors = capturedDarkSwitchColors!!
+        assertNotEquals(darkColors.uncheckedThumbColor, darkColors.uncheckedTrackColor)
+        assertNotEquals(darkColors.checkedTrackColor, darkColors.uncheckedTrackColor)
+        assertNotEquals(darkColors.disabledUncheckedThumbColor, darkColors.disabledUncheckedTrackColor)
+
+        // Scroll to How gear is scored card while Idle
+        composeRule.onNodeWithTag("sim_lazy_column").performScrollToNode(hasTestTag("gear_weights_card"))
+        composeRule.onNodeWithTag("gear_poise_controls", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("gear_switch_poise_weights").assertIsEnabled()
+        composeRule.onNodeWithTag("gear_import_poise_zip").assertIsEnabled()
+        composeRule.onNodeWithTag("gear_poise_importing_indicator", useUnmergedTree = true).assertDoesNotExist()
+
+        // Transition to Importing: freeze clock so indeterminate CircularProgressIndicator stays deterministic
+        composeRule.mainClock.autoAdvance = false
+        try {
+            composeRule.runOnIdle {
+                isBusy = true
+                importState = PoiseImportState.Importing("Importing Poise ZIP…")
+            }
+            composeRule.mainClock.advanceTimeByFrame()
+
+            composeRule.onNodeWithTag("gear_poise_importing_indicator", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithText("Importing Poise ZIP…", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithTag("gear_switch_poise_weights").assertIsNotEnabled()
+            composeRule.onNodeWithTag("gear_import_poise_zip").assertIsNotEnabled()
+
+            // Transition to Success: progress hides, confirmation shows, and controls re-enable
+            composeRule.runOnIdle {
+                isBusy = false
+                importState = PoiseImportState.Success("Imported Poise v1.12.1 · Defaults rev 4")
+            }
+            composeRule.mainClock.advanceTimeByFrame()
+        } finally {
+            composeRule.mainClock.autoAdvance = true
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("gear_poise_importing_indicator", useUnmergedTree = true).assertDoesNotExist()
+        composeRule.onNodeWithTag("gear_poise_import_success", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Imported Poise v1.12.1 · Defaults rev 4", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("gear_switch_poise_weights").assertIsEnabled()
+        composeRule.onNodeWithTag("gear_import_poise_zip").assertIsEnabled()
+    }
+
+    @Test
+    fun characterSwitch_withImportedPoiseZip_preservesPerCharacterToggle_supportsPriestScales_andGuardsMissingClasses() = runTest {
+        val dispatcher = UnconfinedTestDispatcher(testScheduler)
+        Dispatchers.setMain(dispatcher)
+        val vmStore = ViewModelStore()
+        try {
+            val drugFreeyth = makeShaman(id = "char_drug_freeyth", level = 52, spec = "Enhancement")
+                .copy(name = "Drug Freeyth")
+            val witaPargur = makePriest(id = "char_wita_pargur", level = 20, spec = "Shadow")
+                .copy(name = "Wita Pargur")
+            val repo = FakeMultiCharRepo(listOf(drugFreeyth, witaPargur), activeCharacterId = drugFreeyth.id)
+            val store = InMemoryPersonalStore()
+
+            val vm = MaruViewModel(
+                repository = repo,
+                marketClient = SaddlebagAndNewsClient(ioDispatcher = dispatcher),
+                personalStore = store,
+                autoFetchOnInit = false,
+                tickIntervalMs = 0L,
+                clockMillis = { 1_700_000_000_000L }
+            )
+            vmStore.put("vm", vm)
+            val collector = backgroundScope.launch(dispatcher) { vm.uiState.collect {} }
+            runCurrent()
+
+            // Import Poise v1.12.1 (Defaults rev 4) and enable for Drug Freeyth only
+            vm.previewPoiseZipImport(buildValidPoiseZip(version = "1.12.1", revision = 4), "Poise-1.12.1.zip")
+            runCurrent()
+            vm.confirmPendingPoiseImport()
+            runCurrent()
+            vm.setUsePoiseWeights(drugFreeyth.id, true)
+            runCurrent()
+
+            val importedPkg = vm.uiState.value.poisePackage!!
+            // Verify PRIEST scales are present in Poise v1.12.1 rev 4
+            val priestScales = importedPkg.scalesFor(WowClass.PRIEST)
+            assertEquals(listOf("DISCIPLINE", "HOLY", "SHADOW", "SMITE"), priestScales.map { it.key })
+
+            // Drug Freeyth has Poise ON
+            assertEquals(drugFreeyth.id, vm.uiState.value.activeCharacter?.id)
+            assertTrue(vm.uiState.value.activePoiseSelection.usePoiseWeights)
+            val drugScorer = gearScoreFor(
+                character = drugFreeyth,
+                config = vm.uiState.value.simConfig,
+                saved = vm.uiState.value.savedArmoryProfile,
+                intent = vm.uiState.value.activePlayIntent,
+                poisePackage = importedPkg,
+                poiseSelection = vm.uiState.value.activePoiseSelection
+            )
+            assertTrue(drugScorer.isUsingPoiseWeights)
+            assertEquals("ENHANCEMENT", drugScorer.poiseContext?.scaleKey)
+
+            // Switch to Wita Pargur (Lv 20 Priest) -> per-character toggle starts OFF (Maru weights)
+            vm.selectCharacter(witaPargur.id)
+            runCurrent()
+            assertEquals(witaPargur.id, vm.uiState.value.activeCharacter?.id)
+            assertFalse(vm.uiState.value.activePoiseSelection.usePoiseWeights)
+            val witaMaruScorer = gearScoreFor(
+                character = witaPargur,
+                config = vm.uiState.value.simConfig,
+                saved = vm.uiState.value.savedArmoryProfile,
+                intent = vm.uiState.value.activePlayIntent,
+                poisePackage = importedPkg,
+                poiseSelection = vm.uiState.value.activePoiseSelection
+            )
+            assertFalse(witaMaruScorer.isUsingPoiseWeights)
+            assertEquals(9.0, witaMaruScorer.profile.baseWeights.critPct, 1e-4)
+            assertEquals(8.0, witaMaruScorer.profile.baseWeights.hastePct, 1e-4)
+            assertEquals(2.8, witaMaruScorer.profile.wandDpsWeight, 1e-4)
+
+            // Enable Poise weights for Wita Pargur -> switches cleanly to Poise Lv 20 Shadow weights
+            vm.setUsePoiseWeights(witaPargur.id, true)
+            runCurrent()
+            assertTrue(vm.uiState.value.activePoiseSelection.usePoiseWeights)
+            val witaPoiseScorer = gearScoreFor(
+                character = witaPargur,
+                config = vm.uiState.value.simConfig,
+                saved = vm.uiState.value.savedArmoryProfile,
+                intent = vm.uiState.value.activePlayIntent,
+                poisePackage = importedPkg,
+                poiseSelection = vm.uiState.value.activePoiseSelection
+            )
+            assertTrue(witaPoiseScorer.isUsingPoiseWeights)
+            assertEquals("SHADOW", witaPoiseScorer.poiseContext?.scaleKey)
+            assertEquals(10.0 / 9.0, witaPoiseScorer.profile.baseWeights.critPct, 1e-4)
+            assertEquals(1.0, witaPoiseScorer.profile.baseWeights.hastePct, 1e-4)
+            assertEquals(2.5, witaPoiseScorer.profile.wandDpsWeight, 1e-4)
+
+            // Switching Drug Freeyth <-> Wita Pargur preserves each character's own toggle independently
+            vm.setUsePoiseWeights(drugFreeyth.id, false)
+            vm.selectCharacter(drugFreeyth.id)
+            runCurrent()
+            assertFalse(vm.uiState.value.activePoiseSelection.usePoiseWeights)
+
+            vm.selectCharacter(witaPargur.id)
+            runCurrent()
+            assertTrue(vm.uiState.value.activePoiseSelection.usePoiseWeights)
+
+            // Guard: if imported package lacks scales for a class, enabling Poise for that character stays false
+            val packageMissingPriest = importedPkg.copy(
+                scalesByClass = importedPkg.scalesByClass - WowClass.PRIEST
+            )
+            store.savePoisePackage(packageMissingPriest)
+            runCurrent()
+            vm.setUsePoiseWeights(witaPargur.id, true)
+            runCurrent()
+            assertFalse(vm.uiState.value.activePoiseSelection.usePoiseWeights)
+
+            collector.cancel()
+        } finally {
+            vmStore.clear()
+            Dispatchers.resetMain()
+        }
+    }
+
+    @Test
+    fun characterSwitchOnGearScreen_updatesPoiseToggleStatusActiveScorerAndWeights() {
+        val drugFreeyth = makeShaman(id = "char_drug_freeyth", level = 52, spec = "Enhancement")
+            .copy(name = "Drug Freeyth")
+        val witaPargur = makePriest(id = "char_wita_pargur", level = 20, spec = "Shadow")
+            .copy(name = "Wita Pargur")
+        val fullPkg = (PoiseZipImporter.importFromBytes(
+            buildValidPoiseZip(version = "1.12.1", revision = 4),
+            sourceFileName = "Poise-1.12.1.zip"
+        ) as PoiseZipImportResult.Success).pkg
+
+        var activeHero by mutableStateOf(drugFreeyth)
+        var poisePkg by mutableStateOf(fullPkg)
+        var selections by mutableStateOf(
+            mapOf(drugFreeyth.id to CharacterPoiseSelection(usePoiseWeights = true))
+        )
+        var capturedColors: androidx.compose.material3.SwitchColors? = null
+
+        composeRule.setContent {
+            MaruTheme(darkTheme = true, activeClass = activeHero.wowClass, useClassColor = false) {
+                capturedColors = maruSwitchColors()
+                CompositionLocalProvider(LocalMaruMascot provides MaruMascotContext(activeHero.wowClass, true)) {
+                    Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+                        val activeSel = selections[activeHero.id] ?: CharacterPoiseSelection()
+                        SimScreen(
+                            uiState = MaruUiState(
+                                activeCharacter = activeHero,
+                                characters = listOf(drugFreeyth, witaPargur),
+                                poisePackage = poisePkg,
+                                activePoiseSelection = activeSel
+                            ),
+                            listState = LazyListState(),
+                            onOpenArmory = {},
+                            onImportPoiseZip = {},
+                            onSetUsePoiseWeights = { enabled ->
+                                selections = selections + (activeHero.id to activeSel.copy(usePoiseWeights = enabled))
+                            },
+                            onSetPoiseScaleKey = { key ->
+                                selections = selections + (activeHero.id to activeSel.copy(usePoiseWeights = true, selectedScaleKey = key))
+                            }
+                        )
+                    }
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Verify Switch contrast for all 4 states (enabled/disabled × checked/unchecked)
+        val colors = capturedColors!!
+        assertNotEquals(colors.checkedThumbColor, colors.checkedTrackColor)
+        assertNotEquals(colors.uncheckedThumbColor, colors.uncheckedTrackColor)
+        assertNotEquals(colors.disabledCheckedThumbColor, colors.disabledCheckedTrackColor)
+        assertNotEquals(colors.disabledUncheckedThumbColor, colors.disabledUncheckedTrackColor)
+
+        // 1. Drug Freeyth starts with Poise ON
+        composeRule.onNodeWithTag("sim_lazy_column").performScrollToNode(hasTestTag("gear_weights_card"))
+        composeRule.onNodeWithTag("gear_switch_poise_weights")
+            .assertIsEnabled()
+            .assertIsOn()
+        composeRule.onNodeWithTag("gear_poise_status_caption", useUnmergedTree = true)
+            .assertTextContains("On for Drug Freeyth", substring = true)
+        composeRule.onNodeWithTag("gear_active_scorer_footer", useUnmergedTree = true)
+            .assertTextContains("Active scorer: Poise weights v1.12.1 (rev 4)", substring = true)
+
+        // 2. Switch to Wita Pargur (Lv 20 Priest) -> toggle is enabled & OFF with clear per-character caption
+        composeRule.runOnIdle { activeHero = witaPargur }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("gear_switch_poise_weights")
+            .assertIsEnabled()
+            .assertIsOff()
+        composeRule.onNodeWithTag("gear_poise_status_caption", useUnmergedTree = true)
+            .assertTextContains("Off for Wita Pargur (per-character)", substring = true)
+        composeRule.onNodeWithTag("gear_active_scorer_footer", useUnmergedTree = true)
+            .assertTextContains("Active scorer: Maru Forever stat weight model", substring = true)
+
+        // 3. Toggle Poise ON for Wita Pargur -> active scorer & caption switch to Poise Priest Shadow
+        composeRule.runOnIdle {
+            selections = selections + (witaPargur.id to CharacterPoiseSelection(usePoiseWeights = true))
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("gear_switch_poise_weights")
+            .assertIsEnabled()
+            .assertIsOn()
+        composeRule.onNodeWithTag("gear_poise_status_caption", useUnmergedTree = true)
+            .assertTextContains("On for Wita Pargur · Shadow (Auto)", substring = true)
+        composeRule.onNodeWithTag("gear_active_scorer_footer", useUnmergedTree = true)
+            .assertTextContains("Active scorer: Poise weights v1.12.1 (rev 4) · Shadow", substring = true)
+
+        // 4. If imported package lacks Priest scales -> toggle disables cleanly with explicit reason
+        composeRule.runOnIdle {
+            poisePkg = fullPkg.copy(scalesByClass = fullPkg.scalesByClass - WowClass.PRIEST)
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("gear_switch_poise_weights")
+            .assertIsNotEnabled()
+            .assertIsOff()
+        composeRule.onNodeWithTag("gear_poise_status_caption", useUnmergedTree = true)
+            .assertTextContains("Unavailable for Priest", substring = true)
+        composeRule.onNodeWithTag("gear_active_scorer_footer", useUnmergedTree = true)
+            .assertTextContains("Active scorer: Maru Forever stat weight model", substring = true)
     }
 }

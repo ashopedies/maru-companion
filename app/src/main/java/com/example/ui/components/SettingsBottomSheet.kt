@@ -85,10 +85,12 @@ import com.example.domain.WowFaction
 import com.example.domain.WowRegion
 import com.example.domain.WowRuleset
 import com.example.domain.formatRelativeAge
+import com.example.ui.PoiseImportState
 import com.example.ui.SignInActionResult
 import com.example.ui.SignInFailureUi
 import com.example.ui.performInteractiveGoogleSignIn
 import com.example.ui.theme.maruColors
+import com.example.ui.theme.maruSwitchColors
 import com.example.ui.theme.maruTabularFontFamily
 import com.example.ui.theme.maruTypography
 import kotlinx.coroutines.launch
@@ -160,12 +162,15 @@ fun SettingsBottomSheet(
     onSetGuildPairing: ((guildKey: String, activeCharacterId: String, partnerSlug: String?, nextPlayNote: String) -> Unit)? = null,
     poisePackage: PoiseWeightPackage? = null,
     activePoiseSelection: CharacterPoiseSelection = CharacterPoiseSelection(),
+    poiseImportState: PoiseImportState = PoiseImportState.Idle,
+    poiseImportStatus: String? = null,
     poiseImportError: String? = null,
     isImportingPoiseZip: Boolean = false,
     onImportPoiseZip: (() -> Unit)? = null,
     onSetUsePoiseWeights: ((Boolean) -> Unit)? = null,
     onSetPoiseScaleKey: ((String?) -> Unit)? = null,
-    onClearPoiseImportError: (() -> Unit)? = null
+    onClearPoiseImportError: (() -> Unit)? = null,
+    onClearPoiseImportStatus: (() -> Unit)? = null
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val context = LocalContext.current
@@ -316,8 +321,11 @@ fun SettingsBottomSheet(
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically) {
                         Text(name)
-                        Switch(checked = levelingSelection?.contains(com.example.domain.professionKey(name)) != false,
-                            onCheckedChange = { enabled -> onLevelingProfession(name, enabled) })
+                        Switch(
+                            checked = levelingSelection?.contains(com.example.domain.professionKey(name)) != false,
+                            onCheckedChange = { enabled -> onLevelingProfession(name, enabled) },
+                            colors = maruSwitchColors()
+                        )
                     }
                 }
             }
@@ -355,6 +363,11 @@ fun SettingsBottomSheet(
 
             // --- POISE WEIGHTS (CURSEFORGE ZIP IMPORT) ---
             if (onImportPoiseZip != null || poisePackage != null) {
+                val importingState = poiseImportState as? PoiseImportState.Importing
+                val isBusyImporting = isImportingPoiseZip || importingState != null
+                val importingMessage = importingState?.message ?: "Importing Poise ZIP…"
+                val successSummary = poiseImportStatus
+                    ?: (poiseImportState as? PoiseImportState.Success)?.summary
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -409,19 +422,24 @@ fun SettingsBottomSheet(
                             if (onImportPoiseZip != null) {
                                 OutlinedButton(
                                     onClick = onImportPoiseZip,
-                                    enabled = !isImportingPoiseZip,
+                                    enabled = !isBusyImporting,
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .heightIn(min = 48.dp)
                                         .testTag("settings_import_poise_zip")
                                 ) {
-                                    if (isImportingPoiseZip) {
-                                        CircularProgressIndicator(
-                                            modifier = Modifier.size(16.dp),
-                                            strokeWidth = 2.dp
-                                        )
-                                        Spacer(modifier = Modifier.width(8.dp))
-                                        Text("Reading Poise ZIP…")
+                                    if (isBusyImporting) {
+                                        Row(
+                                            modifier = Modifier.testTag("settings_poise_importing_indicator"),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            CircularProgressIndicator(
+                                                modifier = Modifier.size(16.dp),
+                                                strokeWidth = 2.dp
+                                            )
+                                            Text(importingMessage)
+                                        }
                                     } else {
                                         Icon(
                                             imageVector = Icons.Filled.FileUpload,
@@ -430,6 +448,41 @@ fun SettingsBottomSheet(
                                         )
                                         Spacer(modifier = Modifier.width(8.dp))
                                         Text(if (poisePackage == null) "Import Poise ZIP" else "Import Poise ZIP (Update)")
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if (!successSummary.isNullOrBlank() && !isBusyImporting) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("settings_poise_import_success")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = successSummary,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                if (onClearPoiseImportStatus != null) {
+                                    TextButton(
+                                        onClick = onClearPoiseImportStatus,
+                                        modifier = Modifier.heightIn(min = 48.dp)
+                                    ) {
+                                        Text("Dismiss")
                                     }
                                 }
                             }
@@ -483,6 +536,8 @@ fun SettingsBottomSheet(
 
                     if (poisePackage != null && activeClass != null && onSetUsePoiseWeights != null) {
                         val classScales = poisePackage.scalesFor(activeClass)
+                        val hasClassScales = classScales.isNotEmpty()
+                        val isPoiseEffectivelyChecked = hasClassScales && activePoiseSelection.usePoiseWeights
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -499,23 +554,29 @@ fun SettingsBottomSheet(
                                     fontWeight = FontWeight.SemiBold
                                 )
                                 Text(
-                                    text = if (activePoiseSelection.usePoiseWeights) {
-                                        "Active in Gear and Campfire AH recommendations."
-                                    } else {
-                                        "Off — using Maru’s built-in stat weights."
+                                    text = when {
+                                        !hasClassScales ->
+                                            "Unavailable for ${activeClass.displayName} in Poise v${poisePackage.addonVersion} — using Maru’s built-in stat weights."
+                                        isPoiseEffectivelyChecked ->
+                                            "Active in Gear and Campfire AH recommendations."
+                                        else ->
+                                            "Off for ${activeCharacterName ?: activeClass.displayName} (per-character) — using Maru’s built-in stat weights."
                                     },
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.testTag("settings_poise_status_caption")
                                 )
                             }
                             Switch(
-                                checked = activePoiseSelection.usePoiseWeights,
+                                checked = isPoiseEffectivelyChecked,
                                 onCheckedChange = onSetUsePoiseWeights,
+                                enabled = !isBusyImporting && hasClassScales,
+                                colors = maruSwitchColors(),
                                 modifier = Modifier.testTag("settings_switch_poise_weights")
                             )
                         }
 
-                        if (activePoiseSelection.usePoiseWeights && classScales.isNotEmpty() && onSetPoiseScaleKey != null) {
+                        if (isPoiseEffectivelyChecked && onSetPoiseScaleKey != null) {
                             val selectedKey = activePoiseSelection.selectedScaleKey
                             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 Text(
@@ -531,6 +592,7 @@ fun SettingsBottomSheet(
                                     FilterChip(
                                         selected = selectedKey.isNullOrBlank(),
                                         onClick = { onSetPoiseScaleKey(null) },
+                                        enabled = !isBusyImporting,
                                         label = { Text("Auto") },
                                         modifier = Modifier.testTag("settings_poise_scale_auto")
                                     )
@@ -539,6 +601,7 @@ fun SettingsBottomSheet(
                                         FilterChip(
                                             selected = isSelected,
                                             onClick = { onSetPoiseScaleKey(scale.key) },
+                                            enabled = !isBusyImporting,
                                             label = { Text(scale.name) },
                                             modifier = Modifier.testTag("settings_poise_scale_${scale.key}")
                                         )
@@ -586,6 +649,7 @@ fun SettingsBottomSheet(
                     Switch(
                         checked = ignoreRareTrinketsRingsRelicsForUpgradePrompts,
                         onCheckedChange = onIgnoreRareTrinketsRingsRelicsForUpgradePrompts,
+                        colors = maruSwitchColors(),
                         modifier = Modifier.testTag("switch_ignore_rare_trinkets_rings_relics")
                     )
                 }
@@ -1103,6 +1167,7 @@ fun SettingsBottomSheet(
                 Switch(
                     checked = appearance.useClassColor,
                     onCheckedChange = onSetUseClassColor,
+                    colors = maruSwitchColors(),
                     modifier = Modifier.testTag("switch_use_class_color")
                 )
             }
@@ -1128,6 +1193,7 @@ fun SettingsBottomSheet(
                 Switch(
                     checked = appearance.matchMaruClassLook,
                     onCheckedChange = onSetMatchMaruLook,
+                    colors = maruSwitchColors(),
                     modifier = Modifier.testTag("switch_match_maru_look")
                 )
             }
@@ -1153,6 +1219,7 @@ fun SettingsBottomSheet(
                 Switch(
                     checked = appearance.showResetTimers,
                     onCheckedChange = onSetShowResetTimers,
+                    colors = maruSwitchColors(),
                     modifier = Modifier.testTag("switch_show_reset_timers")
                 )
             }
