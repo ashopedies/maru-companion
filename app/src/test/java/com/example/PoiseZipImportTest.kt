@@ -37,16 +37,16 @@ import com.example.domain.WowFaction
 import com.example.domain.WowRegion
 import com.example.domain.WowRuleset
 import com.example.ui.MaruViewModel
+import androidx.lifecycle.ViewModelStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
-import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.Assert.assertEquals
@@ -56,10 +56,15 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 import java.io.ByteArrayOutputStream
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
 @OptIn(ExperimentalCoroutinesApi::class)
 class PoiseZipImportTest {
 
@@ -621,6 +626,7 @@ class PoiseZipImportTest {
     fun balanceUpdateZip_showsChangedScales_preservesSelections_andUpdatesGearAndCampfireTogether() = runTest {
         val dispatcher = UnconfinedTestDispatcher(testScheduler)
         Dispatchers.setMain(dispatcher)
+        val vmStore = ViewModelStore()
         try {
             val shaman = makeShaman(id = "char_shaman", level = 45, spec = "Enhancement")
             val priest = makePriest(id = "char_priest", level = 45, spec = "Shadow")
@@ -629,13 +635,15 @@ class PoiseZipImportTest {
 
             val vm = MaruViewModel(
                 repository = repo,
-                marketClient = SaddlebagAndNewsClient(),
+                marketClient = SaddlebagAndNewsClient(ioDispatcher = dispatcher),
                 personalStore = store,
                 autoFetchOnInit = false,
+                tickIntervalMs = 0L,
                 clockMillis = { 1_700_000_000_000L }
             )
-            val collector = launch(dispatcher) { vm.uiState.collect() }
-            advanceUntilIdle()
+            vmStore.put("vm", vm)
+            val collector = backgroundScope.launch(dispatcher) { vm.uiState.collect {} }
+            runCurrent()
 
             // 1. Import initial Poise v1.12.1 (rev 4) and confirm
             val v1Zip = buildValidPoiseZip(
@@ -645,18 +653,18 @@ class PoiseZipImportTest {
                 priestShadowSpellDamage = 1.0
             )
             vm.previewPoiseZipImport(v1Zip, "Poise-1.12.1.zip")
-            advanceUntilIdle()
+            runCurrent()
             assertNotNull(vm.uiState.value.pendingPoiseImport)
             assertEquals("1.12.1", vm.uiState.value.pendingPoiseImport!!.diff.incomingVersion)
             vm.confirmPendingPoiseImport()
-            advanceUntilIdle()
+            runCurrent()
 
             // Enable Poise weights for BOTH Shaman and Priest with explicit scales
             vm.setUsePoiseWeights(shaman.id, true)
             vm.setPoiseScaleKey(shaman.id, "ENHANCEMENT")
             vm.setUsePoiseWeights(priest.id, true)
             vm.setPoiseScaleKey(priest.id, "SHADOW")
-            advanceUntilIdle()
+            runCurrent()
 
             val v1Pkg = vm.uiState.value.poisePackage!!
             val v1ShamanScorer = gearScoreFor(
@@ -678,7 +686,7 @@ class PoiseZipImportTest {
                 priestShadowSpellDamage = 1.35
             )
             vm.previewPoiseZipImport(v2Zip, "Poise-1.13.0.zip")
-            advanceUntilIdle()
+            runCurrent()
 
             val pendingUpdate = vm.uiState.value.pendingPoiseImport
             assertNotNull(pendingUpdate)
@@ -699,7 +707,7 @@ class PoiseZipImportTest {
 
             // Confirm update -> selections MUST stay preserved, weights MUST update immediately
             vm.confirmPendingPoiseImport()
-            advanceUntilIdle()
+            runCurrent()
 
             assertNull(vm.uiState.value.pendingPoiseImport)
             assertEquals("1.13.0", vm.uiState.value.poisePackage?.addonVersion)
@@ -801,6 +809,7 @@ class PoiseZipImportTest {
 
             collector.cancel()
         } finally {
+            vmStore.clear()
             Dispatchers.resetMain()
         }
     }
@@ -809,34 +818,37 @@ class PoiseZipImportTest {
     fun rejectedImports_returnClearErrors_andPreserveLastWorkingPoiseProfileAndSelections() = runTest {
         val dispatcher = UnconfinedTestDispatcher(testScheduler)
         Dispatchers.setMain(dispatcher)
+        val vmStore = ViewModelStore()
         try {
             val shaman = makeShaman(id = "char_shaman", level = 60, spec = "Enhancement")
             val repo = FakeMultiCharRepo(listOf(shaman), activeCharacterId = shaman.id)
             val store = InMemoryPersonalStore()
             val vm = MaruViewModel(
                 repository = repo,
-                marketClient = SaddlebagAndNewsClient(),
+                marketClient = SaddlebagAndNewsClient(ioDispatcher = dispatcher),
                 personalStore = store,
                 autoFetchOnInit = false,
+                tickIntervalMs = 0L,
                 clockMillis = { 1_700_000_000_000L }
             )
-            val collector = launch(dispatcher) { vm.uiState.collect() }
-            advanceUntilIdle()
+            vmStore.put("vm", vm)
+            val collector = backgroundScope.launch(dispatcher) { vm.uiState.collect {} }
+            runCurrent()
 
             // Establish a working v1.12.1 profile + active selection
             vm.previewPoiseZipImport(buildValidPoiseZip(version = "1.12.1", revision = 4), "Poise-1.12.1.zip")
-            advanceUntilIdle()
+            runCurrent()
             vm.confirmPendingPoiseImport()
             vm.setUsePoiseWeights(shaman.id, true)
             vm.setPoiseScaleKey(shaman.id, "ENHANCEMENT")
-            advanceUntilIdle()
+            runCurrent()
 
             val workingPkg = vm.uiState.value.poisePackage!!
             val workingSel = vm.uiState.value.activePoiseSelection
 
             // 1. Non-ZIP file
             vm.previewPoiseZipImport("not a zip archive".toByteArray(), "bad.txt")
-            advanceUntilIdle()
+            runCurrent()
             assertNotNull(vm.uiState.value.poiseImportError)
             assertNull(vm.uiState.value.pendingPoiseImport)
             assertEquals(workingPkg, vm.uiState.value.poisePackage)
@@ -870,7 +882,7 @@ class PoiseZipImportTest {
                 )
             )
             vm.previewPoiseZipImport(dynamicWeightsZip, "Poise-dynamic.zip")
-            advanceUntilIdle()
+            runCurrent()
             assertNotNull(vm.uiState.value.poiseImportError)
             assertNull(vm.uiState.value.pendingPoiseImport)
             assertEquals(workingPkg, vm.uiState.value.poisePackage)
@@ -904,7 +916,7 @@ class PoiseZipImportTest {
                 )
             )
             vm.previewPoiseZipImport(rewrittenHitCapZip, "Poise-rewritten-hitcap.zip")
-            advanceUntilIdle()
+            runCurrent()
             assertNotNull(vm.uiState.value.poiseImportError)
             assertNull(vm.uiState.value.pendingPoiseImport)
             assertEquals("1.12.1", vm.uiState.value.poisePackage?.addonVersion)
@@ -912,6 +924,7 @@ class PoiseZipImportTest {
 
             collector.cancel()
         } finally {
+            vmStore.clear()
             Dispatchers.resetMain()
         }
     }
