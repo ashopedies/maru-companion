@@ -845,16 +845,6 @@ object AttuneZipImporter {
             }
         }
 
-        private fun isLocaleVarName(name: String): Boolean {
-            val lower = name.lowercase(Locale.ROOT)
-            return name == "Lang" ||
-                name == "L" ||
-                lower == "attune_lang" ||
-                lower == "attune_l" ||
-                lower == "locale" ||
-                lower == "locales"
-        }
-
         private fun isLocaleTableLookupAt(offset: Int): Boolean {
             if (!allowLocaleLookup) return false
             val t0 = peek(offset)
@@ -1165,6 +1155,17 @@ object AttuneZipImporter {
     // Locales/enUS.lua & optional AttuneQuestGivers.lua parsers
     // -------------------------------------------------------------------------
 
+    private fun isLocaleVarName(name: String): Boolean {
+        val lower = name.lowercase(Locale.ROOT)
+        return name == "Lang" ||
+            name == "L" ||
+            lower == "attunelang" ||
+            lower == "attune_lang" ||
+            lower == "attune_l" ||
+            lower == "locale" ||
+            lower == "locales"
+    }
+
     private fun parseEnUsLocale(localeText: String): Map<String, String> {
         val tokens = LuaTokenizer(localeText).tokenize()
         val result = linkedMapOf<String, String>()
@@ -1181,24 +1182,44 @@ object AttuneZipImporter {
                     val p = LuaSubsetParser(tokens, localeStrings = result, allowLocaleLookup = true)
                     p.index = i + 5
                     val parsed = p.parseValue()
-                    if (parsed is ParseOutcome.Ok && parsed.value is LuaDataVal.Str) {
-                        result[key] = parsed.value.value
-                        i = p.index
-                        continue
+                    if (parsed is ParseOutcome.Ok) {
+                        when (val v = parsed.value) {
+                            is LuaDataVal.Str -> {
+                                result[key] = v.value
+                                i = p.index
+                                continue
+                            }
+                            is LuaDataVal.Bool -> if (v.value) {
+                                result[key] = key
+                                i = p.index
+                                continue
+                            }
+                            else -> Unit
+                        }
                     }
                 } else if (tokens[i + 1].kind == TokKind.DOT &&
                     tokens[i + 2].kind == TokKind.IDENT &&
                     tokens[i + 3].kind == TokKind.EQUALS &&
-                    (t0.text == "Lang" || t0.text == "L")
+                    isLocaleVarName(t0.text)
                 ) {
                     val key = tokens[i + 2].text
                     val p = LuaSubsetParser(tokens, localeStrings = result, allowLocaleLookup = true)
                     p.index = i + 4
                     val parsed = p.parseValue()
-                    if (parsed is ParseOutcome.Ok && parsed.value is LuaDataVal.Str) {
-                        result[key] = parsed.value.value
-                        i = p.index
-                        continue
+                    if (parsed is ParseOutcome.Ok) {
+                        when (val v = parsed.value) {
+                            is LuaDataVal.Str -> {
+                                result[key] = v.value
+                                i = p.index
+                                continue
+                            }
+                            is LuaDataVal.Bool -> if (v.value) {
+                                result[key] = key
+                                i = p.index
+                                continue
+                            }
+                            else -> Unit
+                        }
                     }
                 }
             }
@@ -1485,7 +1506,7 @@ object AttuneZipImporter {
                     "Unsupported step kind '$rawKind' on step $stepKey. Maru cannot evaluate this update safely and kept your working definitions."
                 )
 
-            val prereqOutcome = parsePrerequisites(stepTbl, stepKey)
+            val prereqOutcome = parsePrerequisites(stepTbl, stepKey, SUPPORTED_CHAIN_ID)
             val prereqs = when (prereqOutcome) {
                 is ParseOutcome.Failure -> return prereqOutcome
                 is ParseOutcome.Ok -> prereqOutcome.value
@@ -1678,13 +1699,13 @@ object AttuneZipImporter {
         // Array scan (`{ ID = "120", ... }`)
         for (item in attunesTable.arrayItems) {
             val tbl = item as? LuaDataVal.Table ?: continue
-            val id = tbl.stringCI("ID", "CHAIN_ID", "ATTUNE_ID")
+            val id = tbl.stringCI("ID", "CHAIN_ID", "ATTUNE_ID", "ID_ATTUNE")
             if (id == chainId) return tbl
         }
         // Fallback map-values scan
         for ((_, value) in attunesTable.mapEntries) {
             val tbl = value as? LuaDataVal.Table ?: continue
-            val id = tbl.stringCI("ID", "CHAIN_ID", "ATTUNE_ID")
+            val id = tbl.stringCI("ID", "CHAIN_ID", "ATTUNE_ID", "ID_ATTUNE")
             if (id == chainId) return tbl
         }
         return null
@@ -1699,7 +1720,7 @@ object AttuneZipImporter {
         for (item in stepsTable.arrayItems) {
             val tbl = item as? LuaDataVal.Table ?: continue
             val attuneRef = tbl.stringCI("ATTUNE", "CHAIN", "CHAIN_ID", "ID_ATTUNE")
-            val idRef = tbl.stringCI("ID", "KEY", "STEP_KEY")
+            val idRef = tbl.stringCI("ID", "KEY", "STEP_KEY", "ID_STEP", "STEP_ID", "STEP")
             if (isNestedUnderChain || attuneRef == chainId || idRef?.startsWith("$chainId-") == true) {
                 out += idRef to tbl
             }
@@ -1707,7 +1728,7 @@ object AttuneZipImporter {
         for ((k, value) in stepsTable.mapEntries) {
             val tbl = value as? LuaDataVal.Table ?: continue
             val attuneRef = tbl.stringCI("ATTUNE", "CHAIN", "CHAIN_ID", "ID_ATTUNE")
-            val idRef = tbl.stringCI("ID", "KEY", "STEP_KEY") ?: k
+            val idRef = tbl.stringCI("ID", "KEY", "STEP_KEY", "ID_STEP", "STEP_ID", "STEP") ?: k
             if (isNestedUnderChain || attuneRef == chainId || idRef.startsWith("$chainId-") || k.startsWith("$chainId-")) {
                 out += idRef to tbl
             }
@@ -1720,42 +1741,83 @@ object AttuneZipImporter {
         stepTbl: LuaDataVal.Table,
         chainId: String
     ): String? {
-        val direct = stepTbl.stringCI("ID", "KEY", "STEP_KEY") ?: explicitKey
+        val direct = stepTbl.stringCI("ID", "KEY", "STEP_KEY")
         if (!direct.isNullOrBlank()) {
             return if ('-' in direct) direct else "$chainId-$direct"
         }
-        val stepPart = stepTbl.stringCI("STEP", "STEP_ID")
-        return if (!stepPart.isNullOrBlank()) "$chainId-$stepPart" else null
+        val stepPart = stepTbl.stringCI("ID_STEP", "STEP_ID", "STEP")
+        if (!stepPart.isNullOrBlank()) {
+            return if ('-' in stepPart) stepPart else "$chainId-$stepPart"
+        }
+        if (!explicitKey.isNullOrBlank()) {
+            return if ('-' in explicitKey) explicitKey else "$chainId-$explicitKey"
+        }
+        return null
     }
 
-    private fun parsePrerequisites(stepTbl: LuaDataVal.Table, stepKey: String): ParseOutcome<List<String>> {
-        val raw = stepTbl.getCI("PREREQ", "PREREQS", "REQ", "PREV", "PARENT", "PARENTS", "LINK", "LINKS", "REQUIRES", "NEED")
+    private fun normalizePrereqToken(token: String, chainId: String): String =
+        if ('-' in token) token else "$chainId-$token"
+
+    private fun parsePrereqString(
+        raw: String,
+        stepKey: String,
+        chainId: String
+    ): ParseOutcome<List<String>> {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty() || trimmed == "0" || trimmed.equals("none", ignoreCase = true)) {
+            return ParseOutcome.Ok(emptyList())
+        }
+        if ('|' in trimmed || Regex("""\bOR\b""", RegexOption.IGNORE_CASE).containsMatchIn(trimmed)) {
+            return ParseOutcome.Failure(
+                "Step $stepKey uses unsupported OR prerequisite gating ('$trimmed')."
+            )
+        }
+        val keys = trimmed.split('&', ',', ';')
+            .map { it.trim() }
+            .filter { it.isNotEmpty() && it != "0" && !it.equals("none", ignoreCase = true) }
+            .map { normalizePrereqToken(it, chainId) }
+        return ParseOutcome.Ok(keys.distinct())
+    }
+
+    private fun parsePrerequisites(
+        stepTbl: LuaDataVal.Table,
+        stepKey: String,
+        chainId: String
+    ): ParseOutcome<List<String>> {
+        val raw = stepTbl.getCI("FOLLOWS", "PREREQ", "PREREQS", "REQ", "PREV", "PARENT", "PARENTS", "LINK", "LINKS", "REQUIRES", "NEED")
             ?: return ParseOutcome.Ok(emptyList())
         return when (raw) {
             LuaDataVal.Nil -> ParseOutcome.Ok(emptyList())
-            is LuaDataVal.Str -> {
-                val trimmed = raw.value.trim()
-                if (trimmed.isEmpty() || trimmed.equals("none", ignoreCase = true)) {
-                    ParseOutcome.Ok(emptyList())
-                } else if ('|' in trimmed || Regex("""\bOR\b""", RegexOption.IGNORE_CASE).containsMatchIn(trimmed)) {
-                    ParseOutcome.Failure(
-                        "Step $stepKey uses unsupported OR prerequisite gating ('$trimmed')."
-                    )
+            is LuaDataVal.Num -> {
+                if (!raw.value.isFinite() || raw.value % 1.0 != 0.0 || raw.value < 0.0) {
+                    ParseOutcome.Failure("Step $stepKey has invalid prerequisite value '${raw.value}'.")
                 } else {
-                    val keys = trimmed.split(',', ';')
-                        .map { it.trim() }
-                        .filter { it.isNotEmpty() && !it.equals("none", ignoreCase = true) }
-                    ParseOutcome.Ok(keys)
+                    val numId = raw.value.toLong()
+                    if (numId == 0L) ParseOutcome.Ok(emptyList())
+                    else ParseOutcome.Ok(listOf("$chainId-$numId"))
                 }
             }
+            is LuaDataVal.Str -> parsePrereqString(raw.value, stepKey, chainId)
             is LuaDataVal.Table -> {
                 val keys = mutableListOf<String>()
                 for (item in raw.arrayItems) {
                     when (item) {
-                        is LuaDataVal.Str -> item.value.trim().takeIf { it.isNotEmpty() }?.let { keys += it }
+                        is LuaDataVal.Str -> when (val parsed = parsePrereqString(item.value, stepKey, chainId)) {
+                            is ParseOutcome.Failure -> return parsed
+                            is ParseOutcome.Ok -> keys += parsed.value
+                        }
+                        is LuaDataVal.Num -> {
+                            if (!item.value.isFinite() || item.value % 1.0 != 0.0 || item.value < 0.0) {
+                                return ParseOutcome.Failure("Step $stepKey has invalid prerequisite value '${item.value}'.")
+                            }
+                            val numId = item.value.toLong()
+                            if (numId != 0L) keys += "$chainId-$numId"
+                        }
                         is LuaDataVal.Table -> {
-                            val nestedId = item.stringCI("ID", "KEY", "STEP")
-                            if (nestedId != null) keys += nestedId
+                            val nestedId = item.stringCI("ID", "KEY", "STEP", "ID_STEP")
+                            if (nestedId != null && nestedId != "0") {
+                                keys += normalizePrereqToken(nestedId.trim(), chainId)
+                            }
                         }
                         else -> return ParseOutcome.Failure("Step $stepKey has an unsupported prerequisite entry.")
                     }
@@ -1766,8 +1828,19 @@ object AttuneZipImporter {
                         return ParseOutcome.Failure("Step $stepKey uses unsupported prerequisite mode '$mode'.")
                     }
                     raw.mapEntries.forEach { (k, v) ->
-                        if (k.lowercase(Locale.ROOT) !in setOf("mode", "op") && v is LuaDataVal.Str) {
-                            keys += v.value.trim()
+                        if (k.lowercase(Locale.ROOT) !in setOf("mode", "op")) {
+                            when (v) {
+                                is LuaDataVal.Str -> when (val parsed = parsePrereqString(v.value, stepKey, chainId)) {
+                                    is ParseOutcome.Failure -> return parsed
+                                    is ParseOutcome.Ok -> keys += parsed.value
+                                }
+                                is LuaDataVal.Num -> {
+                                    if (v.value.isFinite() && v.value % 1.0 == 0.0 && v.value > 0.0) {
+                                        keys += "$chainId-${v.value.toLong()}"
+                                    }
+                                }
+                                else -> Unit
+                            }
                         }
                     }
                 }
@@ -1791,7 +1864,7 @@ object AttuneZipImporter {
         val explicitMinLevel = stepTbl.intCI("MIN_LEVEL", "REQ_LEVEL")
         return when (stepKind) {
             AttuneStepKind.LEVEL -> {
-                val lvl = stepTbl.intCI("LEVEL", "TARGET", "REF", "REF_ID", "ID_REF", "VALUE", "VAL", "DATA")
+                val lvl = stepTbl.intCI("LEVEL", "ID_WOWHEAD", "TARGET", "REF", "REF_ID", "ID_REF", "VALUE", "VAL", "DATA")
                     ?: return ParseOutcome.Failure("Level step $stepKey is missing a valid numeric level target.")
                 if (lvl !in 1..70) {
                     return ParseOutcome.Failure("Level step $stepKey has out-of-range level '$lvl'.")
@@ -1799,7 +1872,7 @@ object AttuneZipImporter {
                 ParseOutcome.Ok(ResolvedRef(AttuneStepRefType.LEVEL, lvl, maxOf(lvl, explicitMinLevel ?: 1)))
             }
             AttuneStepKind.INTERACT, AttuneStepKind.KILL -> {
-                val npcId = stepTbl.intCI("NPC", "NPC_ID", "TARGET", "REF", "REF_ID", "ID_REF", "VALUE", "VAL", "DATA")
+                val npcId = stepTbl.intCI("NPC", "NPC_ID", "ID_WOWHEAD", "TARGET", "REF", "REF_ID", "ID_REF", "VALUE", "VAL", "DATA")
                     ?: return ParseOutcome.Failure("${stepKind.displayName} step $stepKey is missing a valid numeric NPC ID.")
                 if (npcId <= 0) {
                     return ParseOutcome.Failure("${stepKind.displayName} step $stepKey has invalid NPC ID '$npcId'.")
@@ -1807,7 +1880,7 @@ object AttuneZipImporter {
                 ParseOutcome.Ok(ResolvedRef(AttuneStepRefType.NPC, npcId, explicitMinLevel))
             }
             AttuneStepKind.QUEST, AttuneStepKind.PICK_UP, AttuneStepKind.TURN_IN -> {
-                val questId = stepTbl.intCI("QUEST", "QUEST_ID", "TARGET", "REF", "REF_ID", "ID_REF", "VALUE", "VAL", "DATA")
+                val questId = stepTbl.intCI("QUEST", "QUEST_ID", "ID_WOWHEAD", "TARGET", "REF", "REF_ID", "ID_REF", "VALUE", "VAL", "DATA")
                     ?: return ParseOutcome.Failure("${stepKind.displayName} step $stepKey is missing a valid numeric quest ID.")
                 if (questId <= 0) {
                     return ParseOutcome.Failure("${stepKind.displayName} step $stepKey has invalid quest ID '$questId'.")
@@ -1815,7 +1888,7 @@ object AttuneZipImporter {
                 ParseOutcome.Ok(ResolvedRef(AttuneStepRefType.QUEST, questId, explicitMinLevel))
             }
             AttuneStepKind.CLICK -> {
-                val clickRef = stepTbl.intCI("CLICK", "CLICK_ID", "OBJECT", "OBJECT_ID", "TARGET", "REF", "REF_ID", "ID_REF", "VALUE", "VAL", "DATA")
+                val clickRef = stepTbl.intCI("CLICK", "CLICK_ID", "OBJECT", "OBJECT_ID", "ID_WOWHEAD", "TARGET", "REF", "REF_ID", "ID_REF", "VALUE", "VAL", "DATA")
                     ?: return ParseOutcome.Failure("Click step $stepKey is missing a valid numeric reference ID.")
                 if (clickRef <= 0) {
                     return ParseOutcome.Failure("Click step $stepKey has invalid reference ID '$clickRef'.")
@@ -1939,9 +2012,11 @@ object AttuneZipImporter {
         lookups.objects[id]
             ?: locale["O1_$id"]
             ?: locale["O_$id"]
-            ?: locale["C1_$id"]
-            ?: locale["CLICK_$id"]
+            ?: locale["S1_$id"]
             ?: locale["S_$id"]
+            ?: locale["C1_$id"]
+            ?: locale["C_$id"]
+            ?: locale["CLICK_$id"]
 
     private fun resolveLocaleKeyIfPresent(raw: String, localeStrings: Map<String, String>): String =
         localeStrings[raw] ?: raw

@@ -552,6 +552,211 @@ class AttuneZipImportTest {
     }
 
     @Test
+    fun forever1600152ArchiveFormat_readsIdWowheadFollowsAndAttuneLang_andPreservesLastGoodDefinitionsOnFailure() = runTest {
+        val dispatcher = UnconfinedTestDispatcher(testScheduler)
+        Dispatchers.setMain(dispatcher)
+        val vmStore = ViewModelStore()
+        try {
+            val toc = """
+                ## Interface: 16001
+                ## Title: Attune
+                ## Author: Cixi
+                ## Version: 16001-52
+                ## SavedVariables: Attune_DB
+                Locales\enUS.lua
+                AttuneData.lua
+            """.trimIndent()
+
+            val enUs = """
+                AttuneLang = {}
+                AttuneLang["C_120"] = "Blackrock Depths Key"
+                AttuneLang["Blackrock Mountain"] = true
+                AttuneLang["Blackrock Depths"] = true
+                AttuneLang["N1_8888"] = "Franclorn Forgewright"
+                AttuneLang["N1_9056"] = "Fineous Darkvire"
+                AttuneLang["Q1_3801"] = "Dark Iron Legacy"
+                AttuneLang["Q1_3802"] = "Dark Iron Legacy"
+                AttuneLang["O1_3"] = "Shrine of Thaurissan"
+            """.trimIndent()
+
+            fun buildArchive(
+                stepsLua: String,
+                version: String = "16001-52"
+            ): ByteArray = buildZipBytes(
+                linkedMapOf(
+                    "Attune/Attune.toc" to toc.replace("16001-52", version),
+                    "Attune/Locales/enUS.lua" to enUs,
+                    "Attune/AttuneData.lua" to """
+                        Attune_Data = {}
+                        Attune_Data.attunes = {
+                            {
+                                ID = 120,
+                                NAME = AttuneLang["C_120"],
+                                FACTION = "Both",
+                            },
+                        }
+                        Attune_Data.steps = {
+                            $stepsLua
+                        }
+                    """.trimIndent()
+                )
+            )
+
+            val realStyleSteps = """
+                [101] = { ID_ATTUNE = 120, ID_STEP = 10, ACTION = "Level", ID_WOWHEAD = 48, FOLLOWS = 0 },
+                [102] = { ID_ATTUNE = 120, ID_STEP = 20, ACTION = "Interact", ID_WOWHEAD = 8888, FOLLOWS = 10, LOCATION = AttuneLang["Blackrock Mountain"] },
+                [103] = { ID_ATTUNE = 120, ID_STEP = 30, ACTION = "Quest", ID_WOWHEAD = 3801, FOLLOWS = "20", LOCATION = AttuneLang["Blackrock Mountain"] },
+                [104] = { ID_ATTUNE = 120, ID_STEP = 40, ACTION = "Pick Up", ID_WOWHEAD = 3802, FOLLOWS = 30, LOCATION = AttuneLang["Blackrock Mountain"] },
+                [105] = { ID_ATTUNE = 120, ID_STEP = 50, ACTION = "Kill", ID_WOWHEAD = 9056, FOLLOWS = 40, LOCATION = AttuneLang["Blackrock Depths"] },
+                [106] = { ID_ATTUNE = 120, ID_STEP = 60, ACTION = "Click", ID_WOWHEAD = 3, FOLLOWS = "50", LOCATION = AttuneLang["Blackrock Depths"], NAME = AttuneLang["O1_3"] },
+                [107] = { ID_ATTUNE = 120, ID_STEP = 65, ACTION = "Turn In", ID_WOWHEAD = 3802, FOLLOWS = 60 },
+                [108] = { ID_ATTUNE = 120, ID_STEP = 70, ACTION = "End", ID_WOWHEAD = 0, FOLLOWS = 65 },
+            """.trimIndent()
+
+            val result = AttuneZipImporter.importFromBytes(
+                zipBytes = buildArchive(realStyleSteps),
+                sourceFileName = "Attune-Forever-v16001-52.zip"
+            )
+            assertTrue("Expected Forever 16001-52 archive to parse cleanly, got $result", result is AttuneZipImportResult.Success)
+            val pkg = (result as AttuneZipImportResult.Success).pkg
+            assertEquals("16001-52", pkg.addonVersion)
+            assertEquals("Blackrock Depths Key", pkg.chain.chainName)
+            assertEquals(48, pkg.chain.minLevel)
+            assertNull(pkg.chain.factionGate)
+            assertEquals(8, pkg.chain.steps.size)
+            assertEquals(7, pkg.actionableStepCount)
+
+            val byKey = pkg.chain.steps.associateBy { it.stepKey }
+            assertEquals(
+                listOf("120-10", "120-20", "120-30", "120-40", "120-50", "120-60", "120-65", "120-70"),
+                pkg.chain.steps.map { it.stepKey }
+            )
+
+            // 120-10: Level 48, FOLLOWS = 0 -> no prerequisite
+            val s10 = byKey.getValue("120-10")
+            assertEquals(AttuneStepKind.LEVEL, s10.stepKind)
+            assertEquals(AttuneStepRefType.LEVEL, s10.refType)
+            assertEquals(48, s10.refId)
+            assertEquals(48, s10.minLevel)
+            assertTrue(s10.prerequisiteStepKeys.isEmpty())
+            assertEquals("Reach level 48", s10.actionSummary)
+
+            // 120-20: Interact NPC 8888, FOLLOWS = 10 -> depends on 120-10
+            val s20 = byKey.getValue("120-20")
+            assertEquals(AttuneStepKind.INTERACT, s20.stepKind)
+            assertEquals(AttuneStepRefType.NPC, s20.refType)
+            assertEquals(8888, s20.refId)
+            assertEquals(listOf("120-10"), s20.prerequisiteStepKeys)
+            assertEquals(48, s20.minLevel)
+            assertEquals("Blackrock Mountain", s20.zoneName)
+            assertEquals("Talk to Franclorn Forgewright in Blackrock Mountain", s20.actionSummary)
+
+            // 120-30 / 120-40 / 120-65: distinct quest IDs 3801 and 3802
+            val s30 = byKey.getValue("120-30")
+            assertEquals(AttuneStepKind.QUEST, s30.stepKind)
+            assertEquals(3801, s30.questId)
+            assertEquals(listOf("120-20"), s30.prerequisiteStepKeys)
+            assertEquals("Complete Dark Iron Legacy (quest 3801) in Blackrock Mountain", s30.actionSummary)
+
+            val s40 = byKey.getValue("120-40")
+            assertEquals(AttuneStepKind.PICK_UP, s40.stepKind)
+            assertEquals(3802, s40.questId)
+            assertEquals(listOf("120-30"), s40.prerequisiteStepKeys)
+            assertEquals("Pick up Dark Iron Legacy (quest 3802) in Blackrock Mountain", s40.actionSummary)
+
+            // 120-50: Kill NPC 9056
+            val s50 = byKey.getValue("120-50")
+            assertEquals(AttuneStepKind.KILL, s50.stepKind)
+            assertEquals(AttuneStepRefType.NPC, s50.refType)
+            assertEquals(9056, s50.refId)
+            assertEquals(listOf("120-40"), s50.prerequisiteStepKeys)
+            assertEquals("Defeat Fineous Darkvire in Blackrock Depths", s50.actionSummary)
+
+            // 120-60: Click reference 3 with resolved AttuneLang label "Shrine of Thaurissan"
+            val s60 = byKey.getValue("120-60")
+            assertEquals(AttuneStepKind.CLICK, s60.stepKind)
+            assertEquals(AttuneStepRefType.REFERENCE, s60.refType)
+            assertEquals(3, s60.refId)
+            assertEquals(listOf("120-50"), s60.prerequisiteStepKeys)
+            assertEquals("Blackrock Depths", s60.zoneName)
+            assertEquals("Shrine of Thaurissan", s60.questTitle)
+            assertEquals("Interact with the Shrine of Thaurissan in Blackrock Depths", s60.actionSummary)
+
+            // 120-65 & 120-70
+            val s65 = byKey.getValue("120-65")
+            assertEquals(AttuneStepKind.TURN_IN, s65.stepKind)
+            assertEquals(3802, s65.questId)
+            assertEquals(listOf("120-60"), s65.prerequisiteStepKeys)
+            assertEquals("Turn in Dark Iron Legacy", s65.actionSummary)
+
+            val s70 = byKey.getValue("120-70")
+            assertEquals(AttuneStepKind.END, s70.stepKind)
+            assertEquals(AttuneStepRefType.TERMINAL, s70.refType)
+            assertNull(s70.refId)
+            assertEquals(listOf("120-65"), s70.prerequisiteStepKeys)
+            assertEquals("Chain complete", s70.actionSummary)
+
+            // Ensure no unresolved AttuneLang[...] leaked into any visible label
+            pkg.chain.steps.forEach { step ->
+                assertFalse("Unresolved AttuneLang in title of ${step.stepKey}: ${step.questTitle}", step.questTitle.contains("AttuneLang"))
+                assertFalse("Unresolved AttuneLang in summary of ${step.stepKey}: ${step.actionSummary}", step.actionSummary.contains("AttuneLang"))
+                assertFalse("Unresolved AttuneLang in zone of ${step.stepKey}: ${step.zoneName}", step.zoneName.orEmpty().contains("AttuneLang"))
+            }
+
+            // FOLLOWS with `&` requires all listed chain-local steps (and ignores `0`)
+            val multiPrereqSteps = realStyleSteps
+                .replace("""FOLLOWS = "20"""", """FOLLOWS = "10&20"""")
+                .replace("""FOLLOWS = 10""", """FOLLOWS = "0&10"""")
+            val multiResult = AttuneZipImporter.importFromBytes(buildArchive(multiPrereqSteps, version = "16001-53"))
+            assertTrue("Expected FOLLOWS='10&20' to parse cleanly, got $multiResult", multiResult is AttuneZipImportResult.Success)
+            val multiByKey = (multiResult as AttuneZipImportResult.Success).pkg.chain.steps.associateBy { it.stepKey }
+            assertEquals(listOf("120-10"), multiByKey.getValue("120-20").prerequisiteStepKeys)
+            assertEquals(listOf("120-10", "120-20"), multiByKey.getValue("120-30").prerequisiteStepKeys)
+
+            // Failed subsequent imports preserve the last good 16001-52 definitions
+            val hero = sampleShaman(level = 57)
+            val store = InMemoryPersonalStore()
+            val vm = MaruViewModel(
+                repository = FakeRepo(listOf(hero), hero.id),
+                marketClient = SaddlebagAndNewsClient(ioDispatcher = dispatcher),
+                personalStore = store,
+                clockMillis = { 1_700_003_600_000L },
+                tickIntervalMs = 0L,
+                autoFetchOnInit = false
+            )
+            vmStore.put("vm", vm)
+            val collectJob = backgroundScope.launch(dispatcher) { vm.uiState.collect {} }
+            advanceUntilIdle()
+
+            vm.previewAttuneZipImport(buildArchive(realStyleSteps, version = "16001-52"), "Attune-Forever-v16001-52.zip")
+            advanceUntilIdle()
+            vm.confirmPendingAttuneImport()
+            advanceUntilIdle()
+            val goodPkg = vm.uiState.value.attunePackage
+            assertNotNull(goodPkg)
+            assertEquals("16001-52", goodPkg!!.addonVersion)
+
+            val badCases = listOf(
+                "unsupported OR FOLLOWS" to realStyleSteps.replace("""FOLLOWS = "20"""", """FOLLOWS = "10|20""""),
+                "missing ID_WOWHEAD on Quest" to realStyleSteps.replace("""ID_WOWHEAD = 3801,""", ""),
+                "invalid negative FOLLOWS" to realStyleSteps.replace("""FOLLOWS = 10,""", """FOLLOWS = -1,""")
+            )
+            for ((label, badSteps) in badCases) {
+                vm.previewAttuneZipImport(buildArchive(badSteps, version = "16001-54"), "bad-$label.zip")
+                advanceUntilIdle()
+                assertNull("'$label' must not produce preview", vm.uiState.value.pendingAttuneImport)
+                assertNotNull("'$label' must report error", vm.uiState.value.attuneImportError)
+                assertEquals("Last good definitions must stay intact for '$label'", goodPkg, vm.uiState.value.attunePackage)
+            }
+
+            collectJob.cancel()
+            vmStore.clear()
+        } finally {
+            Dispatchers.resetMain()
+        }
+    }
+
+    @Test
     fun validForever16001Zip_parsesBrdChain120_preservesQuestIds3801And3802_ignoresComments_andEvaluatesBriefFixture() {
         val result = AttuneZipImporter.importFromBytes(
             zipBytes = syntheticForeverAttuneZip(),
