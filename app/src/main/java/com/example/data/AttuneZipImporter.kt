@@ -1576,9 +1576,9 @@ object AttuneZipImporter {
             return ParseOutcome.Failure(err)
         }
 
-        val rawChainName = chainEntry.stringCI("NAME", "TITLE", "LABEL")
+        val rawChainName: String = chainEntry.stringCI("NAME", "TITLE", "LABEL")
             ?: localeStrings["C_$chainId"]
-            ?: if (chainId == SUPPORTED_CHAIN_ID) localeStrings["BRD_KEY"] else null
+            ?: (if (chainId == SUPPORTED_CHAIN_ID) localeStrings["BRD_KEY"] else null)
             ?: return ParseOutcome.Failure("Chain $chainId is missing a display name in AttuneData.lua.")
         val chainName = stripWowColorCodes(resolveLocaleKeyIfPresent(rawChainName, localeStrings))
 
