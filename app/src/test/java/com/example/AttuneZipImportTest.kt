@@ -20,6 +20,7 @@ import com.example.data.AttuneCampfireEvaluation
 import com.example.data.AttuneCampfirePlanner
 import com.example.data.AttuneDefinitionPackage
 import com.example.data.AttuneLuaParser
+import com.example.data.AttunePackageDiff
 import com.example.data.AttuneSnapshot
 import com.example.data.AttuneStepDiffKind
 import com.example.data.AttuneStepKind
@@ -1393,5 +1394,139 @@ class AttuneZipImportTest {
             .performScrollToNode(hasTestTag("campfire_attune_card"))
         composeRule.onNodeWithTag("campfire_attune_ambiguous_status").assertIsDisplayed()
         composeRule.onNodeWithTag("campfire_attune_next_action").assertDoesNotExist()
+    }
+
+    @Test
+    fun multiChainForeverZip_importsAllSupportedChains_skipsUnsupportedWithWarning_persistsAndComputesMultiChainDiff() {
+        fun buildMultiChainZip(version: String, extraChainLua: String = ""): ByteArray {
+            val toc = """
+                ## Interface: 16001
+                ## Title: |cFF00FF00Attune|r
+                ## Author: Cixi
+                ## Version: $version
+                ## SavedVariables: Attune_DB
+                Locales\enUS.lua
+                AttuneData.lua
+            """.trimIndent()
+            val enUs = """
+                local Lang = {}
+                Lang["C_120"] = "Blackrock Depths Key"
+                Lang["N1_8888"] = "Franclorn Forgewright"
+            """.trimIndent()
+            val dataLua = """
+                Attune_Data = {
+                    attunes = {
+                        {
+                            ID = 120,
+                            NAME = "Blackrock Depths Key",
+                            MIN_LEVEL = 48,
+                            STEPS = {
+                                { ID = "120-10", TYPE = "Level", ID_WOWHEAD = 48, NAME = "Reach level 48", LEVEL = 48, FOLLOWS = 0 },
+                                { ID = "120-20", TYPE = "Interact", ID_WOWHEAD = 8888, NAME = "Franclorn Forgewright", LOCATION = "Blackrock Mountain", LEVEL = 48, FOLLOWS = "10" },
+                                { ID = "120-90", TYPE = "End", NAME = "Key Complete", FOLLOWS = "20" },
+                            },
+                        },
+                        {
+                            ID = 200,
+                            NAME = "Molten Core",
+                            MIN_LEVEL = 55,
+                            STEPS = {
+                                { ID = "200-10", TYPE = "Quest", ID_WOWHEAD = 7848, NAME = "Attunement to the Core", LOCATION = "Blackrock Mountain", LEVEL = 55, FOLLOWS = 0 },
+                                { ID = "200-20", TYPE = "Item", ID_WOWHEAD = 17966, NAME = "Core Fragment", LOCATION = "Blackrock Depths", LEVEL = 55, FOLLOWS = "10" },
+                                { ID = "200-90", TYPE = "End", NAME = "Attuned", FOLLOWS = "20" },
+                            },
+                        },
+                        {
+                            ID = 210,
+                            NAME = "Benediction",
+                            MIN_LEVEL = 60,
+                            FACTION = "Alliance",
+                            CLASS = "Priest",
+                            STEPS = {
+                                { ID = "210-10", TYPE = "Quest", ID_WOWHEAD = 7622, NAME = "The Balance of Light and Shadow", LOCATION = "Eastern Plaguelands", LEVEL = 60, FOLLOWS = 0 },
+                                { ID = "210-90", TYPE = "End", NAME = "Complete", FOLLOWS = "10" },
+                            },
+                        },
+                        {
+                            ID = 999,
+                            NAME = "Unsupported Rep Chain",
+                            MIN_LEVEL = 60,
+                            REPUTATION = "Hydraxian Waterlords",
+                            STEPS = {
+                                { ID = "999-10", TYPE = "Quest", ID_WOWHEAD = 6804, NAME = "Poisoned Water", LEVEL = 60, FOLLOWS = 0 },
+                                { ID = "999-90", TYPE = "End", NAME = "Done", FOLLOWS = "10" },
+                            },
+                        },
+                        $extraChainLua
+                    },
+                }
+            """.trimIndent()
+            return buildZipBytes(
+                linkedMapOf(
+                    "Attune/Attune.toc" to toc,
+                    "Attune/Locales/enUS.lua" to enUs,
+                    "Attune/AttuneData.lua" to dataLua
+                )
+            )
+        }
+
+        val scarletChainLua = """
+            {
+                ID = 220,
+                NAME = "Scarlet Monastery Key",
+                MIN_LEVEL = 30,
+                STEPS = {
+                    { ID = "220-10", TYPE = "Item", ID_WOWHEAD = 7146, NAME = "The Scarlet Key", LOCATION = "Scarlet Monastery", LEVEL = 30, FOLLOWS = 0 },
+                    { ID = "220-90", TYPE = "End", NAME = "Done", FOLLOWS = "10" },
+                },
+            },
+        """.trimIndent()
+
+        val zipV1 = buildMultiChainZip(version = "16001-52")
+        val zipV2 = buildMultiChainZip(version = "16001-53", extraChainLua = scarletChainLua)
+
+        val resV1 = AttuneZipImporter.importFromBytes(zipV1, sourceFileName = "Attune-Forever-v16001-52.zip")
+        assertTrue("Expected multi-chain import success, got $resV1", resV1 is AttuneZipImportResult.Success)
+        val pkgV1 = (resV1 as AttuneZipImportResult.Success).pkg
+
+        assertEquals(3, pkgV1.chainCount)
+        assertEquals("120", pkgV1.chain.chainId)
+        assertEquals(listOf("120", "200", "210"), pkgV1.allChains.map { it.chainId })
+        assertTrue(
+            "Expected non-fatal warning about skipped unsupported chain",
+            pkgV1.warnings.any { it.contains("Skipped 1 unsupported chain", ignoreCase = true) }
+        )
+
+        val mcChain = pkgV1.allChains.first { it.chainId == "200" }
+        val itemStep = mcChain.steps.first { it.stepKey == "200-20" }
+        assertEquals(AttuneStepKind.ITEM, itemStep.stepKind)
+        assertEquals(AttuneStepRefType.ITEM, itemStep.refType)
+        assertEquals(17966, itemStep.refId)
+
+        val priestChain = pkgV1.allChains.first { it.chainId == "210" }
+        assertEquals(WowFaction.ALLIANCE, priestChain.factionGate)
+        assertEquals(WowClass.PRIEST, priestChain.classGate)
+
+        // SharedPreferences persistence round-trip preserves all chains and classGate
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val prefsName = "attune_multi_chain_test_${System.nanoTime()}"
+        val store = SharedPreferencesPersonalStore(context, prefsName)
+        store.saveAttunePackage(pkgV1)
+        val reloaded = SharedPreferencesPersonalStore(context, prefsName).state.value.attunePackage
+        assertNotNull(reloaded)
+        assertEquals(3, reloaded!!.chainCount)
+        assertEquals(listOf("120", "200", "210"), reloaded.allChains.map { it.chainId })
+        assertEquals(WowClass.PRIEST, reloaded.allChains.first { it.chainId == "210" }.classGate)
+
+        // Multi-chain diff detects newly added chain in v16001-53
+        val resV2 = AttuneZipImporter.importFromBytes(zipV2, sourceFileName = "Attune-Forever-v16001-53.zip")
+        assertTrue("Expected v2 multi-chain import success, got $resV2", resV2 is AttuneZipImportResult.Success)
+        val pkgV2 = (resV2 as AttuneZipImportResult.Success).pkg
+        assertEquals(4, pkgV2.chainCount)
+
+        val diff = AttunePackageDiff.compute(pkgV1, pkgV2)
+        assertTrue(diff.hasDefinitionChanges)
+        assertEquals(listOf("Scarlet Monastery Key"), diff.addedChainNames)
+        assertTrue(diff.removedChainNames.isEmpty())
     }
 }

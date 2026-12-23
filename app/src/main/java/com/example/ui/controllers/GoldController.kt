@@ -878,7 +878,11 @@ internal class GoldController(
         val incoming = pending.incomingPackage
         // Persist only validated definitions; never overwrite linked files, progress, or survey timestamp.
         personalStore.saveAttunePackage(incoming)
-        val summary = "Imported Attune v${incoming.addonVersion} · ${incoming.chain.chainName} (${incoming.actionableStepCount} steps)"
+        val summary = if (incoming.chainCount > 1) {
+            "Imported Attune v${incoming.addonVersion} · ${incoming.chainCount} chains (${incoming.totalActionableStepCount} steps)"
+        } else {
+            "Imported Attune v${incoming.addonVersion} · ${incoming.chain.chainName} (${incoming.actionableStepCount} steps)"
+        }
         localState.update {
             it.copy(
                 pendingAttuneImport = null,

@@ -614,12 +614,19 @@ fun CampfireScreen(
     }
     var sketchbookOpen by remember(activeHero?.id) { mutableStateOf(false) }
     var attuneBreakdownOpen by remember(activeHero?.id) { mutableStateOf(false) }
-    val resolvedAttuneChain = attuneChainDefinition ?: uiState.attunePackage?.chain ?: AttuneForeverCatalog.verifiedChain
-    val attuneEvaluation = remember(uiState.attuneSnapshot, activeHero, resolvedAttuneChain, currentNowMs) {
-        AttuneCampfirePlanner.evaluate(
+    var selectedAttuneChainId by remember(activeHero?.id) { mutableStateOf<String?>(null) }
+    val resolvedAttuneChains = remember(attuneChainDefinition, uiState.attunePackage) {
+        when {
+            attuneChainDefinition != null -> listOf(attuneChainDefinition)
+            uiState.attunePackage != null -> uiState.attunePackage.allChains
+            else -> listOfNotNull(AttuneForeverCatalog.verifiedChain)
+        }
+    }
+    val attuneEvaluation = remember(uiState.attuneSnapshot, activeHero, resolvedAttuneChains, currentNowMs) {
+        AttuneCampfirePlanner.evaluateAll(
             snapshot = uiState.attuneSnapshot,
             character = activeHero,
-            chainDefinition = resolvedAttuneChain,
+            chains = resolvedAttuneChains,
             nowMs = currentNowMs
         )
     }
@@ -803,7 +810,9 @@ fun CampfireScreen(
             evaluation = verifiedAttuneEval,
             onDismiss = { attuneBreakdownOpen = false },
             onSync = onSync,
-            busySyncing = busySyncing
+            busySyncing = busySyncing,
+            selectedChainId = selectedAttuneChainId,
+            onSelectChain = { selectedAttuneChainId = it }
         )
     } else if (attuneBreakdownOpen && awaitingAttuneEval != null) {
         CampfireAttuneStatusSheet(
@@ -1915,7 +1924,9 @@ fun CampfireScreen(
                     evaluation = attuneEvaluation,
                     onOpenBreakdown = { attuneBreakdownOpen = true },
                     onSync = onSync,
-                    busySyncing = busySyncing
+                    busySyncing = busySyncing,
+                    selectedChainId = selectedAttuneChainId,
+                    onSelectChain = { selectedAttuneChainId = it }
                 )
             }
         }

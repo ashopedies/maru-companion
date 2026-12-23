@@ -1,6 +1,7 @@
 package com.example.data
 
 import com.example.domain.ForeverCharacter
+import com.example.domain.WowClass
 import com.example.domain.WowFaction
 import com.example.domain.formatRelativeAge
 
@@ -22,7 +23,8 @@ data class AttuneStepDefinition(
     val stepKind: AttuneStepKind? = null,
     val refType: AttuneStepRefType? = null,
     val refId: Int? = null,
-    val zoneName: String? = null
+    val zoneName: String? = null,
+    val classGate: WowClass? = null
 )
 
 /**
@@ -34,7 +36,8 @@ data class AttuneChainDefinition(
     val minLevel: Int,
     val factionGate: WowFaction? = null,
     val verifiedSource: String,
-    val steps: List<AttuneStepDefinition>
+    val steps: List<AttuneStepDefinition>,
+    val classGate: WowClass? = null
 )
 
 /**
@@ -102,9 +105,16 @@ sealed interface AttuneCampfireEvaluation {
         val totalCount: Int,
         val surveyAgeLabel: String,
         val surveyEpochMs: Long?,
-        val isStale: Boolean
+        val isStale: Boolean,
+        val otherChains: List<VerifiedStepAvailable> = emptyList(),
+        val hasSyncedProgress: Boolean = true,
+        val characterName: String = "",
+        val characterLevel: Int = 0
     ) : AttuneCampfireEvaluation {
         override val shouldShowCampfireCard: Boolean = true
+
+        val allEligibleChains: List<VerifiedStepAvailable>
+            get() = listOf(this) + otherChains
     }
 
     data class Completed(val chainName: String) : AttuneCampfireEvaluation {
@@ -136,12 +146,14 @@ sealed interface AttuneCampfireEvaluation {
 }
 
 /**
- * Pure Kotlin matcher and verified single-chain evaluator for Attune on Campfire.
+ * Pure Kotlin matcher and verified multi-chain evaluator for Attune on Campfire.
  *
  * Enforces:
  * - Strict exact character matching with ambiguity withholding (since `Attune.lua` lacks realm/region).
- * - Prerequisite, level, faction, and skip verification (a raw `next` key alone is never sufficient).
+ * - Prerequisite, level, faction, class, and skip verification (a raw `next` key alone is never sufficient).
  * - Stale-survey framing so old records are never shown as current actions.
+ * - Multi-dungeon / multi-character filtering with an honest fallback when a character has no synced
+ *   `Attune.lua` record yet.
  * - Hiding completed and under-leveled chains on Campfire.
  */
 object AttuneCampfirePlanner {
@@ -283,8 +295,131 @@ object AttuneCampfirePlanner {
             )
         }
 
+        return evaluateSingleChainForSyncedRecord(
+            record = record,
+            character = character,
+            chainDefinition = chainDefinition,
+            surveyAgeLabel = surveyAgeLabel,
+            surveyMs = surveyMs,
+            stale = stale
+        )
+    }
+
+    /**
+     * Evaluates all verified chains in [chains] for [character], supporting every character on the
+     * roster across levels, classes, and factions:
+     * - When [character] matches an owned `Attune.lua` record, evaluates every chain against their
+     *   synced completion/skip progress and ranks in-progress and level-appropriate dungeons first.
+     * - When [character] has an ambiguous `Attune.lua` match (e.g. surveyed guildmate or trait
+     *   conflict), withholds recommendations cleanly.
+     * - When [character] has no synced `Attune.lua` record yet (or no `Attune.lua` is linked) but
+     *   verified [chains] are imported, surfaces eligible starting dungeons for their level, class,
+     *   and faction with `hasSyncedProgress = false` so Campfire stays helpful on alts.
+     */
+    fun evaluateAll(
+        snapshot: AttuneSnapshot?,
+        character: ForeverCharacter?,
+        chains: List<AttuneChainDefinition>,
+        nowMs: Long,
+        staleThresholdMs: Long = DEFAULT_STALE_SURVEY_THRESHOLD_MS
+    ): AttuneCampfireEvaluation {
+        if (character == null) return AttuneCampfireEvaluation.Hidden
+
+        val hasSnapshot = snapshot != null && snapshot.hasUsableData
+        if (hasSnapshot) {
+            when (val match = matchCharacter(snapshot, character)) {
+                is AttuneCharacterMatch.Ambiguous -> {
+                    return AttuneCampfireEvaluation.AmbiguousMatch(
+                        characterName = character.name,
+                        reason = match.reason
+                    )
+                }
+                is AttuneCharacterMatch.Matched -> {
+                    val record = match.record
+                    val surveyMs = surveyEpochMs(record)
+                    val surveyAgeLabel = formatSurveyAge(record, nowMs)
+                    val stale = isSurveyStale(record, nowMs, staleThresholdMs)
+
+                    if (chains.isEmpty()) {
+                        return AttuneCampfireEvaluation.AwaitingVerifiedDefinitions(
+                            characterName = character.name,
+                            surveyAgeLabel = surveyAgeLabel,
+                            surveyEpochMs = surveyMs,
+                            isStale = stale,
+                            completedStepCount = record.doneSteps.size,
+                            trackedChainCount = record.attunedPercentages.count { it.value > 0 },
+                            addonVersion = record.addonVersion.ifBlank { snapshot!!.addonVersion }
+                        )
+                    }
+
+                    val perChain = chains.mapIndexed { idx, chain ->
+                        idx to evaluateSingleChainForSyncedRecord(
+                            record = record,
+                            character = character,
+                            chainDefinition = chain,
+                            surveyAgeLabel = surveyAgeLabel,
+                            surveyMs = surveyMs,
+                            stale = stale
+                        )
+                    }
+                    val ready = perChain.mapNotNull { (idx, eval) ->
+                        (eval as? AttuneCampfireEvaluation.VerifiedStepAvailable)?.let { idx to it }
+                    }
+                    if (ready.isNotEmpty()) {
+                        val effectiveLevel = character.level.takeIf { it > 0 } ?: record.level
+                        val ranked = rankEligibleChains(ready, record, effectiveLevel)
+                        val primary = ranked.first()
+                        return primary.copy(otherChains = ranked.drop(1))
+                    }
+                    return summarizeNoReadyChains(perChain.map { it.second })
+                }
+                AttuneCharacterMatch.NotFound -> {
+                    // Fall through to unsynced fallback below if verified chains are imported.
+                }
+            }
+        }
+
+        if (chains.isEmpty()) {
+            return AttuneCampfireEvaluation.Hidden
+        }
+
+        // Unsynced-character fallback: show eligible starting chains for this character's level,
+        // faction, and class with an explicit "no synced progress yet" state.
+        val effectiveLevel = character.level.coerceAtLeast(1)
+        val perChain = chains.mapIndexed { idx, chain ->
+            idx to evaluateSingleChainUnsynced(
+                character = character,
+                effectiveLevel = effectiveLevel,
+                chainDefinition = chain
+            )
+        }
+        val ready = perChain.mapNotNull { (idx, eval) ->
+            (eval as? AttuneCampfireEvaluation.VerifiedStepAvailable)?.let { idx to it }
+        }
+        if (ready.isNotEmpty()) {
+            val ranked = rankEligibleChains(ready, record = null, effectiveLevel = effectiveLevel)
+            val primary = ranked.first()
+            return primary.copy(otherChains = ranked.drop(1))
+        }
+        return summarizeNoReadyChains(perChain.map { it.second })
+    }
+
+    private fun evaluateSingleChainForSyncedRecord(
+        record: AttuneToonRecord,
+        character: ForeverCharacter,
+        chainDefinition: AttuneChainDefinition,
+        surveyAgeLabel: String,
+        surveyMs: Long?,
+        stale: Boolean
+    ): AttuneCampfireEvaluation {
         if (chainDefinition.factionGate != null && chainDefinition.factionGate != character.faction) {
             return AttuneCampfireEvaluation.FactionMismatch(chainDefinition.chainName)
+        }
+        if (chainDefinition.classGate != null && chainDefinition.classGate != character.wowClass) {
+            return AttuneCampfireEvaluation.NoVerifiedReadyStep(
+                chainName = chainDefinition.chainName,
+                reason = "${chainDefinition.chainName} is specific to ${chainDefinition.classGate.displayName}."
+            )
         }
 
         if (chainDefinition.chainId in record.skippedChains) {
@@ -292,7 +427,8 @@ object AttuneCampfirePlanner {
         }
 
         val applicableSteps = chainDefinition.steps.filter { step ->
-            step.factionGate == null || step.factionGate == character.faction
+            (step.factionGate == null || step.factionGate == character.faction) &&
+                (step.classGate == null || step.classGate == character.wowClass)
         }
         if (applicableSteps.isEmpty()) {
             return AttuneCampfireEvaluation.FactionMismatch(chainDefinition.chainName)
@@ -376,7 +512,141 @@ object AttuneCampfirePlanner {
             totalCount = evaluatedSteps.size,
             surveyAgeLabel = surveyAgeLabel,
             surveyEpochMs = surveyMs,
-            isStale = stale
+            isStale = stale,
+            hasSyncedProgress = true,
+            characterName = character.name,
+            characterLevel = effectiveLevel
         )
+    }
+
+    private fun evaluateSingleChainUnsynced(
+        character: ForeverCharacter,
+        effectiveLevel: Int,
+        chainDefinition: AttuneChainDefinition
+    ): AttuneCampfireEvaluation {
+        if (chainDefinition.factionGate != null && chainDefinition.factionGate != character.faction) {
+            return AttuneCampfireEvaluation.FactionMismatch(chainDefinition.chainName)
+        }
+        if (chainDefinition.classGate != null && chainDefinition.classGate != character.wowClass) {
+            return AttuneCampfireEvaluation.NoVerifiedReadyStep(
+                chainName = chainDefinition.chainName,
+                reason = "${chainDefinition.chainName} is specific to ${chainDefinition.classGate.displayName}."
+            )
+        }
+
+        val applicableSteps = chainDefinition.steps.filter { step ->
+            (step.factionGate == null || step.factionGate == character.faction) &&
+                (step.classGate == null || step.classGate == character.wowClass)
+        }
+        if (applicableSteps.isEmpty()) {
+            return AttuneCampfireEvaluation.FactionMismatch(chainDefinition.chainName)
+        }
+
+        val actionableSteps = applicableSteps.filter { it.stepKind != AttuneStepKind.END }
+        if (actionableSteps.isEmpty()) {
+            return AttuneCampfireEvaluation.NoVerifiedReadyStep(
+                chainName = chainDefinition.chainName,
+                reason = "No actionable steps defined for ${chainDefinition.chainName}."
+            )
+        }
+
+        if (effectiveLevel < chainDefinition.minLevel) {
+            return AttuneCampfireEvaluation.UnderLeveled(
+                chainName = chainDefinition.chainName,
+                requiredLevel = chainDefinition.minLevel,
+                characterLevel = effectiveLevel
+            )
+        }
+
+        // In unsynced fallback mode we never claim quest/kill progress, only objectively met LEVEL gates
+        // so Lv 57 characters see the first real action step instead of "Reach level 48".
+        val metLevelStepKeys = actionableSteps
+            .filter { it.stepKind == AttuneStepKind.LEVEL && effectiveLevel >= it.minLevel }
+            .mapTo(mutableSetOf()) { it.stepKey }
+
+        val titleByStepKey = actionableSteps.associate { it.stepKey to it.questTitle }
+        val evaluatedSteps = actionableSteps.map { step ->
+            when {
+                step.stepKey in metLevelStepKeys ->
+                    EvaluatedAttuneStep(step = step, state = AttuneStepState.DONE)
+
+                step.prerequisiteStepKeys.any { prereq -> prereq !in metLevelStepKeys } -> {
+                    val missingTitles = step.prerequisiteStepKeys
+                        .filter { it !in metLevelStepKeys }
+                        .map { key -> titleByStepKey[key] ?: "Step $key" }
+                    EvaluatedAttuneStep(
+                        step = step,
+                        state = AttuneStepState.LOCKED_PREREQ,
+                        missingPrereqTitles = missingTitles
+                    )
+                }
+
+                effectiveLevel < step.minLevel ->
+                    EvaluatedAttuneStep(step = step, state = AttuneStepState.LOCKED_LEVEL)
+
+                else ->
+                    EvaluatedAttuneStep(step = step, state = AttuneStepState.READY_NEXT)
+            }
+        }
+
+        val readyStep = evaluatedSteps.firstOrNull { it.state == AttuneStepState.READY_NEXT }
+            ?: return AttuneCampfireEvaluation.NoVerifiedReadyStep(
+                chainName = chainDefinition.chainName,
+                reason = "No starting step is ready for ${character.name} in ${chainDefinition.chainName}."
+            )
+
+        return AttuneCampfireEvaluation.VerifiedStepAvailable(
+            chain = chainDefinition,
+            nextStep = readyStep.step,
+            steps = evaluatedSteps,
+            completedCount = metLevelStepKeys.size,
+            totalCount = evaluatedSteps.size,
+            surveyAgeLabel = "No Attune.lua progress synced yet",
+            surveyEpochMs = null,
+            isStale = false,
+            hasSyncedProgress = false,
+            characterName = character.name,
+            characterLevel = effectiveLevel
+        )
+    }
+
+    private fun rankEligibleChains(
+        ready: List<Pair<Int, AttuneCampfireEvaluation.VerifiedStepAvailable>>,
+        record: AttuneToonRecord?,
+        effectiveLevel: Int
+    ): List<AttuneCampfireEvaluation.VerifiedStepAvailable> {
+        return ready.sortedWith(
+            compareByDescending<Pair<Int, AttuneCampfireEvaluation.VerifiedStepAvailable>> { (_, eval) ->
+                // Prioritize chains with synced quest/step progress beyond a mere level gate
+                val nonLevelDone = eval.steps.count {
+                    it.state == AttuneStepState.DONE && it.step.stepKind != AttuneStepKind.LEVEL
+                }
+                if (nonLevelDone > 0) 2 else if (eval.completedCount > 0 && eval.hasSyncedProgress) 1 else 0
+            }.thenByDescending { (_, eval) ->
+                if (record != null && eval.nextStep.stepKey in record.nextSteps) 1 else 0
+            }.thenByDescending { (_, eval) ->
+                if (eval.totalCount > 0) eval.completedCount.toDouble() / eval.totalCount.toDouble() else 0.0
+            }.thenBy { (_, eval) ->
+                // Closest eligible dungeon bracket to the character's current level
+                (effectiveLevel - eval.chain.minLevel).coerceAtLeast(0)
+            }.thenByDescending { (_, eval) ->
+                eval.chain.minLevel
+            }.thenBy { (idx, _) ->
+                idx
+            }
+        ).map { it.second }
+    }
+
+    private fun summarizeNoReadyChains(
+        evaluations: List<AttuneCampfireEvaluation>
+    ): AttuneCampfireEvaluation {
+        if (evaluations.size == 1) return evaluations.single()
+        evaluations.firstOrNull { it is AttuneCampfireEvaluation.Completed }?.let { return it }
+        evaluations.filterIsInstance<AttuneCampfireEvaluation.UnderLeveled>()
+            .minByOrNull { it.requiredLevel }
+            ?.let { return it }
+        evaluations.firstOrNull { it is AttuneCampfireEvaluation.Skipped }?.let { return it }
+        evaluations.firstOrNull { it is AttuneCampfireEvaluation.FactionMismatch }?.let { return it }
+        return evaluations.firstOrNull() ?: AttuneCampfireEvaluation.Hidden
     }
 }

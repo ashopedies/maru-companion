@@ -1139,15 +1139,19 @@ internal fun MaruCompanionShell(viewModel: MaruViewModel) {
                                 .verticalScroll(rememberScrollState()),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
+                            val incomingPkg = pending.incomingPackage
+                            val chainSummaryLines = if (incomingPkg.chainCount > 1) {
+                                "Chains: ${incomingPkg.chainCount} dungeons & attunements\n" +
+                                    "Verified steps: ${incomingPkg.totalActionableStepCount}"
+                            } else {
+                                "Chain: ${incomingPkg.chain.chainName} (Lv ${incomingPkg.chain.minLevel}+)\n" +
+                                    "Verified steps: ${incomingPkg.actionableStepCount}"
+                            }
                             Text(
                                 text = if (isUpdate) {
-                                    "Version: v${diff.previousVersion} → v${diff.incomingVersion}\n" +
-                                        "Chain: ${pending.incomingPackage.chain.chainName} (Lv ${pending.incomingPackage.chain.minLevel}+)\n" +
-                                        "Verified steps: ${pending.incomingPackage.actionableStepCount}"
+                                    "Version: v${diff.previousVersion} → v${diff.incomingVersion}\n$chainSummaryLines"
                                 } else {
-                                    "Version: v${diff.incomingVersion}\n" +
-                                        "Chain: ${pending.incomingPackage.chain.chainName} (Lv ${pending.incomingPackage.chain.minLevel}+)\n" +
-                                        "Verified steps: ${pending.incomingPackage.actionableStepCount}"
+                                    "Version: v${diff.incomingVersion}\n$chainSummaryLines"
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurface
@@ -1159,8 +1163,8 @@ internal fun MaruCompanionShell(viewModel: MaruViewModel) {
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
-                            if (pending.incomingPackage.warnings.isNotEmpty()) {
-                                pending.incomingPackage.warnings.forEach { warning ->
+                            if (incomingPkg.warnings.isNotEmpty()) {
+                                incomingPkg.warnings.forEach { warning ->
                                     Text(
                                         text = "Note: $warning",
                                         style = MaterialTheme.typography.labelSmall,
@@ -1177,6 +1181,20 @@ internal fun MaruCompanionShell(viewModel: MaruViewModel) {
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 } else {
+                                    if (diff.addedChainNames.isNotEmpty()) {
+                                        Text(
+                                            text = "• Added chains: ${diff.addedChainNames.joinToString(", ")}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    if (diff.removedChainNames.isNotEmpty()) {
+                                        Text(
+                                            text = "• Removed chains: ${diff.removedChainNames.joinToString(", ")}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
                                     if (diff.chainNameChanged) {
                                         Text(
                                             text = "• Chain name: ${diff.previousChainName} → ${diff.incomingChainName}",

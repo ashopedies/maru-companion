@@ -3976,9 +3976,9 @@ internal fun decodeAttuneSnapshotJson(raw: String?): AttuneSnapshot? {
     }.getOrNull()
 }
 
-internal fun encodeAttunePackageJson(pkg: AttuneDefinitionPackage): String {
+private fun encodeAttuneChainJson(chain: AttuneChainDefinition): JSONObject {
     val stepsArr = JSONArray()
-    pkg.chain.steps.forEach { step ->
+    chain.steps.forEach { step ->
         stepsArr.put(
             JSONObject()
                 .put("stepKey", step.stepKey)
@@ -3988,6 +3988,7 @@ internal fun encodeAttunePackageJson(pkg: AttuneDefinitionPackage): String {
                 .put("questId", step.questId ?: JSONObject.NULL)
                 .put("giverHint", step.giverHint ?: JSONObject.NULL)
                 .put("factionGate", step.factionGate?.name ?: JSONObject.NULL)
+                .put("classGate", step.classGate?.name ?: JSONObject.NULL)
                 .put("prerequisiteStepKeys", JSONArray(step.prerequisiteStepKeys))
                 .put("stepKind", step.stepKind?.name ?: JSONObject.NULL)
                 .put("refType", step.refType?.name ?: JSONObject.NULL)
@@ -3995,13 +3996,88 @@ internal fun encodeAttunePackageJson(pkg: AttuneDefinitionPackage): String {
                 .put("zoneName", step.zoneName ?: JSONObject.NULL)
         )
     }
-    val chainObj = JSONObject()
-        .put("chainId", pkg.chain.chainId)
-        .put("chainName", pkg.chain.chainName)
-        .put("minLevel", pkg.chain.minLevel)
-        .put("factionGate", pkg.chain.factionGate?.name ?: JSONObject.NULL)
-        .put("verifiedSource", pkg.chain.verifiedSource)
+    return JSONObject()
+        .put("chainId", chain.chainId)
+        .put("chainName", chain.chainName)
+        .put("minLevel", chain.minLevel)
+        .put("factionGate", chain.factionGate?.name ?: JSONObject.NULL)
+        .put("classGate", chain.classGate?.name ?: JSONObject.NULL)
+        .put("verifiedSource", chain.verifiedSource)
         .put("steps", stepsArr)
+}
+
+private fun decodeAttuneChainJson(chainObj: JSONObject, addonVersion: String): AttuneChainDefinition? {
+    val chainId = chainObj.optString("chainId").trim()
+    val chainName = chainObj.optString("chainName").trim()
+    if (chainId.isBlank() || chainName.isBlank()) return null
+    val chainFaction = if (chainObj.isNull("factionGate")) null
+    else runCatching { WowFaction.valueOf(chainObj.optString("factionGate")) }.getOrNull()
+    val chainClass = if (chainObj.isNull("classGate")) null
+    else runCatching { WowClass.valueOf(chainObj.optString("classGate")) }.getOrNull()
+    val stepsArr = chainObj.optJSONArray("steps") ?: JSONArray()
+    val steps = buildList {
+        for (i in 0 until stepsArr.length()) {
+            val sObj = stepsArr.optJSONObject(i) ?: continue
+            val stepKey = sObj.optString("stepKey").trim()
+            val questTitle = sObj.optString("questTitle").trim()
+            val actionSummary = sObj.optString("actionSummary").trim()
+            if (stepKey.isBlank() || actionSummary.isBlank()) continue
+            val prereqs = buildList {
+                val pArr = sObj.optJSONArray("prerequisiteStepKeys") ?: JSONArray()
+                for (j in 0 until pArr.length()) {
+                    val p = pArr.optString(j).trim()
+                    if (p.isNotEmpty()) add(p)
+                }
+            }
+            val stepFaction = if (sObj.isNull("factionGate")) null
+            else runCatching { WowFaction.valueOf(sObj.optString("factionGate")) }.getOrNull()
+            val stepClass = if (sObj.isNull("classGate")) null
+            else runCatching { WowClass.valueOf(sObj.optString("classGate")) }.getOrNull()
+            val stepKind = if (sObj.isNull("stepKind")) null
+            else runCatching { AttuneStepKind.valueOf(sObj.optString("stepKind")) }.getOrNull()
+            val refType = if (sObj.isNull("refType")) null
+            else runCatching { AttuneStepRefType.valueOf(sObj.optString("refType")) }.getOrNull()
+            val questId = if (sObj.isNull("questId")) null else sObj.optInt("questId").takeIf { it > 0 }
+            val refId = if (sObj.isNull("refId")) null else sObj.optInt("refId").takeIf { it > 0 }
+            val giverHint = if (sObj.isNull("giverHint")) null
+            else sObj.optString("giverHint").trim().takeIf { it.isNotEmpty() && it != "null" }
+            val zoneName = if (sObj.isNull("zoneName")) null
+            else sObj.optString("zoneName").trim().takeIf { it.isNotEmpty() && it != "null" }
+            add(
+                AttuneStepDefinition(
+                    stepKey = stepKey,
+                    questTitle = questTitle.ifBlank { actionSummary },
+                    actionSummary = actionSummary,
+                    minLevel = sObj.optInt("minLevel", 1).coerceAtLeast(1),
+                    questId = questId,
+                    giverHint = giverHint,
+                    factionGate = stepFaction,
+                    prerequisiteStepKeys = prereqs,
+                    stepKind = stepKind,
+                    refType = refType,
+                    refId = refId,
+                    zoneName = zoneName,
+                    classGate = stepClass
+                )
+            )
+        }
+    }
+    if (steps.isEmpty()) return null
+    return AttuneChainDefinition(
+        chainId = chainId,
+        chainName = chainName,
+        minLevel = chainObj.optInt("minLevel", 1).coerceAtLeast(1),
+        factionGate = chainFaction,
+        verifiedSource = chainObj.optString("verifiedSource", "Attune Forever v$addonVersion").trim(),
+        steps = steps,
+        classGate = chainClass
+    )
+}
+
+internal fun encodeAttunePackageJson(pkg: AttuneDefinitionPackage): String {
+    val allChains = pkg.allChains
+    val chainsArr = JSONArray()
+    allChains.forEach { chainsArr.put(encodeAttuneChainJson(it)) }
     return JSONObject()
         .put("addonVersion", pkg.addonVersion)
         .put("interfaceVersions", JSONArray(pkg.interfaceVersions))
@@ -4009,7 +4085,8 @@ internal fun encodeAttunePackageJson(pkg: AttuneDefinitionPackage): String {
         .put("sourceFileName", pkg.sourceFileName)
         .put("importedAtMs", pkg.importedAtMs)
         .put("contentHash", pkg.contentHash)
-        .put("chain", chainObj)
+        .put("chain", encodeAttuneChainJson(pkg.chain))
+        .put("chains", chainsArr)
         .put("warnings", JSONArray(pkg.warnings))
         .toString()
 }
@@ -4027,58 +4104,24 @@ internal fun decodeAttunePackageJson(raw: String?): AttuneDefinitionPackage? {
                 if (token.isNotEmpty()) add(token)
             }
         }
-        val chainObj = root.optJSONObject("chain") ?: return@runCatching null
-        val chainId = chainObj.optString("chainId").trim()
-        val chainName = chainObj.optString("chainName").trim()
-        if (chainId.isBlank() || chainName.isBlank()) return@runCatching null
-        val chainFaction = if (chainObj.isNull("factionGate")) null
-        else runCatching { WowFaction.valueOf(chainObj.optString("factionGate")) }.getOrNull()
-        val stepsArr = chainObj.optJSONArray("steps") ?: JSONArray()
-        val steps = buildList {
-            for (i in 0 until stepsArr.length()) {
-                val sObj = stepsArr.optJSONObject(i) ?: continue
-                val stepKey = sObj.optString("stepKey").trim()
-                val questTitle = sObj.optString("questTitle").trim()
-                val actionSummary = sObj.optString("actionSummary").trim()
-                if (stepKey.isBlank() || actionSummary.isBlank()) continue
-                val prereqs = buildList {
-                    val pArr = sObj.optJSONArray("prerequisiteStepKeys") ?: JSONArray()
-                    for (j in 0 until pArr.length()) {
-                        val p = pArr.optString(j).trim()
-                        if (p.isNotEmpty()) add(p)
-                    }
+        val decodedChains = buildList {
+            val chainsArr = root.optJSONArray("chains")
+            if (chainsArr != null) {
+                for (i in 0 until chainsArr.length()) {
+                    val obj = chainsArr.optJSONObject(i) ?: continue
+                    decodeAttuneChainJson(obj, addonVersion)?.let { add(it) }
                 }
-                val stepFaction = if (sObj.isNull("factionGate")) null
-                else runCatching { WowFaction.valueOf(sObj.optString("factionGate")) }.getOrNull()
-                val stepKind = if (sObj.isNull("stepKind")) null
-                else runCatching { AttuneStepKind.valueOf(sObj.optString("stepKind")) }.getOrNull()
-                val refType = if (sObj.isNull("refType")) null
-                else runCatching { AttuneStepRefType.valueOf(sObj.optString("refType")) }.getOrNull()
-                val questId = if (sObj.isNull("questId")) null else sObj.optInt("questId").takeIf { it > 0 }
-                val refId = if (sObj.isNull("refId")) null else sObj.optInt("refId").takeIf { it > 0 }
-                val giverHint = if (sObj.isNull("giverHint")) null
-                else sObj.optString("giverHint").trim().takeIf { it.isNotEmpty() && it != "null" }
-                val zoneName = if (sObj.isNull("zoneName")) null
-                else sObj.optString("zoneName").trim().takeIf { it.isNotEmpty() && it != "null" }
-                add(
-                    AttuneStepDefinition(
-                        stepKey = stepKey,
-                        questTitle = questTitle.ifBlank { actionSummary },
-                        actionSummary = actionSummary,
-                        minLevel = sObj.optInt("minLevel", 1).coerceAtLeast(1),
-                        questId = questId,
-                        giverHint = giverHint,
-                        factionGate = stepFaction,
-                        prerequisiteStepKeys = prereqs,
-                        stepKind = stepKind,
-                        refType = refType,
-                        refId = refId,
-                        zoneName = zoneName
-                    )
-                )
+            }
+            if (isEmpty()) {
+                val legacyChainObj = root.optJSONObject("chain")
+                if (legacyChainObj != null) {
+                    decodeAttuneChainJson(legacyChainObj, addonVersion)?.let { add(it) }
+                }
             }
         }
-        if (steps.isEmpty()) return@runCatching null
+        if (decodedChains.isEmpty()) return@runCatching null
+        val primaryChain = decodedChains.firstOrNull { it.chainId == AttuneZipImporter.SUPPORTED_CHAIN_ID }
+            ?: decodedChains.first()
         val warnings = buildList {
             val wArr = root.optJSONArray("warnings") ?: JSONArray()
             for (i in 0 until wArr.length()) {
@@ -4093,14 +4136,8 @@ internal fun decodeAttunePackageJson(raw: String?): AttuneDefinitionPackage? {
             sourceFileName = root.optString("sourceFileName", "").trim(),
             importedAtMs = root.optLong("importedAtMs", 0L).coerceAtLeast(0L),
             contentHash = root.optString("contentHash", "").trim(),
-            chain = AttuneChainDefinition(
-                chainId = chainId,
-                chainName = chainName,
-                minLevel = chainObj.optInt("minLevel", 1).coerceAtLeast(1),
-                factionGate = chainFaction,
-                verifiedSource = chainObj.optString("verifiedSource", "Attune Forever v$addonVersion").trim(),
-                steps = steps
-            ),
+            chain = primaryChain,
+            chains = decodedChains,
             warnings = warnings
         )
     }.getOrNull()

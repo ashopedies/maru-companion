@@ -673,8 +673,13 @@ fun SettingsBottomSheet(
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             if (attunePackage != null) {
+                                val summaryText = if (attunePackage.chainCount > 1) {
+                                    "Imported: Attune v${attunePackage.addonVersion} · ${attunePackage.chainCount} chains (${attunePackage.totalActionableStepCount} steps)"
+                                } else {
+                                    "Imported: Attune v${attunePackage.addonVersion} · ${attunePackage.chain.chainName} (${attunePackage.actionableStepCount} steps)"
+                                }
                                 Text(
-                                    text = "Imported: Attune v${attunePackage.addonVersion} · ${attunePackage.chain.chainName} (${attunePackage.actionableStepCount} steps)",
+                                    text = summaryText,
                                     style = MaterialTheme.typography.labelLarge,
                                     fontWeight = FontWeight.SemiBold,
                                     color = MaterialTheme.colorScheme.primary,

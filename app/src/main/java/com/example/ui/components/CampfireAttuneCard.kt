@@ -3,6 +3,8 @@ package com.example.ui.components
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -25,6 +27,7 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -42,6 +45,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.AttuneCampfireEvaluation
+import com.example.data.AttuneStepDefinition
+import com.example.data.AttuneStepKind
 import com.example.data.AttuneStepState
 import com.example.data.EvaluatedAttuneStep
 import com.example.ui.theme.maruColors
@@ -50,33 +55,49 @@ import com.example.ui.theme.maruTabularFontFamily
 /**
  * Compact Attune card for Campfire.
  *
- * - Fresh verified step: displays chain name, actual next action, survey age, and one-tap
- *   quest breakdown trigger.
+ * - Fresh verified step: displays eligible dungeon/attunement chains, actual next action, survey
+ *   age, and one-tap quest breakdown trigger.
+ * - Unsynced character fallback: when Attune definitions are loaded but the active character has
+ *   no synced `Attune.lua` record yet, shows eligible starting steps for their level/faction/class
+ *   with a clear note to sync `Attune.lua` for live completion tracking.
  * - Stale verified record: withholds any current-action framing on the card and lets the user
  *   open the sheet to inspect the last known step.
  * - Ambiguous match: shows ambiguity status and withholds recommendations.
  * - Unverified definitions (SavedVariables-only): confirms Attune sync + survey age without
  *   guessing quest names or readiness.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun CampfireAttuneCard(
     evaluation: AttuneCampfireEvaluation,
     onOpenBreakdown: () -> Unit,
     onSync: () -> Unit,
     busySyncing: Boolean,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    selectedChainId: String? = null,
+    onSelectChain: ((String) -> Unit)? = null
 ) {
     if (!evaluation.shouldShowCampfireCard) return
+
+    val activeVerified = (evaluation as? AttuneCampfireEvaluation.VerifiedStepAvailable)?.let { verified ->
+        if (selectedChainId != null) {
+            verified.allEligibleChains.firstOrNull { it.chain.chainId == selectedChainId } ?: verified
+        } else {
+            verified
+        }
+    }
 
     val borderColor = when (evaluation) {
         is AttuneCampfireEvaluation.AmbiguousMatch ->
             MaterialTheme.maruColors.volatilityAmber.copy(alpha = 0.65f)
-        is AttuneCampfireEvaluation.VerifiedStepAvailable ->
-            if (evaluation.isStale) {
-                MaterialTheme.maruColors.volatilityAmber.copy(alpha = 0.55f)
-            } else {
-                MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+        is AttuneCampfireEvaluation.VerifiedStepAvailable -> {
+            val current = activeVerified ?: evaluation
+            when {
+                current.isStale -> MaterialTheme.maruColors.volatilityAmber.copy(alpha = 0.55f)
+                !current.hasSyncedProgress -> MaterialTheme.maruColors.cardBorder
+                else -> MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
             }
+        }
         is AttuneCampfireEvaluation.AwaitingVerifiedDefinitions ->
             MaterialTheme.maruColors.cardBorder
         else -> MaterialTheme.maruColors.cardBorder
@@ -162,7 +183,7 @@ fun CampfireAttuneCard(
                         modifier = Modifier.testTag("campfire_attune_survey_age")
                     )
                     Text(
-                        text = "SavedVariables synced (${evaluation.completedStepCount} completed steps recorded). Import the Attune Forever ZIP in Settings to enable Blackrock Depths Key quest steps.",
+                        text = "SavedVariables synced (${evaluation.completedStepCount} completed steps recorded). Import the Attune Forever ZIP in Settings to enable dungeon and attunement quest steps.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.testTag("campfire_attune_awaiting_definitions")
@@ -191,13 +212,43 @@ fun CampfireAttuneCard(
                 }
 
                 is AttuneCampfireEvaluation.VerifiedStepAvailable -> {
+                    val allChains = evaluation.allEligibleChains
+                    val current = activeVerified ?: evaluation
+
+                    if (allChains.size > 1 && onSelectChain != null) {
+                        FlowRow(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("campfire_attune_chain_switcher"),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            allChains.forEach { candidate ->
+                                val selected = candidate.chain.chainId == current.chain.chainId
+                                FilterChip(
+                                    selected = selected,
+                                    onClick = { onSelectChain(candidate.chain.chainId) },
+                                    label = {
+                                        Text(
+                                            text = candidate.chain.chainName,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    },
+                                    modifier = Modifier.testTag("campfire_attune_chain_chip_${candidate.chain.chainId}")
+                                )
+                            }
+                        }
+                    }
+
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = evaluation.chain.chainName,
+                            text = current.chain.chainName,
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.onSurface,
@@ -209,14 +260,20 @@ fun CampfireAttuneCard(
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = "${evaluation.completedCount}/${evaluation.totalCount} done",
+                            text = if (current.hasSyncedProgress) {
+                                "${current.completedCount}/${current.totalCount} done"
+                            } else {
+                                "Lv ${current.chain.minLevel}+ · ${current.totalCount} steps"
+                            },
                             style = MaterialTheme.typography.labelSmall.copy(fontFamily = maruTabularFontFamily()),
                             color = MaterialTheme.maruColors.mutedText,
+                            maxLines = 1,
+                            softWrap = false,
                             modifier = Modifier.testTag("campfire_attune_progress_count")
                         )
                     }
 
-                    if (evaluation.isStale) {
+                    if (current.isStale) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -228,7 +285,7 @@ fun CampfireAttuneCard(
                                 modifier = Modifier.size(16.dp)
                             )
                             Text(
-                                text = "Stale · ${evaluation.surveyAgeLabel}",
+                                text = "Stale · ${current.surveyAgeLabel}",
                                 style = MaterialTheme.typography.labelSmall.copy(fontFamily = maruTabularFontFamily()),
                                 fontWeight = FontWeight.SemiBold,
                                 color = MaterialTheme.maruColors.volatilityAmber,
@@ -283,7 +340,12 @@ fun CampfireAttuneCard(
                             }
                         }
                     } else {
-                        val nextActionLine = formatAttuneStepHeadline("Next", evaluation.nextStep.questTitle, evaluation.nextStep.actionSummary)
+                        val headlinePrefix = if (current.hasSyncedProgress) "Next" else "Start"
+                        val nextActionLine = formatAttuneStepHeadline(
+                            prefix = headlinePrefix,
+                            title = current.nextStep.questTitle,
+                            actionSummary = current.nextStep.actionSummary
+                        )
                         Text(
                             text = nextActionLine,
                             style = MaterialTheme.typography.bodyMedium,
@@ -291,13 +353,23 @@ fun CampfireAttuneCard(
                             color = MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.testTag("campfire_attune_next_action")
                         )
+                        if (!current.hasSyncedProgress) {
+                            val who = current.characterName.ifBlank { "this character" }
+                            val levelNote = if (current.characterLevel > 0) "Lv ${current.characterLevel} " else ""
+                            Text(
+                                text = "No Attune.lua progress synced for $who yet. Showing ${levelNote}starting steps — sync Attune.lua in Settings to track completed quests.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.testTag("campfire_attune_unsynced_notice")
+                            )
+                        }
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = evaluation.surveyAgeLabel,
+                                text = current.surveyAgeLabel,
                                 style = MaterialTheme.typography.labelSmall.copy(fontFamily = maruTabularFontFamily()),
                                 color = MaterialTheme.maruColors.mutedText,
                                 modifier = Modifier
@@ -330,19 +402,36 @@ fun CampfireAttuneCard(
 }
 
 /**
- * One-tap quest breakdown modal sheet for a verified Attune chain.
+ * One-tap quest breakdown modal sheet for verified Attune chains.
  *
  * When [evaluation.isStale] is true, frames the active step explicitly as "Last known step"
  * instead of presenting it as a current action.
  */
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun CampfireAttuneBreakdownSheet(
     evaluation: AttuneCampfireEvaluation.VerifiedStepAvailable,
     onDismiss: () -> Unit,
     onSync: () -> Unit,
-    busySyncing: Boolean
+    busySyncing: Boolean,
+    selectedChainId: String? = null,
+    onSelectChain: ((String) -> Unit)? = null
 ) {
+    val allChains = evaluation.allEligibleChains
+    val current = if (selectedChainId != null) {
+        allChains.firstOrNull { it.chain.chainId == selectedChainId } ?: evaluation
+    } else {
+        evaluation
+    }
+    val stepIndexByTitle = buildMap {
+        current.steps.forEachIndexed { idx, evaluated ->
+            val norm = evaluated.step.questTitle.trim().lowercase()
+            if (norm.isNotEmpty() && norm !in this) {
+                put(norm, idx + 1)
+            }
+        }
+    }
+
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -358,18 +447,49 @@ fun CampfireAttuneBreakdownSheet(
                 .testTag("campfire_attune_breakdown_sheet"),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            if (allChains.size > 1 && onSelectChain != null) {
+                FlowRow(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("campfire_attune_sheet_chain_switcher"),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    allChains.forEach { candidate ->
+                        val selected = candidate.chain.chainId == current.chain.chainId
+                        FilterChip(
+                            selected = selected,
+                            onClick = { onSelectChain(candidate.chain.chainId) },
+                            label = {
+                                Text(
+                                    text = candidate.chain.chainName,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            },
+                            modifier = Modifier.testTag("campfire_attune_sheet_chain_chip_${candidate.chain.chainId}")
+                        )
+                    }
+                }
+            }
+
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
-                    text = evaluation.chain.chainName,
+                    text = current.chain.chainName,
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.testTag("campfire_attune_sheet_title")
                 )
                 Text(
-                    text = "${evaluation.completedCount} of ${evaluation.totalCount} verified steps complete · ${evaluation.surveyAgeLabel}",
+                    text = if (current.hasSyncedProgress) {
+                        "${current.completedCount} of ${current.totalCount} verified steps complete · ${current.surveyAgeLabel}"
+                    } else {
+                        "${current.totalCount} verified steps · ${current.surveyAgeLabel}"
+                    },
                     style = MaterialTheme.typography.bodySmall.copy(fontFamily = maruTabularFontFamily()),
-                    color = if (evaluation.isStale) {
+                    color = if (current.isStale) {
                         MaterialTheme.maruColors.volatilityAmber
                     } else {
                         MaterialTheme.colorScheme.onSurfaceVariant
@@ -378,7 +498,7 @@ fun CampfireAttuneBreakdownSheet(
                 )
             }
 
-            if (evaluation.isStale) {
+            if (current.isStale) {
                 Surface(
                     shape = RoundedCornerShape(12.dp),
                     color = MaterialTheme.maruColors.volatilityAmber.copy(alpha = 0.14f),
@@ -398,10 +518,46 @@ fun CampfireAttuneBreakdownSheet(
                             color = MaterialTheme.maruColors.volatilityAmber
                         )
                         Text(
-                            text = "${formatAttuneStepHeadline("Last known step", evaluation.nextStep.questTitle, evaluation.nextStep.actionSummary)}. Refresh Attune.lua to confirm whether this is still current.",
+                            text = "${formatAttuneStepHeadline("Last known step", current.nextStep.questTitle, current.nextStep.actionSummary)}. Refresh Attune.lua to confirm whether this is still current.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.testTag("campfire_attune_sheet_last_known_step")
+                        )
+                        OutlinedButton(
+                            onClick = onSync,
+                            enabled = !busySyncing,
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("campfire_attune_sheet_refresh_btn")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Refresh,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(if (busySyncing) "Syncing…" else "Refresh Linked Lua Files")
+                        }
+                    }
+                }
+            } else if (!current.hasSyncedProgress) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                    border = BorderStroke(1.dp, MaterialTheme.maruColors.cardBorder),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("campfire_attune_sheet_unsynced_banner")
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        val who = current.characterName.ifBlank { "This character" }
+                        Text(
+                            text = "No Attune.lua progress synced for $who yet. Showing starting steps for your level, class, and faction.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         OutlinedButton(
                             onClick = onSync,
@@ -425,17 +581,18 @@ fun CampfireAttuneBreakdownSheet(
             HorizontalDivider(color = MaterialTheme.maruColors.cardBorder.copy(alpha = 0.7f))
 
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                evaluation.steps.forEachIndexed { idx, evaluated ->
+                current.steps.forEachIndexed { idx, evaluated ->
                     AttuneStepBreakdownRow(
                         index = idx + 1,
                         evaluated = evaluated,
-                        isStale = evaluation.isStale
+                        isStale = current.isStale,
+                        stepIndexByTitle = stepIndexByTitle
                     )
                 }
             }
 
             Text(
-                text = "Verified against ${evaluation.chain.verifiedSource}",
+                text = "Verified against ${current.chain.verifiedSource}",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.maruColors.mutedText,
                 modifier = Modifier.padding(top = 4.dp, bottom = 12.dp)
@@ -444,22 +601,73 @@ fun CampfireAttuneBreakdownSheet(
     }
 }
 
+private const val MAX_INLINE_PREREQ_TITLE_LEN = 44
+
+internal fun formatAttunePrerequisiteLabel(
+    missingPrereqTitles: List<String>,
+    stepIndexByTitle: Map<String, Int>
+): String {
+    if (missingPrereqTitles.isEmpty()) return "Prerequisites incomplete"
+    val formatted = missingPrereqTitles.mapNotNull { rawTitle ->
+        val clean = rawTitle.trim()
+        if (clean.isEmpty()) return@mapNotNull null
+        if (clean.length <= MAX_INLINE_PREREQ_TITLE_LEN) {
+            clean
+        } else {
+            val stepNum = stepIndexByTitle[clean.lowercase()]
+            if (stepNum != null) {
+                "Step $stepNum"
+            } else {
+                clean.take(MAX_INLINE_PREREQ_TITLE_LEN - 1).trimEnd() + "…"
+            }
+        }
+    }
+    return if (formatted.isNotEmpty()) {
+        "Requires ${formatted.joinToString(", ")}"
+    } else {
+        "Prerequisites incomplete"
+    }
+}
+
+internal fun buildConciseAttuneStepDescription(step: AttuneStepDefinition): String? {
+    val title = step.questTitle.trim()
+    val summary = step.actionSummary.trim()
+    if (summary.isEmpty()) return null
+    if (summary.equals(title, ignoreCase = true)) return null
+    if (title.length >= 45 && summary.contains(title, ignoreCase = true)) {
+        val zoneSuffix = step.zoneName?.takeIf { it.isNotBlank() }?.let { " in $it" }.orEmpty()
+        return when (step.stepKind) {
+            AttuneStepKind.CLICK -> "Interact$zoneSuffix"
+            AttuneStepKind.INTERACT -> "Talk to NPC$zoneSuffix"
+            AttuneStepKind.KILL -> "Defeat target$zoneSuffix"
+            AttuneStepKind.ITEM -> "Obtain item$zoneSuffix"
+            AttuneStepKind.QUEST -> "Complete quest$zoneSuffix"
+            AttuneStepKind.PICK_UP -> "Pick up quest$zoneSuffix"
+            AttuneStepKind.TURN_IN -> "Turn in quest$zoneSuffix"
+            AttuneStepKind.LEVEL -> "Reach level ${step.minLevel}"
+            AttuneStepKind.END, null -> step.zoneName?.takeIf { it.isNotBlank() }?.let { "Objective in $it" }
+        }
+    }
+    return summary
+}
+
 @Composable
 private fun AttuneStepBreakdownRow(
     index: Int,
     evaluated: EvaluatedAttuneStep,
-    isStale: Boolean
+    isStale: Boolean,
+    stepIndexByTitle: Map<String, Int>
 ) {
     val step = evaluated.step
     val isHighlighted = evaluated.state == AttuneStepState.READY_NEXT
+    val isInlineBadge = evaluated.state == AttuneStepState.DONE ||
+        evaluated.state == AttuneStepState.READY_NEXT
     val statusLabel = when (evaluated.state) {
         AttuneStepState.DONE -> "Done"
         AttuneStepState.READY_NEXT -> if (isStale) "Last known step" else "Next step"
         AttuneStepState.LOCKED_LEVEL -> "Requires Lv ${step.minLevel}"
-        AttuneStepState.LOCKED_PREREQ -> {
-            val missing = evaluated.missingPrereqTitles.joinToString(", ")
-            if (missing.isNotBlank()) "Requires $missing" else "Prerequisites incomplete"
-        }
+        AttuneStepState.LOCKED_PREREQ ->
+            formatAttunePrerequisiteLabel(evaluated.missingPrereqTitles, stepIndexByTitle)
     }
     val statusColor = when (evaluated.state) {
         AttuneStepState.DONE -> MaterialTheme.maruColors.dealGreen
@@ -471,6 +679,7 @@ private fun AttuneStepBreakdownRow(
         AttuneStepState.READY_NEXT -> if (isStale) Icons.Rounded.Schedule else Icons.Rounded.PlayArrow
         AttuneStepState.LOCKED_LEVEL, AttuneStepState.LOCKED_PREREQ -> Icons.Rounded.Lock
     }
+    val conciseDescription = buildConciseAttuneStepDescription(step)
 
     Surface(
         shape = RoundedCornerShape(12.dp),
@@ -504,34 +713,59 @@ private fun AttuneStepBreakdownRow(
             )
             Column(
                 modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(2.dp)
+                verticalArrangement = Arrangement.spacedBy(3.dp)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalAlignment = Alignment.Top
                 ) {
                     Text(
                         text = "$index. ${step.questTitle}",
                         style = MaterialTheme.typography.bodyMedium,
                         fontWeight = if (isHighlighted) FontWeight.SemiBold else FontWeight.Medium,
                         color = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("campfire_attune_step_title_${step.stepKey}")
                     )
-                    Spacer(modifier = Modifier.width(8.dp))
+                    if (isInlineBadge) {
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = statusLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = statusColor,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .padding(top = 2.dp)
+                                .testTag("campfire_attune_step_status_${step.stepKey}")
+                        )
+                    }
+                }
+                if (!isInlineBadge) {
                     Text(
                         text = statusLabel,
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.SemiBold,
                         color = statusColor,
-                        modifier = Modifier.testTag("campfire_attune_step_status_${step.stepKey}")
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("campfire_attune_step_status_${step.stepKey}")
                     )
                 }
-                Text(
-                    text = step.actionSummary,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                if (!conciseDescription.isNullOrBlank()) {
+                    Text(
+                        text = conciseDescription,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.testTag("campfire_attune_step_desc_${step.stepKey}")
+                    )
+                }
                 val hintParts = buildList {
                     if (step.minLevel > 1) add("Lv ${step.minLevel}+")
                     step.giverHint?.takeIf { it.isNotBlank() }?.let { add(it) }
@@ -611,7 +845,7 @@ fun CampfireAttuneStatusSheet(
             }
 
             Text(
-                text = "Your Attune.lua progress is linked and saved locally. Import the official CurseForge Attune Forever ZIP (e.g. Attune-Forever-v16001-52.zip) to verify Blackrock Depths Key quest names, level gates, and prerequisites. Importing definitions never clears your linked progress.",
+                text = "Your Attune.lua progress is linked and saved locally. Import the official CurseForge Attune Forever ZIP (e.g. Attune-Forever-v16001-52.zip) to verify dungeon and attunement quest names, level gates, and prerequisites. Importing definitions never clears your linked progress.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )

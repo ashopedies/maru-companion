@@ -1,5 +1,6 @@
 package com.example.data
 
+import com.example.domain.WowClass
 import com.example.domain.WowFaction
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
@@ -19,6 +20,7 @@ enum class AttuneStepKind(val displayName: String) {
     KILL("Kill"),
     CLICK("Click"),
     TURN_IN("Turn In"),
+    ITEM("Item"),
     END("End");
 
     val isTerminal: Boolean
@@ -37,6 +39,7 @@ enum class AttuneStepKind(val displayName: String) {
                 "kill", "defeat" -> KILL
                 "click", "object", "shrine" -> CLICK
                 "turn in", "turnin", "complete" -> TURN_IN
+                "item", "loot", "drop", "obtain", "collect", "buy", "craft", "use", "equip" -> ITEM
                 "end", "terminal" -> END
                 else -> null
             }
@@ -51,6 +54,7 @@ enum class AttuneStepRefType(val label: String) {
     LEVEL("level"),
     NPC("NPC"),
     QUEST("quest"),
+    ITEM("item"),
     REFERENCE("reference"),
     TERMINAL("terminal")
 }
@@ -58,7 +62,7 @@ enum class AttuneStepRefType(val label: String) {
 /**
  * Validated, device-local Attune Forever definition package extracted from an official CurseForge ZIP.
  *
- * Stores only the validated chain definition and version metadata — never raw ZIP bytes or unvalidated files.
+ * Stores only the validated chain definitions and version metadata — never raw ZIP bytes or unvalidated files.
  */
 data class AttuneDefinitionPackage(
     val addonVersion: String,
@@ -68,10 +72,20 @@ data class AttuneDefinitionPackage(
     val importedAtMs: Long = 0L,
     val contentHash: String = "",
     val chain: AttuneChainDefinition,
-    val warnings: List<String> = emptyList()
+    val warnings: List<String> = emptyList(),
+    val chains: List<AttuneChainDefinition> = listOf(chain)
 ) {
+    val allChains: List<AttuneChainDefinition>
+        get() = chains.ifEmpty { listOf(chain) }
+
+    val chainCount: Int
+        get() = allChains.size
+
     val actionableStepCount: Int
         get() = chain.steps.count { it.stepKind != AttuneStepKind.END }
+
+    val totalActionableStepCount: Int
+        get() = allChains.sumOf { c -> c.steps.count { it.stepKind != AttuneStepKind.END } }
 }
 
 enum class AttuneStepDiffKind {
@@ -95,10 +109,18 @@ data class AttunePackageDiff(
     val minLevelChanged: Boolean,
     val previousMinLevel: Int?,
     val incomingMinLevel: Int,
-    val stepChanges: List<AttuneStepDiff>
+    val stepChanges: List<AttuneStepDiff>,
+    val addedChainNames: List<String> = emptyList(),
+    val removedChainNames: List<String> = emptyList(),
+    val updatedChainCount: Int = 0
 ) {
     val hasDefinitionChanges: Boolean
-        get() = chainNameChanged || minLevelChanged || stepChanges.isNotEmpty()
+        get() = chainNameChanged ||
+            minLevelChanged ||
+            stepChanges.isNotEmpty() ||
+            addedChainNames.isNotEmpty() ||
+            removedChainNames.isNotEmpty() ||
+            updatedChainCount > 0
 
     companion object {
         fun compute(
@@ -119,9 +141,59 @@ data class AttunePackageDiff(
                 )
             }
 
-            val prevSteps = previous.chain.steps.associateBy { it.stepKey }
-            val nextSteps = incoming.chain.steps.associateBy { it.stepKey }
-            val orderedKeys = (previous.chain.steps.map { it.stepKey } + incoming.chain.steps.map { it.stepKey }).distinct()
+            val prevById = previous.allChains.associateBy { it.chainId }
+            val nextById = incoming.allChains.associateBy { it.chainId }
+            val allChainIds = (previous.allChains.map { it.chainId } + incoming.allChains.map { it.chainId }).distinct()
+
+            val addedChainNames = mutableListOf<String>()
+            val removedChainNames = mutableListOf<String>()
+            var updatedChainCount = 0
+            val stepChanges = mutableListOf<AttuneStepDiff>()
+
+            for (cid in allChainIds) {
+                val oldChain = prevById[cid]
+                val newChain = nextById[cid]
+                when {
+                    oldChain == null && newChain != null -> addedChainNames += newChain.chainName
+                    oldChain != null && newChain == null -> removedChainNames += oldChain.chainName
+                    oldChain != null && newChain != null -> {
+                        val chainStepDiffs = diffChainSteps(oldChain, newChain)
+                        if (chainStepDiffs.isNotEmpty() ||
+                            oldChain.chainName != newChain.chainName ||
+                            oldChain.minLevel != newChain.minLevel ||
+                            oldChain.factionGate != newChain.factionGate ||
+                            oldChain.classGate != newChain.classGate
+                        ) {
+                            updatedChainCount += 1
+                        }
+                        stepChanges += chainStepDiffs
+                    }
+                }
+            }
+
+            return AttunePackageDiff(
+                previousVersion = previous.addonVersion,
+                incomingVersion = incoming.addonVersion,
+                chainNameChanged = previous.chain.chainName != incoming.chain.chainName,
+                previousChainName = previous.chain.chainName,
+                incomingChainName = incoming.chain.chainName,
+                minLevelChanged = previous.chain.minLevel != incoming.chain.minLevel,
+                previousMinLevel = previous.chain.minLevel,
+                incomingMinLevel = incoming.chain.minLevel,
+                stepChanges = stepChanges,
+                addedChainNames = addedChainNames,
+                removedChainNames = removedChainNames,
+                updatedChainCount = updatedChainCount
+            )
+        }
+
+        private fun diffChainSteps(
+            previous: AttuneChainDefinition,
+            incoming: AttuneChainDefinition
+        ): List<AttuneStepDiff> {
+            val prevSteps = previous.steps.associateBy { it.stepKey }
+            val nextSteps = incoming.steps.associateBy { it.stepKey }
+            val orderedKeys = (previous.steps.map { it.stepKey } + incoming.steps.map { it.stepKey }).distinct()
             val stepChanges = mutableListOf<AttuneStepDiff>()
 
             for (key in orderedKeys) {
@@ -171,18 +243,7 @@ data class AttunePackageDiff(
                     }
                 }
             }
-
-            return AttunePackageDiff(
-                previousVersion = previous.addonVersion,
-                incomingVersion = incoming.addonVersion,
-                chainNameChanged = previous.chain.chainName != incoming.chain.chainName,
-                previousChainName = previous.chain.chainName,
-                incomingChainName = incoming.chain.chainName,
-                minLevelChanged = previous.chain.minLevel != incoming.chain.minLevel,
-                previousMinLevel = previous.chain.minLevel,
-                incomingMinLevel = incoming.chain.minLevel,
-                stepChanges = stepChanges
-            )
+            return stepChanges
         }
     }
 }
@@ -221,7 +282,6 @@ object AttuneZipImporter {
 
     private val UNSUPPORTED_GATING_KEYS = setOf(
         "reputation", "rep", "standing", "faction_rep",
-        "class", "classes", "class_gate",
         "race", "races",
         "profession", "professions", "skill", "skill_level",
         "achievement", "achievements",
@@ -383,31 +443,40 @@ object AttuneZipImporter {
             emptyMap()
         }
 
-        val chainResult = parseChain120FromAttuneData(
+        val chainsResult = parseAllChainsFromAttuneData(
             dataText = dataText,
             localeStrings = localeStrings,
             questGiverHints = questGiverHints,
             addonVersion = tocMeta.version
         )
-        val chain = when (chainResult) {
-            is ParseOutcome.Failure -> return AttuneZipImportResult.Error(chainResult.reason)
-            is ParseOutcome.Ok -> chainResult.value
+        val parsedChains = when (chainsResult) {
+            is ParseOutcome.Failure -> return AttuneZipImportResult.Error(chainsResult.reason)
+            is ParseOutcome.Ok -> chainsResult.value
         }
+        warnings += parsedChains.warnings
+        val allChains = parsedChains.chains
+        val primaryChain = allChains.firstOrNull { it.chainId == SUPPORTED_CHAIN_ID } ?: allChains.first()
 
         val hashInput = buildString {
             append(tocMeta.version).append('\n')
             append(tocMeta.interfaceVersions.joinToString(",")).append('\n')
-            append(chain.chainId).append('|').append(chain.chainName).append('|').append(chain.minLevel).append('\n')
-            chain.steps.forEach { step ->
-                append(step.stepKey).append('|')
-                    .append(step.stepKind?.name).append('|')
-                    .append(step.minLevel).append('|')
-                    .append(step.prerequisiteStepKeys.joinToString(",")).append('|')
-                    .append(step.refType?.name).append('|')
-                    .append(step.refId).append('|')
-                    .append(step.questId).append('|')
-                    .append(step.questTitle).append('|')
-                    .append(step.actionSummary).append('\n')
+            allChains.forEach { chain ->
+                append(chain.chainId).append('|')
+                    .append(chain.chainName).append('|')
+                    .append(chain.minLevel).append('|')
+                    .append(chain.factionGate?.name).append('|')
+                    .append(chain.classGate?.name).append('\n')
+                chain.steps.forEach { step ->
+                    append(step.stepKey).append('|')
+                        .append(step.stepKind?.name).append('|')
+                        .append(step.minLevel).append('|')
+                        .append(step.prerequisiteStepKeys.joinToString(",")).append('|')
+                        .append(step.refType?.name).append('|')
+                        .append(step.refId).append('|')
+                        .append(step.questId).append('|')
+                        .append(step.questTitle).append('|')
+                        .append(step.actionSummary).append('\n')
+                }
             }
         }
         val contentHash = computeSha256Hex(hashInput)
@@ -420,8 +489,9 @@ object AttuneZipImporter {
                 sourceFileName = sourceFileName.trim(),
                 importedAtMs = importedAtMs,
                 contentHash = contentHash,
-                chain = chain,
-                warnings = warnings
+                chain = primaryChain,
+                warnings = warnings,
+                chains = allChains
             )
         )
     }
@@ -1272,22 +1342,28 @@ object AttuneZipImporter {
     }
 
     // -------------------------------------------------------------------------
-    // AttuneData.lua extraction & strict validation for chain "120"
+    // AttuneData.lua extraction & strict validation for all supported chains
     // -------------------------------------------------------------------------
 
     private data class LookupTables(
         val quests: MutableMap<Int, String> = linkedMapOf(),
         val npcs: MutableMap<Int, String> = linkedMapOf(),
         val objects: MutableMap<Int, String> = linkedMapOf(),
+        val items: MutableMap<Int, String> = linkedMapOf(),
         val zones: MutableMap<Int, String> = linkedMapOf()
     )
 
-    private fun parseChain120FromAttuneData(
+    private data class ParsedChainsBundle(
+        val chains: List<AttuneChainDefinition>,
+        val warnings: List<String>
+    )
+
+    private fun parseAllChainsFromAttuneData(
         dataText: String,
         localeStrings: Map<String, String>,
         questGiverHints: Map<Int, String>,
         addonVersion: String
-    ): ParseOutcome<AttuneChainDefinition> {
+    ): ParseOutcome<ParsedChainsBundle> {
         val tokenizer = LuaTokenizer(dataText)
         val tokens = tokenizer.tokenize()
         tokenizer.error?.let { return ParseOutcome.Failure("Could not parse AttuneData.lua: $it") }
@@ -1334,7 +1410,7 @@ object AttuneZipImporter {
                 tokens[i + 4].kind == TokKind.LBRACE
             ) {
                 val field = tokens[i + 2].text.lowercase(Locale.ROOT)
-                if (field in setOf("attunes", "chains", "steps", "quests", "npcs", "objects", "clicks", "zones")) {
+                if (field in setOf("attunes", "chains", "steps", "quests", "npcs", "objects", "clicks", "items", "zones")) {
                     val p = LuaSubsetParser(tokens, localeStrings, stringConsts, numberConsts)
                     p.index = i + 4
                     when (val res = p.parseValue()) {
@@ -1353,6 +1429,7 @@ object AttuneZipImporter {
                                     "quests" -> collectIdNameMap(tbl, lookups.quests)
                                     "npcs" -> collectIdNameMap(tbl, lookups.npcs)
                                     "objects", "clicks" -> collectIdNameMap(tbl, lookups.objects)
+                                    "items" -> collectIdNameMap(tbl, lookups.items)
                                     "zones" -> collectIdNameMap(tbl, lookups.zones)
                                 }
                             }
@@ -1369,7 +1446,7 @@ object AttuneZipImporter {
                 tokens[i + 5].kind == TokKind.LBRACE
             ) {
                 val field = tokens[i + 2].text.lowercase(Locale.ROOT)
-                if (field in setOf("attunes", "chains", "steps", "quests", "npcs", "objects", "clicks", "zones")) {
+                if (field in setOf("attunes", "chains", "steps", "quests", "npcs", "objects", "clicks", "items", "zones")) {
                     val p = LuaSubsetParser(tokens, localeStrings, stringConsts, numberConsts)
                     p.index = i + 5
                     when (val res = p.parseValue()) {
@@ -1388,6 +1465,7 @@ object AttuneZipImporter {
                                     "quests" -> collectIdNameMap(tbl, lookups.quests)
                                     "npcs" -> collectIdNameMap(tbl, lookups.npcs)
                                     "objects", "clicks" -> collectIdNameMap(tbl, lookups.objects)
+                                    "items" -> collectIdNameMap(tbl, lookups.items)
                                     "zones" -> collectIdNameMap(tbl, lookups.zones)
                                 }
                             }
@@ -1421,6 +1499,7 @@ object AttuneZipImporter {
                                     (tbl.getCI("quests") as? LuaDataVal.Table)?.let { collectIdNameMap(it, lookups.quests) }
                                     (tbl.getCI("npcs") as? LuaDataVal.Table)?.let { collectIdNameMap(it, lookups.npcs) }
                                     (tbl.getCI("objects", "clicks") as? LuaDataVal.Table)?.let { collectIdNameMap(it, lookups.objects) }
+                                    (tbl.getCI("items") as? LuaDataVal.Table)?.let { collectIdNameMap(it, lookups.items) }
                                     (tbl.getCI("zones") as? LuaDataVal.Table)?.let { collectIdNameMap(it, lookups.zones) }
                                 }
                             }
@@ -1441,28 +1520,75 @@ object AttuneZipImporter {
                 "AttuneData.lua does not contain a supported attunes definition table. Retain your current working definitions."
             )
 
-        val chainEntry = findChainEntry(rawAttunes, SUPPORTED_CHAIN_ID)
-            ?: return ParseOutcome.Failure(
-                "Chain $SUPPORTED_CHAIN_ID (Blackrock Depths Key) is missing or disabled in AttuneData.lua."
+        val chainCandidates = extractAllChainEntries(rawAttunes)
+        if (chainCandidates.isEmpty()) {
+            return ParseOutcome.Failure(
+                "AttuneData.lua does not contain any enabled attunement chains. Retain your current working definitions."
             )
-
-        if (chainEntry.boolCI("DISABLED") == true || chainEntry.boolCI("ENABLED") == false) {
-            return ParseOutcome.Failure("Chain $SUPPORTED_CHAIN_ID is marked disabled in AttuneData.lua.")
         }
 
-        validateNoUnsupportedGatingFields(chainEntry, "chain $SUPPORTED_CHAIN_ID")?.let { err ->
+        val validChains = mutableListOf<AttuneChainDefinition>()
+        val skippedReasons = mutableListOf<Pair<String, String>>()
+
+        for ((chainId, chainEntry) in chainCandidates) {
+            if (chainEntry.boolCI("DISABLED") == true || chainEntry.boolCI("ENABLED") == false) {
+                continue
+            }
+            when (
+                val parsed = parseSingleChain(
+                    chainId = chainId,
+                    chainEntry = chainEntry,
+                    stepsTable = stepsTable,
+                    lookups = lookups,
+                    localeStrings = localeStrings,
+                    questGiverHints = questGiverHints,
+                    addonVersion = addonVersion
+                )
+            ) {
+                is ParseOutcome.Ok -> validChains += parsed.value
+                is ParseOutcome.Failure -> skippedReasons += chainId to parsed.reason
+            }
+        }
+
+        if (validChains.isEmpty()) {
+            val firstError = skippedReasons.firstOrNull()?.second
+                ?: "AttuneData.lua does not contain any supported attunement chains."
+            return ParseOutcome.Failure(firstError)
+        }
+
+        val parseWarnings = mutableListOf<String>()
+        if (skippedReasons.isNotEmpty()) {
+            parseWarnings += "Skipped ${skippedReasons.size} unsupported chain${if (skippedReasons.size == 1) "" else "s"} from AttuneData.lua."
+        }
+        return ParseOutcome.Ok(ParsedChainsBundle(chains = validChains, warnings = parseWarnings))
+    }
+
+    private fun parseSingleChain(
+        chainId: String,
+        chainEntry: LuaDataVal.Table,
+        stepsTable: LuaDataVal.Table?,
+        lookups: LookupTables,
+        localeStrings: Map<String, String>,
+        questGiverHints: Map<Int, String>,
+        addonVersion: String
+    ): ParseOutcome<AttuneChainDefinition> {
+        validateNoUnsupportedGatingFields(chainEntry, "chain $chainId")?.let { err ->
             return ParseOutcome.Failure(err)
         }
 
         val rawChainName = chainEntry.stringCI("NAME", "TITLE", "LABEL")
-            ?: localeStrings["C_$SUPPORTED_CHAIN_ID"]
-            ?: localeStrings["BRD_KEY"]
-            ?: return ParseOutcome.Failure("Chain $SUPPORTED_CHAIN_ID is missing a display name in AttuneData.lua.")
+            ?: localeStrings["C_$chainId"]
+            ?: if (chainId == SUPPORTED_CHAIN_ID) localeStrings["BRD_KEY"] else null
+            ?: return ParseOutcome.Failure("Chain $chainId is missing a display name in AttuneData.lua.")
         val chainName = stripWowColorCodes(resolveLocaleKeyIfPresent(rawChainName, localeStrings))
 
         val chainFaction = parseFactionGate(chainEntry.stringCI("FACTION"))
             ?: return ParseOutcome.Failure(
-                "Chain $SUPPORTED_CHAIN_ID declares an unsupported faction gate ('${chainEntry.stringCI("FACTION")}')."
+                "Chain $chainId declares an unsupported faction gate ('${chainEntry.stringCI("FACTION")}')."
+            )
+        val chainClass = parseClassGate(chainEntry.stringCI("CLASS", "CLASSES", "CLASS_GATE"))
+            ?: return ParseOutcome.Failure(
+                "Chain $chainId declares an unsupported class gate ('${chainEntry.stringCI("CLASS", "CLASSES", "CLASS_GATE")}')."
             )
 
         // Collect steps either from nested `chainEntry.steps` or top-level `Attune_Data.steps`
@@ -1470,12 +1596,12 @@ object AttuneZipImporter {
         val rawStepEntries = extractStepEntriesForChain(
             stepsTable = nestedSteps ?: stepsTable
                 ?: return ParseOutcome.Failure("AttuneData.lua does not contain a supported steps table."),
-            chainId = SUPPORTED_CHAIN_ID,
+            chainId = chainId,
             isNestedUnderChain = nestedSteps != null
         )
         if (rawStepEntries.isEmpty()) {
             return ParseOutcome.Failure(
-                "No enabled steps found for chain $SUPPORTED_CHAIN_ID in AttuneData.lua."
+                "No enabled steps found for chain $chainId in AttuneData.lua."
             )
         }
 
@@ -1490,13 +1616,13 @@ object AttuneZipImporter {
                 return ParseOutcome.Failure(err)
             }
 
-            val stepKey = resolveStepKey(explicitKey, stepTbl, SUPPORTED_CHAIN_ID)
-                ?: return ParseOutcome.Failure("Found a chain $SUPPORTED_CHAIN_ID step without a valid '<chainId>-<stepId>' identifier.")
-            if (!stepKey.startsWith("$SUPPORTED_CHAIN_ID-") || stepKey.substringAfter('-').isBlank()) {
-                return ParseOutcome.Failure("Invalid step identifier '$stepKey' under chain $SUPPORTED_CHAIN_ID.")
+            val stepKey = resolveStepKey(explicitKey, stepTbl, chainId)
+                ?: return ParseOutcome.Failure("Found a chain $chainId step without a valid '<chainId>-<stepId>' identifier.")
+            if (!stepKey.startsWith("$chainId-") || stepKey.substringAfter('-').isBlank()) {
+                return ParseOutcome.Failure("Invalid step identifier '$stepKey' under chain $chainId.")
             }
             if (!seenKeys.add(stepKey)) {
-                return ParseOutcome.Failure("Duplicate step identifier '$stepKey' in chain $SUPPORTED_CHAIN_ID.")
+                return ParseOutcome.Failure("Duplicate step identifier '$stepKey' in chain $chainId.")
             }
 
             val rawKind = stepTbl.stringCI("ACTION", "TYPE", "KIND", "STEP_KIND")
@@ -1506,7 +1632,7 @@ object AttuneZipImporter {
                     "Unsupported step kind '$rawKind' on step $stepKey. Maru cannot evaluate this update safely and kept your working definitions."
                 )
 
-            val prereqOutcome = parsePrerequisites(stepTbl, stepKey, SUPPORTED_CHAIN_ID)
+            val prereqOutcome = parsePrerequisites(stepTbl, stepKey, chainId)
             val prereqs = when (prereqOutcome) {
                 is ParseOutcome.Failure -> return prereqOutcome
                 is ParseOutcome.Ok -> prereqOutcome.value
@@ -1515,6 +1641,10 @@ object AttuneZipImporter {
             val stepFaction = parseFactionGate(stepTbl.stringCI("FACTION"))
                 ?: return ParseOutcome.Failure(
                     "Step $stepKey declares an unsupported faction gate ('${stepTbl.stringCI("FACTION")}')."
+                )
+            val stepClass = parseClassGate(stepTbl.stringCI("CLASS", "CLASSES", "CLASS_GATE"))
+                ?: return ParseOutcome.Failure(
+                    "Step $stepKey declares an unsupported class gate ('${stepTbl.stringCI("CLASS", "CLASSES", "CLASS_GATE")}')."
                 )
 
             val refOutcome = resolveReference(stepKind, stepTbl, stepKey)
@@ -1553,6 +1683,7 @@ object AttuneZipImporter {
                 questId = questId,
                 explicitLevel = explicitStepLevel,
                 factionGate = stepFaction.faction,
+                classGate = stepClass.wowClass,
                 questTitle = questTitle,
                 actionSummary = actionSummary,
                 zoneName = zoneName,
@@ -1563,16 +1694,16 @@ object AttuneZipImporter {
         // Validate terminal step, prerequisite references, and acyclicity
         val terminalSteps = parsedSteps.filter { it.stepKind == AttuneStepKind.END }
         if (terminalSteps.isEmpty()) {
-            return ParseOutcome.Failure("Chain $SUPPORTED_CHAIN_ID is missing its terminal End step.")
+            return ParseOutcome.Failure("Chain $chainId is missing its terminal End step.")
         }
         if (terminalSteps.size > 1) {
             return ParseOutcome.Failure(
-                "Chain $SUPPORTED_CHAIN_ID declares multiple terminal End steps (${terminalSteps.joinToString { it.stepKey }}), which Maru does not support."
+                "Chain $chainId declares multiple terminal End steps (${terminalSteps.joinToString { it.stepKey }}), which Maru does not support."
             )
         }
         val actionableSteps = parsedSteps.filter { it.stepKind != AttuneStepKind.END }
         if (actionableSteps.isEmpty()) {
-            return ParseOutcome.Failure("Chain $SUPPORTED_CHAIN_ID contains no actionable steps.")
+            return ParseOutcome.Failure("Chain $chainId contains no actionable steps.")
         }
 
         val stepByKey = parsedSteps.associateBy { it.stepKey }
@@ -1585,7 +1716,7 @@ object AttuneZipImporter {
                 }
                 if (prereq !in stepByKey) {
                     return ParseOutcome.Failure(
-                        "Step ${step.stepKey} references unknown prerequisite '$prereq' outside chain $SUPPORTED_CHAIN_ID."
+                        "Step ${step.stepKey} references unknown prerequisite '$prereq' outside chain $chainId."
                     )
                 }
                 if (prereq == terminalKey) {
@@ -1610,7 +1741,7 @@ object AttuneZipImporter {
         }
         for (step in parsedSteps) {
             if (hasCycle(step.stepKey)) {
-                return ParseOutcome.Failure("Chain $SUPPORTED_CHAIN_ID contains a prerequisite cycle involving ${step.stepKey}.")
+                return ParseOutcome.Failure("Chain $chainId contains a prerequisite cycle involving ${step.stepKey}.")
             }
         }
 
@@ -1644,32 +1775,44 @@ object AttuneZipImporter {
                 stepKind = raw.stepKind,
                 refType = raw.refType,
                 refId = raw.refId,
-                zoneName = raw.zoneName
+                zoneName = raw.zoneName,
+                classGate = raw.classGate
             )
         }
 
         return ParseOutcome.Ok(
             AttuneChainDefinition(
-                chainId = SUPPORTED_CHAIN_ID,
+                chainId = chainId,
                 chainName = chainName,
                 minLevel = chainMinLevel,
                 factionGate = chainFaction.faction,
                 verifiedSource = "Attune Forever v$addonVersion (CurseForge ZIP)",
-                steps = finalSteps
+                steps = finalSteps,
+                classGate = chainClass.wowClass
             )
         )
     }
 
     private data class FactionGateResult(val faction: WowFaction?)
+    private data class ClassGateResult(val wowClass: WowClass?)
 
     private fun parseFactionGate(raw: String?): FactionGateResult? {
         if (raw.isNullOrBlank()) return FactionGateResult(null)
         return when (raw.trim().lowercase(Locale.ROOT)) {
-            "both", "all", "neutral", "any" -> FactionGateResult(null)
+            "both", "all", "neutral", "any", "0" -> FactionGateResult(null)
             "horde" -> FactionGateResult(WowFaction.HORDE)
             "alliance" -> FactionGateResult(WowFaction.ALLIANCE)
             else -> null
         }
+    }
+
+    private fun parseClassGate(raw: String?): ClassGateResult? {
+        if (raw.isNullOrBlank()) return ClassGateResult(null)
+        val trimmed = raw.trim()
+        val lower = trimmed.lowercase(Locale.ROOT)
+        if (lower in setOf("all", "any", "both", "none", "0")) return ClassGateResult(null)
+        val parsed = SavedVariablesIdentity.parseClassOrNull(trimmed) ?: return null
+        return ClassGateResult(parsed)
     }
 
     private fun validateNoUnsupportedGatingFields(tbl: LuaDataVal.Table, context: String): String? {
@@ -1693,22 +1836,29 @@ object AttuneZipImporter {
         return null
     }
 
-    private fun findChainEntry(attunesTable: LuaDataVal.Table, chainId: String): LuaDataVal.Table? {
-        // Map-keyed lookup first (`["120"] = { ... }`)
-        (attunesTable.mapEntries[chainId] as? LuaDataVal.Table)?.let { return it }
-        // Array scan (`{ ID = "120", ... }`)
+    private fun extractAllChainEntries(attunesTable: LuaDataVal.Table): List<Pair<String, LuaDataVal.Table>> {
+        val result = mutableListOf<Pair<String, LuaDataVal.Table>>()
+        val seenIds = linkedSetOf<String>()
+
         for (item in attunesTable.arrayItems) {
             val tbl = item as? LuaDataVal.Table ?: continue
-            val id = tbl.stringCI("ID", "CHAIN_ID", "ATTUNE_ID", "ID_ATTUNE")
-            if (id == chainId) return tbl
+            val id = tbl.stringCI("ID", "CHAIN_ID", "ATTUNE_ID", "ID_ATTUNE")?.trim()
+                ?.takeIf { it.isNotEmpty() } ?: continue
+            if (seenIds.add(id)) {
+                result += id to tbl
+            }
         }
-        // Fallback map-values scan
-        for ((_, value) in attunesTable.mapEntries) {
+        for ((mapKey, value) in attunesTable.mapEntries) {
             val tbl = value as? LuaDataVal.Table ?: continue
-            val id = tbl.stringCI("ID", "CHAIN_ID", "ATTUNE_ID", "ID_ATTUNE")
-            if (id == chainId) return tbl
+            val id = tbl.stringCI("ID", "CHAIN_ID", "ATTUNE_ID", "ID_ATTUNE")?.trim()
+                ?.takeIf { it.isNotEmpty() }
+                ?: mapKey.trim().takeIf { it.isNotEmpty() }
+                ?: continue
+            if (seenIds.add(id)) {
+                result += id to tbl
+            }
         }
-        return null
+        return result
     }
 
     private fun extractStepEntriesForChain(
@@ -1895,6 +2045,14 @@ object AttuneZipImporter {
                 }
                 ParseOutcome.Ok(ResolvedRef(AttuneStepRefType.REFERENCE, clickRef, explicitMinLevel))
             }
+            AttuneStepKind.ITEM -> {
+                val itemId = stepTbl.intCI("ITEM", "ITEM_ID", "ID_WOWHEAD", "TARGET", "REF", "REF_ID", "ID_REF", "VALUE", "VAL", "DATA")
+                    ?: return ParseOutcome.Failure("Item step $stepKey is missing a valid numeric item ID.")
+                if (itemId <= 0) {
+                    return ParseOutcome.Failure("Item step $stepKey has invalid item ID '$itemId'.")
+                }
+                ParseOutcome.Ok(ResolvedRef(AttuneStepRefType.ITEM, itemId, explicitMinLevel))
+            }
             AttuneStepKind.END -> {
                 ParseOutcome.Ok(ResolvedRef(AttuneStepRefType.TERMINAL, null, explicitMinLevel))
             }
@@ -1987,6 +2145,13 @@ object AttuneZipImporter {
                 val action = explicitText ?: "Turn in $qTitle$inZone"
                 qTitle to action
             }
+            AttuneStepKind.ITEM -> {
+                val itemName = explicitTitle
+                    ?: refId?.let { lookupItemName(it, lookups, localeStrings) }
+                    ?: "Item #${refId ?: 0}"
+                val action = explicitText ?: "Obtain $itemName$inZone"
+                itemName to action
+            }
             AttuneStepKind.END -> {
                 val action = explicitText ?: "Chain complete"
                 val title = explicitTitle ?: action
@@ -2018,6 +2183,12 @@ object AttuneZipImporter {
             ?: locale["C_$id"]
             ?: locale["CLICK_$id"]
 
+    private fun lookupItemName(id: Int, lookups: LookupTables, locale: Map<String, String>): String? =
+        lookups.items[id]
+            ?: locale["I1_$id"]
+            ?: locale["I_$id"]
+            ?: locale["ITEM_$id"]
+
     private fun resolveLocaleKeyIfPresent(raw: String, localeStrings: Map<String, String>): String =
         localeStrings[raw] ?: raw
 
@@ -2033,7 +2204,7 @@ object AttuneZipImporter {
         }
         table.arrayItems.forEach { item ->
             val tbl = item as? LuaDataVal.Table ?: return@forEach
-            val id = tbl.intCI("ID", "QUEST_ID", "NPC_ID", "ZONE_ID") ?: return@forEach
+            val id = tbl.intCI("ID", "QUEST_ID", "NPC_ID", "ZONE_ID", "ITEM_ID") ?: return@forEach
             val name = tbl.stringCI("NAME", "TITLE", "LABEL") ?: return@forEach
             out[id] = stripWowColorCodes(name)
         }
@@ -2048,6 +2219,7 @@ object AttuneZipImporter {
         val questId: Int?,
         val explicitLevel: Int?,
         val factionGate: WowFaction?,
+        val classGate: WowClass?,
         val questTitle: String,
         val actionSummary: String,
         val zoneName: String?,

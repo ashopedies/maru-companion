@@ -11,16 +11,24 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.AttuneCampfireEvaluation
 import com.example.data.AttuneCampfirePlanner
 import com.example.data.AttuneChainDefinition
+import com.example.data.AttuneDefinitionPackage
 import com.example.data.AttuneForeverCatalog
 import com.example.data.AttuneLuaParser
 import com.example.data.AttuneSnapshot
 import com.example.data.AttuneStepDefinition
+import com.example.data.AttuneStepKind
+import com.example.data.AttuneStepRefType
+import com.example.data.AttuneStepState
 import com.example.data.AttuneToonRecord
+import com.example.data.EvaluatedAttuneStep
 import com.example.data.InMemoryPersonalStore
 import com.example.data.MaruRepository
 import com.example.data.SaddlebagAndNewsClient
@@ -43,6 +51,7 @@ import com.example.domain.WowRegion
 import com.example.domain.WowRuleset
 import com.example.ui.MaruUiState
 import com.example.ui.MaruViewModel
+import com.example.ui.components.CampfireAttuneBreakdownSheet
 import com.example.ui.screens.CampfireScreen
 import com.example.ui.theme.MaruTheme
 import kotlinx.coroutines.Dispatchers
@@ -835,5 +844,417 @@ class AttuneCampfireTest {
             .performClick()
         composeRule.waitForIdle()
         assertEquals(1, importShortcutClicks)
+    }
+
+    @Test
+    fun breakdownSheet_longTitleAndLongRequiresLabel_stacksRequiresBelowTitle_preservesWidth_andAlignsShortBadges() {
+        val longShrineTitle =
+            "The shrine is located at the end of a corridor that starts from the upper level of the Ring of Law."
+        val step1 = AttuneStepDefinition(
+            stepKey = "120-10",
+            questTitle = "Reach level 48",
+            actionSummary = "Reach level 48",
+            minLevel = 48,
+            stepKind = AttuneStepKind.LEVEL
+        )
+        val step2 = AttuneStepDefinition(
+            stepKey = "120-20",
+            questTitle = "Franclorn Forgewright",
+            actionSummary = "Talk to Franclorn Forgewright in Blackrock Mountain",
+            minLevel = 48,
+            prerequisiteStepKeys = listOf("120-10"),
+            stepKind = AttuneStepKind.INTERACT,
+            zoneName = "Blackrock Mountain"
+        )
+        val step3 = AttuneStepDefinition(
+            stepKey = "120-60",
+            questTitle = longShrineTitle,
+            actionSummary = "Interact with $longShrineTitle in Blackrock Depths",
+            minLevel = 48,
+            prerequisiteStepKeys = listOf("120-20"),
+            stepKind = AttuneStepKind.CLICK,
+            zoneName = "Blackrock Depths"
+        )
+        val step4 = AttuneStepDefinition(
+            stepKey = "120-65",
+            questTitle = "Dark Iron Legacy",
+            actionSummary = "Complete Dark Iron Legacy in Blackrock Depths",
+            minLevel = 48,
+            prerequisiteStepKeys = listOf("120-60"),
+            stepKind = AttuneStepKind.QUEST,
+            zoneName = "Blackrock Depths"
+        )
+        val chain = AttuneChainDefinition(
+            chainId = "120",
+            chainName = "Blackrock Depths",
+            minLevel = 48,
+            verifiedSource = "Attune Forever v16001-52",
+            steps = listOf(step1, step2, step3, step4)
+        )
+        val evaluation = AttuneCampfireEvaluation.VerifiedStepAvailable(
+            chain = chain,
+            nextStep = step2,
+            completedCount = 1,
+            totalCount = 4,
+            surveyEpochMs = 1_797_700_000L * 1000L,
+            surveyAgeLabel = "Surveyed 1h ago",
+            isStale = false,
+            steps = listOf(
+                EvaluatedAttuneStep(step1, AttuneStepState.DONE),
+                EvaluatedAttuneStep(step2, AttuneStepState.READY_NEXT),
+                EvaluatedAttuneStep(step3, AttuneStepState.LOCKED_PREREQ, listOf("Franclorn Forgewright")),
+                EvaluatedAttuneStep(step4, AttuneStepState.LOCKED_PREREQ, listOf(longShrineTitle))
+            )
+        )
+
+        composeRule.setContent {
+            MaruTheme(darkTheme = true, activeClass = WowClass.SHAMAN, useClassColor = false) {
+                CampfireAttuneBreakdownSheet(
+                    evaluation = evaluation,
+                    onDismiss = {},
+                    onSync = {},
+                    busySyncing = false
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("campfire_attune_breakdown_sheet").assertIsDisplayed()
+
+        // Short Done / Next step badges remain inline on the right of their title row
+        val doneTitleBounds = composeRule.onNodeWithTag("campfire_attune_step_title_120-10")
+            .assertIsDisplayed()
+            .getBoundsInRoot()
+        val doneStatusBounds = composeRule.onNodeWithTag("campfire_attune_step_status_120-10")
+            .assertIsDisplayed()
+            .assertTextContains("Done")
+            .getBoundsInRoot()
+        assertTrue(
+            "Done badge should stay inline to the right of step title",
+            doneStatusBounds.left >= doneTitleBounds.right
+        )
+        assertTrue(
+            "Done badge should align vertically with step title",
+            doneStatusBounds.top < doneTitleBounds.bottom
+        )
+
+        val nextTitleBounds = composeRule.onNodeWithTag("campfire_attune_step_title_120-20")
+            .assertIsDisplayed()
+            .getBoundsInRoot()
+        val nextStatusBounds = composeRule.onNodeWithTag("campfire_attune_step_status_120-20")
+            .assertIsDisplayed()
+            .assertTextContains("Next step")
+            .getBoundsInRoot()
+        assertTrue(
+            "Next step badge should stay inline to the right of step title",
+            nextStatusBounds.left >= nextTitleBounds.right
+        )
+
+        // Step 3 (long title + short prereq): Requires stacks below title; title keeps full width; description is condensed
+        val step3TitleNode = composeRule.onNodeWithTag("campfire_attune_step_title_120-60").performScrollTo()
+        val step3StatusNode = composeRule.onNodeWithTag("campfire_attune_step_status_120-60").performScrollTo()
+        val step3TitleBounds = step3TitleNode.assertIsDisplayed().getBoundsInRoot()
+        val step3StatusBounds = step3StatusNode
+            .assertIsDisplayed()
+            .assertTextContains("Requires Franclorn Forgewright")
+            .getBoundsInRoot()
+        assertTrue(
+            "Requires label must stack below title instead of squeezing it",
+            step3StatusBounds.top >= step3TitleBounds.bottom
+        )
+        assertTrue(
+            "Long step title must retain usable width (>= 180.dp), got ${step3TitleBounds.right - step3TitleBounds.left}",
+            (step3TitleBounds.right - step3TitleBounds.left) >= 180.dp
+        )
+        composeRule.onNodeWithTag("campfire_attune_step_desc_120-60")
+            .performScrollTo()
+            .assertIsDisplayed()
+            .assertTextContains("Interact in Blackrock Depths")
+
+        // Step 4 (depends on long Step 3 title): prereq condensed to "Requires Step 3" and stacked below title without crushing "Dark Iron Legacy"
+        val step4TitleNode = composeRule.onNodeWithTag("campfire_attune_step_title_120-65").performScrollTo()
+        val step4StatusNode = composeRule.onNodeWithTag("campfire_attune_step_status_120-65").performScrollTo()
+        val step4TitleBounds = step4TitleNode.assertIsDisplayed().getBoundsInRoot()
+        val step4StatusBounds = step4StatusNode
+            .assertIsDisplayed()
+            .assertTextContains("Requires Step 3")
+            .getBoundsInRoot()
+        assertTrue(
+            "Requires Step 3 must stack below Step 4 title",
+            step4StatusBounds.top >= step4TitleBounds.bottom
+        )
+        assertTrue(
+            "Step 4 title must not collapse into a narrow column (>= 180.dp), got ${step4TitleBounds.right - step4TitleBounds.left}",
+            (step4TitleBounds.right - step4TitleBounds.left) >= 180.dp
+        )
+    }
+
+    @Test
+    fun multiCharacterAndMultiDungeon_filtersByLevelFactionClassAndProgress_withUnsyncedFallback() {
+        val surveySec = 1_797_700_000L
+        val nowMs = (surveySec + 3_600L) * 1000L
+
+        val brdChain = AttuneChainDefinition(
+            chainId = "120",
+            chainName = "Blackrock Depths Key",
+            minLevel = 48,
+            verifiedSource = "Attune Forever v16001-52",
+            steps = listOf(
+                AttuneStepDefinition("120-10", "Reach level 48", "Reach level 48", 48, stepKind = AttuneStepKind.LEVEL),
+                AttuneStepDefinition(
+                    "120-20",
+                    "Franclorn Forgewright",
+                    "Talk to Franclorn Forgewright in Blackrock Mountain",
+                    48,
+                    prerequisiteStepKeys = listOf("120-10"),
+                    stepKind = AttuneStepKind.INTERACT
+                )
+            )
+        )
+        val mcChain = AttuneChainDefinition(
+            chainId = "200",
+            chainName = "Molten Core",
+            minLevel = 55,
+            verifiedSource = "Attune Forever v16001-52",
+            steps = listOf(
+                AttuneStepDefinition("200-10", "Attunement to the Core", "Accept Attunement to the Core", 55, stepKind = AttuneStepKind.QUEST),
+                AttuneStepDefinition(
+                    "200-20",
+                    "Core Fragment",
+                    "Loot Core Fragment inside Blackrock Depths",
+                    55,
+                    prerequisiteStepKeys = listOf("200-10"),
+                    stepKind = AttuneStepKind.ITEM,
+                    refType = AttuneStepRefType.ITEM,
+                    refId = 17966
+                )
+            )
+        )
+        val onyxiaHordeChain = AttuneChainDefinition(
+            chainId = "210",
+            chainName = "Onyxia's Lair",
+            minLevel = 55,
+            factionGate = WowFaction.HORDE,
+            verifiedSource = "Attune Forever v16001-52",
+            steps = listOf(
+                AttuneStepDefinition("210-10", "Warlord's Command", "Accept Warlord's Command in Kargath", 55, factionGate = WowFaction.HORDE, stepKind = AttuneStepKind.QUEST)
+            )
+        )
+        val scarletAllianceChain = AttuneChainDefinition(
+            chainId = "220",
+            chainName = "Scarlet Monastery Key",
+            minLevel = 30,
+            factionGate = WowFaction.ALLIANCE,
+            verifiedSource = "Attune Forever v16001-52",
+            steps = listOf(
+                AttuneStepDefinition("220-10", "The Scarlet Key", "Loot The Scarlet Key in Scarlet Monastery", 30, factionGate = WowFaction.ALLIANCE, stepKind = AttuneStepKind.ITEM)
+            )
+        )
+        val priestOnlyChain = AttuneChainDefinition(
+            chainId = "230",
+            chainName = "Benediction",
+            minLevel = 60,
+            classGate = WowClass.PRIEST,
+            verifiedSource = "Attune Forever v16001-52",
+            steps = listOf(
+                AttuneStepDefinition("230-10", "The Balance of Light and Shadow", "Complete The Balance of Light and Shadow", 60, classGate = WowClass.PRIEST, stepKind = AttuneStepKind.QUEST)
+            )
+        )
+        val allChains = listOf(brdChain, mcChain, onyxiaHordeChain, scarletAllianceChain, priestOnlyChain)
+        val multiPkg = AttuneDefinitionPackage(
+            addonVersion = "16001-52",
+            interfaceVersions = listOf("16001"),
+            author = "Test",
+            sourceFileName = "Attune-Forever-v16001-52.zip",
+            importedAtMs = nowMs,
+            contentHash = "multi-test-hash",
+            chain = brdChain,
+            chains = allChains
+        )
+
+        val talan = ForeverCharacter(
+            id = "horde_shaman_talan",
+            name = "Talan",
+            wowClass = WowClass.SHAMAN,
+            spec = "Restoration",
+            level = 58,
+            averageItemLevel = 58,
+            faction = WowFaction.HORDE,
+            region = WowRegion.US,
+            ruleset = WowRuleset.Normal,
+            sourceType = CharacterSourceType.BLIZZARD_ARMORY
+        )
+        val grom = ForeverCharacter(
+            id = "horde_warrior_grom",
+            name = "Grom",
+            wowClass = WowClass.WARRIOR,
+            spec = "Protection",
+            level = 60,
+            averageItemLevel = 62,
+            faction = WowFaction.HORDE,
+            region = WowRegion.US,
+            ruleset = WowRuleset.Normal,
+            sourceType = CharacterSourceType.BLIZZARD_ARMORY
+        )
+        val lyraUnsynced = ForeverCharacter(
+            id = "alliance_priest_lyra",
+            name = "Lyra",
+            wowClass = WowClass.PRIEST,
+            spec = "Holy",
+            level = 35,
+            averageItemLevel = 34,
+            faction = WowFaction.ALLIANCE,
+            region = WowRegion.US,
+            ruleset = WowRuleset.Normal,
+            sourceType = CharacterSourceType.BLIZZARD_ARMORY
+        )
+        val elaraUnsynced = ForeverCharacter(
+            id = "alliance_priest_elara",
+            name = "Elara",
+            wowClass = WowClass.PRIEST,
+            spec = "Discipline",
+            level = 60,
+            averageItemLevel = 63,
+            faction = WowFaction.ALLIANCE,
+            region = WowRegion.US,
+            ruleset = WowRuleset.Normal,
+            sourceType = CharacterSourceType.BLIZZARD_ARMORY
+        )
+        val niraLowLevel = ForeverCharacter(
+            id = "horde_mage_nira",
+            name = "Nira",
+            wowClass = WowClass.MAGE,
+            spec = "Frost",
+            level = 18,
+            averageItemLevel = 18,
+            faction = WowFaction.HORDE,
+            region = WowRegion.US,
+            ruleset = WowRuleset.Normal,
+            sourceType = CharacterSourceType.BLIZZARD_ARMORY
+        )
+
+        val snapshot = AttuneSnapshot(
+            addonVersion = "16001-52",
+            syncedAtMs = nowMs,
+            toons = listOf(
+                AttuneToonRecord(
+                    tableKey = "Talan",
+                    name = "Talan",
+                    faction = WowFaction.HORDE,
+                    wowClass = WowClass.SHAMAN,
+                    level = 58,
+                    ownerRaw = 1,
+                    surveyEpochSec = surveySec,
+                    doneSteps = setOf("120-10"),
+                    nextSteps = setOf("120-20")
+                ),
+                AttuneToonRecord(
+                    tableKey = "Grom",
+                    name = "Grom",
+                    faction = WowFaction.HORDE,
+                    wowClass = WowClass.WARRIOR,
+                    level = 60,
+                    ownerRaw = 1,
+                    surveyEpochSec = surveySec,
+                    doneSteps = setOf("120-10", "120-20", "200-10"),
+                    nextSteps = setOf("200-20"),
+                    attunedPercentages = mapOf("120" to 100),
+                    skippedChains = setOf("210")
+                )
+            )
+        )
+
+        // 1. Planner unit checks across all 5 characters
+        val talanEval = AttuneCampfirePlanner.evaluateAll(snapshot, talan, allChains, nowMs)
+            as AttuneCampfireEvaluation.VerifiedStepAvailable
+        assertTrue(talanEval.hasSyncedProgress)
+        assertEquals("120", talanEval.chain.chainId) // In-progress chain ranked first
+        assertEquals(setOf("120", "200", "210"), talanEval.allEligibleChains.map { it.chain.chainId }.toSet())
+
+        val gromEval = AttuneCampfirePlanner.evaluateAll(snapshot, grom, allChains, nowMs)
+            as AttuneCampfireEvaluation.VerifiedStepAvailable
+        assertEquals(listOf("200"), gromEval.allEligibleChains.map { it.chain.chainId })
+        assertEquals("200-20", gromEval.nextStep.stepKey)
+
+        val lyraEval = AttuneCampfirePlanner.evaluateAll(snapshot, lyraUnsynced, allChains, nowMs)
+            as AttuneCampfireEvaluation.VerifiedStepAvailable
+        assertFalse("Unsynced character should report hasSyncedProgress = false", lyraEval.hasSyncedProgress)
+        assertEquals(listOf("220"), lyraEval.allEligibleChains.map { it.chain.chainId })
+        assertEquals("220-10", lyraEval.nextStep.stepKey)
+
+        val elaraEval = AttuneCampfirePlanner.evaluateAll(snapshot, elaraUnsynced, allChains, nowMs)
+            as AttuneCampfireEvaluation.VerifiedStepAvailable
+        assertFalse(elaraEval.hasSyncedProgress)
+        assertEquals(setOf("120", "200", "220", "230"), elaraEval.allEligibleChains.map { it.chain.chainId }.toSet())
+        val elaraBrd = elaraEval.allEligibleChains.first { it.chain.chainId == "120" }
+        assertEquals("Lv 60 unsynced character should treat Lv 48 LEVEL step as met", "120-20", elaraBrd.nextStep.stepKey)
+
+        val niraEval = AttuneCampfirePlanner.evaluateAll(snapshot, niraLowLevel, allChains, nowMs)
+        assertFalse("Under-leveled unsynced character should hide card", niraEval.shouldShowCampfireCard)
+        assertTrue("Expected UnderLeveled evaluation for Lv 18 character, got $niraEval", niraEval is AttuneCampfireEvaluation.UnderLeveled)
+
+        // 2. CampfireScreen UI check: switch characters and switch dungeons via chain chips
+        var activeHero by mutableStateOf(talan)
+        composeRule.setContent {
+            MaruTheme(darkTheme = true, activeClass = activeHero.wowClass, useClassColor = false) {
+                CampfireScreen(
+                    uiState = MaruUiState(
+                        activeCharacter = activeHero,
+                        characters = listOf(talan, grom, lyraUnsynced, niraLowLevel),
+                        attuneSnapshot = snapshot,
+                        attunePackage = multiPkg
+                    ),
+                    onNavigateTab = {},
+                    onOpenGold = {},
+                    onPreviewFixInSim = { _, _ -> },
+                    onInspectMarketItem = {},
+                    onOpenQuickPriceCheck = {},
+                    reducedMotionOverride = true,
+                    isOfflineOverride = false,
+                    nowMs = nowMs
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("campfire_list")
+            .performScrollToNode(hasTestTag("campfire_attune_card"))
+        composeRule.onNodeWithTag("campfire_attune_chain_name")
+            .assertTextContains("Blackrock Depths Key")
+        composeRule.onNodeWithTag("campfire_attune_chain_switcher").assertIsDisplayed()
+
+        // Tap Onyxia's Lair chip for Talan
+        composeRule.onNodeWithTag("campfire_attune_chain_chip_210").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("campfire_attune_chain_name")
+            .assertTextContains("Onyxia's Lair")
+        composeRule.onNodeWithTag("campfire_attune_next_action")
+            .assertTextContains("Warlord's Command", substring = true)
+
+        // Switch to Grom (BRD done, Onyxia skipped -> Molten Core surfaces directly)
+        composeRule.runOnIdle { activeHero = grom }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("campfire_list")
+            .performScrollToNode(hasTestTag("campfire_attune_card"))
+        composeRule.onNodeWithTag("campfire_attune_chain_name")
+            .assertTextContains("Molten Core")
+        composeRule.onNodeWithTag("campfire_attune_next_action")
+            .assertTextContains("Core Fragment", substring = true)
+
+        // Switch to unsynced Lv 35 Alliance Priest Lyra -> Scarlet Monastery fallback card
+        composeRule.runOnIdle { activeHero = lyraUnsynced }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("campfire_list")
+            .performScrollToNode(hasTestTag("campfire_attune_card"))
+        composeRule.onNodeWithTag("campfire_attune_chain_name")
+            .assertTextContains("Scarlet Monastery Key")
+        composeRule.onNodeWithTag("campfire_attune_unsynced_notice")
+            .assertIsDisplayed()
+            .assertTextContains("No Attune.lua progress synced for Lyra", substring = true)
+
+        // Switch to Lv 18 Nira -> card hidden
+        composeRule.runOnIdle { activeHero = niraLowLevel }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("campfire_attune_card").assertDoesNotExist()
     }
 }
