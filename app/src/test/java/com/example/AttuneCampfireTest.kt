@@ -1261,27 +1261,38 @@ class AttuneCampfireTest {
         composeRule.onNodeWithTag("campfire_attune_card").assertDoesNotExist()
     }
 
+    private fun sleepingBagTestChain(
+        actionSummary: String = "Inspect camp in Westfall",
+        verifiedSource: String = "Attune Forever v16001-52"
+    ) = AttuneChainDefinition(
+        chainId = "10",
+        chainName = "Sleeping Bag",
+        minLevel = 25,
+        verifiedSource = verifiedSource,
+        steps = listOf(
+            AttuneStepDefinition("10-10", "Find the Sleeping Bag", actionSummary, 25, stepKind = AttuneStepKind.CLICK),
+            AttuneStepDefinition("10-90", "Done", "Chain complete", 25, prerequisiteStepKeys = listOf("10-10"), stepKind = AttuneStepKind.END)
+        )
+    )
+
+    private fun brdKeyTestChain(
+        verifiedSource: String = "Attune Forever v16001-52"
+    ) = AttuneChainDefinition(
+        chainId = "120",
+        chainName = "Blackrock Depths Key",
+        minLevel = 48,
+        verifiedSource = verifiedSource,
+        steps = listOf(
+            AttuneStepDefinition("120-10", "Dark Iron Legacy", "Talk to Franclorn Forgewright", 48, stepKind = AttuneStepKind.INTERACT),
+            AttuneStepDefinition("120-90", "Done", "Chain complete", 48, prerequisiteStepKeys = listOf("120-10"), stepKind = AttuneStepKind.END)
+        )
+    )
+
     @Test
     fun perCharacterAttuneSkip_persistsAcrossReloadAndReimports_isolatesCharacters_andRestoresCleanly() {
         val nowMs = 1_700_003_600_000L
-        val sleepingBagChain = AttuneChainDefinition(
-            chainId = "10",
-            chainName = "Sleeping Bag",
-            minLevel = 25,
-            steps = listOf(
-                AttuneStepDefinition("10-10", "Find the Sleeping Bag", "Inspect camp in Westfall", 25, stepKind = AttuneStepKind.CLICK),
-                AttuneStepDefinition("10-90", "Done", "Chain complete", 25, prerequisiteStepKeys = listOf("10-10"), stepKind = AttuneStepKind.END)
-            )
-        )
-        val brdChain = AttuneChainDefinition(
-            chainId = "120",
-            chainName = "Blackrock Depths Key",
-            minLevel = 48,
-            steps = listOf(
-                AttuneStepDefinition("120-10", "Dark Iron Legacy", "Talk to Franclorn Forgewright", 48, stepKind = AttuneStepKind.INTERACT),
-                AttuneStepDefinition("120-90", "Done", "Chain complete", 48, prerequisiteStepKeys = listOf("120-10"), stepKind = AttuneStepKind.END)
-            )
-        )
+        val sleepingBagChain = sleepingBagTestChain()
+        val brdChain = brdKeyTestChain()
         val chains = listOf(sleepingBagChain, brdChain)
         val talan = ForeverCharacter(
             id = "char_talan",
@@ -1329,9 +1340,9 @@ class AttuneCampfireTest {
         store.saveAttunePackage(pkgV2)
         store.saveAttuneSnapshot(
             AttuneSnapshot(
-                parsedAtEpochMs = nowMs,
                 addonVersion = "16001-53",
-                characters = listOf(
+                syncedAtMs = nowMs,
+                toons = listOf(
                     AttuneToonRecord(
                         tableKey = "Talan",
                         name = "Talan",
@@ -1401,24 +1412,8 @@ class AttuneCampfireTest {
     @Test
     fun campfireScreen_skipAttuneChain_advancesProposal_isolatesOtherCharacter_andRestores() {
         val nowMs = 1_700_003_600_000L
-        val brdChain = AttuneChainDefinition(
-            chainId = "120",
-            chainName = "Blackrock Depths Key",
-            minLevel = 48,
-            steps = listOf(
-                AttuneStepDefinition("120-10", "Dark Iron Legacy", "Talk to Franclorn Forgewright", 48, stepKind = AttuneStepKind.INTERACT),
-                AttuneStepDefinition("120-90", "Done", "Chain complete", 48, prerequisiteStepKeys = listOf("120-10"), stepKind = AttuneStepKind.END)
-            )
-        )
-        val sleepingBagChain = AttuneChainDefinition(
-            chainId = "10",
-            chainName = "Sleeping Bag",
-            minLevel = 25,
-            steps = listOf(
-                AttuneStepDefinition("10-10", "Find the Sleeping Bag", "Inspect camp in Westfall", 25, stepKind = AttuneStepKind.CLICK),
-                AttuneStepDefinition("10-90", "Done", "Chain complete", 25, prerequisiteStepKeys = listOf("10-10"), stepKind = AttuneStepKind.END)
-            )
-        )
+        val brdChain = brdKeyTestChain()
+        val sleepingBagChain = sleepingBagTestChain()
         val pkg = AttuneDefinitionPackage(
             addonVersion = "16001-52",
             interfaceVersions = listOf("16001"),
@@ -1535,15 +1530,7 @@ class AttuneCampfireTest {
             sourceFileName = "Attune-Forever-v16001-52.zip",
             importedAtMs = 1_700_003_600_000L,
             contentHash = "hash_settings_restore",
-            chain = AttuneChainDefinition(
-                chainId = "10",
-                chainName = "Sleeping Bag",
-                minLevel = 25,
-                steps = listOf(
-                    AttuneStepDefinition("10-10", "Find the Sleeping Bag", "Inspect camp", 25, stepKind = AttuneStepKind.CLICK),
-                    AttuneStepDefinition("10-90", "Done", "Chain complete", 25, prerequisiteStepKeys = listOf("10-10"), stepKind = AttuneStepKind.END)
-                )
-            )
+            chain = sleepingBagTestChain(actionSummary = "Inspect camp")
         )
 
         composeRule.setContent {
