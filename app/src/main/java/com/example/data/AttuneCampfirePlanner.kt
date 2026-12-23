@@ -176,7 +176,8 @@ object AttuneCampfirePlanner {
         if (snapshot == null || !snapshot.hasUsableData || character == null) {
             return AttuneCharacterMatch.NotFound
         }
-        val targetNorm = SavedVariablesIdentity.normalizeCharacterName(character.name)
+        val (targetBaseName, targetRealm) = SavedVariablesIdentity.splitCharacterRealmKey(character.name)
+        val targetNorm = SavedVariablesIdentity.normalizeCharacterName(targetBaseName)
         if (targetNorm.isEmpty()) return AttuneCharacterMatch.NotFound
 
         val nameMatches = snapshot.toons.filter { toon ->
@@ -187,7 +188,7 @@ object AttuneCampfirePlanner {
         }
         if (nameMatches.isEmpty()) return AttuneCharacterMatch.NotFound
 
-        val targetRealmNorm = SavedVariablesIdentity.normalizeRealmKey(character.realmName)
+        val targetRealmNorm = SavedVariablesIdentity.normalizeRealmKey(targetRealm)
         val compatible = nameMatches.filter { toon ->
             val classOk = toon.wowClass == null || toon.wowClass == character.wowClass
             val factionOk = toon.faction == null || toon.faction == character.faction
@@ -211,7 +212,7 @@ object AttuneCampfirePlanner {
                 }
                 val sampleRealmNorm = SavedVariablesIdentity.normalizeRealmKey(sample.realm)
                 if (sampleRealmNorm.isNotEmpty() && targetRealmNorm.isNotEmpty() && sampleRealmNorm != targetRealmNorm) {
-                    add("realm ${sample.realm} vs ${character.realmName}")
+                    add("realm ${sample.realm} vs $targetRealm")
                 }
             }.joinToString(", ")
             val detail = if (mismatchBits.isNotEmpty()) " ($mismatchBits)" else ""

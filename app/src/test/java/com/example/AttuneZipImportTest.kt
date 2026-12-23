@@ -146,12 +146,11 @@ class AttuneZipImportTest {
 
     private fun sampleShaman(
         level: Int = 57,
-        realmName: String = "Everlook",
+        realmName: String? = null,
         region: WowRegion = WowRegion.EU
     ) = ForeverCharacter(
         id = "char_sample_shaman",
-        name = "SampleShaman",
-        realmName = realmName,
+        name = if (realmName.isNullOrBlank()) "SampleShaman" else "SampleShaman-$realmName",
         wowClass = WowClass.SHAMAN,
         spec = "Restoration",
         level = level,
