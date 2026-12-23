@@ -67,7 +67,8 @@ data class AttuneDefinitionPackage(
     val sourceFileName: String = "",
     val importedAtMs: Long = 0L,
     val contentHash: String = "",
-    val chain: AttuneChainDefinition
+    val chain: AttuneChainDefinition,
+    val warnings: List<String> = emptyList()
 ) {
     val actionableStepCount: Int
         get() = chain.steps.count { it.stepKind != AttuneStepKind.END }
@@ -354,25 +355,28 @@ object AttuneZipImporter {
             )
         }
 
+        val warnings = mutableListOf<String>()
         val lowerTocFiles = tocMeta.fileOrder.map { it.replace('\\', '/').lowercase(Locale.ROOT) }
         if (lowerTocFiles.none { it == DATA_FILENAME || it.endsWith("/$DATA_FILENAME") }) {
             return AttuneZipImportResult.Error("Attune.toc does not list AttuneData.lua.")
         }
         if (lowerTocFiles.none { it == ENUS_SUFFIX || it.endsWith("/$ENUS_SUFFIX") }) {
-            return AttuneZipImportResult.Error("Attune.toc does not list Locales/enUS.lua.")
+            warnings += "Attune.toc does not list Locales/enUS.lua directly (may be loaded via XML or omitted)."
         }
 
         val dataPath = resolveCompanionEntry(dataCandidates, rootPrefix, "AttuneData.lua")
             ?: return AttuneZipImportResult.Error("Missing AttuneData.lua alongside Attune.toc in the selected ZIP.")
         val localePath = resolveCompanionEntry(localeCandidates, rootPrefix, "Locales/enUS.lua")
-            ?: return AttuneZipImportResult.Error("Missing Locales/enUS.lua alongside Attune.toc in the selected ZIP.")
+        if (localePath == null) {
+            warnings += "Locales/enUS.lua was not found in the ZIP; using inline or fallback text from AttuneData.lua."
+        }
         val questGiversPath = resolveCompanionEntry(questGiverCandidates, rootPrefix, "AttuneQuestGivers.lua")
 
         val dataText = dataCandidates.getValue(dataPath)
-        val localeText = localeCandidates.getValue(localePath)
+        val localeText = localePath?.let { localeCandidates[it] }
         val questGiversText = questGiversPath?.let { questGiverCandidates[it] }
 
-        val localeStrings = parseEnUsLocale(localeText)
+        val localeStrings = if (localeText != null) parseEnUsLocale(localeText) else emptyMap()
         val questGiverHints = if (questGiversText != null) {
             parseOptionalQuestGivers(questGiversText, localeStrings)
         } else {
@@ -416,7 +420,8 @@ object AttuneZipImporter {
                 sourceFileName = sourceFileName.trim(),
                 importedAtMs = importedAtMs,
                 contentHash = contentHash,
-                chain = chain
+                chain = chain,
+                warnings = warnings
             )
         )
     }

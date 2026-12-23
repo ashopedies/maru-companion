@@ -4010,6 +4010,7 @@ internal fun encodeAttunePackageJson(pkg: AttuneDefinitionPackage): String {
         .put("importedAtMs", pkg.importedAtMs)
         .put("contentHash", pkg.contentHash)
         .put("chain", chainObj)
+        .put("warnings", JSONArray(pkg.warnings))
         .toString()
 }
 
@@ -4078,6 +4079,13 @@ internal fun decodeAttunePackageJson(raw: String?): AttuneDefinitionPackage? {
             }
         }
         if (steps.isEmpty()) return@runCatching null
+        val warnings = buildList {
+            val wArr = root.optJSONArray("warnings") ?: JSONArray()
+            for (i in 0 until wArr.length()) {
+                val msg = wArr.optString(i).trim()
+                if (msg.isNotEmpty()) add(msg)
+            }
+        }
         AttuneDefinitionPackage(
             addonVersion = addonVersion,
             interfaceVersions = interfaces,
@@ -4092,7 +4100,8 @@ internal fun decodeAttunePackageJson(raw: String?): AttuneDefinitionPackage? {
                 factionGate = chainFaction,
                 verifiedSource = chainObj.optString("verifiedSource", "Attune Forever v$addonVersion").trim(),
                 steps = steps
-            )
+            ),
+            warnings = warnings
         )
     }.getOrNull()
 }

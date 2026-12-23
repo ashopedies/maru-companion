@@ -596,14 +596,21 @@ fun SettingsBottomSheet(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                                 FlowRow(
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
                                     FilterChip(
                                         selected = selectedKey.isNullOrBlank(),
                                         onClick = { onSetPoiseScaleKey(null) },
                                         enabled = !isBusyImporting,
-                                        label = { Text("Auto") },
+                                        label = {
+                                            Text(
+                                                text = "Auto",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                maxLines = 1,
+                                                softWrap = false
+                                            )
+                                        },
                                         modifier = Modifier.testTag("settings_poise_scale_auto")
                                     )
                                     classScales.forEach { scale ->
@@ -612,7 +619,14 @@ fun SettingsBottomSheet(
                                             selected = isSelected,
                                             onClick = { onSetPoiseScaleKey(scale.key) },
                                             enabled = !isBusyImporting,
-                                            label = { Text(scale.name) },
+                                            label = {
+                                                Text(
+                                                    text = scale.name,
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    maxLines = 1,
+                                                    softWrap = false
+                                                )
+                                            },
                                             modifier = Modifier.testTag("settings_poise_scale_${scale.key}")
                                         )
                                     }
@@ -672,6 +686,20 @@ fun SettingsBottomSheet(
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
+                                }
+                                if (attunePackage.warnings.isNotEmpty()) {
+                                    Column(
+                                        modifier = Modifier.testTag("settings_attune_import_warnings"),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                                    ) {
+                                        attunePackage.warnings.forEach { warning ->
+                                            Text(
+                                                text = "Note: $warning",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.maruColors.volatilityAmber
+                                            )
+                                        }
+                                    }
                                 }
                             } else {
                                 Text(

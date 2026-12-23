@@ -1159,6 +1159,15 @@ internal fun MaruCompanionShell(viewModel: MaruViewModel) {
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
+                            if (pending.incomingPackage.warnings.isNotEmpty()) {
+                                pending.incomingPackage.warnings.forEach { warning ->
+                                    Text(
+                                        text = "Note: $warning",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.maruColors.volatilityAmber
+                                    )
+                                }
+                            }
                             if (isUpdate) {
                                 HorizontalDivider(color = MaterialTheme.maruColors.cardBorder)
                                 if (!diff.hasDefinitionChanges) {

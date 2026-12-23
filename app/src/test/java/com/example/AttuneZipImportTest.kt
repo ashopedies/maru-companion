@@ -216,16 +216,18 @@ class AttuneZipImportTest {
         extraStep12020Fields: String = "",
         step12020KindOverride: String = "Interact",
         includeEndStep: Boolean = true,
-        cycle12020To12030: Boolean = false
+        cycle12020To12030: Boolean = false,
+        listLocaleInToc: Boolean = true,
+        includeLocaleFile: Boolean = true
     ): ByteArray {
+        val localeTocLine = if (listLocaleInToc) "Locales\\enUS.lua\n            " else ""
         val toc = """
             ## Interface: $interfaceHeader
             ## Title: |cFF00FF00Attune|r
             ## Author: Cixi
             ## Version: $version
             ## SavedVariables: Attune_DB
-            Locales\enUS.lua
-            AttuneData.lua
+            ${localeTocLine}AttuneData.lua
             AttuneQuestGivers.lua
         """.trimIndent()
 
@@ -297,15 +299,105 @@ class AttuneZipImportTest {
             }
         """.trimIndent()
 
-        return buildZipBytes(
+        val entries = linkedMapOf(
+            "Attune/Attune.toc" to toc,
+            "Attune/AttuneData.lua" to dataLua,
+            "Attune/AttuneQuestGivers.lua" to questGivers,
+            "__MACOSX/Attune/._Attune.toc" to "junk"
+        )
+        if (includeLocaleFile) {
+            entries["Attune/Locales/enUS.lua"] = enUs
+        }
+        return buildZipBytes(entries)
+    }
+
+    @Test
+    fun tocOmittingLocalesEnUs_succeedsWithNonFatalWarning_andStillRejectsInvalidArchives() {
+        // 1. Official-style ZIP where Attune.toc omits Locales/enUS.lua (e.g., loaded via XML)
+        val xmlStyleResult = AttuneZipImporter.importFromBytes(
+            zipBytes = syntheticForeverAttuneZip(
+                version = "16001-52",
+                listLocaleInToc = false,
+                includeLocaleFile = true
+            ),
+            sourceFileName = "Attune-Forever-v16001-52.zip"
+        )
+        assertTrue(
+            "Expected import to succeed when Attune.toc omits Locales/enUS.lua, got $xmlStyleResult",
+            xmlStyleResult is AttuneZipImportResult.Success
+        )
+        val xmlStylePkg = (xmlStyleResult as AttuneZipImportResult.Success).pkg
+        assertEquals("16001-52", xmlStylePkg.addonVersion)
+        assertEquals("Blackrock Depths Key", xmlStylePkg.chain.chainName)
+        assertEquals(8, xmlStylePkg.chain.steps.size)
+        assertEquals(
+            "Talk to Franclorn Forgewright in Blackrock Mountain",
+            xmlStylePkg.chain.steps.first { it.stepKey == "120-20" }.actionSummary
+        )
+        assertTrue(
+            "Expected non-fatal warning noting omitted Locales/enUS.lua entry in Attune.toc",
+            xmlStylePkg.warnings.any { it.contains("Locales/enUS.lua") && it.contains("Attune.toc") }
+        )
+
+        // 2. Warnings persist across SharedPreferencesPersonalStore reload
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val prefsName = "test_attune_warnings_${System.nanoTime()}"
+        val store = SharedPreferencesPersonalStore(context, prefsName)
+        store.saveAttunePackage(xmlStylePkg)
+        val restored = SharedPreferencesPersonalStore(context, prefsName).state.value.attunePackage
+        assertNotNull(restored)
+        assertEquals(xmlStylePkg.warnings, restored!!.warnings)
+
+        // 3. ZIP omitting Locales/enUS.lua both from .toc and archive still imports with fallback warnings
+        val inlineOnlyResult = AttuneZipImporter.importFromBytes(
+            zipBytes = syntheticForeverAttuneZip(
+                version = "16001-52",
+                listLocaleInToc = false,
+                includeLocaleFile = false
+            ),
+            sourceFileName = "Attune-inline-only.zip"
+        )
+        assertTrue(
+            "Expected self-contained ZIP without Locales/enUS.lua to succeed with warnings, got $inlineOnlyResult",
+            inlineOnlyResult is AttuneZipImportResult.Success
+        )
+        val inlinePkg = (inlineOnlyResult as AttuneZipImportResult.Success).pkg
+        assertEquals("Blackrock Depths Key", inlinePkg.chain.chainName)
+        assertTrue(inlinePkg.warnings.size >= 2)
+        assertTrue(inlinePkg.warnings.any { it.contains("not found in the ZIP") })
+
+        // 4. Genuinely invalid archives remain rejected
+        val missingToc = buildZipBytes(mapOf("Attune/AttuneData.lua" to "Attune_Data = {}"))
+        assertTrue(AttuneZipImporter.importFromBytes(missingToc) is AttuneZipImportResult.Error)
+
+        val missingData = buildZipBytes(
             mapOf(
-                "Attune/Attune.toc" to toc,
-                "Attune/Locales/enUS.lua" to enUs,
-                "Attune/AttuneData.lua" to dataLua,
-                "Attune/AttuneQuestGivers.lua" to questGivers,
-                "__MACOSX/Attune/._Attune.toc" to "junk"
+                "Attune/Attune.toc" to """
+                    ## Interface: 16001
+                    ## Title: Attune
+                    ## Version: 16001-52
+                    ## SavedVariables: Attune_DB
+                    AttuneData.lua
+                """.trimIndent()
             )
         )
+        assertTrue(AttuneZipImporter.importFromBytes(missingData) is AttuneZipImportResult.Error)
+
+        assertTrue(AttuneZipImporter.importFromBytes("corrupt".toByteArray()) is AttuneZipImportResult.Error)
+
+        val noUsableDefinitions = buildZipBytes(
+            mapOf(
+                "Attune/Attune.toc" to """
+                    ## Interface: 16001
+                    ## Title: Attune
+                    ## Version: 16001-52
+                    ## SavedVariables: Attune_DB
+                    AttuneData.lua
+                """.trimIndent(),
+                "Attune/AttuneData.lua" to "Attune_Data = { attunes = {}, steps = {} }"
+            )
+        )
+        assertTrue(AttuneZipImporter.importFromBytes(noUsableDefinitions) is AttuneZipImportResult.Error)
     }
 
     @Test
@@ -749,6 +841,8 @@ class AttuneZipImportTest {
         var currentError by mutableStateOf<String?>(null)
         var importClicks = 0
 
+        var clearedErrors = 0
+
         composeRule.setContent {
             MaruTheme(darkTheme = true, activeClass = WowClass.SHAMAN, useClassColor = false) {
                 SettingsBottomSheet(
@@ -762,7 +856,11 @@ class AttuneZipImportTest {
                     attunePackage = currentPkg,
                     attuneImportState = AttuneImportState.Idle,
                     attuneImportError = currentError,
-                    onImportAttuneZip = { importClicks += 1 }
+                    onImportAttuneZip = { importClicks += 1 },
+                    onClearAttuneImportError = {
+                        clearedErrors += 1
+                        currentError = null
+                    }
                 )
             }
         }
@@ -805,6 +903,20 @@ class AttuneZipImportTest {
         )
             .performScrollTo()
             .assertIsDisplayed()
+
+        // Error banner remains dismissible without clearing the working summary
+        composeRule.onNode(
+            hasText("Dismiss") and hasAnyAncestor(hasTestTag("settings_attune_import_error")),
+            useUnmergedTree = false
+        )
+            .performScrollTo()
+            .performClick()
+        composeRule.waitForIdle()
+        assertEquals(1, clearedErrors)
+        composeRule.onNodeWithTag("settings_attune_import_error").assertDoesNotExist()
+        composeRule.onNodeWithTag("settings_attune_imported_summary")
+            .assertIsDisplayed()
+            .assertTextContains("Attune v16001-52 · Blackrock Depths Key (7 steps)", substring = true)
     }
 
     @Test
