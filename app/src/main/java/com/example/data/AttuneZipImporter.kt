@@ -1874,9 +1874,22 @@ object AttuneZipImporter {
             return resolved
         }
 
-        val chainDeclaredMinLevel = chainEntry.intCI("MIN_LEVEL", "LEVEL", "REQ_LEVEL")
-        val firstLevelGate = normalizedSteps.firstOrNull { it.stepKind == AttuneStepKind.LEVEL }?.explicitLevel
-        val chainMinLevel = maxOf(chainDeclaredMinLevel ?: 1, firstLevelGate ?: 1)
+        val explicitMinLevel = chainEntry.intCI("MIN_LEVEL", "REQ_LEVEL")
+        val fallbackLevel = chainEntry.intCI("LEVEL")
+        val rootLevelGate = normalizedSteps.firstOrNull {
+            it.stepKind == AttuneStepKind.LEVEL &&
+                it.prereqs.isEmpty() &&
+                it.factionGate == null &&
+                it.classGate == null &&
+                it.allowedClasses.isEmpty()
+        }?.explicitLevel
+        val chainMinLevel = when {
+            explicitMinLevel != null && rootLevelGate != null -> maxOf(explicitMinLevel, rootLevelGate)
+            explicitMinLevel != null -> explicitMinLevel
+            rootLevelGate != null -> rootLevelGate
+            fallbackLevel != null -> fallbackLevel
+            else -> 1
+        }
 
         val finalSteps = normalizedSteps.map { raw ->
             val stepMin = maxOf(effectiveMinLevel(raw.stepKey), if (raw.stepKind == AttuneStepKind.LEVEL) raw.explicitLevel ?: 1 else 1)

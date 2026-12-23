@@ -347,6 +347,17 @@ object AttuneCampfirePlanner {
     ): AttuneCampfireEvaluation {
         if (character == null) return AttuneCampfireEvaluation.Hidden
 
+        val normalizedLocallySkipped = locallySkippedChainIds
+            .mapNotNull { it.trim().takeIf(String::isNotEmpty) }
+            .toSet()
+        // Filter locally skipped chains from the full candidate pool FIRST — before evaluating,
+        // ranking, or selecting the active proposal.
+        val candidateChains = if (normalizedLocallySkipped.isEmpty()) {
+            chains
+        } else {
+            chains.filterNot { it.chainId.trim() in normalizedLocallySkipped }
+        }
+
         val hasSnapshot = snapshot != null && snapshot.hasUsableData
         if (hasSnapshot) {
             when (val match = matchCharacter(snapshot, character)) {
@@ -374,15 +385,14 @@ object AttuneCampfirePlanner {
                         )
                     }
 
-                    val perChain = chains.mapIndexed { idx, chain ->
+                    val perChain = candidateChains.mapIndexed { idx, chain ->
                         idx to evaluateSingleChainForSyncedRecord(
                             record = record,
                             character = character,
                             chainDefinition = chain,
                             surveyAgeLabel = surveyAgeLabel,
                             surveyMs = surveyMs,
-                            stale = stale,
-                            locallySkippedChainIds = locallySkippedChainIds
+                            stale = stale
                         )
                     }
                     val ready = perChain.mapNotNull { (idx, eval) ->
@@ -394,8 +404,9 @@ object AttuneCampfirePlanner {
                         val primary = ranked.first()
                         return primary.copy(otherChains = ranked.drop(1))
                     }
-                    val locallySkippedNames = if (locallySkippedChainIds.isNotEmpty()) {
-                        chains.filter { it.chainId in locallySkippedChainIds }
+                    // Only surface AllLocallySkipped when zero eligible unskipped chains remain.
+                    val locallySkippedNames = if (normalizedLocallySkipped.isNotEmpty()) {
+                        chains.filter { it.chainId.trim() in normalizedLocallySkipped }
                             .filter { chain ->
                                 evaluateSingleChainForSyncedRecord(
                                     record = record,
@@ -403,8 +414,7 @@ object AttuneCampfirePlanner {
                                     chainDefinition = chain,
                                     surveyAgeLabel = surveyAgeLabel,
                                     surveyMs = surveyMs,
-                                    stale = stale,
-                                    locallySkippedChainIds = emptySet()
+                                    stale = stale
                                 ) is AttuneCampfireEvaluation.VerifiedStepAvailable
                             }
                             .map { it.chainName }
@@ -432,12 +442,11 @@ object AttuneCampfirePlanner {
         // Unsynced-character fallback: show eligible starting chains for this character's level,
         // faction, and class with an explicit "no synced progress yet" state.
         val effectiveLevel = character.level.coerceAtLeast(1)
-        val perChain = chains.mapIndexed { idx, chain ->
+        val perChain = candidateChains.mapIndexed { idx, chain ->
             idx to evaluateSingleChainUnsynced(
                 character = character,
                 effectiveLevel = effectiveLevel,
-                chainDefinition = chain,
-                locallySkippedChainIds = locallySkippedChainIds
+                chainDefinition = chain
             )
         }
         val ready = perChain.mapNotNull { (idx, eval) ->
@@ -448,14 +457,14 @@ object AttuneCampfirePlanner {
             val primary = ranked.first()
             return primary.copy(otherChains = ranked.drop(1))
         }
-        val locallySkippedNames = if (locallySkippedChainIds.isNotEmpty()) {
-            chains.filter { it.chainId in locallySkippedChainIds }
+        // Only surface AllLocallySkipped when zero eligible unskipped chains remain.
+        val locallySkippedNames = if (normalizedLocallySkipped.isNotEmpty()) {
+            chains.filter { it.chainId.trim() in normalizedLocallySkipped }
                 .filter { chain ->
                     evaluateSingleChainUnsynced(
                         character = character,
                         effectiveLevel = effectiveLevel,
-                        chainDefinition = chain,
-                        locallySkippedChainIds = emptySet()
+                        chainDefinition = chain
                     ) is AttuneCampfireEvaluation.VerifiedStepAvailable
                 }
                 .map { it.chainName }
@@ -477,8 +486,7 @@ object AttuneCampfirePlanner {
         chainDefinition: AttuneChainDefinition,
         surveyAgeLabel: String,
         surveyMs: Long?,
-        stale: Boolean,
-        locallySkippedChainIds: Set<String> = emptySet()
+        stale: Boolean
     ): AttuneCampfireEvaluation {
         if (chainDefinition.factionGate != null && chainDefinition.factionGate != character.faction) {
             return AttuneCampfireEvaluation.FactionMismatch(chainDefinition.chainName)
@@ -495,7 +503,7 @@ object AttuneCampfirePlanner {
             )
         }
 
-        if (chainDefinition.chainId in record.skippedChains || chainDefinition.chainId in locallySkippedChainIds) {
+        if (chainDefinition.chainId in record.skippedChains) {
             return AttuneCampfireEvaluation.Skipped(chainDefinition.chainName)
         }
 
@@ -532,15 +540,34 @@ object AttuneCampfirePlanner {
             )
         }
 
+        val actionableStepKeys = actionableSteps.mapTo(mutableSetOf()) { it.stepKey }
+        // Prerequisites belonging to opposite-faction/opposite-class steps of this chain do not
+        // gate this character; unknown external prerequisites remain strictly enforced.
+        val excludedChainStepKeys = chainDefinition.steps
+            .mapTo(mutableSetOf()) { it.stepKey }
+            .apply { removeAll(actionableStepKeys) }
+
+        // Treat objectively met LEVEL gates as done even if the last Attune.lua survey predates
+        // a recent level-up or has not populated that chain yet.
+        val metLevelStepKeys = actionableSteps
+            .filter { it.stepKind == AttuneStepKind.LEVEL && effectiveLevel >= it.minLevel }
+            .mapTo(mutableSetOf()) { it.stepKey }
+        val effectiveDoneSteps = if (metLevelStepKeys.isEmpty()) {
+            record.doneSteps
+        } else {
+            record.doneSteps + metLevelStepKeys
+        }
+
         val titleByStepKey = actionableSteps.associate { it.stepKey to it.questTitle }
         val evaluatedSteps = actionableSteps.map { step ->
+            val relevantPrereqs = step.prerequisiteStepKeys.filterNot { it in excludedChainStepKeys }
             when {
-                step.stepKey in record.doneSteps ->
+                step.stepKey in effectiveDoneSteps ->
                     EvaluatedAttuneStep(step = step, state = AttuneStepState.DONE)
 
-                step.prerequisiteStepKeys.any { prereq -> prereq !in record.doneSteps } -> {
-                    val missingTitles = step.prerequisiteStepKeys
-                        .filter { it !in record.doneSteps }
+                relevantPrereqs.any { prereq -> prereq !in effectiveDoneSteps } -> {
+                    val missingTitles = relevantPrereqs
+                        .filter { it !in effectiveDoneSteps }
                         .map { key -> titleByStepKey[key] ?: "Step $key" }
                     EvaluatedAttuneStep(
                         step = step,
@@ -595,8 +622,7 @@ object AttuneCampfirePlanner {
     private fun evaluateSingleChainUnsynced(
         character: ForeverCharacter,
         effectiveLevel: Int,
-        chainDefinition: AttuneChainDefinition,
-        locallySkippedChainIds: Set<String> = emptySet()
+        chainDefinition: AttuneChainDefinition
     ): AttuneCampfireEvaluation {
         if (chainDefinition.factionGate != null && chainDefinition.factionGate != character.faction) {
             return AttuneCampfireEvaluation.FactionMismatch(chainDefinition.chainName)
@@ -606,9 +632,6 @@ object AttuneCampfirePlanner {
                 chainName = chainDefinition.chainName,
                 reason = "${chainDefinition.chainName} is not available for ${character.wowClass.displayName}."
             )
-        }
-        if (chainDefinition.chainId in locallySkippedChainIds) {
-            return AttuneCampfireEvaluation.Skipped(chainDefinition.chainName)
         }
 
         val applicableSteps = chainDefinition.steps.filter { step ->
@@ -635,6 +658,11 @@ object AttuneCampfirePlanner {
             )
         }
 
+        val actionableStepKeys = actionableSteps.mapTo(mutableSetOf()) { it.stepKey }
+        val excludedChainStepKeys = chainDefinition.steps
+            .mapTo(mutableSetOf()) { it.stepKey }
+            .apply { removeAll(actionableStepKeys) }
+
         // In unsynced fallback mode we never claim quest/kill progress, only objectively met LEVEL gates
         // so Lv 57 characters see the first real action step instead of "Reach level 48".
         val metLevelStepKeys = actionableSteps
@@ -643,12 +671,13 @@ object AttuneCampfirePlanner {
 
         val titleByStepKey = actionableSteps.associate { it.stepKey to it.questTitle }
         val evaluatedSteps = actionableSteps.map { step ->
+            val relevantPrereqs = step.prerequisiteStepKeys.filterNot { it in excludedChainStepKeys }
             when {
                 step.stepKey in metLevelStepKeys ->
                     EvaluatedAttuneStep(step = step, state = AttuneStepState.DONE)
 
-                step.prerequisiteStepKeys.any { prereq -> prereq !in metLevelStepKeys } -> {
-                    val missingTitles = step.prerequisiteStepKeys
+                relevantPrereqs.any { prereq -> prereq !in metLevelStepKeys } -> {
+                    val missingTitles = relevantPrereqs
                         .filter { it !in metLevelStepKeys }
                         .map { key -> titleByStepKey[key] ?: "Step $key" }
                     EvaluatedAttuneStep(
@@ -667,10 +696,20 @@ object AttuneCampfirePlanner {
         }
 
         val readyStep = evaluatedSteps.firstOrNull { it.state == AttuneStepState.READY_NEXT }
-            ?: return AttuneCampfireEvaluation.NoVerifiedReadyStep(
+        if (readyStep == null) {
+            val levelLockedStep = evaluatedSteps.firstOrNull { it.state == AttuneStepState.LOCKED_LEVEL }
+            if (levelLockedStep != null) {
+                return AttuneCampfireEvaluation.UnderLeveled(
+                    chainName = chainDefinition.chainName,
+                    requiredLevel = levelLockedStep.step.minLevel,
+                    characterLevel = effectiveLevel
+                )
+            }
+            return AttuneCampfireEvaluation.NoVerifiedReadyStep(
                 chainName = chainDefinition.chainName,
                 reason = "No starting step is ready for ${character.name} in ${chainDefinition.chainName}."
             )
+        }
 
         return AttuneCampfireEvaluation.VerifiedStepAvailable(
             chain = chainDefinition,
@@ -698,7 +737,12 @@ object AttuneCampfirePlanner {
                 val nonLevelDone = eval.steps.count {
                     it.state == AttuneStepState.DONE && it.step.stepKind != AttuneStepKind.LEVEL
                 }
-                if (nonLevelDone > 0) 2 else if (eval.completedCount > 0 && eval.hasSyncedProgress) 1 else 0
+                val hasSyncedDone = record != null && eval.steps.any { it.step.stepKey in record.doneSteps }
+                when {
+                    nonLevelDone > 0 -> 2
+                    hasSyncedDone -> 1
+                    else -> 0
+                }
             }.thenByDescending { (_, eval) ->
                 if (record != null && eval.nextStep.stepKey in record.nextSteps) 1 else 0
             }.thenByDescending { (_, eval) ->

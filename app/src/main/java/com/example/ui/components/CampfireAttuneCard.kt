@@ -238,6 +238,7 @@ fun CampfireAttuneCard(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         if (onRestoreSkippedChains != null) {
+                            val displaySkippedCount = maxOf(evaluation.skippedCount, skippedChainCount)
                             OutlinedButton(
                                 onClick = onRestoreSkippedChains,
                                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
@@ -252,7 +253,7 @@ fun CampfireAttuneCard(
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text(
-                                    text = "Restore skipped (${evaluation.skippedCount})",
+                                    text = "$displaySkippedCount skipped · Restore",
                                     style = MaterialTheme.typography.labelLarge
                                 )
                             }
@@ -484,14 +485,9 @@ fun CampfireAttuneCard(
                     if (skippedChainCount > 0 && onRestoreSkippedChains != null) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
+                            horizontalArrangement = Arrangement.End,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(
-                                text = "$skippedChainCount skipped for this character",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.maruColors.mutedText
-                            )
                             TextButton(
                                 onClick = onRestoreSkippedChains,
                                 contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
@@ -499,8 +495,14 @@ fun CampfireAttuneCard(
                                     .heightIn(min = 32.dp)
                                     .testTag("campfire_attune_restore_skipped_btn")
                             ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Restore,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
                                 Text(
-                                    text = "Restore",
+                                    text = "$skippedChainCount skipped · Restore",
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.SemiBold
                                 )

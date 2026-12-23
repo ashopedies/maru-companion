@@ -1564,5 +1564,190 @@ class AttuneCampfireTest {
 
         assertTrue("Expected Settings restore button to invoke callback", restored)
     }
+
+    @Test
+    fun skippingTopNonDungeonChain_promotesNextEligibleDungeon_andShowsAllSkippedOnlyWhenNoneRemain() {
+        val surveySec = 1_700_000_000L
+        val nowMs = (surveySec + 3_600L) * 1000L
+
+        val sleepingBagChain = AttuneChainDefinition(
+            chainId = "10",
+            chainName = "Sleeping Bag",
+            minLevel = 25,
+            verifiedSource = "Attune Forever v16001-52",
+            steps = listOf(
+                AttuneStepDefinition("10-10", "Inspect Westfall Camp", "Inspect camp in Westfall", 25, stepKind = AttuneStepKind.CLICK),
+                AttuneStepDefinition(
+                    "10-20",
+                    "Follow the Trail",
+                    "Check the charred note in Barrens",
+                    25,
+                    prerequisiteStepKeys = listOf("10-10"),
+                    stepKind = AttuneStepKind.CLICK
+                ),
+                AttuneStepDefinition("10-90", "Done", "Chain complete", 25, prerequisiteStepKeys = listOf("10-20"), stepKind = AttuneStepKind.END)
+            )
+        )
+        // Dungeon chain with an unrecorded-but-met LEVEL step and an opposite-faction prerequisite
+        // on the shared step to ensure neither suppresses promotion when Sleeping Bag is skipped.
+        val brdChain = AttuneChainDefinition(
+            chainId = "120",
+            chainName = "Blackrock Depths Key",
+            minLevel = 48,
+            verifiedSource = "Attune Forever v16001-52",
+            steps = listOf(
+                AttuneStepDefinition("120-10", "Reach level 48", "Reach level 48", 48, stepKind = AttuneStepKind.LEVEL),
+                AttuneStepDefinition(
+                    "120-15",
+                    "Alliance Scout",
+                    "Speak with Alliance scout",
+                    48,
+                    factionGate = WowFaction.ALLIANCE,
+                    prerequisiteStepKeys = listOf("120-10"),
+                    stepKind = AttuneStepKind.INTERACT
+                ),
+                AttuneStepDefinition(
+                    "120-20",
+                    "Franclorn Forgewright",
+                    "Talk to Franclorn Forgewright in Blackrock Mountain",
+                    48,
+                    prerequisiteStepKeys = listOf("120-10", "120-15"),
+                    stepKind = AttuneStepKind.INTERACT
+                ),
+                AttuneStepDefinition("120-90", "Done", "Chain complete", 48, prerequisiteStepKeys = listOf("120-20"), stepKind = AttuneStepKind.END)
+            )
+        )
+        val chains = listOf(sleepingBagChain, brdChain)
+        val pkg = AttuneDefinitionPackage(
+            addonVersion = "16001-52",
+            interfaceVersions = listOf("16001"),
+            author = "Attune",
+            sourceFileName = "Attune-Forever-v16001-52.zip",
+            importedAtMs = nowMs,
+            contentHash = "hash_skip_promotion",
+            chain = brdChain,
+            chains = chains
+        )
+        val talan = ForeverCharacter(
+            id = "char_talan_promo",
+            name = "Talan",
+            wowClass = WowClass.SHAMAN,
+            spec = "Restoration",
+            level = 55,
+            averageItemLevel = 56,
+            region = WowRegion.EU,
+            ruleset = WowRuleset.Normal,
+            faction = WowFaction.HORDE,
+            sourceType = CharacterSourceType.BLIZZARD_ARMORY
+        )
+        val snapshot = AttuneSnapshot(
+            addonVersion = "16001-52",
+            syncedAtMs = nowMs,
+            toons = listOf(
+                AttuneToonRecord(
+                    tableKey = "Talan",
+                    name = "Talan",
+                    faction = WowFaction.HORDE,
+                    wowClass = WowClass.SHAMAN,
+                    level = 55,
+                    ownerRaw = 1,
+                    surveyEpochSec = surveySec,
+                    doneSteps = setOf("10-10"),
+                    nextSteps = setOf("10-20")
+                )
+            )
+        )
+
+        // 1. Planner check: Sleeping Bag ranks #1 initially; skipping it promotes BRD immediately
+        val initialEval = AttuneCampfirePlanner.evaluateAll(
+            snapshot = snapshot,
+            character = talan,
+            chains = chains,
+            nowMs = nowMs,
+            locallySkippedChainIds = emptySet()
+        ) as AttuneCampfireEvaluation.VerifiedStepAvailable
+        assertEquals("10", initialEval.chain.chainId)
+        assertEquals(listOf("10", "120"), initialEval.allEligibleChains.map { it.chain.chainId })
+
+        val afterSkipSleepingBag = AttuneCampfirePlanner.evaluateAll(
+            snapshot = snapshot,
+            character = talan,
+            chains = chains,
+            nowMs = nowMs,
+            locallySkippedChainIds = setOf("10")
+        ) as AttuneCampfireEvaluation.VerifiedStepAvailable
+        assertEquals("120", afterSkipSleepingBag.chain.chainId)
+        assertEquals("120-20", afterSkipSleepingBag.nextStep.stepKey)
+
+        val afterSkipBoth = AttuneCampfirePlanner.evaluateAll(
+            snapshot = snapshot,
+            character = talan,
+            chains = chains,
+            nowMs = nowMs,
+            locallySkippedChainIds = setOf("10", "120")
+        ) as AttuneCampfireEvaluation.AllLocallySkipped
+        assertEquals(2, afterSkipBoth.skippedCount)
+        assertEquals(listOf("Sleeping Bag", "Blackrock Depths Key"), afterSkipBoth.skippedChainNames)
+
+        // 2. CampfireScreen UI check: skip Sleeping Bag -> BRD promoted + "1 skipped · Restore";
+        // skip BRD too -> AllLocallySkipped + "2 skipped · Restore"
+        var skippedIds by mutableStateOf(emptySet<String>())
+        composeRule.setContent {
+            MaruTheme(darkTheme = true, activeClass = talan.wowClass, useClassColor = false) {
+                CampfireScreen(
+                    uiState = MaruUiState(
+                        activeCharacter = talan,
+                        characters = listOf(talan),
+                        attuneSnapshot = snapshot,
+                        attunePackage = pkg,
+                        skippedAttuneChainIds = skippedIds
+                    ),
+                    onNavigateTab = {},
+                    onOpenGold = {},
+                    onPreviewFixInSim = { _, _ -> },
+                    onInspectMarketItem = {},
+                    onOpenQuickPriceCheck = {},
+                    onSkipAttuneChain = { chainId -> skippedIds = skippedIds + chainId },
+                    onRestoreSkippedAttuneChains = { skippedIds = emptySet() },
+                    reducedMotionOverride = true,
+                    isOfflineOverride = false,
+                    nowMs = nowMs
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("campfire_list")
+            .performScrollToNode(hasTestTag("campfire_attune_card"))
+        composeRule.onNodeWithTag("campfire_attune_chain_name")
+            .assertTextContains("Sleeping Bag")
+
+        // Skip Sleeping Bag -> Blackrock Depths Key is promoted immediately with "1 skipped · Restore"
+        composeRule.onNodeWithTag("campfire_attune_skip_btn").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("campfire_attune_chain_name")
+            .assertTextContains("Blackrock Depths Key")
+        composeRule.onNodeWithTag("campfire_attune_next_action")
+            .assertTextContains("Franclorn Forgewright", substring = true)
+        composeRule.onNodeWithTag("campfire_attune_restore_skipped_btn")
+            .assertIsDisplayed()
+            .assertTextContains("1 skipped · Restore", substring = true)
+
+        // Skip Blackrock Depths Key too -> AllLocallySkipped state with "2 skipped · Restore"
+        composeRule.onNodeWithTag("campfire_attune_skip_btn").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("campfire_attune_all_skipped_state")
+            .assertIsDisplayed()
+        composeRule.onNodeWithTag("campfire_attune_restore_skipped_btn")
+            .assertIsDisplayed()
+            .assertTextContains("2 skipped · Restore", substring = true)
+
+        // Restore brings back Sleeping Bag cleanly
+        composeRule.onNodeWithTag("campfire_attune_restore_skipped_btn").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("campfire_attune_chain_name")
+            .assertTextContains("Sleeping Bag")
+    }
 }
+
 
