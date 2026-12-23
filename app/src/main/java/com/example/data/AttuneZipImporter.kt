@@ -619,11 +619,13 @@ object AttuneZipImporter {
     private class LuaTokenizer(private val src: String) {
         private var pos = 0
         private var line = 1
+        var error: String? = null
+            private set
 
         fun tokenize(): List<Tok> {
             val out = mutableListOf<Tok>()
             val n = src.length
-            while (pos < n) {
+            while (pos < n && error == null) {
                 val c = src[pos]
                 when {
                     c == '\n' -> { line++; pos++ }
@@ -714,9 +716,9 @@ object AttuneZipImporter {
             val closeSeq = "]" + "=".repeat(eqCount) + "]"
             val closeIdx = src.indexOf(closeSeq, pos)
             if (closeIdx < 0) {
-                val content = src.substring(pos)
+                error = "Unterminated long string literal starting at line $startLine."
                 pos = src.length
-                return Tok(TokKind.STRING, content, startLine)
+                return Tok(TokKind.STRING, "", startLine)
             }
             val content = src.substring(pos, closeIdx)
             for (ch in content) if (ch == '\n') line++
@@ -758,6 +760,7 @@ object AttuneZipImporter {
                     sb.append(c)
                 }
             }
+            error = "Unterminated string literal starting at line $startLine."
             return Tok(TokKind.STRING, sb.toString(), startLine)
         }
 
@@ -808,7 +811,7 @@ object AttuneZipImporter {
             val t = peek()
             return when (t.kind) {
                 TokKind.LBRACE -> parseTable(depth + 1)
-                TokKind.STRING -> parseStringOrConcat()
+                TokKind.STRING -> parseStringOrConcat(depth)
                 TokKind.NUMBER, TokKind.MINUS, TokKind.PLUS -> parseNumberExpr()
                 TokKind.IDENT -> when (t.text) {
                     "true" -> { next(); ParseOutcome.Ok(LuaDataVal.Bool(true)) }
@@ -816,19 +819,21 @@ object AttuneZipImporter {
                     "nil" -> { next(); ParseOutcome.Ok(LuaDataVal.Nil) }
                     "function" -> ParseOutcome.Failure("Unsupported Lua function expression inside Attune data at line ${t.line}.")
                     else -> {
-                        if (isLocaleTableLookupAt(0)) {
-                            parseStringOrConcat()
-                        } else if (t.text in stringConsts) {
-                            parseStringOrConcat()
-                        } else if (t.text in numberConsts) {
+                        if (isLocaleTableLookupAt(0) || t.text in stringConsts) {
+                            parseStringOrConcat(depth)
+                        } else if (t.text in numberConsts && peek(1).kind != TokKind.LBRACKET && peek(1).kind != TokKind.DOT) {
                             next()
-                            if (peek().kind == TokKind.LPAREN) {
+                            if (peek().kind == TokKind.LPAREN || peek().kind == TokKind.COLON) {
                                 ParseOutcome.Failure("Unsupported function call '${t.text}(...)' at line ${t.line}.")
                             } else {
                                 ParseOutcome.Ok(LuaDataVal.Num(numberConsts.getValue(t.text)))
                             }
                         } else if (peek(1).kind == TokKind.LPAREN || peek(1).kind == TokKind.COLON) {
                             ParseOutcome.Failure("Unsupported Lua call expression '${t.text}' at line ${t.line}.")
+                        } else if (peek(1).kind == TokKind.LBRACKET || peek(1).kind == TokKind.DOT) {
+                            // Pure-data member / bracket-indexed lookup (e.g. ns.L["key"], Attune_GROUPS[1], L[KEY])
+                            // optionally followed by `..` concatenation or `or` fallback.
+                            parseStringOrConcat(depth)
                         } else {
                             // Bare identifier value (e.g. enum-like constant such as `Both` or `Alliance`)
                             next()
@@ -840,12 +845,20 @@ object AttuneZipImporter {
             }
         }
 
+        private fun isLocaleVarName(name: String): Boolean {
+            val lower = name.lowercase(Locale.ROOT)
+            return name == "Lang" ||
+                name == "L" ||
+                lower == "attune_lang" ||
+                lower == "attune_l" ||
+                lower == "locale" ||
+                lower == "locales"
+        }
+
         private fun isLocaleTableLookupAt(offset: Int): Boolean {
             if (!allowLocaleLookup) return false
             val t0 = peek(offset)
-            if (t0.kind != TokKind.IDENT) return false
-            val isLocaleVar = t0.text == "Lang" || t0.text == "L" || t0.text.equals("Attune_Lang", ignoreCase = true)
-            if (!isLocaleVar) return false
+            if (t0.kind != TokKind.IDENT || !isLocaleVarName(t0.text)) return false
             val t1 = peek(offset + 1)
             return (t1.kind == TokKind.LBRACKET &&
                 (peek(offset + 2).kind == TokKind.STRING || peek(offset + 2).kind == TokKind.NUMBER) &&
@@ -868,7 +881,155 @@ object AttuneZipImporter {
             return if (resolved != null) resolved to true else key to false
         }
 
-        private fun parseStringOrConcat(): ParseOutcome<LuaDataVal> {
+        private fun parseMemberOrIndexRef(depth: Int): ParseOutcome<Pair<String, Boolean>> {
+            if (depth > 24) return ParseOutcome.Failure("Lua expression nesting exceeds safe depth limit.")
+            val baseTok = next()
+            if (baseTok.kind != TokKind.IDENT) {
+                return ParseOutcome.Failure("Expected identifier at line ${baseTok.line}, found '${baseTok.text}'.")
+            }
+            if (peek().kind == TokKind.LPAREN || peek().kind == TokKind.COLON) {
+                return ParseOutcome.Failure("Unsupported Lua call expression '${baseTok.text}' at line ${baseTok.line}.")
+            }
+
+            var currentPath = baseTok.text
+            var lastSegmentName = baseTok.text
+            var lastResolvedValue: String? = null
+            var unresolvedLocale = false
+
+            while (peek().kind == TokKind.DOT || peek().kind == TokKind.LBRACKET) {
+                if (peek().kind == TokKind.DOT) {
+                    next() // '.'
+                    val fieldTok = peek()
+                    if (fieldTok.kind != TokKind.IDENT) {
+                        return ParseOutcome.Failure("Expected field name after '.' at line ${fieldTok.line}, found '${fieldTok.text}'.")
+                    }
+                    next()
+                    if (peek().kind == TokKind.LPAREN || peek().kind == TokKind.COLON) {
+                        return ParseOutcome.Failure("Unsupported Lua call expression '$currentPath.${fieldTok.text}' at line ${fieldTok.line}.")
+                    }
+                    if (allowLocaleLookup && isLocaleVarName(lastSegmentName)) {
+                        val resolved = localeStrings[fieldTok.text]
+                        if (resolved != null) {
+                            lastResolvedValue = resolved
+                            unresolvedLocale = false
+                        } else {
+                            lastResolvedValue = fieldTok.text
+                            unresolvedLocale = true
+                        }
+                    } else {
+                        lastResolvedValue = null
+                        unresolvedLocale = false
+                    }
+                    currentPath = "$currentPath.${fieldTok.text}"
+                    lastSegmentName = fieldTok.text
+                } else {
+                    val bracketTok = next() // '['
+                    val keyResult = parseBracketIndexExpr(depth + 1)
+                    val keyStr = when (keyResult) {
+                        is ParseOutcome.Failure -> return keyResult
+                        is ParseOutcome.Ok -> keyResult.value
+                    }
+                    if (peek().kind != TokKind.RBRACKET) {
+                        return ParseOutcome.Failure("Expected ']' after index '$keyStr' at line ${bracketTok.line}.")
+                    }
+                    next() // ']'
+                    if (peek().kind == TokKind.LPAREN || peek().kind == TokKind.COLON) {
+                        return ParseOutcome.Failure("Unsupported Lua call expression '$currentPath[$keyStr]' at line ${bracketTok.line}.")
+                    }
+                    if (allowLocaleLookup && isLocaleVarName(lastSegmentName)) {
+                        val resolved = localeStrings[keyStr]
+                        if (resolved != null) {
+                            lastResolvedValue = resolved
+                            unresolvedLocale = false
+                        } else {
+                            lastResolvedValue = keyStr
+                            unresolvedLocale = true
+                        }
+                    } else {
+                        lastResolvedValue = null
+                        unresolvedLocale = false
+                    }
+                    currentPath = "$currentPath[$keyStr]"
+                    lastSegmentName = keyStr
+                }
+            }
+
+            if (lastResolvedValue != null) {
+                return ParseOutcome.Ok(lastResolvedValue to !unresolvedLocale)
+            }
+            return ParseOutcome.Ok(currentPath to true)
+        }
+
+        private fun parseBracketIndexExpr(depth: Int): ParseOutcome<String> {
+            if (depth > 24) return ParseOutcome.Failure("Lua table key nesting exceeds safe depth limit.")
+            val t = peek()
+            return when (t.kind) {
+                TokKind.STRING -> {
+                    when (val s = parseStringOrConcat(depth)) {
+                        is ParseOutcome.Failure -> s
+                        is ParseOutcome.Ok -> ParseOutcome.Ok((s.value as LuaDataVal.Str).value)
+                    }
+                }
+                TokKind.NUMBER, TokKind.MINUS, TokKind.PLUS -> {
+                    var sign = ""
+                    while (peek().kind == TokKind.MINUS || peek().kind == TokKind.PLUS) {
+                        if (next().kind == TokKind.MINUS) {
+                            sign = if (sign == "-") "" else "-"
+                        }
+                    }
+                    val numTok = peek()
+                    if (numTok.kind != TokKind.NUMBER) {
+                        return ParseOutcome.Failure("Expected numeric table key at line ${numTok.line}, found '${numTok.text}'.")
+                    }
+                    next()
+                    ParseOutcome.Ok(sign + numTok.text)
+                }
+                TokKind.IDENT -> when (t.text) {
+                    "true", "false" -> {
+                        next()
+                        ParseOutcome.Ok(t.text)
+                    }
+                    "function", "nil" -> ParseOutcome.Failure("Unsupported table key '${t.text}' at line ${t.line}.")
+                    else -> {
+                        when {
+                            isLocaleTableLookupAt(0) &&
+                                peek(if (peek(1).kind == TokKind.DOT) 3 else 4).let {
+                                    it.kind != TokKind.DOT && it.kind != TokKind.LBRACKET
+                                } -> {
+                                val (resolved, _) = consumeLocaleLookupWithFound()
+                                ParseOutcome.Ok(resolved)
+                            }
+                            t.text in stringConsts && peek(1).kind != TokKind.DOT && peek(1).kind != TokKind.LBRACKET -> {
+                                next()
+                                ParseOutcome.Ok(stringConsts.getValue(t.text))
+                            }
+                            t.text in numberConsts && peek(1).kind != TokKind.DOT && peek(1).kind != TokKind.LBRACKET -> {
+                                next()
+                                val d = numberConsts.getValue(t.text)
+                                val formatted = if (d % 1.0 == 0.0) d.toLong().toString() else d.toString()
+                                ParseOutcome.Ok(formatted)
+                            }
+                            peek(1).kind == TokKind.DOT || peek(1).kind == TokKind.LBRACKET -> {
+                                when (val ref = parseMemberOrIndexRef(depth + 1)) {
+                                    is ParseOutcome.Failure -> ref
+                                    is ParseOutcome.Ok -> ParseOutcome.Ok(ref.value.first)
+                                }
+                            }
+                            peek(1).kind == TokKind.LPAREN || peek(1).kind == TokKind.COLON -> {
+                                ParseOutcome.Failure("Unsupported Lua call expression '${t.text}' in table key at line ${t.line}.")
+                            }
+                            else -> {
+                                next()
+                                ParseOutcome.Ok(t.text)
+                            }
+                        }
+                    }
+                }
+                else -> ParseOutcome.Failure("Unsupported table key '${t.text}' at line ${t.line}.")
+            }
+        }
+
+        private fun parseStringOrConcat(depth: Int = 0): ParseOutcome<LuaDataVal> {
             val sb = StringBuilder()
             var unresolvedSingleLocale = false
             var partCount = 0
@@ -880,16 +1041,21 @@ object AttuneZipImporter {
                         sb.append(t.text)
                         partCount++
                     }
-                    isLocaleTableLookupAt(0) -> {
-                        val (resolved, found) = consumeLocaleLookupWithFound()
-                        sb.append(resolved)
-                        partCount++
-                        if (partCount == 1 && !found) unresolvedSingleLocale = true
-                    }
-                    t.kind == TokKind.IDENT && t.text in stringConsts -> {
+                    t.kind == TokKind.IDENT && t.text in stringConsts && peek(1).kind != TokKind.DOT && peek(1).kind != TokKind.LBRACKET -> {
                         next()
                         sb.append(stringConsts.getValue(t.text))
                         partCount++
+                    }
+                    t.kind == TokKind.IDENT && (peek(1).kind == TokKind.DOT || peek(1).kind == TokKind.LBRACKET) -> {
+                        when (val ref = parseMemberOrIndexRef(depth + 1)) {
+                            is ParseOutcome.Failure -> return ref
+                            is ParseOutcome.Ok -> {
+                                val (resolved, found) = ref.value
+                                sb.append(resolved)
+                                partCount++
+                                if (partCount == 1 && !found) unresolvedSingleLocale = true
+                            }
+                        }
                     }
                     t.kind == TokKind.NUMBER -> {
                         next()
@@ -909,7 +1075,7 @@ object AttuneZipImporter {
             // Support pure-data Lua fallback idioms such as `Lang["C_120"] or "Blackrock Depths Key"`
             while (peek().kind == TokKind.IDENT && peek().text == "or") {
                 next() // consume 'or'
-                val fallback = when (val fb = parseStringOrConcat()) {
+                val fallback = when (val fb = parseStringOrConcat(depth + 1)) {
                     is ParseOutcome.Failure -> return fb
                     is ParseOutcome.Ok -> (fb.value as LuaDataVal.Str).value
                 }
@@ -949,17 +1115,16 @@ object AttuneZipImporter {
             while (peek().kind != TokKind.RBRACE && peek().kind != TokKind.EOF) {
                 val t = peek()
                 if (t.kind == TokKind.LBRACKET) {
-                    next()
-                    val keyTok = next()
-                    val key = when (keyTok.kind) {
-                        TokKind.STRING, TokKind.NUMBER, TokKind.IDENT -> keyTok.text
-                        else -> return ParseOutcome.Failure("Unsupported table key '${keyTok.text}' at line ${keyTok.line}.")
+                    val bracketLine = next().line
+                    val key = when (val k = parseBracketIndexExpr(depth + 1)) {
+                        is ParseOutcome.Failure -> return k
+                        is ParseOutcome.Ok -> k.value
                     }
                     if (next().kind != TokKind.RBRACKET) {
-                        return ParseOutcome.Failure("Expected ']' after table key '$key' at line ${keyTok.line}.")
+                        return ParseOutcome.Failure("Expected ']' after table key '$key' at line $bracketLine.")
                     }
                     if (next().kind != TokKind.EQUALS) {
-                        return ParseOutcome.Failure("Expected '=' after table key '$key' at line ${keyTok.line}.")
+                        return ParseOutcome.Failure("Expected '=' after table key '$key' at line $bracketLine.")
                     }
                     val value = when (val v = parseValue(depth)) {
                         is ParseOutcome.Failure -> return v
@@ -1102,7 +1267,9 @@ object AttuneZipImporter {
         questGiverHints: Map<Int, String>,
         addonVersion: String
     ): ParseOutcome<AttuneChainDefinition> {
-        val tokens = LuaTokenizer(dataText).tokenize()
+        val tokenizer = LuaTokenizer(dataText)
+        val tokens = tokenizer.tokenize()
+        tokenizer.error?.let { return ParseOutcome.Failure("Could not parse AttuneData.lua: $it") }
 
         // Pass 1: collect simple top-level local string/number constants
         val stringConsts = linkedMapOf<String, String>()

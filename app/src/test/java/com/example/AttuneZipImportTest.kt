@@ -401,6 +401,157 @@ class AttuneZipImportTest {
     }
 
     @Test
+    fun bracketedKeysAndIndexedLookups_inAttuneData_parseCleanly_andRejectMalformedLuaPreservingWorkingSnapshot() = runTest {
+        val dispatcher = UnconfinedTestDispatcher(testScheduler)
+        Dispatchers.setMain(dispatcher)
+        val vmStore = ViewModelStore()
+        try {
+            val toc = """
+                ## Interface: 16001
+                ## Title: Attune
+                ## Version: 16001-53
+                ## SavedVariables: Attune_DB
+                Locales\enUS.lua
+                AttuneData.lua
+            """.trimIndent()
+
+            val enUs = """
+                local Lang = {}
+                Lang["C_120"] = "Blackrock Depths Key"
+                Lang["KEY_FACTION"] = "FACTION"
+                Lang["BRD_NOTE"] = "Key chain"
+                Lang["N1_8888"] = "Franclorn Forgewright"
+                Lang["N1_9056"] = "Fineous Darkvire"
+                Lang["Q1_3801"] = "Dark Iron Legacy"
+                Lang["Q1_3802"] = "Dark Iron Legacy"
+                Lang["O1_3"] = "Shrine of Thaurissan"
+            """.trimIndent()
+
+            val bracketedDataLua = """
+                local NOTE_KEY = "BRD_NOTE"
+                Attune_Data = {}
+                Attune_Data["attunes"] = {
+                    [120] = {
+                        ["ID"] = "120",
+                        ["NAME"] = ns.L["C_120"] or "Blackrock Depths Key",
+                        [Lang["KEY_FACTION"]] = 'Both',
+                        ['MIN_LEVEL'] = 48;
+                        ["GROUP"] = Attune_GROUPS[1],
+                        ["ZONE_REF"] = Z[1453],
+                        ["NOTE"] = L[NOTE_KEY],
+                        ["NESTED_LOCALE"] = Lang.C_120,
+                        ["CHAINED"] = Lang["C_120"][1],
+                        ["META" .. "_KEY"] = {
+                            [-1] = { ["TAG"] = "classic", };
+                        },
+                    },
+                }
+                Attune_Data['steps'] = {
+                    [1] = { ["ID"] = "120-10", ["ATTUNE"] = "120", ['ACTION'] = 'Level', ["LEVEL"] = 48, },
+                    [2] = { ["ID"] = "120-20", ["ATTUNE"] = "120", ["ACTION"] = "Interact", ["NPC"] = 8888, ["ZONE"] = "Blackrock Mountain", ["PREREQ"] = "120-10", },
+                    [3] = { ["ID"] = "120-30", ["ATTUNE"] = "120", ["ACTION"] = "Quest", ["QUEST"] = 3801, ["ZONE"] = "Blackrock Mountain", ["PREREQ"] = "120-20", },
+                    [4] = { ["ID"] = "120-40", ["ATTUNE"] = "120", ["ACTION"] = "Pick Up", ["QUEST"] = 3802, ["ZONE"] = "Blackrock Mountain", ["PREREQ"] = "120-30", },
+                    [5] = { ["ID"] = "120-50", ["ATTUNE"] = "120", ["ACTION"] = "Kill", ["NPC"] = 9056, ["ZONE"] = "Blackrock Depths", ["PREREQ"] = "120-40", },
+                    [6] = { ["ID"] = "120-60", ["ATTUNE"] = "120", ["ACTION"] = "Click", ["CLICK"] = 3, ["ZONE"] = "Blackrock Depths", ["PREREQ"] = "120-50", },
+                    [7] = { ["ID"] = "120-65", ["ATTUNE"] = "120", ["ACTION"] = "Turn In", ["QUEST"] = 3802, ["PREREQ"] = "120-60", },
+                    ["120-70"] = { ["ID"] = "120-70", ["ATTUNE"] = "120", ["ACTION"] = "End", ["PREREQ"] = "120-65"; },
+                }
+            """.trimIndent()
+
+            fun zipWithData(dataLua: String): ByteArray = buildZipBytes(
+                linkedMapOf(
+                    "Attune/Attune.toc" to toc,
+                    "Attune/Locales/enUS.lua" to enUs,
+                    "Attune/AttuneData.lua" to dataLua
+                )
+            )
+
+            // 1. Valid bracketed numeric/string keys + indexed lookup values + nested tables + trailing ,/;
+            val validResult = AttuneZipImporter.importFromBytes(
+                zipBytes = zipWithData(bracketedDataLua),
+                sourceFileName = "Attune-bracketed-16001-53.zip"
+            )
+            assertTrue(
+                "Expected bracketed keys and indexed lookups to parse cleanly, got $validResult",
+                validResult is AttuneZipImportResult.Success
+            )
+            val pkg = (validResult as AttuneZipImportResult.Success).pkg
+            assertEquals("16001-53", pkg.addonVersion)
+            assertEquals("120", pkg.chain.chainId)
+            assertEquals("Blackrock Depths Key", pkg.chain.chainName)
+            assertNull(pkg.chain.factionGate)
+            assertEquals(8, pkg.chain.steps.size)
+            assertEquals(7, pkg.actionableStepCount)
+
+            // 2. Establish working package + linked progress snapshot in ViewModel
+            val hero = sampleShaman(level = 57)
+            val store = InMemoryPersonalStore()
+            val surveySec = 1_700_000_000L
+            val nowMs = (surveySec + 3_600L) * 1000L
+            val uriAttune = "content://drive/doc/attune_bracketed_test"
+            val savedVarsLua = briefAttuneSavedVariablesLua(surveyEpochSec = surveySec)
+            val reader = FakeDocumentReader(
+                displayNamesByUri = mapOf(uriAttune to "Attune.lua"),
+                resultsByUri = mutableMapOf(
+                    uriAttune to SavedVariablesReadResult.Success(
+                        SavedVariablesDocumentSnapshot("Attune.lua", 2048L, savedVarsLua, sha256Hex(savedVarsLua))
+                    )
+                )
+            )
+            val vm = MaruViewModel(
+                repository = FakeRepo(listOf(hero), hero.id),
+                marketClient = SaddlebagAndNewsClient(ioDispatcher = dispatcher),
+                personalStore = store,
+                clockMillis = { nowMs },
+                tickIntervalMs = 0L,
+                autoFetchOnInit = false,
+                savedVariablesReader = reader
+            )
+            vmStore.put("vm", vm)
+            val collectJob = backgroundScope.launch(dispatcher) { vm.uiState.collect {} }
+            advanceUntilIdle()
+
+            assertTrue(vm.linkAndSyncLuaUrisSuspend(listOf(uriAttune)).isSuccess)
+            advanceUntilIdle()
+            val workingSnapshot = store.state.value.attuneSnapshot
+            assertNotNull(workingSnapshot)
+
+            vm.previewAttuneZipImport(syntheticForeverAttuneZip(version = "16001-52"), "Attune-16001-52.zip")
+            advanceUntilIdle()
+            vm.confirmPendingAttuneImport()
+            advanceUntilIdle()
+            val workingPkg = vm.uiState.value.attunePackage
+            assertNotNull(workingPkg)
+            assertEquals("16001-52", workingPkg!!.addonVersion)
+
+            // 3. Strictly reject genuinely malformed Lua while preserving working package & snapshot
+            val malformedCases = listOf(
+                "unclosed brace" to """Attune_Data.attunes = { [120] = { ["NAME"] = "BRD", }""",
+                "missing equals" to """Attune_Data.attunes = { [120] { ["NAME"] = "BRD" } }""",
+                "missing closing bracket" to """Attune_Data.attunes = { [120 = { ["NAME"] = "BRD" } }""",
+                "truncated quoted string" to """Attune_Data.attunes = { [120] = { ["NAME"] = "unterminated""",
+                "unclosed long string" to """Attune_Data.attunes = { [120] = { ["NAME"] = [[unterminated""",
+                "missing comma between entries" to """Attune_Data.attunes = { ["a"] = 1 ["b"] = 2 }""",
+                "call expression after index" to """Attune_Data.attunes = { [120] = { ["NAME"] = Foo["bar"]() } }"""
+            )
+            for ((label, badLua) in malformedCases) {
+                vm.previewAttuneZipImport(zipWithData(badLua), "bad-$label.zip")
+                advanceUntilIdle()
+                assertNull("Malformed case '$label' must not produce preview", vm.uiState.value.pendingAttuneImport)
+                assertNotNull("Malformed case '$label' must surface error", vm.uiState.value.attuneImportError)
+                assertEquals("Working package must stay intact for '$label'", workingPkg, vm.uiState.value.attunePackage)
+                assertEquals("Linked snapshot must stay intact for '$label'", workingSnapshot, store.state.value.attuneSnapshot)
+                assertEquals(surveySec, store.state.value.attuneSnapshot?.toons?.single()?.surveyEpochSec)
+            }
+
+            collectJob.cancel()
+            vmStore.clear()
+        } finally {
+            Dispatchers.resetMain()
+        }
+    }
+
+    @Test
     fun validForever16001Zip_parsesBrdChain120_preservesQuestIds3801And3802_ignoresComments_andEvaluatesBriefFixture() {
         val result = AttuneZipImporter.importFromBytes(
             zipBytes = syntheticForeverAttuneZip(),
