@@ -6,7 +6,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
@@ -789,8 +791,20 @@ class AttuneZipImportTest {
         composeRule.onNodeWithTag("settings_attune_import_error")
             .performScrollTo()
             .assertIsDisplayed()
-            .assertTextContains("20400", substring = true)
-            .assertTextContains("Keeping your last working Attune v16001-52 definitions active.", substring = true)
+        composeRule.onNode(
+            hasText("20400", substring = true) and
+                hasAnyAncestor(hasTestTag("settings_attune_import_error")),
+            useUnmergedTree = true
+        )
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule.onNode(
+            hasText("Keeping your last working Attune v16001-52 definitions active.", substring = true) and
+                hasAnyAncestor(hasTestTag("settings_attune_import_error")),
+            useUnmergedTree = true
+        )
+            .performScrollTo()
+            .assertIsDisplayed()
     }
 
     @Test
