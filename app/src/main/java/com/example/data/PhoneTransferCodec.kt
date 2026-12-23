@@ -211,6 +211,11 @@ object PhoneTransferCodec {
             if (ids.isNotEmpty()) ignoresObj.put(charId, JSONArray(ids.sorted()))
         }
 
+        val skippedAttuneObj = JSONObject()
+        state.skippedAttuneChainIds.forEach { (charId, ids) ->
+            if (ids.isNotEmpty()) skippedAttuneObj.put(charId, JSONArray(ids.sorted()))
+        }
+
         val levelingObj = JSONObject()
         state.levelingSelections.forEach { (charId, set) ->
             levelingObj.put(charId, JSONArray(set.sorted()))
@@ -362,6 +367,7 @@ object PhoneTransferCodec {
             .put("characterOrder", JSONArray(state.characterOrder))
             .put("playIntents", intentsObj)
             .put("ignoredFindItemIds", ignoresObj)
+            .put("skippedAttuneChainIds", skippedAttuneObj)
             .put("levelingSelections", levelingObj)
             .put("followedGuilds", guildsObj)
             .put("guildMemberPlanningNotes", guildNotesObj)
@@ -419,6 +425,15 @@ object PhoneTransferCodec {
                 val arr = mapObj.optJSONArray(charId) ?: return@forEach
                 val ids = (0 until arr.length()).mapNotNull { idx -> arr.optInt(idx, 0).takeIf { it > 0 } }.toSet()
                 if (charId.isNotBlank() && ids.isNotEmpty()) ignores[charId] = ids
+            }
+        }
+
+        val skippedAttuneChains = mutableMapOf<String, Set<String>>()
+        obj.optJSONObject("skippedAttuneChainIds")?.let { mapObj ->
+            mapObj.keys().forEach { charId ->
+                val arr = mapObj.optJSONArray(charId) ?: return@forEach
+                val ids = (0 until arr.length()).mapNotNull { idx -> arr.optString(idx).trim().takeIf { it.isNotEmpty() } }.toSet()
+                if (charId.isNotBlank() && ids.isNotEmpty()) skippedAttuneChains[charId] = ids
             }
         }
 
@@ -687,6 +702,7 @@ object PhoneTransferCodec {
             characterOrder = order.distinct(),
             playIntents = playIntents,
             ignoredFindItemIds = ignores,
+            skippedAttuneChainIds = skippedAttuneChains,
             levelingSelections = leveling,
             followedGuilds = guilds,
             guildMemberPlanningNotes = guildNotes,

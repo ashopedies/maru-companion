@@ -21,6 +21,7 @@ import com.example.data.AttuneCampfirePlanner
 import com.example.data.AttuneDefinitionPackage
 import com.example.data.AttuneLuaParser
 import com.example.data.AttunePackageDiff
+import com.example.data.AttuneSkipReasonBucket
 import com.example.data.AttuneSnapshot
 import com.example.data.AttuneStepDiffKind
 import com.example.data.AttuneStepKind
@@ -1529,4 +1530,226 @@ class AttuneZipImportTest {
         assertEquals(listOf("Scarlet Monastery Key"), diff.addedChainNames)
         assertTrue(diff.removedChainNames.isEmpty())
     }
+
+    @Test
+    fun importer_supportsMultiEndTravelAttuneMultiClassAndZeroRefSteps_andCategorizesSkippedChains() {
+        val toc = """
+            ## Interface: 16001
+            ## Title: Attune
+            ## Version: 16001-52
+            ## SavedVariables: Attune_DB
+            Locales\enUS.lua
+            AttuneData.lua
+        """.trimIndent()
+        val enUs = """
+            AttuneLang = {}
+            AttuneLang["C_ONYXIA"] = "Onyxia's Lair"
+            AttuneLang["C_CLASS_QUEST"] = "Plate Tank Trial"
+            AttuneLang["C_CASTER_TRIAL"] = "Arcane Conduit"
+        """.trimIndent()
+        val dataLua = """
+            Attune_Data = {
+                attunes = {
+                    {
+                        ID = 150,
+                        NAME = AttuneLang["C_ONYXIA"],
+                        MIN_LEVEL = 50,
+                        STEPS = {
+                            { ID = "150-10", TYPE = "Travel", NAME = "Enter Blackrock Spire", LOCATION = "Blackrock Mountain", LEVEL = 50, FOLLOWS = 0 },
+                            { ID = "150-15", TYPE = "Click", NAME = "Deprecated Obelisk", DISABLED = true, FOLLOWS = "10" },
+                            { ID = "150-20", TYPE = "Click", ID_WOWHEAD = 0, NAME = "Touch the Drakefire Medallion", LOCATION = "Dustwallow Marsh", LEVEL = 55, FOLLOWS = "10&15" },
+                            { ID = "150-30", TYPE = "Get", ID_WOWHEAD = 16309, NAME = "Drakefire Amulet", LEVEL = 60, FOLLOWS = "20" },
+                            { ID = "150-40", TYPE = "Attune", NAME = "Attuned to Onyxia's Lair", LEVEL = 60, FOLLOWS = "30" },
+                            { ID = "150-80", TYPE = "End", FACTION = "Alliance", NAME = "Done (Alliance)", FOLLOWS = "40" },
+                            { ID = "150-90", TYPE = "End", FACTION = "Horde", NAME = "Done (Horde)", FOLLOWS = "40" },
+                        },
+                    },
+                    {
+                        ID = 160,
+                        NAME = AttuneLang["C_CLASS_QUEST"],
+                        MIN_LEVEL = 45,
+                        CLASS = "Warrior, Paladin",
+                        STEPS = {
+                            { ID = "160-10", TYPE = "Objective", NAME = "Forge the Tempered Crest", LOCATION = "Searing Gorge", LEVEL = 45, FOLLOWS = 0 },
+                            { ID = "160-90", TYPE = "End", NAME = "Done", FOLLOWS = "10" },
+                        },
+                    },
+                    {
+                        ID = 170,
+                        NAME = AttuneLang["C_CASTER_TRIAL"],
+                        MIN_LEVEL = 52,
+                        CLASS = { "Mage", "Priest" },
+                        STEPS = {
+                            { ID = "170-10", TYPE = "Interact", ID_WOWHEAD = 0, NAME = "Speak with Archmage Xylem", LOCATION = "Azshara", LEVEL = 52, FOLLOWS = 0 },
+                            { ID = "170-90", TYPE = "End", NAME = "Done", FOLLOWS = "10" },
+                        },
+                    },
+                    -- Intentionally unsupported chains that should be categorized in skippedChainBreakdown
+                    {
+                        ID = 901,
+                        NAME = "Hydraxian Rep",
+                        MIN_LEVEL = 60,
+                        REPUTATION = "Hydraxian Waterlords",
+                        STEPS = {
+                            { ID = "901-10", TYPE = "Quest", ID_WOWHEAD = 6804, NAME = "Poisoned Water", LEVEL = 60, FOLLOWS = 0 },
+                            { ID = "901-90", TYPE = "End", NAME = "Done", FOLLOWS = "10" },
+                        },
+                    },
+                    {
+                        ID = 902,
+                        NAME = "Branching Key",
+                        MIN_LEVEL = 50,
+                        STEPS = {
+                            { ID = "902-10", TYPE = "Quest", ID_WOWHEAD = 1001, NAME = "Path A", LEVEL = 50, FOLLOWS = 0 },
+                            { ID = "902-20", TYPE = "Quest", ID_WOWHEAD = 1002, NAME = "Path B", LEVEL = 50, FOLLOWS = 0 },
+                            { ID = "902-30", TYPE = "Quest", ID_WOWHEAD = 1003, NAME = "Merge", LEVEL = 50, FOLLOWS = "10|20" },
+                            { ID = "902-90", TYPE = "End", NAME = "Done", FOLLOWS = "30" },
+                        },
+                    },
+                    {
+                        ID = 903,
+                        NAME = "Open Ended Stub",
+                        MIN_LEVEL = 40,
+                        STEPS = {
+                            { ID = "903-10", TYPE = "Quest", ID_WOWHEAD = 2001, NAME = "Stub Step", LEVEL = 40, FOLLOWS = 0 },
+                        },
+                    },
+                },
+            }
+        """.trimIndent()
+
+        val zipBytes = buildZipBytes(
+            linkedMapOf(
+                "Attune/Attune.toc" to toc,
+                "Attune/Locales/enUS.lua" to enUs,
+                "Attune/AttuneData.lua" to dataLua
+            )
+        )
+        val result = AttuneZipImporter.importFromBytes(zipBytes, sourceFileName = "Attune-Forever-v16001-52.zip")
+        assertTrue("Expected import success, got $result", result is AttuneZipImportResult.Success)
+        val pkg = (result as AttuneZipImportResult.Success).pkg
+
+        // All 3 valid chains imported (multi-End, Travel/Attune/Get/zero-ref/disabled-step, multi-class string & table)
+        assertEquals(3, pkg.chainCount)
+        assertEquals(listOf("150", "160", "170"), pkg.allChains.map { it.chainId })
+
+        val onyxia = pkg.allChains.first { it.chainId == "150" }
+        assertEquals(2, onyxia.steps.count { it.stepKind == AttuneStepKind.END })
+        val clickStep = onyxia.steps.first { it.stepKey == "150-20" }
+        assertEquals(AttuneStepKind.CLICK, clickStep.stepKind)
+        assertEquals(listOf("150-10"), clickStep.prerequisiteStepKeys)
+        assertEquals(AttuneStepKind.TRAVEL, onyxia.steps.first { it.stepKey == "150-10" }.stepKind)
+        assertEquals(AttuneStepKind.ITEM, onyxia.steps.first { it.stepKey == "150-30" }.stepKind)
+        assertEquals(AttuneStepKind.ATTUNE, onyxia.steps.first { it.stepKey == "150-40" }.stepKind)
+
+        val plateChain = pkg.allChains.first { it.chainId == "160" }
+        assertEquals(setOf(WowClass.WARRIOR, WowClass.PALADIN), plateChain.allowedClasses)
+        assertNull(plateChain.classGate)
+        assertTrue(plateChain.matchesClass(WowClass.WARRIOR))
+        assertTrue(plateChain.matchesClass(WowClass.PALADIN))
+        assertFalse(plateChain.matchesClass(WowClass.HUNTER))
+
+        val casterChain = pkg.allChains.first { it.chainId == "170" }
+        assertEquals(setOf(WowClass.MAGE, WowClass.PRIEST), casterChain.allowedClasses)
+        assertTrue(casterChain.matchesClass(WowClass.PRIEST))
+        assertFalse(casterChain.matchesClass(WowClass.SHAMAN))
+
+        // Planner respects multi-class chains
+        val warriorEval = AttuneCampfirePlanner.evaluateAll(
+            snapshot = null,
+            character = ForeverCharacter(
+                id = "war1",
+                name = "Brox-Nordanaar",
+                wowClass = WowClass.WARRIOR,
+                spec = "Protection",
+                level = 50,
+                averageItemLevel = 50,
+                region = WowRegion.EU,
+                ruleset = WowRuleset.Normal,
+                faction = WowFaction.HORDE,
+                sourceType = CharacterSourceType.BLIZZARD_ARMORY
+            ),
+            chains = pkg.allChains,
+            nowMs = 1_700_003_600_000L
+        )
+        assertTrue(warriorEval is AttuneCampfireEvaluation.VerifiedStepAvailable)
+        val warriorChainIds = (warriorEval as AttuneCampfireEvaluation.VerifiedStepAvailable)
+            .allEligibleChains
+            .map { it.chain.chainId }
+        assertTrue("Warrior should see multi-class Plate Tank Trial", "160" in warriorChainIds)
+        assertFalse("Warrior should not see Mage/Priest chain", "170" in warriorChainIds)
+
+        // Skipped chains are categorized by reason with counts & sample names
+        assertEquals(3, pkg.totalSkippedChainCount)
+        assertTrue(pkg.skippedChainBreakdown.any { it.reasonLabel == "Reputation gating" && it.count == 1 && "Hydraxian Rep" in it.sampleChains })
+        assertTrue(pkg.skippedChainBreakdown.any { it.reasonLabel == "OR prerequisite branches" && it.count == 1 && "Branching Key" in it.sampleChains })
+        assertTrue(pkg.skippedChainBreakdown.any { it.reasonLabel == "Missing terminal End step" && it.count == 1 && "Open Ended Stub" in it.sampleChains })
+        assertTrue(
+            pkg.warnings.any { it.contains("Skipped 3 unsupported chains", ignoreCase = true) && it.contains("Reputation gating") }
+        )
+
+        // Persistence round-trip preserves allowedClasses and skippedChainBreakdown
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val prefsName = "attune_audit_breakdown_test_${System.nanoTime()}"
+        val store = SharedPreferencesPersonalStore(context, prefsName)
+        store.saveAttunePackage(pkg)
+        val reloaded = SharedPreferencesPersonalStore(context, prefsName).state.value.attunePackage
+        assertNotNull(reloaded)
+        assertEquals(setOf(WowClass.WARRIOR, WowClass.PALADIN), reloaded!!.allChains.first { it.chainId == "160" }.allowedClasses)
+        assertEquals(3, reloaded.totalSkippedChainCount)
+        assertEquals(pkg.skippedChainBreakdown, reloaded.skippedChainBreakdown)
+    }
+
+    @Test
+    fun settingsBottomSheet_expandsSkippedChainBreakdown_whenToggleTapped() {
+        val basePkg = (AttuneZipImporter.importFromBytes(
+            syntheticForeverAttuneZip(version = "16001-52"),
+            sourceFileName = "Attune-Forever-v16001-52.zip"
+        ) as AttuneZipImportResult.Success).pkg
+        val pkgWithBreakdown = basePkg.copy(
+            warnings = listOf("Skipped 3 unsupported chains from AttuneData.lua (2 Reputation gating, 1 OR prerequisite branches)."),
+            skippedChainBreakdown = listOf(
+                AttuneSkipReasonBucket("Reputation gating", 2, listOf("Hydraxian Waterlords", "Timbermaw Hold")),
+                AttuneSkipReasonBucket("OR prerequisite branches", 1, listOf("Branching Key"))
+            )
+        )
+
+        composeRule.setContent {
+            MaruTheme(darkTheme = true, activeClass = WowClass.HUNTER, useClassColor = false) {
+                SettingsBottomSheet(
+                    appearance = AppearanceSettings(),
+                    activeClass = WowClass.HUNTER,
+                    activeCharacterName = "SampleHunter",
+                    onSetUseClassColor = {},
+                    onSetMatchMaruLook = {},
+                    onSetDarkTheme = {},
+                    onDismiss = {},
+                    attunePackage = pkgWithBreakdown,
+                    attuneImportState = AttuneImportState.Idle,
+                    onImportAttuneZip = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("settings_attune_skipped_breakdown").assertDoesNotExist()
+        composeRule.onNodeWithTag("settings_attune_skipped_toggle")
+            .performScrollTo()
+            .assertIsDisplayed()
+            .assertTextContains("Show skipped chain breakdown (3)", substring = true)
+            .performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("settings_attune_skipped_breakdown")
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule.onNode(
+            hasText("Reputation gating: 2", substring = true) and
+                hasAnyAncestor(hasTestTag("settings_attune_skipped_breakdown")),
+            useUnmergedTree = true
+        )
+            .performScrollTo()
+            .assertIsDisplayed()
+    }
 }
+

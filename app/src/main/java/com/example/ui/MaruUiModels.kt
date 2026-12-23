@@ -155,6 +155,7 @@ data class MaruUiState(
     val journalatorStatsSnapshot: JournalatorStatsSnapshot? = null,
     val attuneSnapshot: com.example.data.AttuneSnapshot? = null,
     val attunePackage: AttuneDefinitionPackage? = null,
+    val skippedAttuneChainIds: Set<String> = emptySet(),
     val pendingAttuneImport: PendingAttuneImport? = null,
     val attuneImportState: AttuneImportState = AttuneImportState.Idle,
     val attuneImportStatus: String? = null,

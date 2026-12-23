@@ -298,6 +298,8 @@ fun CampfireScreen(
     onLoadItemPriceHistory: (suspend (Int) -> com.example.domain.ItemPriceHistoryRecord?)? = null,
     onLinkLuaFiles: (() -> Unit)? = null,
     onImportAttuneZip: (() -> Unit)? = null,
+    onSkipAttuneChain: ((String) -> Unit)? = null,
+    onRestoreSkippedAttuneChains: (() -> Unit)? = null,
     initialPrompt: CampfirePromptMode? = null,
     reducedMotionOverride: Boolean? = null,
     isOfflineOverride: Boolean? = null,
@@ -622,13 +624,28 @@ fun CampfireScreen(
             else -> listOfNotNull(AttuneForeverCatalog.verifiedChain)
         }
     }
-    val attuneEvaluation = remember(uiState.attuneSnapshot, activeHero, resolvedAttuneChains, currentNowMs) {
+    val attuneEvaluation = remember(
+        uiState.attuneSnapshot,
+        activeHero,
+        resolvedAttuneChains,
+        currentNowMs,
+        uiState.skippedAttuneChainIds
+    ) {
         AttuneCampfirePlanner.evaluateAll(
             snapshot = uiState.attuneSnapshot,
             character = activeHero,
             chains = resolvedAttuneChains,
-            nowMs = currentNowMs
+            nowMs = currentNowMs,
+            locallySkippedChainIds = uiState.skippedAttuneChainIds
         )
+    }
+    val handleSkipAttuneChain: ((String) -> Unit)? = onSkipAttuneChain?.let { skipFn ->
+        { chainId: String ->
+            if (selectedAttuneChainId == chainId) {
+                selectedAttuneChainId = null
+            }
+            skipFn(chainId)
+        }
     }
     var selectedSketchMemoryId by rememberSaveable(activeHero?.id) { mutableStateOf<String?>(null) }
     var reopenSketchbookAfterDetailDismiss by remember(activeHero?.id) { mutableStateOf(false) }
@@ -805,6 +822,11 @@ fun CampfireScreen(
 
     val verifiedAttuneEval = attuneEvaluation as? AttuneCampfireEvaluation.VerifiedStepAvailable
     val awaitingAttuneEval = attuneEvaluation as? AttuneCampfireEvaluation.AwaitingVerifiedDefinitions
+    LaunchedEffect(verifiedAttuneEval == null, awaitingAttuneEval == null) {
+        if (verifiedAttuneEval == null && awaitingAttuneEval == null) {
+            attuneBreakdownOpen = false
+        }
+    }
     if (attuneBreakdownOpen && verifiedAttuneEval != null) {
         CampfireAttuneBreakdownSheet(
             evaluation = verifiedAttuneEval,
@@ -812,7 +834,10 @@ fun CampfireScreen(
             onSync = onSync,
             busySyncing = busySyncing,
             selectedChainId = selectedAttuneChainId,
-            onSelectChain = { selectedAttuneChainId = it }
+            onSelectChain = { selectedAttuneChainId = it },
+            onSkipChain = handleSkipAttuneChain,
+            skippedChainCount = uiState.skippedAttuneChainIds.size,
+            onRestoreSkippedChains = onRestoreSkippedAttuneChains
         )
     } else if (attuneBreakdownOpen && awaitingAttuneEval != null) {
         CampfireAttuneStatusSheet(
@@ -1926,7 +1951,10 @@ fun CampfireScreen(
                     onSync = onSync,
                     busySyncing = busySyncing,
                     selectedChainId = selectedAttuneChainId,
-                    onSelectChain = { selectedAttuneChainId = it }
+                    onSelectChain = { selectedAttuneChainId = it },
+                    onSkipChain = handleSkipAttuneChain,
+                    skippedChainCount = uiState.skippedAttuneChainIds.size,
+                    onRestoreSkippedChains = onRestoreSkippedAttuneChains
                 )
             }
         }

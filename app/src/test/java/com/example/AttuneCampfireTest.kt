@@ -40,6 +40,7 @@ import com.example.data.SavedVariablesImportRouter
 import com.example.data.SavedVariablesReadResult
 import com.example.data.SharedPreferencesPersonalStore
 import com.example.data.sha256Hex
+import com.example.domain.AppearanceSettings
 import com.example.domain.CharacterSourceType
 import com.example.domain.FightStyle
 import com.example.domain.ForeverCharacter
@@ -49,9 +50,11 @@ import com.example.domain.WowClass
 import com.example.domain.WowFaction
 import com.example.domain.WowRegion
 import com.example.domain.WowRuleset
+import com.example.ui.AttuneImportState
 import com.example.ui.MaruUiState
 import com.example.ui.MaruViewModel
 import com.example.ui.components.CampfireAttuneBreakdownSheet
+import com.example.ui.components.SettingsBottomSheet
 import com.example.ui.screens.CampfireScreen
 import com.example.ui.theme.MaruTheme
 import kotlinx.coroutines.Dispatchers
@@ -1257,4 +1260,322 @@ class AttuneCampfireTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("campfire_attune_card").assertDoesNotExist()
     }
+
+    @Test
+    fun perCharacterAttuneSkip_persistsAcrossReloadAndReimports_isolatesCharacters_andRestoresCleanly() {
+        val nowMs = 1_700_003_600_000L
+        val sleepingBagChain = AttuneChainDefinition(
+            chainId = "10",
+            chainName = "Sleeping Bag",
+            minLevel = 25,
+            steps = listOf(
+                AttuneStepDefinition("10-10", "Find the Sleeping Bag", "Inspect camp in Westfall", 25, stepKind = AttuneStepKind.CLICK),
+                AttuneStepDefinition("10-90", "Done", "Chain complete", 25, prerequisiteStepKeys = listOf("10-10"), stepKind = AttuneStepKind.END)
+            )
+        )
+        val brdChain = AttuneChainDefinition(
+            chainId = "120",
+            chainName = "Blackrock Depths Key",
+            minLevel = 48,
+            steps = listOf(
+                AttuneStepDefinition("120-10", "Dark Iron Legacy", "Talk to Franclorn Forgewright", 48, stepKind = AttuneStepKind.INTERACT),
+                AttuneStepDefinition("120-90", "Done", "Chain complete", 48, prerequisiteStepKeys = listOf("120-10"), stepKind = AttuneStepKind.END)
+            )
+        )
+        val chains = listOf(sleepingBagChain, brdChain)
+        val talan = ForeverCharacter(
+            id = "char_talan",
+            name = "Talan",
+            wowClass = WowClass.SHAMAN,
+            spec = "Restoration",
+            level = 55,
+            averageItemLevel = 56,
+            region = WowRegion.EU,
+            ruleset = WowRuleset.Normal,
+            faction = WowFaction.HORDE,
+            sourceType = CharacterSourceType.BLIZZARD_ARMORY
+        )
+        val grom = ForeverCharacter(
+            id = "char_grom",
+            name = "Grom",
+            wowClass = WowClass.WARRIOR,
+            spec = "Fury",
+            level = 55,
+            averageItemLevel = 58,
+            region = WowRegion.EU,
+            ruleset = WowRuleset.Normal,
+            faction = WowFaction.HORDE,
+            sourceType = CharacterSourceType.BLIZZARD_ARMORY
+        )
+
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val prefsName = "attune_skip_persist_${System.nanoTime()}"
+        val store = SharedPreferencesPersonalStore(context, prefsName)
+
+        // Skip Sleeping Bag on Talan only
+        store.skipAttuneChain(talan.id, "10")
+
+        // Simulate ZIP re-import and Attune.lua re-sync -> skipped chains must stay intact
+        val pkgV2 = AttuneDefinitionPackage(
+            addonVersion = "16001-53",
+            interfaceVersions = listOf("16001"),
+            author = "Attune",
+            sourceFileName = "Attune-Forever-v16001-53.zip",
+            importedAtMs = nowMs,
+            contentHash = "hash_v2",
+            chain = brdChain,
+            chains = chains
+        )
+        store.saveAttunePackage(pkgV2)
+        store.saveAttuneSnapshot(
+            AttuneSnapshot(
+                parsedAtEpochMs = nowMs,
+                addonVersion = "16001-53",
+                characters = listOf(
+                    AttuneToonRecord(
+                        tableKey = "Talan",
+                        name = "Talan",
+                        faction = WowFaction.HORDE,
+                        wowClass = WowClass.SHAMAN,
+                        level = 55,
+                        ownerRaw = 1,
+                        surveyEpochSec = (nowMs / 1000L) - 300L
+                    )
+                )
+            )
+        )
+
+        // Reload fresh SharedPreferencesPersonalStore instance
+        val reloaded = SharedPreferencesPersonalStore(context, prefsName)
+        assertEquals(setOf("10"), reloaded.state.value.skippedAttuneChainsFor(talan.id))
+        assertTrue(reloaded.state.value.skippedAttuneChainsFor(grom.id).isEmpty())
+
+        // Talan no longer sees Sleeping Bag and advances cleanly to BRD Key
+        val talanEval = AttuneCampfirePlanner.evaluateAll(
+            snapshot = reloaded.state.value.attuneSnapshot,
+            character = talan,
+            chains = chains,
+            nowMs = nowMs,
+            locallySkippedChainIds = reloaded.state.value.skippedAttuneChainsFor(talan.id)
+        ) as AttuneCampfireEvaluation.VerifiedStepAvailable
+        assertEquals(listOf("120"), talanEval.allEligibleChains.map { it.chain.chainId })
+
+        // Grom still sees both chains including Sleeping Bag
+        val gromEval = AttuneCampfirePlanner.evaluateAll(
+            snapshot = reloaded.state.value.attuneSnapshot,
+            character = grom,
+            chains = chains,
+            nowMs = nowMs,
+            locallySkippedChainIds = reloaded.state.value.skippedAttuneChainsFor(grom.id)
+        ) as AttuneCampfireEvaluation.VerifiedStepAvailable
+        assertEquals(setOf("10", "120"), gromEval.allEligibleChains.map { it.chain.chainId }.toSet())
+
+        // Skip BRD Key for Talan too -> AllLocallySkipped fallback surfaces cleanly
+        reloaded.skipAttuneChain(talan.id, "120")
+        val allSkippedEval = AttuneCampfirePlanner.evaluateAll(
+            snapshot = reloaded.state.value.attuneSnapshot,
+            character = talan,
+            chains = chains,
+            nowMs = nowMs,
+            locallySkippedChainIds = reloaded.state.value.skippedAttuneChainsFor(talan.id)
+        )
+        assertTrue("Expected AllLocallySkipped, got $allSkippedEval", allSkippedEval is AttuneCampfireEvaluation.AllLocallySkipped)
+        val skippedState = allSkippedEval as AttuneCampfireEvaluation.AllLocallySkipped
+        assertEquals(2, skippedState.skippedCount)
+        assertEquals(listOf("Sleeping Bag", "Blackrock Depths Key"), skippedState.skippedChainNames)
+
+        // Restore clears Talan's skipped set and restores both proposals
+        reloaded.clearSkippedAttuneChains(talan.id)
+        val afterRestoreStore = SharedPreferencesPersonalStore(context, prefsName)
+        assertTrue(afterRestoreStore.state.value.skippedAttuneChainsFor(talan.id).isEmpty())
+        val restoredEval = AttuneCampfirePlanner.evaluateAll(
+            snapshot = afterRestoreStore.state.value.attuneSnapshot,
+            character = talan,
+            chains = chains,
+            nowMs = nowMs,
+            locallySkippedChainIds = afterRestoreStore.state.value.skippedAttuneChainsFor(talan.id)
+        ) as AttuneCampfireEvaluation.VerifiedStepAvailable
+        assertEquals(setOf("10", "120"), restoredEval.allEligibleChains.map { it.chain.chainId }.toSet())
+    }
+
+    @Test
+    fun campfireScreen_skipAttuneChain_advancesProposal_isolatesOtherCharacter_andRestores() {
+        val nowMs = 1_700_003_600_000L
+        val brdChain = AttuneChainDefinition(
+            chainId = "120",
+            chainName = "Blackrock Depths Key",
+            minLevel = 48,
+            steps = listOf(
+                AttuneStepDefinition("120-10", "Dark Iron Legacy", "Talk to Franclorn Forgewright", 48, stepKind = AttuneStepKind.INTERACT),
+                AttuneStepDefinition("120-90", "Done", "Chain complete", 48, prerequisiteStepKeys = listOf("120-10"), stepKind = AttuneStepKind.END)
+            )
+        )
+        val sleepingBagChain = AttuneChainDefinition(
+            chainId = "10",
+            chainName = "Sleeping Bag",
+            minLevel = 25,
+            steps = listOf(
+                AttuneStepDefinition("10-10", "Find the Sleeping Bag", "Inspect camp in Westfall", 25, stepKind = AttuneStepKind.CLICK),
+                AttuneStepDefinition("10-90", "Done", "Chain complete", 25, prerequisiteStepKeys = listOf("10-10"), stepKind = AttuneStepKind.END)
+            )
+        )
+        val pkg = AttuneDefinitionPackage(
+            addonVersion = "16001-52",
+            interfaceVersions = listOf("16001"),
+            author = "Attune",
+            sourceFileName = "Attune-Forever-v16001-52.zip",
+            importedAtMs = nowMs,
+            contentHash = "hash_skip_ui",
+            chain = brdChain,
+            chains = listOf(brdChain, sleepingBagChain)
+        )
+        val talan = ForeverCharacter(
+            id = "char_talan",
+            name = "Talan",
+            wowClass = WowClass.SHAMAN,
+            spec = "Restoration",
+            level = 55,
+            averageItemLevel = 56,
+            region = WowRegion.EU,
+            ruleset = WowRuleset.Normal,
+            faction = WowFaction.HORDE,
+            sourceType = CharacterSourceType.BLIZZARD_ARMORY
+        )
+        val grom = ForeverCharacter(
+            id = "char_grom",
+            name = "Grom",
+            wowClass = WowClass.WARRIOR,
+            spec = "Fury",
+            level = 55,
+            averageItemLevel = 58,
+            region = WowRegion.EU,
+            ruleset = WowRuleset.Normal,
+            faction = WowFaction.HORDE,
+            sourceType = CharacterSourceType.BLIZZARD_ARMORY
+        )
+
+        var activeHero by mutableStateOf(talan)
+        var skippedByChar by mutableStateOf<Map<String, Set<String>>>(emptyMap())
+
+        composeRule.setContent {
+            MaruTheme(darkTheme = true, activeClass = activeHero.wowClass, useClassColor = false) {
+                CampfireScreen(
+                    uiState = MaruUiState(
+                        activeCharacter = activeHero,
+                        characters = listOf(talan, grom),
+                        attunePackage = pkg,
+                        skippedAttuneChainIds = skippedByChar[activeHero.id].orEmpty()
+                    ),
+                    onNavigateTab = {},
+                    onOpenGold = {},
+                    onPreviewFixInSim = { _, _ -> },
+                    onInspectMarketItem = {},
+                    onOpenQuickPriceCheck = {},
+                    onSkipAttuneChain = { chainId ->
+                        val id = activeHero.id
+                        skippedByChar = skippedByChar + (id to (skippedByChar[id].orEmpty() + chainId))
+                    },
+                    onRestoreSkippedAttuneChains = {
+                        skippedByChar = skippedByChar - activeHero.id
+                    },
+                    reducedMotionOverride = true,
+                    isOfflineOverride = false,
+                    nowMs = nowMs
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Talan initially sees Blackrock Depths Key (closest to Lv 55)
+        composeRule.onNodeWithTag("campfire_list")
+            .performScrollToNode(hasTestTag("campfire_attune_card"))
+        composeRule.onNodeWithTag("campfire_attune_chain_name")
+            .assertTextContains("Blackrock Depths Key")
+
+        // Skip Blackrock Depths Key on Talan -> immediately promotes Sleeping Bag
+        composeRule.onNodeWithTag("campfire_attune_skip_btn").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("campfire_attune_chain_name")
+            .assertTextContains("Sleeping Bag")
+        composeRule.onNodeWithTag("campfire_attune_restore_skipped_btn")
+            .assertIsDisplayed()
+
+        // Switch to Grom -> Grom still sees Blackrock Depths Key unaffected
+        composeRule.runOnIdle { activeHero = grom }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("campfire_list")
+            .performScrollToNode(hasTestTag("campfire_attune_card"))
+        composeRule.onNodeWithTag("campfire_attune_chain_name")
+            .assertTextContains("Blackrock Depths Key")
+
+        // Switch back to Talan and skip Sleeping Bag too -> compact AllLocallySkipped fallback appears
+        composeRule.runOnIdle { activeHero = talan }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("campfire_list")
+            .performScrollToNode(hasTestTag("campfire_attune_card"))
+        composeRule.onNodeWithTag("campfire_attune_skip_btn").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("campfire_attune_all_skipped_state")
+            .assertIsDisplayed()
+
+        // Tap Restore -> Blackrock Depths Key returns cleanly
+        composeRule.onNodeWithTag("campfire_attune_restore_skipped_btn").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("campfire_attune_chain_name")
+            .assertTextContains("Blackrock Depths Key")
+    }
+
+    @Test
+    fun settingsBottomSheet_restoresSkippedAttuneChains_forActiveCharacter() {
+        var restored = false
+        val pkg = AttuneDefinitionPackage(
+            addonVersion = "16001-52",
+            interfaceVersions = listOf("16001"),
+            author = "Attune",
+            sourceFileName = "Attune-Forever-v16001-52.zip",
+            importedAtMs = 1_700_003_600_000L,
+            contentHash = "hash_settings_restore",
+            chain = AttuneChainDefinition(
+                chainId = "10",
+                chainName = "Sleeping Bag",
+                minLevel = 25,
+                steps = listOf(
+                    AttuneStepDefinition("10-10", "Find the Sleeping Bag", "Inspect camp", 25, stepKind = AttuneStepKind.CLICK),
+                    AttuneStepDefinition("10-90", "Done", "Chain complete", 25, prerequisiteStepKeys = listOf("10-10"), stepKind = AttuneStepKind.END)
+                )
+            )
+        )
+
+        composeRule.setContent {
+            MaruTheme(darkTheme = true, activeClass = WowClass.SHAMAN, useClassColor = false) {
+                SettingsBottomSheet(
+                    appearance = AppearanceSettings(),
+                    activeClass = WowClass.SHAMAN,
+                    activeCharacterName = "Talan",
+                    onSetUseClassColor = {},
+                    onSetMatchMaruLook = {},
+                    onSetDarkTheme = {},
+                    onDismiss = {},
+                    attunePackage = pkg,
+                    attuneImportState = AttuneImportState.Idle,
+                    onImportAttuneZip = {},
+                    skippedAttuneChainIds = setOf("10", "120"),
+                    onRestoreSkippedAttuneChains = { restored = true }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("settings_attune_skipped_chains_row")
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_attune_restore_skipped_btn")
+            .performScrollTo()
+            .assertIsDisplayed()
+            .performClick()
+        composeRule.waitForIdle()
+
+        assertTrue("Expected Settings restore button to invoke callback", restored)
+    }
 }
+

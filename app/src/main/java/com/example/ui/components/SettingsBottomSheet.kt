@@ -26,6 +26,8 @@ import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.DarkMode
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.FileUpload
 import androidx.compose.material.icons.filled.Groups
@@ -180,7 +182,9 @@ fun SettingsBottomSheet(
     isImportingAttuneZip: Boolean = false,
     onImportAttuneZip: (() -> Unit)? = null,
     onClearAttuneImportError: (() -> Unit)? = null,
-    onClearAttuneImportStatus: (() -> Unit)? = null
+    onClearAttuneImportStatus: (() -> Unit)? = null,
+    skippedAttuneChainIds: Set<String> = emptySet(),
+    onRestoreSkippedAttuneChains: (() -> Unit)? = null
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val context = LocalContext.current
@@ -596,39 +600,101 @@ fun SettingsBottomSheet(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                                 FlowRow(
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
                                     verticalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
-                                    FilterChip(
-                                        selected = selectedKey.isNullOrBlank(),
+                                    val autoSelected = selectedKey.isNullOrBlank()
+                                    Surface(
+                                        selected = autoSelected,
                                         onClick = { onSetPoiseScaleKey(null) },
                                         enabled = !isBusyImporting,
-                                        label = {
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = if (autoSelected) {
+                                            MaterialTheme.colorScheme.secondaryContainer
+                                        } else {
+                                            MaterialTheme.colorScheme.surface
+                                        },
+                                        border = BorderStroke(
+                                            width = 1.dp,
+                                            color = if (autoSelected) {
+                                                MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+                                            } else {
+                                                MaterialTheme.maruColors.cardBorder
+                                            }
+                                        ),
+                                        modifier = Modifier
+                                            .heightIn(min = 32.dp)
+                                            .testTag("settings_poise_scale_auto")
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 6.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
                                             Text(
                                                 text = "Auto",
-                                                style = MaterialTheme.typography.labelMedium,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = if (autoSelected) FontWeight.SemiBold else FontWeight.Medium,
+                                                color = if (autoSelected) {
+                                                    MaterialTheme.colorScheme.onSecondaryContainer
+                                                } else {
+                                                    MaterialTheme.colorScheme.onSurface
+                                                },
                                                 maxLines = 1,
                                                 softWrap = false
                                             )
-                                        },
-                                        modifier = Modifier.testTag("settings_poise_scale_auto")
+                                        }
+                                    }
+                                    val classPrefixRegex = Regex(
+                                        "^${Regex.escape(activeClass.displayName)}\\s*[:\\-–]\\s*",
+                                        RegexOption.IGNORE_CASE
                                     )
                                     classScales.forEach { scale ->
                                         val isSelected = selectedKey.equals(scale.key, ignoreCase = true)
-                                        FilterChip(
+                                        val chipLabel = scale.name
+                                            .replace(classPrefixRegex, "")
+                                            .trim()
+                                            .ifBlank { scale.name }
+                                        Surface(
                                             selected = isSelected,
                                             onClick = { onSetPoiseScaleKey(scale.key) },
                                             enabled = !isBusyImporting,
-                                            label = {
-                                                Text(
-                                                    text = scale.name,
-                                                    style = MaterialTheme.typography.labelMedium,
-                                                    maxLines = 1,
-                                                    softWrap = false
-                                                )
+                                            shape = RoundedCornerShape(8.dp),
+                                            color = if (isSelected) {
+                                                MaterialTheme.colorScheme.secondaryContainer
+                                            } else {
+                                                MaterialTheme.colorScheme.surface
                                             },
-                                            modifier = Modifier.testTag("settings_poise_scale_${scale.key}")
-                                        )
+                                            border = BorderStroke(
+                                                width = 1.dp,
+                                                color = if (isSelected) {
+                                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+                                                } else {
+                                                    MaterialTheme.maruColors.cardBorder
+                                                }
+                                            ),
+                                            modifier = Modifier
+                                                .heightIn(min = 32.dp)
+                                                .testTag("settings_poise_scale_${scale.key}")
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 6.dp),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Text(
+                                                    text = chipLabel,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                                                    color = if (isSelected) {
+                                                        MaterialTheme.colorScheme.onSecondaryContainer
+                                                    } else {
+                                                        MaterialTheme.colorScheme.onSurface
+                                                    },
+                                                    maxLines = 1,
+                                                    softWrap = false,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -706,12 +772,105 @@ fun SettingsBottomSheet(
                                         }
                                     }
                                 }
+                                if (attunePackage.skippedChainBreakdown.isNotEmpty()) {
+                                    var showSkippedBreakdown by remember(attunePackage.contentHash) {
+                                        mutableStateOf(false)
+                                    }
+                                    val skippedTotal = attunePackage.totalSkippedChainCount
+                                    TextButton(
+                                        onClick = { showSkippedBreakdown = !showSkippedBreakdown },
+                                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp),
+                                        modifier = Modifier
+                                            .heightIn(min = 32.dp)
+                                            .testTag("settings_attune_skipped_toggle")
+                                    ) {
+                                        Icon(
+                                            imageVector = if (showSkippedBreakdown) {
+                                                Icons.Filled.ExpandLess
+                                            } else {
+                                                Icons.Filled.ExpandMore
+                                            },
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text(
+                                            text = if (showSkippedBreakdown) {
+                                                "Hide skipped chain breakdown ($skippedTotal)"
+                                            } else {
+                                                "Show skipped chain breakdown ($skippedTotal)"
+                                            },
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    }
+                                    if (showSkippedBreakdown) {
+                                        Surface(
+                                            shape = RoundedCornerShape(8.dp),
+                                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.7f),
+                                            border = BorderStroke(1.dp, MaterialTheme.maruColors.cardBorder),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .testTag("settings_attune_skipped_breakdown")
+                                        ) {
+                                            Column(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(8.dp),
+                                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                                            ) {
+                                                attunePackage.skippedChainBreakdown.forEach { bucket ->
+                                                    val samples = if (bucket.sampleChains.isNotEmpty()) {
+                                                        " (${bucket.sampleChains.joinToString(", ")})"
+                                                    } else {
+                                                        ""
+                                                    }
+                                                    Text(
+                                                        text = "• ${bucket.reasonLabel}: ${bucket.count}$samples",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
                             } else {
                                 Text(
                                     text = "No Attune ZIP imported yet. Download the Attune Forever release ZIP (Interface 16001) from CurseForge, then import it here.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
+                            }
+
+                            if (skippedAttuneChainIds.isNotEmpty() && onRestoreSkippedAttuneChains != null) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("settings_attune_skipped_chains_row"),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "${skippedAttuneChainIds.size} skipped for ${activeCharacterName ?: "this character"}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    TextButton(
+                                        onClick = onRestoreSkippedAttuneChains,
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                        modifier = Modifier
+                                            .heightIn(min = 32.dp)
+                                            .testTag("settings_attune_restore_skipped_btn")
+                                    ) {
+                                        Text(
+                                            text = "Restore",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    }
+                                }
                             }
 
                             if (onImportAttuneZip != null) {

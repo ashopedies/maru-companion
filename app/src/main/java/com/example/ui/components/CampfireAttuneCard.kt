@@ -24,7 +24,9 @@ import androidx.compose.material.icons.rounded.FileUpload
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -50,7 +52,6 @@ import com.example.data.AttuneStepKind
 import com.example.data.AttuneStepState
 import com.example.data.EvaluatedAttuneStep
 import com.example.ui.theme.maruColors
-import com.example.ui.theme.maruTabularFontFamily
 
 /**
  * Compact Attune card for Campfire.
@@ -75,7 +76,10 @@ fun CampfireAttuneCard(
     busySyncing: Boolean,
     modifier: Modifier = Modifier,
     selectedChainId: String? = null,
-    onSelectChain: ((String) -> Unit)? = null
+    onSelectChain: ((String) -> Unit)? = null,
+    onSkipChain: ((String) -> Unit)? = null,
+    skippedChainCount: Int = 0,
+    onRestoreSkippedChains: (() -> Unit)? = null
 ) {
     if (!evaluation.shouldShowCampfireCard) return
 
@@ -98,13 +102,14 @@ fun CampfireAttuneCard(
                 else -> MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
             }
         }
-        is AttuneCampfireEvaluation.AwaitingVerifiedDefinitions ->
+        is AttuneCampfireEvaluation.AwaitingVerifiedDefinitions,
+        is AttuneCampfireEvaluation.AllLocallySkipped ->
             MaterialTheme.maruColors.cardBorder
         else -> MaterialTheme.maruColors.cardBorder
     }
 
     Surface(
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(18.dp),
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(1.dp, borderColor),
         modifier = modifier
@@ -131,8 +136,7 @@ fun CampfireAttuneCard(
                         )
                         Text(
                             text = "Attune match ambiguous",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold,
+                            style = MaterialTheme.typography.titleMedium,
                             color = MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.testTag("campfire_attune_ambiguous_status")
                         )
@@ -158,8 +162,7 @@ fun CampfireAttuneCard(
                     ) {
                         Text(
                             text = "Attune linked · ${evaluation.characterName}",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold,
+                            style = MaterialTheme.typography.titleMedium,
                             color = MaterialTheme.colorScheme.onSurface,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
@@ -174,7 +177,7 @@ fun CampfireAttuneCard(
                         } else {
                             evaluation.surveyAgeLabel
                         },
-                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = maruTabularFontFamily()),
+                        style = MaterialTheme.typography.labelSmall,
                         color = if (evaluation.isStale) {
                             MaterialTheme.maruColors.volatilityAmber
                         } else {
@@ -211,6 +214,52 @@ fun CampfireAttuneCard(
                     }
                 }
 
+                is AttuneCampfireEvaluation.AllLocallySkipped -> {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("campfire_attune_all_skipped_state"),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = "Attune proposals skipped",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        val sampleNames = evaluation.skippedChainNames.take(3).joinToString(", ")
+                        val detailText = if (sampleNames.isNotBlank()) {
+                            "${evaluation.skippedCount} skipped for this character ($sampleNames)."
+                        } else {
+                            "${evaluation.skippedCount} skipped for this character."
+                        }
+                        Text(
+                            text = detailText,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        if (onRestoreSkippedChains != null) {
+                            OutlinedButton(
+                                onClick = onRestoreSkippedChains,
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                modifier = Modifier
+                                    .heightIn(min = 40.dp)
+                                    .testTag("campfire_attune_restore_skipped_btn")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Restore,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "Restore skipped (${evaluation.skippedCount})",
+                                    style = MaterialTheme.typography.labelLarge
+                                )
+                            }
+                        }
+                    }
+                }
+
                 is AttuneCampfireEvaluation.VerifiedStepAvailable -> {
                     val allChains = evaluation.allEligibleChains
                     val current = activeVerified ?: evaluation
@@ -231,6 +280,7 @@ fun CampfireAttuneCard(
                                     label = {
                                         Text(
                                             text = candidate.chain.chainName,
+                                            style = MaterialTheme.typography.labelMedium,
                                             maxLines = 1,
                                             softWrap = false,
                                             overflow = TextOverflow.Ellipsis
@@ -249,8 +299,7 @@ fun CampfireAttuneCard(
                     ) {
                         Text(
                             text = current.chain.chainName,
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold,
+                            style = MaterialTheme.typography.titleMedium,
                             color = MaterialTheme.colorScheme.onSurface,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
@@ -265,7 +314,7 @@ fun CampfireAttuneCard(
                             } else {
                                 "Lv ${current.chain.minLevel}+ · ${current.totalCount} steps"
                             },
-                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = maruTabularFontFamily()),
+                            style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.maruColors.mutedText,
                             maxLines = 1,
                             softWrap = false,
@@ -286,7 +335,7 @@ fun CampfireAttuneCard(
                             )
                             Text(
                                 text = "Stale · ${current.surveyAgeLabel}",
-                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = maruTabularFontFamily()),
+                                style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.SemiBold,
                                 color = MaterialTheme.maruColors.volatilityAmber,
                                 modifier = Modifier.testTag("campfire_attune_survey_age")
@@ -300,7 +349,7 @@ fun CampfireAttuneCard(
                         )
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             OutlinedButton(
@@ -326,6 +375,7 @@ fun CampfireAttuneCard(
                             TextButton(
                                 onClick = onSync,
                                 enabled = !busySyncing,
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
                                 modifier = Modifier
                                     .heightIn(min = 48.dp)
                                     .testTag("campfire_attune_refresh_btn")
@@ -337,6 +387,21 @@ fun CampfireAttuneCard(
                                 )
                                 Spacer(modifier = Modifier.width(4.dp))
                                 Text(if (busySyncing) "Syncing…" else "Refresh")
+                            }
+                            if (onSkipChain != null) {
+                                TextButton(
+                                    onClick = { onSkipChain(current.chain.chainId) },
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("campfire_attune_skip_btn")
+                                ) {
+                                    Text(
+                                        text = "Skip",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
                             }
                         }
                     } else {
@@ -370,12 +435,34 @@ fun CampfireAttuneCard(
                         ) {
                             Text(
                                 text = current.surveyAgeLabel,
-                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = maruTabularFontFamily()),
+                                style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.maruColors.mutedText,
                                 modifier = Modifier
                                     .weight(1f)
                                     .testTag("campfire_attune_survey_age")
                             )
+                            if (onSkipChain != null) {
+                                TextButton(
+                                    onClick = { onSkipChain(current.chain.chainId) },
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("campfire_attune_skip_btn")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.VisibilityOff,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text(
+                                        text = "Skip",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
                             TextButton(
                                 onClick = onOpenBreakdown,
                                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
@@ -389,6 +476,33 @@ fun CampfireAttuneCard(
                                     imageVector = Icons.Rounded.ChevronRight,
                                     contentDescription = null,
                                     modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    if (skippedChainCount > 0 && onRestoreSkippedChains != null) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "$skippedChainCount skipped for this character",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.maruColors.mutedText
+                            )
+                            TextButton(
+                                onClick = onRestoreSkippedChains,
+                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
+                                modifier = Modifier
+                                    .heightIn(min = 32.dp)
+                                    .testTag("campfire_attune_restore_skipped_btn")
+                            ) {
+                                Text(
+                                    text = "Restore",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold
                                 )
                             }
                         }
@@ -415,7 +529,10 @@ fun CampfireAttuneBreakdownSheet(
     onSync: () -> Unit,
     busySyncing: Boolean,
     selectedChainId: String? = null,
-    onSelectChain: ((String) -> Unit)? = null
+    onSelectChain: ((String) -> Unit)? = null,
+    onSkipChain: ((String) -> Unit)? = null,
+    skippedChainCount: Int = 0,
+    onRestoreSkippedChains: (() -> Unit)? = null
 ) {
     val allChains = evaluation.allEligibleChains
     val current = if (selectedChainId != null) {
@@ -463,6 +580,7 @@ fun CampfireAttuneBreakdownSheet(
                             label = {
                                 Text(
                                     text = candidate.chain.chainName,
+                                    style = MaterialTheme.typography.labelMedium,
                                     maxLines = 1,
                                     softWrap = false,
                                     overflow = TextOverflow.Ellipsis
@@ -475,20 +593,50 @@ fun CampfireAttuneBreakdownSheet(
             }
 
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(
-                    text = current.chain.chainName,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.testTag("campfire_attune_sheet_title")
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = current.chain.chainName,
+                        style = MaterialTheme.typography.titleLarge,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("campfire_attune_sheet_title")
+                    )
+                    if (onSkipChain != null) {
+                        Spacer(modifier = Modifier.width(8.dp))
+                        TextButton(
+                            onClick = { onSkipChain(current.chain.chainId) },
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                            modifier = Modifier
+                                .heightIn(min = 40.dp)
+                                .testTag("campfire_attune_sheet_skip_btn")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.VisibilityOff,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = "Skip",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
                 Text(
                     text = if (current.hasSyncedProgress) {
                         "${current.completedCount} of ${current.totalCount} verified steps complete · ${current.surveyAgeLabel}"
                     } else {
                         "${current.totalCount} verified steps · ${current.surveyAgeLabel}"
                     },
-                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = maruTabularFontFamily()),
+                    style = MaterialTheme.typography.bodySmall,
                     color = if (current.isStale) {
                         MaterialTheme.maruColors.volatilityAmber
                     } else {
@@ -591,12 +739,35 @@ fun CampfireAttuneBreakdownSheet(
                 }
             }
 
-            Text(
-                text = "Verified against ${current.chain.verifiedSource}",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.maruColors.mutedText,
-                modifier = Modifier.padding(top = 4.dp, bottom = 12.dp)
-            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 4.dp, bottom = 12.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Verified against ${current.chain.verifiedSource}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.maruColors.mutedText,
+                    modifier = Modifier.weight(1f)
+                )
+                if (skippedChainCount > 0 && onRestoreSkippedChains != null) {
+                    TextButton(
+                        onClick = onRestoreSkippedChains,
+                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
+                        modifier = Modifier
+                            .heightIn(min = 32.dp)
+                            .testTag("campfire_attune_sheet_restore_skipped_btn")
+                    ) {
+                        Text(
+                            text = "$skippedChainCount skipped · Restore",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+            }
         }
     }
 }
@@ -644,6 +815,9 @@ internal fun buildConciseAttuneStepDescription(step: AttuneStepDefinition): Stri
             AttuneStepKind.QUEST -> "Complete quest$zoneSuffix"
             AttuneStepKind.PICK_UP -> "Pick up quest$zoneSuffix"
             AttuneStepKind.TURN_IN -> "Turn in quest$zoneSuffix"
+            AttuneStepKind.TRAVEL -> "Travel$zoneSuffix"
+            AttuneStepKind.ATTUNE -> "Complete prerequisite attunement"
+            AttuneStepKind.OBJECTIVE -> "Complete objective$zoneSuffix"
             AttuneStepKind.LEVEL -> "Reach level ${step.minLevel}"
             AttuneStepKind.END, null -> step.zoneName?.takeIf { it.isNotBlank() }?.let { "Objective in $it" }
         }
@@ -823,8 +997,7 @@ fun CampfireAttuneStatusSheet(
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
                     text = "Attune status · ${evaluation.characterName}",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
+                    style = MaterialTheme.typography.titleLarge,
                     color = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.testTag("campfire_attune_status_sheet_title")
                 )
@@ -835,7 +1008,7 @@ fun CampfireAttuneStatusSheet(
                         append(" · ${evaluation.completedStepCount} completed steps recorded")
                         evaluation.addonVersion?.takeIf { it.isNotBlank() }?.let { append(" · save v$it") }
                     },
-                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = maruTabularFontFamily()),
+                    style = MaterialTheme.typography.bodySmall,
                     color = if (evaluation.isStale) {
                         MaterialTheme.maruColors.volatilityAmber
                     } else {

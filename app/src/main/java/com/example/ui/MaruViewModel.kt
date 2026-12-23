@@ -660,6 +660,7 @@ class MaruViewModel(
             journalatorStatsSnapshot = personal.journalatorStatsSnapshot,
             attuneSnapshot = personal.attuneSnapshot,
             attunePackage = personal.attunePackage,
+            skippedAttuneChainIds = personal.skippedAttuneChainsFor(activeChar?.id),
             marketRadarPrefs = personal.marketRadar,
             watchedItems = personal.watchedItems,
             poisePackage = personal.poisePackage,
@@ -1080,6 +1081,21 @@ class MaruViewModel(
     fun clearAttuneImportError() = goldController.clearAttuneImportError()
 
     fun clearAttuneImportStatus() = goldController.clearAttuneImportStatus()
+
+    fun skipAttuneChain(chainId: String) {
+        val activeId = uiState.value.activeCharacter?.id ?: return
+        personalStore.skipAttuneChain(activeId, chainId)
+    }
+
+    fun unskipAttuneChain(chainId: String) {
+        val activeId = uiState.value.activeCharacter?.id ?: return
+        personalStore.unskipAttuneChain(activeId, chainId)
+    }
+
+    fun clearSkippedAttuneChains() {
+        val activeId = uiState.value.activeCharacter?.id ?: return
+        personalStore.clearSkippedAttuneChains(activeId)
+    }
 
     // -------------------------------------------------------------------------
     // Armory & Character Roster Delegation

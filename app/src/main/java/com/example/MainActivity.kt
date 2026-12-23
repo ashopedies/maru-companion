@@ -561,6 +561,8 @@ internal fun MaruCompanionShell(viewModel: MaruViewModel) {
                                                 onLoadItemPriceHistory = viewModel::loadItemPriceHistory,
                                                 onLinkLuaFiles = { linkedLuaFilesLauncher.launch(arrayOf("*/*")) },
                                                 onImportAttuneZip = launchImportAttuneZip,
+                                                onSkipAttuneChain = viewModel::skipAttuneChain,
+                                                onRestoreSkippedAttuneChains = viewModel::clearSkippedAttuneChains,
                                                 nowMs = campfireNowMs,
                                                 listState = campfireListState
                                             )
@@ -974,7 +976,9 @@ internal fun MaruCompanionShell(viewModel: MaruViewModel) {
                     isImportingAttuneZip = uiState.isImportingAttuneZip,
                     onImportAttuneZip = launchImportAttuneZip,
                     onClearAttuneImportError = viewModel::clearAttuneImportError,
-                    onClearAttuneImportStatus = viewModel::clearAttuneImportStatus
+                    onClearAttuneImportStatus = viewModel::clearAttuneImportStatus,
+                    skippedAttuneChainIds = uiState.skippedAttuneChainIds,
+                    onRestoreSkippedAttuneChains = viewModel::clearSkippedAttuneChains
                 )
             }
 
@@ -1170,6 +1174,22 @@ internal fun MaruCompanionShell(viewModel: MaruViewModel) {
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.maruColors.volatilityAmber
                                     )
+                                }
+                            }
+                            if (incomingPkg.skippedChainBreakdown.isNotEmpty()) {
+                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    incomingPkg.skippedChainBreakdown.take(5).forEach { bucket ->
+                                        val samples = if (bucket.sampleChains.isNotEmpty()) {
+                                            " (${bucket.sampleChains.joinToString(", ")})"
+                                        } else {
+                                            ""
+                                        }
+                                        Text(
+                                            text = "• ${bucket.reasonLabel}: ${bucket.count}$samples",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
                                 }
                             }
                             if (isUpdate) {

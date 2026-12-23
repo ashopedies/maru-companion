@@ -24,8 +24,13 @@ data class AttuneStepDefinition(
     val refType: AttuneStepRefType? = null,
     val refId: Int? = null,
     val zoneName: String? = null,
-    val classGate: WowClass? = null
-)
+    val classGate: WowClass? = null,
+    val allowedClasses: Set<WowClass> = emptySet()
+) {
+    fun matchesClass(wowClass: WowClass): Boolean =
+        (classGate == null || classGate == wowClass) &&
+            (allowedClasses.isEmpty() || wowClass in allowedClasses)
+}
 
 /**
  * Verified Forever Attune chain definition used by [AttuneCampfirePlanner].
@@ -37,8 +42,13 @@ data class AttuneChainDefinition(
     val factionGate: WowFaction? = null,
     val verifiedSource: String,
     val steps: List<AttuneStepDefinition>,
-    val classGate: WowClass? = null
-)
+    val classGate: WowClass? = null,
+    val allowedClasses: Set<WowClass> = emptySet()
+) {
+    fun matchesClass(wowClass: WowClass): Boolean =
+        (classGate == null || classGate == wowClass) &&
+            (allowedClasses.isEmpty() || wowClass in allowedClasses)
+}
 
 /**
  * Registry of verified Forever Attune definitions bundled in Maru.
@@ -131,6 +141,17 @@ sealed interface AttuneCampfireEvaluation {
 
     data class Skipped(val chainName: String) : AttuneCampfireEvaluation {
         override val shouldShowCampfireCard: Boolean = false
+    }
+
+    /**
+     * All otherwise eligible Attune chains for the active character were skipped locally in Maru.
+     * Kept visible as a compact card so the user can restore them in one tap.
+     */
+    data class AllLocallySkipped(
+        val skippedCount: Int,
+        val skippedChainNames: List<String> = emptyList()
+    ) : AttuneCampfireEvaluation {
+        override val shouldShowCampfireCard: Boolean = true
     }
 
     data class FactionMismatch(val chainName: String) : AttuneCampfireEvaluation {
@@ -321,7 +342,8 @@ object AttuneCampfirePlanner {
         character: ForeverCharacter?,
         chains: List<AttuneChainDefinition>,
         nowMs: Long,
-        staleThresholdMs: Long = DEFAULT_STALE_SURVEY_THRESHOLD_MS
+        staleThresholdMs: Long = DEFAULT_STALE_SURVEY_THRESHOLD_MS,
+        locallySkippedChainIds: Set<String> = emptySet()
     ): AttuneCampfireEvaluation {
         if (character == null) return AttuneCampfireEvaluation.Hidden
 
@@ -359,7 +381,8 @@ object AttuneCampfirePlanner {
                             chainDefinition = chain,
                             surveyAgeLabel = surveyAgeLabel,
                             surveyMs = surveyMs,
-                            stale = stale
+                            stale = stale,
+                            locallySkippedChainIds = locallySkippedChainIds
                         )
                     }
                     val ready = perChain.mapNotNull { (idx, eval) ->
@@ -370,6 +393,29 @@ object AttuneCampfirePlanner {
                         val ranked = rankEligibleChains(ready, record, effectiveLevel)
                         val primary = ranked.first()
                         return primary.copy(otherChains = ranked.drop(1))
+                    }
+                    val locallySkippedNames = if (locallySkippedChainIds.isNotEmpty()) {
+                        chains.filter { it.chainId in locallySkippedChainIds }
+                            .filter { chain ->
+                                evaluateSingleChainForSyncedRecord(
+                                    record = record,
+                                    character = character,
+                                    chainDefinition = chain,
+                                    surveyAgeLabel = surveyAgeLabel,
+                                    surveyMs = surveyMs,
+                                    stale = stale,
+                                    locallySkippedChainIds = emptySet()
+                                ) is AttuneCampfireEvaluation.VerifiedStepAvailable
+                            }
+                            .map { it.chainName }
+                    } else {
+                        emptyList()
+                    }
+                    if (locallySkippedNames.isNotEmpty()) {
+                        return AttuneCampfireEvaluation.AllLocallySkipped(
+                            skippedCount = locallySkippedNames.size,
+                            skippedChainNames = locallySkippedNames
+                        )
                     }
                     return summarizeNoReadyChains(perChain.map { it.second })
                 }
@@ -390,7 +436,8 @@ object AttuneCampfirePlanner {
             idx to evaluateSingleChainUnsynced(
                 character = character,
                 effectiveLevel = effectiveLevel,
-                chainDefinition = chain
+                chainDefinition = chain,
+                locallySkippedChainIds = locallySkippedChainIds
             )
         }
         val ready = perChain.mapNotNull { (idx, eval) ->
@@ -401,6 +448,26 @@ object AttuneCampfirePlanner {
             val primary = ranked.first()
             return primary.copy(otherChains = ranked.drop(1))
         }
+        val locallySkippedNames = if (locallySkippedChainIds.isNotEmpty()) {
+            chains.filter { it.chainId in locallySkippedChainIds }
+                .filter { chain ->
+                    evaluateSingleChainUnsynced(
+                        character = character,
+                        effectiveLevel = effectiveLevel,
+                        chainDefinition = chain,
+                        locallySkippedChainIds = emptySet()
+                    ) is AttuneCampfireEvaluation.VerifiedStepAvailable
+                }
+                .map { it.chainName }
+        } else {
+            emptyList()
+        }
+        if (locallySkippedNames.isNotEmpty()) {
+            return AttuneCampfireEvaluation.AllLocallySkipped(
+                skippedCount = locallySkippedNames.size,
+                skippedChainNames = locallySkippedNames
+            )
+        }
         return summarizeNoReadyChains(perChain.map { it.second })
     }
 
@@ -410,25 +477,31 @@ object AttuneCampfirePlanner {
         chainDefinition: AttuneChainDefinition,
         surveyAgeLabel: String,
         surveyMs: Long?,
-        stale: Boolean
+        stale: Boolean,
+        locallySkippedChainIds: Set<String> = emptySet()
     ): AttuneCampfireEvaluation {
         if (chainDefinition.factionGate != null && chainDefinition.factionGate != character.faction) {
             return AttuneCampfireEvaluation.FactionMismatch(chainDefinition.chainName)
         }
-        if (chainDefinition.classGate != null && chainDefinition.classGate != character.wowClass) {
+        if (!chainDefinition.matchesClass(character.wowClass)) {
+            val allowedLabel = if (chainDefinition.allowedClasses.isNotEmpty()) {
+                chainDefinition.allowedClasses.joinToString("/") { it.displayName }
+            } else {
+                chainDefinition.classGate?.displayName ?: "another class"
+            }
             return AttuneCampfireEvaluation.NoVerifiedReadyStep(
                 chainName = chainDefinition.chainName,
-                reason = "${chainDefinition.chainName} is specific to ${chainDefinition.classGate.displayName}."
+                reason = "${chainDefinition.chainName} is specific to $allowedLabel."
             )
         }
 
-        if (chainDefinition.chainId in record.skippedChains) {
+        if (chainDefinition.chainId in record.skippedChains || chainDefinition.chainId in locallySkippedChainIds) {
             return AttuneCampfireEvaluation.Skipped(chainDefinition.chainName)
         }
 
         val applicableSteps = chainDefinition.steps.filter { step ->
             (step.factionGate == null || step.factionGate == character.faction) &&
-                (step.classGate == null || step.classGate == character.wowClass)
+                step.matchesClass(character.wowClass)
         }
         if (applicableSteps.isEmpty()) {
             return AttuneCampfireEvaluation.FactionMismatch(chainDefinition.chainName)
@@ -522,21 +595,25 @@ object AttuneCampfirePlanner {
     private fun evaluateSingleChainUnsynced(
         character: ForeverCharacter,
         effectiveLevel: Int,
-        chainDefinition: AttuneChainDefinition
+        chainDefinition: AttuneChainDefinition,
+        locallySkippedChainIds: Set<String> = emptySet()
     ): AttuneCampfireEvaluation {
         if (chainDefinition.factionGate != null && chainDefinition.factionGate != character.faction) {
             return AttuneCampfireEvaluation.FactionMismatch(chainDefinition.chainName)
         }
-        if (chainDefinition.classGate != null && chainDefinition.classGate != character.wowClass) {
+        if (!chainDefinition.matchesClass(character.wowClass)) {
             return AttuneCampfireEvaluation.NoVerifiedReadyStep(
                 chainName = chainDefinition.chainName,
-                reason = "${chainDefinition.chainName} is specific to ${chainDefinition.classGate.displayName}."
+                reason = "${chainDefinition.chainName} is not available for ${character.wowClass.displayName}."
             )
+        }
+        if (chainDefinition.chainId in locallySkippedChainIds) {
+            return AttuneCampfireEvaluation.Skipped(chainDefinition.chainName)
         }
 
         val applicableSteps = chainDefinition.steps.filter { step ->
             (step.factionGate == null || step.factionGate == character.faction) &&
-                (step.classGate == null || step.classGate == character.wowClass)
+                step.matchesClass(character.wowClass)
         }
         if (applicableSteps.isEmpty()) {
             return AttuneCampfireEvaluation.FactionMismatch(chainDefinition.chainName)

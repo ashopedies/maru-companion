@@ -21,6 +21,9 @@ enum class AttuneStepKind(val displayName: String) {
     CLICK("Click"),
     TURN_IN("Turn In"),
     ITEM("Item"),
+    TRAVEL("Travel"),
+    ATTUNE("Attune"),
+    OBJECTIVE("Objective"),
     END("End");
 
     val isTerminal: Boolean
@@ -33,13 +36,21 @@ enum class AttuneStepKind(val displayName: String) {
                 ?: return null
             return when (normalized) {
                 "level", "lvl" -> LEVEL
-                "interact", "talk", "npc" -> INTERACT
+                "interact", "talk", "npc", "speak", "talk to", "speak with", "speak to", "dialogue", "dialog" -> INTERACT
                 "quest" -> QUEST
                 "pick up", "pickup", "accept" -> PICK_UP
-                "kill", "defeat" -> KILL
-                "click", "object", "shrine" -> CLICK
+                "kill", "defeat", "boss", "slay", "kill boss" -> KILL
+                "click", "object", "shrine", "use object", "open", "read", "inspect", "activate", "touch", "interact object" -> CLICK
                 "turn in", "turnin", "complete" -> TURN_IN
-                "item", "loot", "drop", "obtain", "collect", "buy", "craft", "use", "equip" -> ITEM
+                "item", "loot", "drop", "obtain", "collect", "buy", "craft", "use", "equip",
+                "get", "bag", "have", "have item", "possess", "acquire", "gather", "farm",
+                "purchase", "vendor", "carry", "reward", "quest item", "item drop", "loot item" -> ITEM
+                "travel", "go", "go to", "enter", "zone", "location", "move", "visit",
+                "explore", "discover", "die", "ghost", "spirit", "fly", "run", "teleport", "portal" -> TRAVEL
+                "attune", "attunement", "chain", "prereq", "prerequisite" -> ATTUNE
+                "event", "escort", "summon", "spell", "cast", "learn", "train", "riding", "mount",
+                "gold", "money", "pay", "cost", "currency", "start", "begin", "note", "info",
+                "misc", "objective", "trigger" -> OBJECTIVE
                 "end", "terminal" -> END
                 else -> null
             }
@@ -60,6 +71,16 @@ enum class AttuneStepRefType(val label: String) {
 }
 
 /**
+ * Aggregated count of skipped chains in `AttuneData.lua` grouped by skip category so Settings can
+ * show clearly why chains were omitted (e.g. Reputation steps, OR prerequisite branches, etc.).
+ */
+data class AttuneSkipReasonBucket(
+    val reasonLabel: String,
+    val count: Int,
+    val sampleChains: List<String> = emptyList()
+)
+
+/**
  * Validated, device-local Attune Forever definition package extracted from an official CurseForge ZIP.
  *
  * Stores only the validated chain definitions and version metadata — never raw ZIP bytes or unvalidated files.
@@ -73,7 +94,8 @@ data class AttuneDefinitionPackage(
     val contentHash: String = "",
     val chain: AttuneChainDefinition,
     val warnings: List<String> = emptyList(),
-    val chains: List<AttuneChainDefinition> = listOf(chain)
+    val chains: List<AttuneChainDefinition> = listOf(chain),
+    val skippedChainBreakdown: List<AttuneSkipReasonBucket> = emptyList()
 ) {
     val allChains: List<AttuneChainDefinition>
         get() = chains.ifEmpty { listOf(chain) }
@@ -86,6 +108,9 @@ data class AttuneDefinitionPackage(
 
     val totalActionableStepCount: Int
         get() = allChains.sumOf { c -> c.steps.count { it.stepKind != AttuneStepKind.END } }
+
+    val totalSkippedChainCount: Int
+        get() = skippedChainBreakdown.sumOf { it.count }
 }
 
 enum class AttuneStepDiffKind {
@@ -162,7 +187,8 @@ data class AttunePackageDiff(
                             oldChain.chainName != newChain.chainName ||
                             oldChain.minLevel != newChain.minLevel ||
                             oldChain.factionGate != newChain.factionGate ||
-                            oldChain.classGate != newChain.classGate
+                            oldChain.classGate != newChain.classGate ||
+                            oldChain.allowedClasses != newChain.allowedClasses
                         ) {
                             updatedChainCount += 1
                         }
@@ -465,7 +491,8 @@ object AttuneZipImporter {
                     .append(chain.chainName).append('|')
                     .append(chain.minLevel).append('|')
                     .append(chain.factionGate?.name).append('|')
-                    .append(chain.classGate?.name).append('\n')
+                    .append(chain.classGate?.name).append('|')
+                    .append(chain.allowedClasses.map { it.name }.sorted().joinToString(",")).append('\n')
                 chain.steps.forEach { step ->
                     append(step.stepKey).append('|')
                         .append(step.stepKind?.name).append('|')
@@ -491,7 +518,8 @@ object AttuneZipImporter {
                 contentHash = contentHash,
                 chain = primaryChain,
                 warnings = warnings,
-                chains = allChains
+                chains = allChains,
+                skippedChainBreakdown = parsedChains.skippedBreakdown
             )
         )
     }
@@ -1355,7 +1383,8 @@ object AttuneZipImporter {
 
     private data class ParsedChainsBundle(
         val chains: List<AttuneChainDefinition>,
-        val warnings: List<String>
+        val warnings: List<String>,
+        val skippedBreakdown: List<AttuneSkipReasonBucket> = emptyList()
     )
 
     private fun parseAllChainsFromAttuneData(
@@ -1528,7 +1557,7 @@ object AttuneZipImporter {
         }
 
         val validChains = mutableListOf<AttuneChainDefinition>()
-        val skippedReasons = mutableListOf<Pair<String, String>>()
+        val skippedEntries = mutableListOf<SkippedChainEntry>()
 
         for ((chainId, chainEntry) in chainCandidates) {
             if (chainEntry.boolCI("DISABLED") == true || chainEntry.boolCI("ENABLED") == false) {
@@ -1546,21 +1575,100 @@ object AttuneZipImporter {
                 )
             ) {
                 is ParseOutcome.Ok -> validChains += parsed.value
-                is ParseOutcome.Failure -> skippedReasons += chainId to parsed.reason
+                is ParseOutcome.Failure -> {
+                    val hintName = chainEntry.stringCI("NAME", "TITLE", "LABEL")
+                        ?.let { stripWowColorCodes(resolveLocaleKeyIfPresent(it, localeStrings)) }
+                        ?: localeStrings["C_$chainId"]?.let { stripWowColorCodes(it) }
+                        ?: "Chain $chainId"
+                    skippedEntries += SkippedChainEntry(
+                        chainId = chainId,
+                        chainLabel = hintName,
+                        category = categorizeSkipReason(parsed.reason),
+                        reason = parsed.reason
+                    )
+                }
             }
         }
 
         if (validChains.isEmpty()) {
-            val firstError = skippedReasons.firstOrNull()?.second
+            val firstError = skippedEntries.firstOrNull()?.reason
                 ?: "AttuneData.lua does not contain any supported attunement chains."
             return ParseOutcome.Failure(firstError)
         }
 
+        val skippedBreakdown = skippedEntries
+            .groupBy { it.category }
+            .map { (category, entries) ->
+                AttuneSkipReasonBucket(
+                    reasonLabel = category,
+                    count = entries.size,
+                    sampleChains = entries.map { it.chainLabel }.distinct().take(4)
+                )
+            }
+            .sortedWith(compareByDescending<AttuneSkipReasonBucket> { it.count }.thenBy { it.reasonLabel })
+
         val parseWarnings = mutableListOf<String>()
-        if (skippedReasons.isNotEmpty()) {
-            parseWarnings += "Skipped ${skippedReasons.size} unsupported chain${if (skippedReasons.size == 1) "" else "s"} from AttuneData.lua."
+        if (skippedEntries.isNotEmpty()) {
+            val topSummary = skippedBreakdown.take(3).joinToString(" · ") { "${it.reasonLabel}: ${it.count}" }
+            val extraBuckets = if (skippedBreakdown.size > 3) " · +${skippedBreakdown.size - 3} more" else ""
+            parseWarnings += "Skipped ${skippedEntries.size} unsupported chain${if (skippedEntries.size == 1) "" else "s"} from AttuneData.lua ($topSummary$extraBuckets)."
         }
-        return ParseOutcome.Ok(ParsedChainsBundle(chains = validChains, warnings = parseWarnings))
+        return ParseOutcome.Ok(
+            ParsedChainsBundle(
+                chains = validChains,
+                warnings = parseWarnings,
+                skippedBreakdown = skippedBreakdown
+            )
+        )
+    }
+
+    private data class SkippedChainEntry(
+        val chainId: String,
+        val chainLabel: String,
+        val category: String,
+        val reason: String
+    )
+
+    private fun categorizeSkipReason(reason: String): String {
+        val kindMatch = Regex("""Unsupported step kind '([^']+)'""", RegexOption.IGNORE_CASE).find(reason)
+        if (kindMatch != null) {
+            return "Unsupported step kind '${kindMatch.groupValues[1]}'"
+        }
+        val gateMatch = Regex("""Unsupported gating field '([^']+)'""", RegexOption.IGNORE_CASE).find(reason)
+        if (gateMatch != null) {
+            val field = gateMatch.groupValues[1].uppercase(Locale.ROOT)
+            return when (field) {
+                "REPUTATION", "REP", "FACTION_STANDING", "STANDING" -> "Reputation gating"
+                "PROFESSION", "SKILL" -> "Profession/skill gating"
+                "ACHIEVEMENT" -> "Achievement gating"
+                else -> "Unsupported gating field '${gateMatch.groupValues[1]}'"
+            }
+        }
+        return when {
+            reason.contains("unsupported OR prerequisite", ignoreCase = true) ||
+                reason.contains("unsupported prerequisite mode", ignoreCase = true) ->
+                "OR prerequisite branches"
+            reason.contains("missing its terminal End step", ignoreCase = true) ->
+                "Missing terminal End step"
+            reason.contains("No enabled steps found", ignoreCase = true) ||
+                reason.contains("contains no actionable steps", ignoreCase = true) ->
+                "No enabled steps"
+            reason.contains("unsupported class gate", ignoreCase = true) ->
+                "Unsupported class gate"
+            reason.contains("unsupported faction gate", ignoreCase = true) ->
+                "Unsupported faction gate"
+            reason.contains("missing a valid numeric", ignoreCase = true) ||
+                reason.contains("has invalid", ignoreCase = true) ||
+                reason.contains("out-of-range level", ignoreCase = true) ->
+                "Missing/invalid step reference ID"
+            reason.contains("unknown prerequisite", ignoreCase = true) ->
+                "Unknown prerequisite reference"
+            reason.contains("cycle", ignoreCase = true) ->
+                "Prerequisite cycle"
+            reason.contains("missing a display name", ignoreCase = true) ->
+                "Missing chain name"
+            else -> "Other unsupported schema"
+        }
     }
 
     private fun parseSingleChain(
@@ -1586,9 +1694,9 @@ object AttuneZipImporter {
             ?: return ParseOutcome.Failure(
                 "Chain $chainId declares an unsupported faction gate ('${chainEntry.stringCI("FACTION")}')."
             )
-        val chainClass = parseClassGate(chainEntry.stringCI("CLASS", "CLASSES", "CLASS_GATE"))
+        val chainClass = parseClassGate(chainEntry.getCI("CLASS", "CLASSES", "CLASS_GATE"))
             ?: return ParseOutcome.Failure(
-                "Chain $chainId declares an unsupported class gate ('${chainEntry.stringCI("CLASS", "CLASSES", "CLASS_GATE")}')."
+                "Chain $chainId declares an unsupported class gate ('${chainEntry.stringCI("CLASS", "CLASSES", "CLASS_GATE") ?: "table"}')."
             )
 
         // Collect steps either from nested `chainEntry.steps` or top-level `Attune_Data.steps`
@@ -1607,9 +1715,11 @@ object AttuneZipImporter {
 
         val parsedSteps = mutableListOf<ParsedRawStep>()
         val seenKeys = linkedSetOf<String>()
+        val disabledKeys = linkedSetOf<String>()
 
         for ((explicitKey, stepTbl) in rawStepEntries) {
             if (stepTbl.boolCI("DISABLED") == true || stepTbl.boolCI("ENABLED") == false) {
+                resolveStepKey(explicitKey, stepTbl, chainId)?.let { disabledKeys += it }
                 continue
             }
             validateNoUnsupportedGatingFields(stepTbl, "step ${explicitKey ?: "?"}")?.let { err ->
@@ -1642,22 +1752,26 @@ object AttuneZipImporter {
                 ?: return ParseOutcome.Failure(
                     "Step $stepKey declares an unsupported faction gate ('${stepTbl.stringCI("FACTION")}')."
                 )
-            val stepClass = parseClassGate(stepTbl.stringCI("CLASS", "CLASSES", "CLASS_GATE"))
+            val stepClass = parseClassGate(stepTbl.getCI("CLASS", "CLASSES", "CLASS_GATE"))
                 ?: return ParseOutcome.Failure(
-                    "Step $stepKey declares an unsupported class gate ('${stepTbl.stringCI("CLASS", "CLASSES", "CLASS_GATE")}')."
+                    "Step $stepKey declares an unsupported class gate ('${stepTbl.stringCI("CLASS", "CLASSES", "CLASS_GATE") ?: "table"}')."
                 )
-
-            val refOutcome = resolveReference(stepKind, stepTbl, stepKey)
-            val (refType, refId, explicitStepLevel) = when (refOutcome) {
-                is ParseOutcome.Failure -> return refOutcome
-                is ParseOutcome.Ok -> refOutcome.value
-            }
 
             val zoneName = resolveZoneName(stepTbl, lookups, localeStrings)
             val explicitText = stepTbl.stringCI("ACTION_TEXT", "DISPLAY_ACTION", "TEXT", "DESC", "SUMMARY")
                 ?.let { stripWowColorCodes(resolveLocaleKeyIfPresent(it, localeStrings)) }
             val explicitTitle = stepTbl.stringCI("TITLE", "QUEST_TITLE", "NAME", "LABEL")
                 ?.let { stripWowColorCodes(resolveLocaleKeyIfPresent(it, localeStrings)) }
+            val hasReadableFallback = !explicitTitle.isNullOrBlank() ||
+                !explicitText.isNullOrBlank() ||
+                !zoneName.isNullOrBlank()
+
+            val refOutcome = resolveReference(stepKind, stepTbl, stepKey, hasReadableFallback)
+            val (refType, refId, explicitStepLevel) = when (refOutcome) {
+                is ParseOutcome.Failure -> return refOutcome
+                is ParseOutcome.Ok -> refOutcome.value
+            }
+
             val giverHint = stepTbl.stringCI("GIVER_HINT", "GIVER")
                 ?.let { stripWowColorCodes(resolveLocaleKeyIfPresent(it, localeStrings)) }
                 ?: (if (refType == AttuneStepRefType.QUEST && refId != null) questGiverHints[refId] else null)
@@ -1683,7 +1797,8 @@ object AttuneZipImporter {
                 questId = questId,
                 explicitLevel = explicitStepLevel,
                 factionGate = stepFaction.faction,
-                classGate = stepClass.wowClass,
+                classGate = stepClass.singleClass,
+                allowedClasses = stepClass.allowedClasses,
                 questTitle = questTitle,
                 actionSummary = actionSummary,
                 zoneName = zoneName,
@@ -1691,25 +1806,27 @@ object AttuneZipImporter {
             )
         }
 
-        // Validate terminal step, prerequisite references, and acyclicity
+        // Validate terminal step(s), prerequisite references, and acyclicity
         val terminalSteps = parsedSteps.filter { it.stepKind == AttuneStepKind.END }
         if (terminalSteps.isEmpty()) {
             return ParseOutcome.Failure("Chain $chainId is missing its terminal End step.")
-        }
-        if (terminalSteps.size > 1) {
-            return ParseOutcome.Failure(
-                "Chain $chainId declares multiple terminal End steps (${terminalSteps.joinToString { it.stepKey }}), which Maru does not support."
-            )
         }
         val actionableSteps = parsedSteps.filter { it.stepKind != AttuneStepKind.END }
         if (actionableSteps.isEmpty()) {
             return ParseOutcome.Failure("Chain $chainId contains no actionable steps.")
         }
 
-        val stepByKey = parsedSteps.associateBy { it.stepKey }
-        val terminalKey = terminalSteps.single().stepKey
+        val normalizedSteps = if (disabledKeys.isEmpty()) {
+            parsedSteps
+        } else {
+            parsedSteps.map { step ->
+                step.copy(prereqs = step.prereqs.filterNot { it in disabledKeys })
+            }
+        }
+        val stepByKey = normalizedSteps.associateBy { it.stepKey }
+        val terminalKeys = terminalSteps.mapTo(mutableSetOf()) { it.stepKey }
 
-        for (step in parsedSteps) {
+        for (step in normalizedSteps) {
             for (prereq in step.prereqs) {
                 if (prereq == step.stepKey) {
                     return ParseOutcome.Failure("Step ${step.stepKey} cannot list itself as a prerequisite.")
@@ -1719,8 +1836,8 @@ object AttuneZipImporter {
                         "Step ${step.stepKey} references unknown prerequisite '$prereq' outside chain $chainId."
                     )
                 }
-                if (prereq == terminalKey) {
-                    return ParseOutcome.Failure("Step ${step.stepKey} cannot depend on terminal step $terminalKey.")
+                if (prereq in terminalKeys) {
+                    return ParseOutcome.Failure("Step ${step.stepKey} cannot depend on terminal step $prereq.")
                 }
             }
         }
@@ -1739,7 +1856,7 @@ object AttuneZipImporter {
             visitState[key] = 2
             return false
         }
-        for (step in parsedSteps) {
+        for (step in normalizedSteps) {
             if (hasCycle(step.stepKey)) {
                 return ParseOutcome.Failure("Chain $chainId contains a prerequisite cycle involving ${step.stepKey}.")
             }
@@ -1758,10 +1875,10 @@ object AttuneZipImporter {
         }
 
         val chainDeclaredMinLevel = chainEntry.intCI("MIN_LEVEL", "LEVEL", "REQ_LEVEL")
-        val firstLevelGate = parsedSteps.firstOrNull { it.stepKind == AttuneStepKind.LEVEL }?.explicitLevel
+        val firstLevelGate = normalizedSteps.firstOrNull { it.stepKind == AttuneStepKind.LEVEL }?.explicitLevel
         val chainMinLevel = maxOf(chainDeclaredMinLevel ?: 1, firstLevelGate ?: 1)
 
-        val finalSteps = parsedSteps.map { raw ->
+        val finalSteps = normalizedSteps.map { raw ->
             val stepMin = maxOf(effectiveMinLevel(raw.stepKey), if (raw.stepKind == AttuneStepKind.LEVEL) raw.explicitLevel ?: 1 else 1)
             AttuneStepDefinition(
                 stepKey = raw.stepKey,
@@ -1776,7 +1893,8 @@ object AttuneZipImporter {
                 refType = raw.refType,
                 refId = raw.refId,
                 zoneName = raw.zoneName,
-                classGate = raw.classGate
+                classGate = raw.classGate,
+                allowedClasses = raw.allowedClasses
             )
         }
 
@@ -1788,31 +1906,68 @@ object AttuneZipImporter {
                 factionGate = chainFaction.faction,
                 verifiedSource = "Attune Forever v$addonVersion (CurseForge ZIP)",
                 steps = finalSteps,
-                classGate = chainClass.wowClass
+                classGate = chainClass.singleClass,
+                allowedClasses = chainClass.allowedClasses
             )
         )
     }
 
     private data class FactionGateResult(val faction: WowFaction?)
-    private data class ClassGateResult(val wowClass: WowClass?)
+    private data class ClassGateResult(
+        val singleClass: WowClass?,
+        val allowedClasses: Set<WowClass> = emptySet()
+    )
 
     private fun parseFactionGate(raw: String?): FactionGateResult? {
         if (raw.isNullOrBlank()) return FactionGateResult(null)
         return when (raw.trim().lowercase(Locale.ROOT)) {
-            "both", "all", "neutral", "any", "0" -> FactionGateResult(null)
-            "horde" -> FactionGateResult(WowFaction.HORDE)
-            "alliance" -> FactionGateResult(WowFaction.ALLIANCE)
+            "both", "all", "neutral", "any", "none", "0" -> FactionGateResult(null)
+            "horde", "h" -> FactionGateResult(WowFaction.HORDE)
+            "alliance", "a" -> FactionGateResult(WowFaction.ALLIANCE)
             else -> null
         }
     }
 
-    private fun parseClassGate(raw: String?): ClassGateResult? {
-        if (raw.isNullOrBlank()) return ClassGateResult(null)
-        val trimmed = raw.trim()
-        val lower = trimmed.lowercase(Locale.ROOT)
-        if (lower in setOf("all", "any", "both", "none", "0")) return ClassGateResult(null)
-        val parsed = SavedVariablesIdentity.parseClassOrNull(trimmed) ?: return null
-        return ClassGateResult(parsed)
+    private fun parseClassGate(rawVal: LuaDataVal?): ClassGateResult? {
+        if (rawVal == null || rawVal is LuaDataVal.Nil) return ClassGateResult(null)
+        val tokens = when (rawVal) {
+            is LuaDataVal.Str -> {
+                val trimmed = rawVal.value.trim()
+                if (trimmed.isEmpty()) return ClassGateResult(null)
+                trimmed.split(',', ';', '|', '&').map { it.trim() }.filter { it.isNotEmpty() }
+            }
+            is LuaDataVal.Num -> {
+                if (rawVal.value == 0.0) return ClassGateResult(null)
+                return null
+            }
+            is LuaDataVal.Table -> buildList {
+                rawVal.arrayItems.forEach { item ->
+                    if (item is LuaDataVal.Str && item.value.isNotBlank()) add(item.value.trim())
+                }
+                rawVal.mapEntries.forEach { (k, v) ->
+                    when (v) {
+                        is LuaDataVal.Bool -> if (v.value && k.isNotBlank()) add(k.trim())
+                        is LuaDataVal.Str -> if (v.value.isNotBlank()) add(v.value.trim())
+                        else -> Unit
+                    }
+                }
+            }
+            else -> return null
+        }
+        if (tokens.isEmpty()) return ClassGateResult(null)
+        if (tokens.any { it.lowercase(Locale.ROOT) in setOf("all", "any", "both", "none", "0") }) {
+            return ClassGateResult(null)
+        }
+        val parsed = linkedSetOf<WowClass>()
+        for (token in tokens) {
+            val wowClass = SavedVariablesIdentity.parseClassOrNull(token) ?: return null
+            parsed += wowClass
+        }
+        return if (parsed.size == 1) {
+            ClassGateResult(singleClass = parsed.single(), allowedClasses = parsed)
+        } else {
+            ClassGateResult(singleClass = null, allowedClasses = parsed)
+        }
     }
 
     private fun validateNoUnsupportedGatingFields(tbl: LuaDataVal.Table, context: String): String? {
@@ -2009,25 +2164,30 @@ object AttuneZipImporter {
     private fun resolveReference(
         stepKind: AttuneStepKind,
         stepTbl: LuaDataVal.Table,
-        stepKey: String
+        stepKey: String,
+        hasReadableFallback: Boolean
     ): ParseOutcome<ResolvedRef> {
         val explicitMinLevel = stepTbl.intCI("MIN_LEVEL", "REQ_LEVEL")
         return when (stepKind) {
             AttuneStepKind.LEVEL -> {
                 val lvl = stepTbl.intCI("LEVEL", "ID_WOWHEAD", "TARGET", "REF", "REF_ID", "ID_REF", "VALUE", "VAL", "DATA")
                     ?: return ParseOutcome.Failure("Level step $stepKey is missing a valid numeric level target.")
-                if (lvl !in 1..70) {
+                if (lvl !in 1..80) {
                     return ParseOutcome.Failure("Level step $stepKey has out-of-range level '$lvl'.")
                 }
                 ParseOutcome.Ok(ResolvedRef(AttuneStepRefType.LEVEL, lvl, maxOf(lvl, explicitMinLevel ?: 1)))
             }
             AttuneStepKind.INTERACT, AttuneStepKind.KILL -> {
                 val npcId = stepTbl.intCI("NPC", "NPC_ID", "ID_WOWHEAD", "TARGET", "REF", "REF_ID", "ID_REF", "VALUE", "VAL", "DATA")
-                    ?: return ParseOutcome.Failure("${stepKind.displayName} step $stepKey is missing a valid numeric NPC ID.")
-                if (npcId <= 0) {
-                    return ParseOutcome.Failure("${stepKind.displayName} step $stepKey has invalid NPC ID '$npcId'.")
+                when {
+                    npcId != null && npcId > 0 -> ParseOutcome.Ok(ResolvedRef(AttuneStepRefType.NPC, npcId, explicitMinLevel))
+                    (npcId == null || npcId == 0) && hasReadableFallback ->
+                        ParseOutcome.Ok(ResolvedRef(AttuneStepRefType.NPC, null, explicitMinLevel))
+                    npcId != null ->
+                        ParseOutcome.Failure("${stepKind.displayName} step $stepKey has invalid NPC ID '$npcId'.")
+                    else ->
+                        ParseOutcome.Failure("${stepKind.displayName} step $stepKey is missing a valid numeric NPC ID.")
                 }
-                ParseOutcome.Ok(ResolvedRef(AttuneStepRefType.NPC, npcId, explicitMinLevel))
             }
             AttuneStepKind.QUEST, AttuneStepKind.PICK_UP, AttuneStepKind.TURN_IN -> {
                 val questId = stepTbl.intCI("QUEST", "QUEST_ID", "ID_WOWHEAD", "TARGET", "REF", "REF_ID", "ID_REF", "VALUE", "VAL", "DATA")
@@ -2039,19 +2199,34 @@ object AttuneZipImporter {
             }
             AttuneStepKind.CLICK -> {
                 val clickRef = stepTbl.intCI("CLICK", "CLICK_ID", "OBJECT", "OBJECT_ID", "ID_WOWHEAD", "TARGET", "REF", "REF_ID", "ID_REF", "VALUE", "VAL", "DATA")
-                    ?: return ParseOutcome.Failure("Click step $stepKey is missing a valid numeric reference ID.")
-                if (clickRef <= 0) {
-                    return ParseOutcome.Failure("Click step $stepKey has invalid reference ID '$clickRef'.")
+                when {
+                    clickRef != null && clickRef > 0 -> ParseOutcome.Ok(ResolvedRef(AttuneStepRefType.REFERENCE, clickRef, explicitMinLevel))
+                    (clickRef == null || clickRef == 0) && hasReadableFallback ->
+                        ParseOutcome.Ok(ResolvedRef(AttuneStepRefType.REFERENCE, null, explicitMinLevel))
+                    clickRef != null ->
+                        ParseOutcome.Failure("Click step $stepKey has invalid reference ID '$clickRef'.")
+                    else ->
+                        ParseOutcome.Failure("Click step $stepKey is missing a valid numeric reference ID.")
                 }
-                ParseOutcome.Ok(ResolvedRef(AttuneStepRefType.REFERENCE, clickRef, explicitMinLevel))
             }
             AttuneStepKind.ITEM -> {
                 val itemId = stepTbl.intCI("ITEM", "ITEM_ID", "ID_WOWHEAD", "TARGET", "REF", "REF_ID", "ID_REF", "VALUE", "VAL", "DATA")
-                    ?: return ParseOutcome.Failure("Item step $stepKey is missing a valid numeric item ID.")
-                if (itemId <= 0) {
-                    return ParseOutcome.Failure("Item step $stepKey has invalid item ID '$itemId'.")
+                when {
+                    itemId != null && itemId > 0 -> ParseOutcome.Ok(ResolvedRef(AttuneStepRefType.ITEM, itemId, explicitMinLevel))
+                    (itemId == null || itemId == 0) && hasReadableFallback ->
+                        ParseOutcome.Ok(ResolvedRef(AttuneStepRefType.ITEM, null, explicitMinLevel))
+                    itemId != null ->
+                        ParseOutcome.Failure("Item step $stepKey has invalid item ID '$itemId'.")
+                    else ->
+                        ParseOutcome.Failure("Item step $stepKey is missing a valid numeric item ID.")
                 }
-                ParseOutcome.Ok(ResolvedRef(AttuneStepRefType.ITEM, itemId, explicitMinLevel))
+            }
+            AttuneStepKind.TRAVEL, AttuneStepKind.ATTUNE, AttuneStepKind.OBJECTIVE -> {
+                val ref = stepTbl.intCI("ID_WOWHEAD", "TARGET", "REF", "REF_ID", "ID_REF", "VALUE", "VAL", "DATA", "ATTUNE_REF", "CHAIN_REF")
+                if (ref != null && ref < 0) {
+                    return ParseOutcome.Failure("${stepKind.displayName} step $stepKey has invalid reference ID '$ref'.")
+                }
+                ParseOutcome.Ok(ResolvedRef(AttuneStepRefType.REFERENCE, ref?.takeIf { it > 0 }, explicitMinLevel))
             }
             AttuneStepKind.END -> {
                 ParseOutcome.Ok(ResolvedRef(AttuneStepRefType.TERMINAL, null, explicitMinLevel))
@@ -2152,6 +2327,33 @@ object AttuneZipImporter {
                 val action = explicitText ?: "Obtain $itemName$inZone"
                 itemName to action
             }
+            AttuneStepKind.TRAVEL -> {
+                val destination = explicitTitle
+                    ?: zoneName?.takeIf { it.isNotBlank() }
+                    ?: refId?.let { lookups.zones[it] ?: localeStrings["Z_$it"] }
+                    ?: "Destination"
+                val action = explicitText ?: "Travel to $destination"
+                destination to action
+            }
+            AttuneStepKind.ATTUNE -> {
+                val targetChain = explicitTitle
+                    ?: refId?.let { localeStrings["C_$it"] }
+                    ?: "Prerequisite attunement"
+                val action = explicitText ?: "Complete $targetChain"
+                targetChain to action
+            }
+            AttuneStepKind.OBJECTIVE -> {
+                val label = explicitTitle
+                    ?: explicitText
+                    ?: zoneName?.takeIf { it.isNotBlank() }?.let { "Objective in $it" }
+                    ?: "Complete objective"
+                val action = explicitText ?: if (inZone.isNotEmpty() && !label.contains(zoneName.orEmpty(), ignoreCase = true)) {
+                    "$label$inZone"
+                } else {
+                    label
+                }
+                label to action
+            }
             AttuneStepKind.END -> {
                 val action = explicitText ?: "Chain complete"
                 val title = explicitTitle ?: action
@@ -2220,6 +2422,7 @@ object AttuneZipImporter {
         val explicitLevel: Int?,
         val factionGate: WowFaction?,
         val classGate: WowClass?,
+        val allowedClasses: Set<WowClass> = emptySet(),
         val questTitle: String,
         val actionSummary: String,
         val zoneName: String?,

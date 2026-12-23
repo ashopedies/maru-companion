@@ -125,6 +125,7 @@ data class PersonalLocalState(
     val journalatorStatsSnapshot: JournalatorStatsSnapshot? = null,
     val attuneSnapshot: AttuneSnapshot? = null,
     val attunePackage: AttuneDefinitionPackage? = null,
+    val skippedAttuneChainIds: Map<String, Set<String>> = emptyMap(),
     val marketRadar: MarketRadarPreferences = MarketRadarPreferences(),
     val watchedItems: List<WatchedItemRecord> = emptyList(),
     val poisePackage: PoiseWeightPackage? = null,
@@ -160,6 +161,9 @@ data class PersonalLocalState(
 
     fun ignoredFindsFor(characterId: String?): Set<Int> =
         characterId?.let { ignoredFindItemIds[it] }.orEmpty()
+
+    fun skippedAttuneChainsFor(characterId: String?): Set<String> =
+        characterId?.let { skippedAttuneChainIds[it] }.orEmpty()
 
     /**
      * Orders roster characters with the Main character first (far left), existing characters in
@@ -257,6 +261,9 @@ interface PersonalStore {
     fun saveJournalatorStatsSnapshot(snapshot: JournalatorStatsSnapshot?) {}
     fun saveAttuneSnapshot(snapshot: AttuneSnapshot?) {}
     fun saveAttunePackage(pkg: AttuneDefinitionPackage?) {}
+    fun skipAttuneChain(characterId: String, chainId: String) {}
+    fun unskipAttuneChain(characterId: String, chainId: String) {}
+    fun clearSkippedAttuneChains(characterId: String) {}
     fun updateMarketRadar(transform: (MarketRadarPreferences) -> MarketRadarPreferences) {}
     fun saveWatchedItem(record: WatchedItemRecord) {}
     fun removeWatchedItem(itemId: Int) {}
@@ -714,6 +721,36 @@ class InMemoryPersonalStore(
 
     override fun saveAttunePackage(pkg: AttuneDefinitionPackage?) {
         _state.update { cur -> cur.copy(attunePackage = pkg) }
+    }
+
+    override fun skipAttuneChain(characterId: String, chainId: String) {
+        val cleanChain = chainId.trim()
+        if (characterId.isBlank() || cleanChain.isEmpty()) return
+        val existing = _state.value.skippedAttuneChainIds[characterId].orEmpty()
+        _state.update { cur ->
+            cur.copy(skippedAttuneChainIds = cur.skippedAttuneChainIds + (characterId to (existing + cleanChain)))
+        }
+    }
+
+    override fun unskipAttuneChain(characterId: String, chainId: String) {
+        val cleanChain = chainId.trim()
+        if (characterId.isBlank() || cleanChain.isEmpty()) return
+        val next = _state.value.skippedAttuneChainIds[characterId].orEmpty() - cleanChain
+        _state.update { cur ->
+            val updated = if (next.isEmpty()) {
+                cur.skippedAttuneChainIds - characterId
+            } else {
+                cur.skippedAttuneChainIds + (characterId to next)
+            }
+            cur.copy(skippedAttuneChainIds = updated)
+        }
+    }
+
+    override fun clearSkippedAttuneChains(characterId: String) {
+        if (characterId.isBlank()) return
+        _state.update { cur ->
+            cur.copy(skippedAttuneChainIds = cur.skippedAttuneChainIds - characterId)
+        }
     }
 
     override fun updateMarketRadar(transform: (MarketRadarPreferences) -> MarketRadarPreferences) {
@@ -1217,6 +1254,11 @@ class SharedPreferencesPersonalStore(
                 editor.putString("$PREFIX_IGNORED_FINDS$charId", JSONArray(ids.sorted()).toString())
             }
         }
+        state.skippedAttuneChainIds.forEach { (charId, ids) ->
+            if (ids.isNotEmpty()) {
+                editor.putString("$PREFIX_SKIPPED_ATTUNE_CHAINS$charId", JSONArray(ids.sorted()).toString())
+            }
+        }
         state.followedGuilds.forEach { (key, record) ->
             editor.putString("$PREFIX_FOLLOWED_GUILD$key", encodeFollowedGuildRecord(record).toString())
         }
@@ -1358,6 +1400,47 @@ class SharedPreferencesPersonalStore(
             editor.putString(KEY_ATTUNE_PACKAGE, encodeAttunePackageJson(pkg))
         }
         editor.apply()
+    }
+
+    override fun skipAttuneChain(characterId: String, chainId: String) {
+        val cleanChain = chainId.trim()
+        if (characterId.isBlank() || cleanChain.isEmpty()) return
+        val next = _state.value.skippedAttuneChainIds[characterId].orEmpty() + cleanChain
+        _state.update { cur ->
+            cur.copy(skippedAttuneChainIds = cur.skippedAttuneChainIds + (characterId to next))
+        }
+        prefs.edit()
+            .putString("$PREFIX_SKIPPED_ATTUNE_CHAINS$characterId", JSONArray(next.sorted()).toString())
+            .apply()
+    }
+
+    override fun unskipAttuneChain(characterId: String, chainId: String) {
+        val cleanChain = chainId.trim()
+        if (characterId.isBlank() || cleanChain.isEmpty()) return
+        val next = _state.value.skippedAttuneChainIds[characterId].orEmpty() - cleanChain
+        _state.update { cur ->
+            val updated = if (next.isEmpty()) {
+                cur.skippedAttuneChainIds - characterId
+            } else {
+                cur.skippedAttuneChainIds + (characterId to next)
+            }
+            cur.copy(skippedAttuneChainIds = updated)
+        }
+        val editor = prefs.edit()
+        if (next.isEmpty()) {
+            editor.remove("$PREFIX_SKIPPED_ATTUNE_CHAINS$characterId")
+        } else {
+            editor.putString("$PREFIX_SKIPPED_ATTUNE_CHAINS$characterId", JSONArray(next.sorted()).toString())
+        }
+        editor.apply()
+    }
+
+    override fun clearSkippedAttuneChains(characterId: String) {
+        if (characterId.isBlank()) return
+        _state.update { cur ->
+            cur.copy(skippedAttuneChainIds = cur.skippedAttuneChainIds - characterId)
+        }
+        prefs.edit().remove("$PREFIX_SKIPPED_ATTUNE_CHAINS$characterId").apply()
     }
 
     override fun updateMarketRadar(transform: (MarketRadarPreferences) -> MarketRadarPreferences) {
@@ -1575,6 +1658,19 @@ class SharedPreferencesPersonalStore(
                 if (ids.isEmpty()) null else charId to ids
             }.toMap()
 
+        val skippedAttuneChains = prefs.all.entries
+            .filter { it.key.startsWith(PREFIX_SKIPPED_ATTUNE_CHAINS) }
+            .mapNotNull { entry ->
+                val raw = entry.value as? String ?: return@mapNotNull null
+                val charId = entry.key.removePrefix(PREFIX_SKIPPED_ATTUNE_CHAINS)
+                if (charId.isBlank()) return@mapNotNull null
+                val ids = runCatching {
+                    val arr = JSONArray(raw)
+                    (0 until arr.length()).mapNotNull { idx -> arr.optString(idx).trim().takeIf { it.isNotEmpty() } }.toSet()
+                }.getOrDefault(emptySet())
+                if (ids.isEmpty()) null else charId to ids
+            }.toMap()
+
         val followedGuilds = prefs.all.entries
             .filter { it.key.startsWith(PREFIX_FOLLOWED_GUILD) }
             .mapNotNull { entry ->
@@ -1727,6 +1823,7 @@ class SharedPreferencesPersonalStore(
             attunePackage = decodeAttunePackageJson(
                 prefs.getString(KEY_ATTUNE_PACKAGE, null)
             ),
+            skippedAttuneChainIds = skippedAttuneChains,
             marketRadar = resolvedRadar,
             watchedItems = resolvedWatched,
             poisePackage = decodePoisePackageJson(prefs.getString(KEY_POISE_PACKAGE, null)),
@@ -2639,6 +2736,7 @@ class SharedPreferencesPersonalStore(
         private const val PREFIX_ARMORY_PROFILE_V2 = "armory.profile.v2."
         private const val PREFIX_PLAY_INTENT = "play.intent."
         private const val PREFIX_IGNORED_FINDS = "campfire.ignored.finds."
+        private const val PREFIX_SKIPPED_ATTUNE_CHAINS = "campfire.skipped.attune."
         private const val PREFIX_FOLLOWED_GUILD = "guild.followed.v1."
         private const val PREFIX_GUILD_MEMBER_NOTE = "guild.member.note.v1."
         private const val PREFIX_GUILD_PAIRING = "guild.pairing.v1."
@@ -2794,6 +2892,15 @@ internal fun mergePersonalStateIdempotent(
         .associateWith { id ->
             (current.ignoredFindItemIds[id].orEmpty() + incoming.ignoredFindItemIds[id].orEmpty())
                 .filter { it > 0 }
+                .toSet()
+        }
+        .filterValues { it.isNotEmpty() }
+
+    val mergedSkippedAttuneChains = (current.skippedAttuneChainIds.keys + incoming.skippedAttuneChainIds.keys)
+        .associateWith { id ->
+            (current.skippedAttuneChainIds[id].orEmpty() + incoming.skippedAttuneChainIds[id].orEmpty())
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
                 .toSet()
         }
         .filterValues { it.isNotEmpty() }
@@ -3016,6 +3123,7 @@ internal fun mergePersonalStateIdempotent(
         characterOrder = mergedOrder,
         playIntents = mergedPlayIntents,
         ignoredFindItemIds = mergedIgnores,
+        skippedAttuneChainIds = mergedSkippedAttuneChains,
         followedGuilds = mergedGuilds,
         guildMemberPlanningNotes = mergedGuildNotes,
         guildPairings = mergedGuildPairings,
@@ -3989,6 +4097,7 @@ private fun encodeAttuneChainJson(chain: AttuneChainDefinition): JSONObject {
                 .put("giverHint", step.giverHint ?: JSONObject.NULL)
                 .put("factionGate", step.factionGate?.name ?: JSONObject.NULL)
                 .put("classGate", step.classGate?.name ?: JSONObject.NULL)
+                .put("allowedClasses", JSONArray(step.allowedClasses.map { it.name }))
                 .put("prerequisiteStepKeys", JSONArray(step.prerequisiteStepKeys))
                 .put("stepKind", step.stepKind?.name ?: JSONObject.NULL)
                 .put("refType", step.refType?.name ?: JSONObject.NULL)
@@ -4002,8 +4111,21 @@ private fun encodeAttuneChainJson(chain: AttuneChainDefinition): JSONObject {
         .put("minLevel", chain.minLevel)
         .put("factionGate", chain.factionGate?.name ?: JSONObject.NULL)
         .put("classGate", chain.classGate?.name ?: JSONObject.NULL)
+        .put("allowedClasses", JSONArray(chain.allowedClasses.map { it.name }))
         .put("verifiedSource", chain.verifiedSource)
         .put("steps", stepsArr)
+}
+
+private fun decodeWowClassSet(arr: JSONArray?): Set<WowClass> {
+    if (arr == null) return emptySet()
+    val out = linkedSetOf<WowClass>()
+    for (i in 0 until arr.length()) {
+        val token = arr.optString(i).trim()
+        if (token.isNotEmpty()) {
+            runCatching { WowClass.valueOf(token) }.getOrNull()?.let { out += it }
+        }
+    }
+    return out
 }
 
 private fun decodeAttuneChainJson(chainObj: JSONObject, addonVersion: String): AttuneChainDefinition? {
@@ -4014,6 +4136,7 @@ private fun decodeAttuneChainJson(chainObj: JSONObject, addonVersion: String): A
     else runCatching { WowFaction.valueOf(chainObj.optString("factionGate")) }.getOrNull()
     val chainClass = if (chainObj.isNull("classGate")) null
     else runCatching { WowClass.valueOf(chainObj.optString("classGate")) }.getOrNull()
+    val chainAllowedClasses = decodeWowClassSet(chainObj.optJSONArray("allowedClasses"))
     val stepsArr = chainObj.optJSONArray("steps") ?: JSONArray()
     val steps = buildList {
         for (i in 0 until stepsArr.length()) {
@@ -4033,6 +4156,7 @@ private fun decodeAttuneChainJson(chainObj: JSONObject, addonVersion: String): A
             else runCatching { WowFaction.valueOf(sObj.optString("factionGate")) }.getOrNull()
             val stepClass = if (sObj.isNull("classGate")) null
             else runCatching { WowClass.valueOf(sObj.optString("classGate")) }.getOrNull()
+            val stepAllowedClasses = decodeWowClassSet(sObj.optJSONArray("allowedClasses"))
             val stepKind = if (sObj.isNull("stepKind")) null
             else runCatching { AttuneStepKind.valueOf(sObj.optString("stepKind")) }.getOrNull()
             val refType = if (sObj.isNull("refType")) null
@@ -4057,7 +4181,8 @@ private fun decodeAttuneChainJson(chainObj: JSONObject, addonVersion: String): A
                     refType = refType,
                     refId = refId,
                     zoneName = zoneName,
-                    classGate = stepClass
+                    classGate = stepClass,
+                    allowedClasses = stepAllowedClasses
                 )
             )
         }
@@ -4070,7 +4195,8 @@ private fun decodeAttuneChainJson(chainObj: JSONObject, addonVersion: String): A
         factionGate = chainFaction,
         verifiedSource = chainObj.optString("verifiedSource", "Attune Forever v$addonVersion").trim(),
         steps = steps,
-        classGate = chainClass
+        classGate = chainClass,
+        allowedClasses = chainAllowedClasses
     )
 }
 
@@ -4078,6 +4204,15 @@ internal fun encodeAttunePackageJson(pkg: AttuneDefinitionPackage): String {
     val allChains = pkg.allChains
     val chainsArr = JSONArray()
     allChains.forEach { chainsArr.put(encodeAttuneChainJson(it)) }
+    val skippedArr = JSONArray()
+    pkg.skippedChainBreakdown.forEach { bucket ->
+        skippedArr.put(
+            JSONObject()
+                .put("reasonLabel", bucket.reasonLabel)
+                .put("count", bucket.count)
+                .put("sampleChains", JSONArray(bucket.sampleChains))
+        )
+    }
     return JSONObject()
         .put("addonVersion", pkg.addonVersion)
         .put("interfaceVersions", JSONArray(pkg.interfaceVersions))
@@ -4088,6 +4223,7 @@ internal fun encodeAttunePackageJson(pkg: AttuneDefinitionPackage): String {
         .put("chain", encodeAttuneChainJson(pkg.chain))
         .put("chains", chainsArr)
         .put("warnings", JSONArray(pkg.warnings))
+        .put("skippedChainBreakdown", skippedArr)
         .toString()
 }
 
@@ -4129,6 +4265,23 @@ internal fun decodeAttunePackageJson(raw: String?): AttuneDefinitionPackage? {
                 if (msg.isNotEmpty()) add(msg)
             }
         }
+        val skippedBreakdown = buildList {
+            val sArr = root.optJSONArray("skippedChainBreakdown") ?: JSONArray()
+            for (i in 0 until sArr.length()) {
+                val obj = sArr.optJSONObject(i) ?: continue
+                val label = obj.optString("reasonLabel").trim()
+                val count = obj.optInt("count", 0)
+                if (label.isEmpty() || count <= 0) continue
+                val samples = buildList {
+                    val sampleArr = obj.optJSONArray("sampleChains") ?: JSONArray()
+                    for (j in 0 until sampleArr.length()) {
+                        val s = sampleArr.optString(j).trim()
+                        if (s.isNotEmpty()) add(s)
+                    }
+                }
+                add(AttuneSkipReasonBucket(reasonLabel = label, count = count, sampleChains = samples))
+            }
+        }
         AttuneDefinitionPackage(
             addonVersion = addonVersion,
             interfaceVersions = interfaces,
@@ -4138,7 +4291,8 @@ internal fun decodeAttunePackageJson(raw: String?): AttuneDefinitionPackage? {
             contentHash = root.optString("contentHash", "").trim(),
             chain = primaryChain,
             chains = decodedChains,
-            warnings = warnings
+            warnings = warnings,
+            skippedChainBreakdown = skippedBreakdown
         )
     }.getOrNull()
 }
