@@ -1751,5 +1751,125 @@ class AttuneZipImportTest {
             .performScrollTo()
             .assertIsDisplayed()
     }
+
+    @Test
+    fun importer_ignoresSpacerSteps_relinksPrerequisites_andPreservesRepWarningOnlyForRepChains() {
+        val toc = """
+            ## Interface: 16001
+            ## Title: Attune
+            ## Version: 16001-52
+            ## SavedVariables: Attune_DB
+            Locales\enUS.lua
+            AttuneData.lua
+        """.trimIndent()
+        val enUs = """
+            AttuneLang = {}
+            AttuneLang["C_10"] = "Ragefire Chasm"
+            AttuneLang["C_20"] = "Wailing Caverns"
+            AttuneLang["C_900"] = "Naxxramas"
+        """.trimIndent()
+        val dataLua = """
+            Attune_Data = {
+                attunes = {
+                    {
+                        ID = 10,
+                        NAME = AttuneLang["C_10"],
+                        FACTION = "Horde",
+                        STEPS = {
+                            { ID = "10-5", ACTION = "Spacer", ID_WOWHEAD = 0, FOLLOWS = 0 },
+                            { ID = "10-10", ACTION = "Level", ID_WOWHEAD = 13, FOLLOWS = "5" },
+                            { ID = "10-15", ACTION = "Spacer", ID_WOWHEAD = 0, FOLLOWS = "10" },
+                            { ID = "10-20", ACTION = "Quest", ID_WOWHEAD = 5726, NAME = "Hidden Enemies", LOCATION = "Orgrimmar", FOLLOWS = "15" },
+                            { ID = "10-25", ACTION = "Spacer", ID_WOWHEAD = 0, FOLLOWS = "20" },
+                            { ID = "10-26", ACTION = "Spacer", ID_WOWHEAD = 0, FOLLOWS = "25" },
+                            { ID = "10-30", ACTION = "Kill", ID_WOWHEAD = 11520, NAME = "Taragaman the Hungerer", LOCATION = "Ragefire Chasm", FOLLOWS = "26" },
+                            { ACTION = "Spacer" },
+                            { ID = "10-90", ACTION = "End", ID_WOWHEAD = 0, FOLLOWS = "30" },
+                        },
+                    },
+                    {
+                        ID = 20,
+                        NAME = AttuneLang["C_20"],
+                        FACTION = "Both",
+                        STEPS = {
+                            { ID = "20-10", ACTION = "Level", ID_WOWHEAD = 15, FOLLOWS = 0 },
+                            { ID = "20-15", ACTION = "Spacer", ID_WOWHEAD = 0, FOLLOWS = 0 },
+                            { ID = "20-20", ACTION = "Interact", ID_WOWHEAD = 5768, NAME = "Naralex's Disciple", LOCATION = "The Barrens", FOLLOWS = "10&15" },
+                            { ID = "20-90", ACTION = "End", ID_WOWHEAD = 0, FOLLOWS = "20" },
+                        },
+                    },
+                    {
+                        ID = 900,
+                        NAME = AttuneLang["C_900"],
+                        FACTION = "Both",
+                        STEPS = {
+                            { ID = "900-10", ACTION = "Rep", ID_WOWHEAD = 529, NAME = "Argent Dawn Honored", FOLLOWS = 0 },
+                            { ID = "900-90", ACTION = "End", ID_WOWHEAD = 0, FOLLOWS = "10" },
+                        },
+                    },
+                },
+            }
+        """.trimIndent()
+
+        val zipBytes = buildZipBytes(
+            linkedMapOf(
+                "Attune/Attune.toc" to toc,
+                "Attune/Locales/enUS.lua" to enUs,
+                "Attune/AttuneData.lua" to dataLua
+            )
+        )
+        val result = AttuneZipImporter.importFromBytes(zipBytes, sourceFileName = "Attune-Forever-v16001-52.zip")
+        assertTrue("Expected import success, got $result", result is AttuneZipImportResult.Success)
+        val pkg = (result as AttuneZipImportResult.Success).pkg
+
+        // Both Spacer-bearing dungeon chains import cleanly; only Naxxramas ('Rep') is skipped.
+        assertEquals(2, pkg.chainCount)
+        assertEquals(listOf("10", "20"), pkg.allChains.map { it.chainId })
+        assertEquals(1, pkg.totalSkippedChainCount)
+        assertEquals(1, pkg.skippedChainBreakdown.size)
+        assertEquals("Unsupported step kind 'Rep'", pkg.skippedChainBreakdown.single().reasonLabel)
+        assertEquals(listOf("Naxxramas"), pkg.skippedChainBreakdown.single().sampleChains)
+
+        // Ragefire Chasm: all 5 Spacer entries omitted, real steps kept in order, prereqs relinked across spacers
+        val rfc = pkg.allChains.first { it.chainId == "10" }
+        assertEquals("Ragefire Chasm", rfc.chainName)
+        assertEquals(13, rfc.minLevel)
+        assertEquals(listOf("10-10", "10-20", "10-30", "10-90"), rfc.steps.map { it.stepKey })
+        val rfcByKey = rfc.steps.associateBy { it.stepKey }
+        assertTrue("Root spacer prereq 10-5 should be dropped cleanly", rfcByKey.getValue("10-10").prerequisiteStepKeys.isEmpty())
+        assertEquals("Prereq should relink across single spacer 10-15 -> 10-10", listOf("10-10"), rfcByKey.getValue("10-20").prerequisiteStepKeys)
+        assertEquals("Prereq should relink across chained spacers 10-26 -> 10-25 -> 10-20", listOf("10-20"), rfcByKey.getValue("10-30").prerequisiteStepKeys)
+        assertEquals(listOf("10-30"), rfcByKey.getValue("10-90").prerequisiteStepKeys)
+
+        // Wailing Caverns: standalone spacer prereq 20-15 dropped while preserving real prereq 20-10
+        val wc = pkg.allChains.first { it.chainId == "20" }
+        assertEquals(listOf("20-10", "20-20", "20-90"), wc.steps.map { it.stepKey })
+        assertEquals(listOf("20-10"), wc.steps.first { it.stepKey == "20-20" }.prerequisiteStepKeys)
+
+        // Lv 20 Alliance Priest (e.g. Wita Pargur) immediately receives Wailing Caverns as an eligible proposal
+        val lv20Priest = ForeverCharacter(
+            id = "priest_wita",
+            name = "Wita Pargur",
+            wowClass = WowClass.PRIEST,
+            spec = "Discipline",
+            level = 20,
+            averageItemLevel = 20,
+            region = WowRegion.EU,
+            ruleset = WowRuleset.Normal,
+            faction = WowFaction.ALLIANCE,
+            sourceType = CharacterSourceType.BLIZZARD_ARMORY
+        )
+        val eval = AttuneCampfirePlanner.evaluateAll(
+            snapshot = null,
+            character = lv20Priest,
+            chains = pkg.allChains,
+            nowMs = 1_700_003_600_000L
+        )
+        assertTrue("Expected VerifiedStepAvailable for Lv 20 Priest, got $eval", eval is AttuneCampfireEvaluation.VerifiedStepAvailable)
+        val available = eval as AttuneCampfireEvaluation.VerifiedStepAvailable
+        assertEquals("20", available.chain.chainId)
+        assertEquals("20-20", available.nextStep.stepKey)
+    }
 }
+
 

@@ -1716,12 +1716,26 @@ object AttuneZipImporter {
         val parsedSteps = mutableListOf<ParsedRawStep>()
         val seenKeys = linkedSetOf<String>()
         val disabledKeys = linkedSetOf<String>()
+        val spacerPrereqsByKey = linkedMapOf<String, List<String>>()
 
         for ((explicitKey, stepTbl) in rawStepEntries) {
             if (stepTbl.boolCI("DISABLED") == true || stepTbl.boolCI("ENABLED") == false) {
                 resolveStepKey(explicitKey, stepTbl, chainId)?.let { disabledKeys += it }
                 continue
             }
+
+            val rawKind = stepTbl.stringCI("ACTION", "TYPE", "KIND", "STEP_KIND")
+            if (isVisualSpacerStepKind(rawKind)) {
+                val spacerKey = resolveStepKey(explicitKey, stepTbl, chainId)
+                if (spacerKey != null && spacerKey.startsWith("$chainId-") && spacerKey.substringAfter('-').isNotBlank()) {
+                    val spacerPrereqs = (parsePrerequisites(stepTbl, spacerKey, chainId) as? ParseOutcome.Ok)
+                        ?.value
+                        .orEmpty()
+                    spacerPrereqsByKey[spacerKey] = spacerPrereqs
+                }
+                continue
+            }
+
             validateNoUnsupportedGatingFields(stepTbl, "step ${explicitKey ?: "?"}")?.let { err ->
                 return ParseOutcome.Failure(err)
             }
@@ -1735,8 +1749,9 @@ object AttuneZipImporter {
                 return ParseOutcome.Failure("Duplicate step identifier '$stepKey' in chain $chainId.")
             }
 
-            val rawKind = stepTbl.stringCI("ACTION", "TYPE", "KIND", "STEP_KIND")
-                ?: return ParseOutcome.Failure("Step $stepKey is missing its step kind (ACTION / TYPE).")
+            if (rawKind == null) {
+                return ParseOutcome.Failure("Step $stepKey is missing its step kind (ACTION / TYPE).")
+            }
             val stepKind = AttuneStepKind.parseOrNull(rawKind)
                 ?: return ParseOutcome.Failure(
                     "Unsupported step kind '$rawKind' on step $stepKey. Maru cannot evaluate this update safely and kept your working definitions."
@@ -1816,11 +1831,29 @@ object AttuneZipImporter {
             return ParseOutcome.Failure("Chain $chainId contains no actionable steps.")
         }
 
-        val normalizedSteps = if (disabledKeys.isEmpty()) {
+        fun resolveVisiblePrereqs(ownerKey: String, rawPrereqs: List<String>): List<String> {
+            if (disabledKeys.isEmpty() && spacerPrereqsByKey.isEmpty()) return rawPrereqs
+            val resolved = linkedSetOf<String>()
+            val visited = mutableSetOf(ownerKey)
+            fun collect(keys: List<String>) {
+                for (key in keys) {
+                    if (!visited.add(key)) continue
+                    when {
+                        key in disabledKeys -> Unit
+                        key in spacerPrereqsByKey -> collect(spacerPrereqsByKey.getValue(key))
+                        else -> resolved += key
+                    }
+                }
+            }
+            collect(rawPrereqs)
+            return resolved.toList()
+        }
+
+        val normalizedSteps = if (disabledKeys.isEmpty() && spacerPrereqsByKey.isEmpty()) {
             parsedSteps
         } else {
             parsedSteps.map { step ->
-                step.copy(prereqs = step.prereqs.filterNot { it in disabledKeys })
+                step.copy(prereqs = resolveVisiblePrereqs(step.stepKey, step.prereqs))
             }
         }
         val stepByKey = normalizedSteps.associateBy { it.stepKey }
@@ -1923,6 +1956,13 @@ object AttuneZipImporter {
                 allowedClasses = chainClass.allowedClasses
             )
         )
+    }
+
+    private fun isVisualSpacerStepKind(raw: String?): Boolean {
+        val normalized = raw?.trim()?.lowercase(Locale.ROOT)?.replace("_", " ")
+            ?.replace(Regex("""\s+"""), " ")
+            ?: return false
+        return normalized in setOf("spacer", "space", "separator", "divider", "blank", "empty", "gap")
     }
 
     private data class FactionGateResult(val faction: WowFaction?)
