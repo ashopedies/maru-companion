@@ -1873,7 +1873,7 @@ class AttuneCampfireTest {
             brdMcAttune,
             cityOfDalaran
         ) + highLevelChains
-        assertEquals(18, allSeededChains.size)
+        assertEquals(19, allSeededChains.size)
 
         val pkg = AttuneDefinitionPackage(
             addonVersion = "16001-52",
@@ -1925,8 +1925,8 @@ class AttuneCampfireTest {
         assertTrue(evaluation is AttuneCampfireEvaluation.VerifiedStepAvailable)
         val verified = evaluation as AttuneCampfireEvaluation.VerifiedStepAvailable
 
-        // 18 seeded chains -> 1 exact duplicate ("120_dup") dropped -> 17 unique chains
-        assertEquals(17, verified.allEligibleChains.size)
+        // 19 seeded chains -> 1 exact duplicate ("120_dup") dropped -> 18 unique chains
+        assertEquals(18, verified.allEligibleChains.size)
         assertFalse(verified.allEligibleChains.any { it.chain.chainId == "120_dup" })
 
         // City of Dalaran (17/18) ranks #1
@@ -1951,7 +1951,7 @@ class AttuneCampfireTest {
         assertEquals("Blackrock Depths (Key)", labels["120"])
         assertEquals("Blackrock Depths (MC Attune)", labels["125"])
 
-        // 2. Compose UI check: single compact horizontal switcher + More (12) + picker sheet selection
+        // 2. Compose UI check: single compact horizontal switcher + More (13) + picker sheet selection
         composeRule.setContent {
             MaruTheme(darkTheme = true, activeClass = drugFreeyth.wowClass, useClassColor = false) {
                 CampfireScreen(
@@ -1994,16 +1994,16 @@ class AttuneCampfireTest {
             .assertIsDisplayed()
             .assertTextContains("Return to Archmage Cedric", substring = true)
 
-        // Inline chips are capped at 5 + "More (12)" chip
+        // Inline chips are capped at 5 + "More (13)" chip
         composeRule.onNodeWithTag("campfire_attune_chain_switcher")
             .performScrollToNode(hasTestTag("campfire_attune_more_chains_btn"))
         composeRule.onNodeWithTag("campfire_attune_more_chains_btn")
             .assertIsDisplayed()
-            .assertTextContains("More (12)")
+            .assertTextContains("More (13)")
             .performClick()
         composeRule.waitForIdle()
 
-        // Picker sheet shows all 17 deduplicated chains with disambiguated Blackrock Depths labels
+        // Picker sheet shows all 18 deduplicated chains with disambiguated Blackrock Depths labels
         composeRule.onNodeWithTag("campfire_attune_chain_picker_sheet").assertIsDisplayed()
         composeRule.onNodeWithTag("campfire_attune_picker_list")
             .performScrollToNode(hasTestTag("campfire_attune_picker_row_120"))
