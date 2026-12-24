@@ -59,7 +59,6 @@ import com.example.data.AttuneStepKind
 import com.example.data.AttuneStepState
 import com.example.data.EvaluatedAttuneStep
 import com.example.ui.theme.maruColors
-import com.example.ui.theme.maruTabularFontFamily
 
 /**
  * Compact Attune card for Campfire.
@@ -446,9 +445,7 @@ fun CampfireAttuneCard(
                             } else {
                                 "Lv ${current.chain.minLevel}+ · ${current.totalCount} steps"
                             },
-                            style = MaterialTheme.typography.labelSmall.copy(
-                                fontFamily = maruTabularFontFamily()
-                            ),
+                            style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.maruColors.mutedText,
                             maxLines = 1,
                             softWrap = false,
@@ -745,9 +742,7 @@ private fun CampfireAttuneChainPickerSheet(
                                 )
                                 Text(
                                     text = meta,
-                                    style = MaterialTheme.typography.labelSmall.copy(
-                                        fontFamily = maruTabularFontFamily()
-                                    ),
+                                    style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.maruColors.mutedText,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
