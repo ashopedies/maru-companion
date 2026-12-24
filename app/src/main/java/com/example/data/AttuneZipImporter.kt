@@ -1814,6 +1814,12 @@ object AttuneZipImporter {
                 localeStrings = localeStrings
             )
 
+            val stepCeilingLevel = listOfNotNull(
+                explicitStepLevel,
+                stepTbl.intCI("MAX_LEVEL", "LEVEL_MAX", "MAX_LVL", "RECOMMENDED_LEVEL", "REC_LEVEL"),
+                if (stepKind != AttuneStepKind.LEVEL) stepTbl.intCI("LEVEL", "LVL") else null
+            ).filter { it in 1..80 }.maxOrNull()
+
             val questId = if (refType == AttuneStepRefType.QUEST) refId else null
             parsedSteps += ParsedRawStep(
                 stepKey = stepKey,
@@ -1823,6 +1829,7 @@ object AttuneZipImporter {
                 refId = refId,
                 questId = questId,
                 explicitLevel = explicitStepLevel,
+                ceilingLevel = stepCeilingLevel,
                 factionGate = stepFaction.faction,
                 classGate = stepClass.singleClass,
                 allowedClasses = stepClass.allowedClasses,
@@ -1921,8 +1928,16 @@ object AttuneZipImporter {
             return resolved
         }
 
-        val explicitMinLevel = chainEntry.intCI("MIN_LEVEL", "REQ_LEVEL")
-        val fallbackLevel = chainEntry.intCI("LEVEL")
+        val parsedRange = parseLevelRange(chainEntry.stringCI("LEVEL", "LVL", "LEVEL_RANGE"))
+        val explicitMinLevel = chainEntry.intCI("MIN_LEVEL", "REQ_LEVEL", "LEVEL_MIN", "MIN_LVL", "REQ_LVL")
+            ?: parsedRange?.first
+        val explicitMaxLevel = listOfNotNull(
+            chainEntry.intCI("MAX_LEVEL", "LEVEL_MAX", "MAX_LVL"),
+            chainEntry.intCI("RECOMMENDED_LEVEL", "REC_LEVEL", "SUGGESTED_LEVEL"),
+            parsedRange?.second
+        ).filter { it in 1..80 }.maxOrNull()
+        val fallbackLevel = chainEntry.intCI("LEVEL", "LVL")?.takeIf { it in 1..80 }
+            ?: parsedRange?.first
         val rootLevelGate = normalizedSteps.firstOrNull {
             it.stepKind == AttuneStepKind.LEVEL &&
                 it.prereqs.isEmpty() &&
@@ -1947,6 +1962,19 @@ object AttuneZipImporter {
             fallbackLevel != null -> fallbackLevel
             else -> 1
         }
+        val highestStepLevel = normalizedSteps
+            .filter { it.stepKind != AttuneStepKind.END }
+            .mapNotNull { it.ceilingLevel ?: it.explicitLevel }
+            .filter { it in 2..80 }
+            .maxOrNull()
+        val chainMaxLevel = listOfNotNull(
+            explicitMaxLevel,
+            highestStepLevel,
+            chainMinLevel.takeIf { it > 1 }
+        ).maxOrNull()
+        val groupName = chainEntry.stringCI("GROUP", "CATEGORY", "SUBCATEGORY", "INSTANCE_TYPE")
+            ?.let { stripWowColorCodes(resolveLocaleKeyIfPresent(it, localeStrings)) }
+            ?.takeIf { it.isNotBlank() }
 
         val finalSteps = normalizedSteps.map { raw ->
             val stepMin = maxOf(effectiveMinLevel(raw.stepKey), if (raw.stepKind == AttuneStepKind.LEVEL) raw.explicitLevel ?: 1 else 1)
@@ -1977,9 +2005,26 @@ object AttuneZipImporter {
                 verifiedSource = "Attune Forever v$addonVersion (CurseForge ZIP)",
                 steps = finalSteps,
                 classGate = chainClass.singleClass,
-                allowedClasses = chainClass.allowedClasses
+                allowedClasses = chainClass.allowedClasses,
+                maxLevel = chainMaxLevel,
+                groupName = groupName
             )
         )
+    }
+
+    private fun parseLevelRange(raw: String?): Pair<Int, Int>? {
+        val text = raw?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        val rangeMatch = Regex("""(\d{1,2})\s*[-–—]\s*(\d{1,2})""").find(text)
+        if (rangeMatch != null) {
+            val lo = rangeMatch.groupValues[1].toIntOrNull()
+            val hi = rangeMatch.groupValues[2].toIntOrNull()
+            if (lo != null && hi != null && lo in 1..80 && hi in 1..80) {
+                return minOf(lo, hi) to maxOf(lo, hi)
+            }
+        }
+        val singleMatch = Regex("""^(\d{1,2})\+?$""").matchEntire(text)
+        val single = singleMatch?.groupValues?.get(1)?.toIntOrNull()
+        return if (single != null && single in 1..80) single to single else null
     }
 
     private fun isVisualSpacerStepKind(raw: String?): Boolean {
@@ -2244,7 +2289,7 @@ object AttuneZipImporter {
         stepKey: String,
         hasReadableFallback: Boolean
     ): ParseOutcome<ResolvedRef> {
-        val explicitMinLevel = stepTbl.intCI("MIN_LEVEL", "REQ_LEVEL")
+        val explicitMinLevel = stepTbl.intCI("MIN_LEVEL", "REQ_LEVEL", "LEVEL_MIN", "MIN_LVL", "REQ_LVL")
         return when (stepKind) {
             AttuneStepKind.LEVEL -> {
                 val lvl = stepTbl.intCI("LEVEL", "ID_WOWHEAD", "TARGET", "REF", "REF_ID", "ID_REF", "VALUE", "VAL", "DATA")
@@ -2497,6 +2542,7 @@ object AttuneZipImporter {
         val refId: Int?,
         val questId: Int?,
         val explicitLevel: Int?,
+        val ceilingLevel: Int? = null,
         val factionGate: WowFaction?,
         val classGate: WowClass?,
         val allowedClasses: Set<WowClass> = emptySet(),

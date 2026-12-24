@@ -44,12 +44,28 @@ data class AttuneChainDefinition(
     val verifiedSource: String,
     val steps: List<AttuneStepDefinition>,
     val classGate: WowClass? = null,
-    val allowedClasses: Set<WowClass> = emptySet()
+    val allowedClasses: Set<WowClass> = emptySet(),
+    val maxLevel: Int? = null,
+    val groupName: String? = null
 ) {
     fun matchesClass(wowClass: WowClass): Boolean =
         (classGate == null || classGate == wowClass) &&
             (allowedClasses.isEmpty() || wowClass in allowedClasses)
 }
+
+/**
+ * Per-chain diagnostic snapshot returned by [AttuneCampfirePlanner.diagnoseAll] to inspect exact
+ * included vs. excluded chains, resolved level ranges, and grey-XP/completion decisions.
+ */
+data class AttuneChainDiagnostic(
+    val chainId: String,
+    val chainName: String,
+    val effectiveMinLevel: Int,
+    val effectiveMaxLevel: Int,
+    val isDungeonChain: Boolean,
+    val included: Boolean,
+    val reason: String
+)
 
 /**
  * Registry of verified Forever Attune definitions bundled in Maru.
@@ -521,6 +537,101 @@ object AttuneCampfirePlanner {
         )
     }
 
+    /**
+     * Evaluates every chain in [chains] for [character] and returns a structured diagnostic list
+     * showing each chain's resolved level range (`effectiveMinLevel..effectiveMaxLevel`), whether
+     * it was included or excluded, and the exact reason.
+     */
+    fun diagnoseAll(
+        snapshot: AttuneSnapshot?,
+        character: ForeverCharacter,
+        chains: List<AttuneChainDefinition>,
+        nowMs: Long,
+        staleThresholdMs: Long = DEFAULT_STALE_SURVEY_THRESHOLD_MS,
+        locallySkippedChainIds: Set<String> = emptySet()
+    ): List<AttuneChainDiagnostic> {
+        val uniqueChains = chains.distinctBy { it.chainId.trim() }
+        val normalizedLocallySkipped = locallySkippedChainIds
+            .mapNotNull { it.trim().takeIf(String::isNotEmpty) }
+            .toSet()
+
+        val matchedRecord = if (snapshot != null && snapshot.hasUsableData) {
+            (matchCharacter(snapshot, character) as? AttuneCharacterMatch.Matched)?.record
+        } else {
+            null
+        }
+        val surveyMs = matchedRecord?.let { surveyEpochMs(it) }
+        val surveyAgeLabel = matchedRecord?.let { formatSurveyAge(it, nowMs) } ?: "No Attune.lua progress synced yet"
+        val stale = matchedRecord?.let { isSurveyStale(it, nowMs, staleThresholdMs) } ?: false
+        val effectiveLevel = if (matchedRecord != null) {
+            character.level.takeIf { it > 0 } ?: matchedRecord.level.coerceAtLeast(1)
+        } else {
+            character.level.coerceAtLeast(1)
+        }
+        val greyCutoff = greyXpThresholdLevel(effectiveLevel)
+
+        return uniqueChains.map { chain ->
+            val applicableActionable = chain.steps.filter { step ->
+                step.stepKind != AttuneStepKind.END &&
+                    (step.factionGate == null || step.factionGate == character.faction) &&
+                    step.matchesClass(character.wowClass)
+            }
+            val levelInfo = resolveChainLevelInfo(chain, applicableActionable)
+            if (chain.chainId.trim() in normalizedLocallySkipped) {
+                return@map AttuneChainDiagnostic(
+                    chainId = chain.chainId,
+                    chainName = chain.chainName,
+                    effectiveMinLevel = levelInfo.effectiveMinLevel,
+                    effectiveMaxLevel = levelInfo.effectiveMaxLevel,
+                    isDungeonChain = levelInfo.isDungeonChain,
+                    included = false,
+                    reason = "Locally skipped"
+                )
+            }
+            val eval = if (matchedRecord != null) {
+                evaluateSingleChainForSyncedRecord(
+                    record = matchedRecord,
+                    character = character,
+                    chainDefinition = chain,
+                    surveyAgeLabel = surveyAgeLabel,
+                    surveyMs = surveyMs,
+                    stale = stale
+                )
+            } else {
+                evaluateSingleChainUnsynced(
+                    character = character,
+                    effectiveLevel = effectiveLevel,
+                    chainDefinition = chain
+                )
+            }
+            val included = eval is AttuneCampfireEvaluation.VerifiedStepAvailable &&
+                !(eval.totalCount > 0 && eval.completedCount >= eval.totalCount)
+            val reason = when (eval) {
+                is AttuneCampfireEvaluation.VerifiedStepAvailable ->
+                    if (included) "Included (Lv ${levelInfo.effectiveMinLevel}..${levelInfo.effectiveMaxLevel}, next: ${eval.nextStep.questTitle})"
+                    else "Completed (${eval.completedCount}/${eval.totalCount})"
+                is AttuneCampfireEvaluation.OutLeveled ->
+                    "Grey-XP (Lv ${levelInfo.effectiveMinLevel}..${levelInfo.effectiveMaxLevel} <= cutoff $greyCutoff for Lv $effectiveLevel)"
+                is AttuneCampfireEvaluation.Completed -> "Completed"
+                is AttuneCampfireEvaluation.UnderLeveled ->
+                    "Under-leveled (requires Lv ${eval.requiredLevel}, hero Lv ${eval.characterLevel})"
+                is AttuneCampfireEvaluation.Skipped -> "Skipped in Attune.lua"
+                is AttuneCampfireEvaluation.FactionMismatch -> "Faction mismatch"
+                is AttuneCampfireEvaluation.NoVerifiedReadyStep -> eval.reason
+                else -> eval::class.simpleName ?: "Excluded"
+            }
+            AttuneChainDiagnostic(
+                chainId = chain.chainId,
+                chainName = chain.chainName,
+                effectiveMinLevel = levelInfo.effectiveMinLevel,
+                effectiveMaxLevel = levelInfo.effectiveMaxLevel,
+                isDungeonChain = levelInfo.isDungeonChain,
+                included = included,
+                reason = reason
+            )
+        }
+    }
+
     private fun evaluateSingleChainForSyncedRecord(
         record: AttuneToonRecord,
         character: ForeverCharacter,
@@ -577,10 +688,11 @@ object AttuneCampfirePlanner {
         }
 
         val effectiveLevel = character.level.takeIf { it > 0 } ?: record.level
-        if (effectiveLevel < chainDefinition.minLevel) {
+        val levelInfo = resolveChainLevelInfo(chainDefinition, actionableSteps)
+        if (effectiveLevel < levelInfo.effectiveMinLevel) {
             return AttuneCampfireEvaluation.UnderLeveled(
                 chainName = chainDefinition.chainName,
-                requiredLevel = chainDefinition.minLevel,
+                requiredLevel = levelInfo.effectiveMinLevel,
                 characterLevel = effectiveLevel
             )
         }
@@ -614,18 +726,15 @@ object AttuneCampfirePlanner {
             return AttuneCampfireEvaluation.Completed(chainDefinition.chainName)
         }
 
-        // Exclude grey-XP / out-leveled chains consistently across the selector pool. Known Classic
-        // leveling dungeons (e.g. Wailing Caverns, The Temple of Atal'Hakkar) are excluded once
-        // out-leveled even when old leveling quests remain in `Attune.lua`'s `done` table, while
-        // explicitly active near-completion non-dungeon chains (e.g. City of Dalaran 17/18 done)
-        // stay visible so the player can finish them.
-        val levelInfo = resolveChainLevelInfo(chainDefinition, actionableSteps)
-        if (isChainGreyXp(levelInfo.effectiveLevel, effectiveLevel) &&
+        // Enforce strict grey-XP ceiling filtering across the selector pool. Pre-endgame leveling
+        // dungeons (whether Classic or Forever, and even with partial old quest progress in
+        // `Attune.lua`) are always excluded once their effective ceiling is grey-XP for the hero.
+        if (isChainGreyXp(levelInfo.effectiveMaxLevel, effectiveLevel) &&
             !shouldPreserveInProgressGreyXpChain(levelInfo, actionableSteps, record)
         ) {
             return AttuneCampfireEvaluation.OutLeveled(
                 chainName = chainDefinition.chainName,
-                chainLevel = levelInfo.effectiveLevel,
+                chainLevel = levelInfo.effectiveMaxLevel,
                 characterLevel = effectiveLevel
             )
         }
@@ -726,19 +835,19 @@ object AttuneCampfirePlanner {
             )
         }
 
-        if (effectiveLevel < chainDefinition.minLevel) {
+        val levelInfo = resolveChainLevelInfo(chainDefinition, actionableSteps)
+        if (effectiveLevel < levelInfo.effectiveMinLevel) {
             return AttuneCampfireEvaluation.UnderLeveled(
                 chainName = chainDefinition.chainName,
-                requiredLevel = chainDefinition.minLevel,
+                requiredLevel = levelInfo.effectiveMinLevel,
                 characterLevel = effectiveLevel
             )
         }
 
-        val levelInfo = resolveChainLevelInfo(chainDefinition, actionableSteps)
-        if (isChainGreyXp(levelInfo.effectiveLevel, effectiveLevel)) {
+        if (isChainGreyXp(levelInfo.effectiveMaxLevel, effectiveLevel)) {
             return AttuneCampfireEvaluation.OutLeveled(
                 chainName = chainDefinition.chainName,
-                chainLevel = levelInfo.effectiveLevel,
+                chainLevel = levelInfo.effectiveMaxLevel,
                 characterLevel = effectiveLevel
             )
         }
@@ -850,40 +959,89 @@ object AttuneCampfirePlanner {
     private const val ACTIVE_GREY_XP_NEAR_COMPLETE_RATIO: Double = 0.75
 
     /**
-     * Known pre-endgame Classic leveling dungeons and their representative level brackets (all
-     * strictly below [DEFAULT_ENDGAME_MIN_LEVEL] = 48). Used to:
-     * 1. Classify chains whose `AttuneData.lua` entry lacks numeric level metadata (`minLevel <= 1`),
-     * 2. Anchor pre-endgame dungeons like The Temple of Atal'Hakkar even if a late quest step has a
-     *    higher level, and
-     * 3. Prevent stale partial leveling quests in `Attune.lua` from resurrecting out-leveled
-     *    dungeons on high-level characters.
+     * Verified pre-endgame Classic & Forever leveling dungeon ranges (`minLevel..maxLevel` ceiling),
+     * all strictly below [DEFAULT_ENDGAME_MIN_LEVEL] = 48.
+     *
+     * Using each dungeon's realistic XP ceiling (e.g. Ragefire Chasm `13..18`, Wailing Caverns
+     * `15..24`, The Temple of Atal'Hakkar `45..47`):
+     * - Keeps leveling dungeons eligible at their intended brackets (e.g. RFC & WC for a Lv 20 hero
+     *   whose grey cutoff is 13; Scarlet Monastery `28..42` for a Lv 35 hero whose cutoff is 27).
+     * - Strictly excludes every pre-endgame leveling dungeon at Lv 57–60 (cutoff 47), even if
+     *   `AttuneData.lua` omits `maxLevel`, has a late quest step, or has old leveling progress in
+     *   `Attune.lua`.
+     * - Preserves all Lv 48–60 endgame dungeons and raids (BRD, Dire Maul, Scholo, Strat, UBRS,
+     *   Onyxia, MC, BWL, ZG, AQ20/40, Naxx) at Lv 55–60.
      */
-    private val KNOWN_CLASSIC_LEVELING_DUNGEON_LEVELS: List<Pair<String, Int>> = listOf(
-        "ragefire chasm" to 13,
-        "wailing caverns" to 15,
-        "deadmines" to 15,
-        "shadowfang keep" to 18,
-        "blackfathom deeps" to 20,
-        "stockade" to 22,
-        "gnomeregan" to 24,
-        "razorfen kraul" to 24,
-        "scarlet monastery" to 34,
-        "razorfen downs" to 35,
-        "uldaman" to 38,
-        "maraudon" to 42,
-        "zul'farrak" to 44,
-        "zul farrak" to 44,
-        "zulfarrak" to 44,
-        "temple of atal'hakkar" to 45,
-        "atal'hakkar" to 45,
-        "sunken temple" to 45
+    private val KNOWN_CLASSIC_LEVELING_DUNGEON_RANGES: List<Pair<String, IntRange>> = listOf(
+        "ragefire chasm" to 13..18,
+        "ragefire" to 13..18,
+        "wailing caverns" to 15..24,
+        "deadmines" to 15..23,
+        "dead mines" to 15..23,
+        "the hall of thanes" to 15..24,
+        "hall of thanes" to 15..24,
+        "ruins of lordaeron" to 15..24,
+        "shadowfang keep" to 18..26,
+        "shadowfang" to 18..26,
+        "blackfathom deeps" to 20..28,
+        "blackfathom" to 20..28,
+        "stockade" to 22..28,
+        "gnomeregan" to 24..33,
+        "gnomer" to 24..33,
+        "razorfen kraul" to 24..33,
+        "dragonmaw retreat" to 24..32,
+        "scarlet monastery" to 28..42,
+        "scarlet graveyard" to 28..34,
+        "scarlet library" to 30..38,
+        "scarlet armory" to 32..40,
+        "scarlet cathedral" to 35..42,
+        "sm: graveyard" to 28..34,
+        "sm: library" to 30..38,
+        "sm: armory" to 32..40,
+        "sm: cathedral" to 35..42,
+        "crescent grove" to 32..38,
+        "razorfen downs" to 33..42,
+        "uldaman" to 35..44,
+        "stormwrought ruins" to 35..42,
+        "maraudon" to 40..46,
+        "zul'farrak" to 42..46,
+        "zul farrak" to 42..46,
+        "zulfarrak" to 42..46,
+        "gilneas city" to 42..47,
+        "temple of atal'hakkar" to 45..47,
+        "atal'hakkar" to 45..47,
+        "sunken temple" to 45..47
+    )
+
+    private val GENERIC_PRE_ENDGAME_DUNGEON_KEYWORDS: List<String> = listOf(
+        "dungeon",
+        "caverns",
+        "chasm",
+        "keep",
+        "deeps",
+        "stockade",
+        "kraul",
+        "downs",
+        "monastery",
+        "temple",
+        "ruins of ",
+        "hall of ",
+        "crypt",
+        "grove",
+        "retreat"
     )
 
     internal data class ChainLevelClassification(
-        val effectiveLevel: Int,
+        val effectiveMinLevel: Int,
+        val effectiveMaxLevel: Int,
         val hasExplicitLevelMetadata: Boolean,
-        val isKnownClassicLevelingDungeon: Boolean
-    )
+        val isKnownClassicLevelingDungeon: Boolean,
+        val isDungeonChain: Boolean
+    ) {
+        /** Backwards-compatible alias for the chain's resolved level ceiling used in grey-XP checks. */
+        val effectiveLevel: Int
+            get() = effectiveMaxLevel
+    }
 
     private fun normalizeDungeonLookupText(raw: String): String =
         raw.trim()
@@ -893,17 +1051,19 @@ object AttuneCampfirePlanner {
             .replace('`', '\'')
             .replace(Regex("""\s+"""), " ")
 
-    private fun matchKnownClassicLevelingDungeonLevel(
+    private fun matchKnownClassicLevelingDungeonRange(
         chainName: String,
         zoneNames: List<String>
-    ): Int? {
-        fun matchSingle(raw: String): Int? {
+    ): IntRange? {
+        fun matchSingle(raw: String): IntRange? {
             val norm = normalizeDungeonLookupText(raw)
             if (norm.isEmpty()) return null
-            // Never misclassify Temple of Ahn'Qiraj (AQ40) as Sunken Temple.
-            if (norm.contains("ahn'qiraj") || norm.contains("ahn qiraj")) return null
-            if (norm == "the temple" || norm == "temple") return 45
-            return KNOWN_CLASSIC_LEVELING_DUNGEON_LEVELS
+            // Never misclassify Temple of Ahn'Qiraj (AQ40) or Scarlet Enclave raid as leveling dungeons.
+            if (norm.contains("ahn'qiraj") || norm.contains("ahn qiraj") || norm.contains("enclave")) {
+                return null
+            }
+            if (norm == "the temple" || norm == "temple") return 45..47
+            return KNOWN_CLASSIC_LEVELING_DUNGEON_RANGES
                 .firstOrNull { (token, _) -> norm.contains(token) }
                 ?.second
         }
@@ -915,38 +1075,82 @@ object AttuneCampfirePlanner {
         return null
     }
 
+    private fun isPreEndgameDungeonByMetadata(
+        chainDefinition: AttuneChainDefinition,
+        effectiveMaxLevel: Int,
+        knownDungeonRange: IntRange?
+    ): Boolean {
+        if (knownDungeonRange != null) return true
+        val normGroup = chainDefinition.groupName?.let(::normalizeDungeonLookupText).orEmpty()
+        if (normGroup.isNotEmpty() &&
+            !normGroup.contains("raid") &&
+            (normGroup.contains("dungeon") || normGroup.contains("instance") || normGroup.contains("5-man") || normGroup.contains("5 man"))
+        ) {
+            return true
+        }
+        if (effectiveMaxLevel >= DEFAULT_ENDGAME_MIN_LEVEL) return false
+        val normName = normalizeDungeonLookupText(chainDefinition.chainName)
+        if (normName.contains("ahn'qiraj") || normName.contains("ahn qiraj") || normName.contains("dalaran")) {
+            return false
+        }
+        return GENERIC_PRE_ENDGAME_DUNGEON_KEYWORDS.any { token -> normName.contains(token) }
+    }
+
     /**
-     * Resolves a chain's effective level bracket for grey-XP filtering:
-     * - Prefers explicit `chainDefinition.minLevel` (`> 1`), or the lowest explicit step level (`> 1`)
-     *   if the chain header lacks a level (never inflating a dungeon bracket via a lone late quest).
-     * - Matches known pre-endgame Classic leveling dungeons by chain/zone name so missing level
-     *   metadata or a late quest step cannot leak them into endgame proposals.
+     * Resolves a chain's effective level floor (`effectiveMinLevel`) and ceiling (`effectiveMaxLevel`)
+     * for under-level and grey-XP filtering:
+     * - Uses explicit `chainDefinition.minLevel` (`> 1`), `chainDefinition.maxLevel` (`> 1`), and
+     *   step levels from `AttuneData.lua`.
+     * - Anchors known pre-endgame Classic & Forever leveling dungeons to their verified
+     *   `min..max` brackets (`KNOWN_CLASSIC_LEVELING_DUNGEON_RANGES`) so missing `maxLevel`,
+     *   missing `minLevel`, or a late quest step never lets a leveling dungeon leak at Lv 57–60
+     *   nor falsely hides Ragefire Chasm / Wailing Caverns at Lv 20.
      * - **No-level-metadata policy:** chains with no explicit numeric level (`<= 1` on chain and all
-     *   steps) and no known Classic dungeon match are classified as level `1` (`hasExplicitLevelMetadata = false`),
-     *   which is treated as grey-XP (`OutLeveled`) for characters Lv 6+ unless actively near
-     *   completion in `Attune.lua` — rather than silently keeping every un-leveled low-level chain.
+     *   steps) and no known Classic dungeon match are classified as `1..1`
+     *   (`hasExplicitLevelMetadata = false`), which is strictly excluded (`OutLeveled`) for
+     *   characters Lv 6+ rather than silently kept.
      */
     internal fun resolveChainLevelInfo(
         chainDefinition: AttuneChainDefinition,
         actionableSteps: List<AttuneStepDefinition>
     ): ChainLevelClassification {
-        val explicitLevel = chainDefinition.minLevel.takeIf { it > 1 }
-            ?: actionableSteps.map { it.minLevel }.filter { it > 1 }.minOrNull()
-        val knownDungeonLevel = matchKnownClassicLevelingDungeonLevel(
+        val explicitStepLevels = actionableSteps.map { it.minLevel }.filter { it > 1 }
+        val explicitMinLevel = chainDefinition.minLevel.takeIf { it > 1 }
+            ?: explicitStepLevels.minOrNull()
+        val explicitMaxLevel = listOfNotNull(
+            chainDefinition.maxLevel?.takeIf { it > 1 },
+            explicitStepLevels.maxOrNull(),
+            explicitMinLevel
+        ).maxOrNull()
+
+        val knownDungeonRange = matchKnownClassicLevelingDungeonRange(
             chainName = chainDefinition.chainName,
             zoneNames = actionableSteps.mapNotNull { it.zoneName }
         )
-        val effectiveLevel = when {
-            knownDungeonLevel != null && explicitLevel != null ->
-                explicitLevel.coerceAtMost(knownDungeonLevel)
-            knownDungeonLevel != null -> knownDungeonLevel
-            explicitLevel != null -> explicitLevel
+
+        val effectiveMinLevel = when {
+            explicitMinLevel != null && knownDungeonRange != null ->
+                explicitMinLevel.coerceAtMost(knownDungeonRange.second)
+            explicitMinLevel != null -> explicitMinLevel
+            knownDungeonRange != null -> knownDungeonRange.first
             else -> 1
         }
+        val effectiveMaxLevel = when {
+            knownDungeonRange != null -> knownDungeonRange.second
+            explicitMaxLevel != null -> maxOf(explicitMaxLevel, effectiveMinLevel)
+            else -> 1
+        }
+        val isDungeonChain = isPreEndgameDungeonByMetadata(
+            chainDefinition = chainDefinition,
+            effectiveMaxLevel = effectiveMaxLevel,
+            knownDungeonRange = knownDungeonRange
+        )
         return ChainLevelClassification(
-            effectiveLevel = effectiveLevel,
-            hasExplicitLevelMetadata = explicitLevel != null,
-            isKnownClassicLevelingDungeon = knownDungeonLevel != null
+            effectiveMinLevel = effectiveMinLevel,
+            effectiveMaxLevel = effectiveMaxLevel,
+            hasExplicitLevelMetadata = explicitMinLevel != null || chainDefinition.maxLevel?.let { it > 1 } == true,
+            isKnownClassicLevelingDungeon = knownDungeonRange != null,
+            isDungeonChain = isDungeonChain
         )
     }
 
@@ -955,9 +1159,9 @@ object AttuneCampfirePlanner {
         actionableSteps: List<AttuneStepDefinition>,
         record: AttuneToonRecord
     ): Boolean {
-        // Known Classic leveling dungeons (e.g. Wailing Caverns, Sunken Temple) are always
-        // filtered out once grey-XP, even if old leveling quests exist in `record.doneSteps`.
-        if (levelInfo.isKnownClassicLevelingDungeon) return false
+        // Strict XP-relevance rule for dungeons: NEVER exempt trivial low-level dungeons from
+        // grey-XP filtering just because old leveling progress exists in `record.doneSteps`.
+        if (levelInfo.isDungeonChain || levelInfo.isKnownClassicLevelingDungeon) return false
 
         val nonLevelSteps = actionableSteps.filter { it.stepKind != AttuneStepKind.LEVEL }
         if (nonLevelSteps.isEmpty()) return false
@@ -971,9 +1175,9 @@ object AttuneCampfirePlanner {
         val hasActiveNextHint = nonLevelSteps.any { step ->
             step.stepKey !in record.doneSteps && step.stepKey in record.nextSteps
         }
-        // Keep active, nearly finished non-dungeon chains (e.g. City of Dalaran 17/18 done or a
-        // 1-step-left quest line) without keeping abandoned/low-progress old leveling chains.
-        return nonLevelRemaining <= 1 ||
+        // Only preserve explicitly active, nearly-complete non-dungeon chains (e.g. City of Dalaran
+        // 17/18 done or an active 1-step-left non-dungeon quest line with an explicit `next` hint).
+        return (nonLevelRemaining <= 1 && (nonLevelDone >= 2 || hasActiveNextHint)) ||
             (completionRatio >= ACTIVE_GREY_XP_NEAR_COMPLETE_RATIO && hasActiveNextHint)
     }
 

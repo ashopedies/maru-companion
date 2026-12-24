@@ -2388,13 +2388,16 @@ class AttuneCampfireTest {
             wailingCavernsPartialNoLevel,
             wailingCavernsPartialNoLevel.steps.filter { it.stepKind != AttuneStepKind.END }
         )
-        assertEquals(15, wcClass.effectiveLevel)
+        assertEquals(15, wcClass.effectiveMinLevel)
+        assertEquals(24, wcClass.effectiveMaxLevel)
         assertTrue(wcClass.isKnownClassicLevelingDungeon)
+        assertTrue(wcClass.isDungeonChain)
         val unleveledClass = AttuneCampfirePlanner.resolveChainLevelInfo(
             unleveledBarrensChain,
             unleveledBarrensChain.steps.filter { it.stepKind != AttuneStepKind.END }
         )
-        assertEquals(1, unleveledClass.effectiveLevel)
+        assertEquals(1, unleveledClass.effectiveMinLevel)
+        assertEquals(1, unleveledClass.effectiveMaxLevel)
         assertFalse(unleveledClass.hasExplicitLevelMetadata)
         assertFalse(unleveledClass.isKnownClassicLevelingDungeon)
 
@@ -2456,6 +2459,136 @@ class AttuneCampfireTest {
         composeRule.onNodeWithTag("campfire_attune_chain_chip_46").assertDoesNotExist()
         composeRule.onNodeWithTag("campfire_attune_chain_chip_77").assertDoesNotExist()
         composeRule.onNodeWithTag("campfire_attune_chain_chip_120").assertDoesNotExist()
+    }
+
+    @Test
+    fun greyXpDiagnostics_lv57ExcludesAllLowLevelDungeonsEvenWithProgress_andLv20KeepsRfcAndWc() {
+        val nowMs = 1_774_521_600_000L
+        val surveySec = (nowMs - 120_000L) / 1000L
+        val lv57Shaman = talanHero(level = 57).copy(id = "hero_diag_57", name = "Drug Freeyth")
+        val lv20Priest = talanHero(level = 20).copy(
+            id = "hero_diag_20",
+            name = "Wita Pargur",
+            wowClass = WowClass.PRIEST,
+            spec = "Discipline"
+        )
+
+        fun twoStepDungeon(
+            id: String,
+            name: String,
+            minLevel: Int,
+            maxLevel: Int? = null,
+            groupName: String? = "Dungeons"
+        ) = AttuneChainDefinition(
+            chainId = id,
+            chainName = name,
+            minLevel = minLevel,
+            maxLevel = maxLevel,
+            groupName = groupName,
+            verifiedSource = "Attune-Forever-v16001-52.zip",
+            steps = listOf(
+                AttuneStepDefinition("$id-10", "$name Entry", "Enter $name", minLevel, stepKind = AttuneStepKind.QUEST),
+                AttuneStepDefinition("$id-20", "$name Boss", "Defeat final boss in $name", minLevel, prerequisiteStepKeys = listOf("$id-10"), stepKind = AttuneStepKind.KILL),
+                AttuneStepDefinition("$id-90", "Done", "Complete", minLevel, prerequisiteStepKeys = listOf("$id-20"), stepKind = AttuneStepKind.END)
+            )
+        )
+
+        // Pre-endgame Classic & Forever dungeons (including omitted min/max levels and 1-step-left progress!)
+        val rfc = twoStepDungeon("10", "Ragefire Chasm", minLevel = 13)
+        val wc = twoStepDungeon("15", "Wailing Caverns", minLevel = 1) // Missing level metadata!
+        val hallOfThanes = twoStepDungeon("18", "The Hall of Thanes", minLevel = 15, maxLevel = 24)
+        val bfd = twoStepDungeon("20", "Blackfathom Deeps", minLevel = 20)
+        val rfk = twoStepDungeon("24", "Razorfen Kraul", minLevel = 24)
+        val gnomer = twoStepDungeon("26", "Gnomeregan", minLevel = 1) // Missing min/max metadata -> uses 24..33
+        val sm = twoStepDungeon("32", "Scarlet Monastery", minLevel = 28)
+        val uldaman = twoStepDungeon("38", "Uldaman", minLevel = 35)
+        val customLowDungeon = twoStepDungeon("41", "Sunken Vault", minLevel = 22, maxLevel = 30, groupName = "Dungeons")
+        // Completed endgame dungeon + active endgame dungeon/raids (Lv 48-60)
+        val completedBrd = twoStepDungeon("120", "Blackrock Depths", minLevel = 48, maxLevel = 60)
+        val onyxia = twoStepDungeon("210", "Onyxia's Lair", minLevel = 50, maxLevel = 60, groupName = "Raids")
+        val moltenCore = twoStepDungeon("220", "Molten Core", minLevel = 55, maxLevel = 60, groupName = "Raids")
+        val naxx = twoStepDungeon("290", "Naxxramas", minLevel = 60, maxLevel = 60, groupName = "Raids")
+
+        val chains = listOf(
+            rfc, wc, hallOfThanes, bfd, rfk, gnomer, sm, uldaman, customLowDungeon,
+            completedBrd, onyxia, moltenCore, naxx
+        )
+
+        // Even with 1 of 2 steps done (1 step left!) in low-level dungeons, Lv 57 must NOT exempt them.
+        val lv57Snapshot = AttuneSnapshot(
+            addonVersion = "16001-52",
+            syncedAtMs = nowMs,
+            toons = listOf(
+                AttuneToonRecord(
+                    tableKey = "Drug Freeyth",
+                    name = "Drug Freeyth",
+                    faction = WowFaction.HORDE,
+                    wowClass = WowClass.SHAMAN,
+                    level = 57,
+                    ownerRaw = 1,
+                    surveyEpochSec = surveySec,
+                    doneSteps = setOf("10-10", "15-10", "18-10", "20-10", "24-10", "26-10", "32-10", "38-10", "41-10", "120-10", "120-20"),
+                    nextSteps = setOf("10-20", "15-20", "18-20", "20-20", "24-20", "26-20", "32-20", "38-20", "41-20")
+                )
+            )
+        )
+
+        val lv57Diagnostics = AttuneCampfirePlanner.diagnoseAll(
+            snapshot = lv57Snapshot,
+            character = lv57Shaman,
+            chains = chains,
+            nowMs = nowMs
+        )
+        val lv57Included = lv57Diagnostics.filter { it.included }.map { it.chainName }.toSet()
+        val lv57Excluded = lv57Diagnostics.filterNot { it.included }.associate { it.chainName to it.reason }
+
+        assertEquals(setOf("Onyxia's Lair", "Molten Core"), lv57Included)
+        listOf(
+            "Ragefire Chasm",
+            "Wailing Caverns",
+            "The Hall of Thanes",
+            "Blackfathom Deeps",
+            "Razorfen Kraul",
+            "Gnomeregan",
+            "Scarlet Monastery",
+            "Uldaman",
+            "Sunken Vault"
+        ).forEach { lowDungeon ->
+            assertTrue(
+                "Expected $lowDungeon to be excluded as Grey-XP for Lv 57, got: ${lv57Excluded[lowDungeon]}",
+                lv57Excluded[lowDungeon]?.startsWith("Grey-XP") == true
+            )
+        }
+        assertEquals("Completed", lv57Excluded["Blackrock Depths"])
+        assertTrue(lv57Excluded["Naxxramas"]?.startsWith("Under-leveled") == true)
+
+        // Lv 20 character: Ragefire Chasm (13..18), Wailing Caverns (15..24), The Hall of Thanes (15..24),
+        // and Blackfathom Deeps (20..28) are kept; higher dungeons (Gnomeregan, Razorfen Kraul, SM, Uldaman, raids) are under-leveled.
+        val lv20Diagnostics = AttuneCampfirePlanner.diagnoseAll(
+            snapshot = null,
+            character = lv20Priest,
+            chains = chains,
+            nowMs = nowMs
+        )
+        val lv20Included = lv20Diagnostics.filter { it.included }.map { it.chainName }.toSet()
+        val lv20Excluded = lv20Diagnostics.filterNot { it.included }.associate { it.chainName to it.reason }
+
+        assertTrue("Expected Ragefire Chasm included at Lv 20, got $lv20Included", "Ragefire Chasm" in lv20Included)
+        assertTrue("Expected Wailing Caverns included at Lv 20, got $lv20Included", "Wailing Caverns" in lv20Included)
+        assertTrue("Expected Blackfathom Deeps included at Lv 20, got $lv20Included", "Blackfathom Deeps" in lv20Included)
+        assertTrue(lv20Excluded["Gnomeregan"]?.startsWith("Under-leveled") == true)
+        assertTrue(lv20Excluded["Uldaman"]?.startsWith("Under-leveled") == true)
+        assertTrue(lv20Excluded["Onyxia's Lair"]?.startsWith("Under-leveled") == true)
+
+        // Lv 55 character: Molten Core (55..60) & Onyxia's Lair (50..60) are eligible while low-level dungeons stay excluded.
+        val lv55Hero = talanHero(level = 55).copy(id = "hero_diag_55", name = "Mid Endgame")
+        val lv55Included = AttuneCampfirePlanner.diagnoseAll(
+            snapshot = null,
+            character = lv55Hero,
+            chains = chains,
+            nowMs = nowMs
+        ).filter { it.included }.map { it.chainName }.toSet()
+        assertEquals(setOf("Blackrock Depths", "Onyxia's Lair", "Molten Core"), lv55Included)
     }
 }
 

@@ -4109,6 +4109,8 @@ private fun encodeAttuneChainJson(chain: AttuneChainDefinition): JSONObject {
         .put("chainId", chain.chainId)
         .put("chainName", chain.chainName)
         .put("minLevel", chain.minLevel)
+        .put("maxLevel", chain.maxLevel ?: JSONObject.NULL)
+        .put("groupName", chain.groupName ?: JSONObject.NULL)
         .put("factionGate", chain.factionGate?.name ?: JSONObject.NULL)
         .put("classGate", chain.classGate?.name ?: JSONObject.NULL)
         .put("allowedClasses", JSONArray(chain.allowedClasses.map { it.name }))
@@ -4188,6 +4190,9 @@ private fun decodeAttuneChainJson(chainObj: JSONObject, addonVersion: String): A
         }
     }
     if (steps.isEmpty()) return null
+    val chainMaxLevel = if (chainObj.isNull("maxLevel")) null else chainObj.optInt("maxLevel").takeIf { it > 0 }
+    val chainGroupName = if (chainObj.isNull("groupName")) null
+    else chainObj.optString("groupName").trim().takeIf { it.isNotEmpty() && it != "null" }
     return AttuneChainDefinition(
         chainId = chainId,
         chainName = chainName,
@@ -4196,7 +4201,9 @@ private fun decodeAttuneChainJson(chainObj: JSONObject, addonVersion: String): A
         verifiedSource = chainObj.optString("verifiedSource", "Attune Forever v$addonVersion").trim(),
         steps = steps,
         classGate = chainClass,
-        allowedClasses = chainAllowedClasses
+        allowedClasses = chainAllowedClasses,
+        maxLevel = chainMaxLevel,
+        groupName = chainGroupName
     )
 }
 
