@@ -1130,13 +1130,13 @@ object AttuneCampfirePlanner {
 
         val effectiveMinLevel = when {
             explicitMinLevel != null && knownDungeonRange != null ->
-                explicitMinLevel.coerceAtMost(knownDungeonRange.second)
+                explicitMinLevel.coerceAtMost(knownDungeonRange.last)
             explicitMinLevel != null -> explicitMinLevel
             knownDungeonRange != null -> knownDungeonRange.first
             else -> 1
         }
         val effectiveMaxLevel = when {
-            knownDungeonRange != null -> knownDungeonRange.second
+            knownDungeonRange != null -> knownDungeonRange.last
             explicitMaxLevel != null -> maxOf(explicitMaxLevel, effectiveMinLevel)
             else -> 1
         }
