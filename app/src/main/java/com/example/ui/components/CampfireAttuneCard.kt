@@ -1,10 +1,9 @@
 package com.example.ui.components
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -14,6 +13,9 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -40,6 +42,10 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -47,6 +53,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.AttuneCampfireEvaluation
+import com.example.data.AttuneCampfirePlanner
 import com.example.data.AttuneStepDefinition
 import com.example.data.AttuneStepKind
 import com.example.data.AttuneStepState
@@ -67,7 +74,8 @@ import com.example.ui.theme.maruColors
  * - Unverified definitions (SavedVariables-only): confirms Attune sync + survey age without
  *   guessing quest names or readiness.
  */
-@OptIn(ExperimentalLayoutApi::class)
+private const val MAX_INLINE_ATTUNE_CHIPS = 5
+
 @Composable
 fun CampfireAttuneCard(
     evaluation: AttuneCampfireEvaluation,
@@ -90,6 +98,7 @@ fun CampfireAttuneCard(
             verified
         }
     }
+    var chainPickerOpen by remember(evaluation) { mutableStateOf(false) }
 
     val borderColor = when (evaluation) {
         is AttuneCampfireEvaluation.AmbiguousMatch ->
@@ -264,23 +273,45 @@ fun CampfireAttuneCard(
                 is AttuneCampfireEvaluation.VerifiedStepAvailable -> {
                     val allChains = evaluation.allEligibleChains
                     val current = activeVerified ?: evaluation
+                    val chainLabels = remember(allChains) {
+                        AttuneCampfirePlanner.disambiguatedChainLabels(allChains)
+                    }
+                    val visibleChains = remember(allChains, current.chain.chainId) {
+                        if (allChains.size <= MAX_INLINE_ATTUNE_CHIPS) {
+                            allChains
+                        } else {
+                            val top = allChains.take(MAX_INLINE_ATTUNE_CHIPS)
+                            if (top.any { it.chain.chainId == current.chain.chainId }) {
+                                top
+                            } else {
+                                listOf(current) + allChains
+                                    .filterNot { it.chain.chainId == current.chain.chainId }
+                                    .take(MAX_INLINE_ATTUNE_CHIPS - 1)
+                            }
+                        }
+                    }
+                    val overflowCount = (allChains.size - visibleChains.size).coerceAtLeast(0)
 
                     if (allChains.size > 1 && onSelectChain != null) {
-                        FlowRow(
+                        LazyRow(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("campfire_attune_chain_switcher"),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            contentPadding = PaddingValues(end = 4.dp)
                         ) {
-                            allChains.forEach { candidate ->
+                            items(
+                                items = visibleChains,
+                                key = { it.chain.chainId }
+                            ) { candidate ->
                                 val selected = candidate.chain.chainId == current.chain.chainId
+                                val chipLabel = chainLabels[candidate.chain.chainId] ?: candidate.chain.chainName
                                 FilterChip(
                                     selected = selected,
                                     onClick = { onSelectChain(candidate.chain.chainId) },
                                     label = {
                                         Text(
-                                            text = candidate.chain.chainName,
+                                            text = chipLabel,
                                             style = MaterialTheme.typography.labelMedium,
                                             maxLines = 1,
                                             softWrap = false,
@@ -290,7 +321,37 @@ fun CampfireAttuneCard(
                                     modifier = Modifier.testTag("campfire_attune_chain_chip_${candidate.chain.chainId}")
                                 )
                             }
+                            if (overflowCount > 0) {
+                                item(key = "attune_more_chains") {
+                                    FilterChip(
+                                        selected = false,
+                                        onClick = { chainPickerOpen = true },
+                                        label = {
+                                            Text(
+                                                text = "More ($overflowCount)",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                maxLines = 1,
+                                                softWrap = false
+                                            )
+                                        },
+                                        modifier = Modifier.testTag("campfire_attune_more_chains_btn")
+                                    )
+                                }
+                            }
                         }
+                    }
+
+                    if (chainPickerOpen && allChains.size > 1 && onSelectChain != null) {
+                        CampfireAttuneChainPickerSheet(
+                            chains = allChains,
+                            chainLabels = chainLabels,
+                            selectedChainId = current.chain.chainId,
+                            onSelectChain = { id ->
+                                chainPickerOpen = false
+                                onSelectChain(id)
+                            },
+                            onDismiss = { chainPickerOpen = false }
+                        )
                     }
 
                     Row(
@@ -299,7 +360,7 @@ fun CampfireAttuneCard(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = current.chain.chainName,
+                            text = chainLabels[current.chain.chainId] ?: current.chain.chainName,
                             style = MaterialTheme.typography.titleMedium,
                             color = MaterialTheme.colorScheme.onSurface,
                             maxLines = 2,
@@ -517,13 +578,125 @@ fun CampfireAttuneCard(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun CampfireAttuneChainPickerSheet(
+    chains: List<AttuneCampfireEvaluation.VerifiedStepAvailable>,
+    chainLabels: Map<String, String>,
+    selectedChainId: String,
+    onSelectChain: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = MaterialTheme.colorScheme.surface
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 16.dp, vertical = 8.dp)
+                .testTag("campfire_attune_chain_picker_sheet"),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Text(
+                text = "Attune chains (${chains.size})",
+                style = MaterialTheme.typography.titleLarge,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            HorizontalDivider(color = MaterialTheme.maruColors.cardBorder.copy(alpha = 0.7f))
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 420.dp)
+                    .testTag("campfire_attune_picker_list"),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+                contentPadding = PaddingValues(bottom = 12.dp)
+            ) {
+                items(
+                    items = chains,
+                    key = { it.chain.chainId }
+                ) { candidate ->
+                    val isSelected = candidate.chain.chainId == selectedChainId
+                    val label = chainLabels[candidate.chain.chainId] ?: candidate.chain.chainName
+                    val meta = if (candidate.hasSyncedProgress) {
+                        "${candidate.completedCount}/${candidate.totalCount} done · Lv ${candidate.chain.minLevel}+"
+                    } else {
+                        "Lv ${candidate.chain.minLevel}+ · ${candidate.totalCount} steps"
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (isSelected) {
+                            MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                        } else {
+                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
+                        },
+                        border = BorderStroke(
+                            width = if (isSelected) 1.25.dp else 1.dp,
+                            color = if (isSelected) {
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)
+                            } else {
+                                MaterialTheme.maruColors.cardBorder
+                            }
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onSelectChain(candidate.chain.chainId) }
+                            .testTag("campfire_attune_picker_row_${candidate.chain.chainId}")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = meta,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.maruColors.mutedText,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            if (isSelected) {
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Icon(
+                                    imageVector = Icons.Rounded.CheckCircle,
+                                    contentDescription = "Selected",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 /**
  * One-tap quest breakdown modal sheet for verified Attune chains.
  *
  * When [evaluation.isStale] is true, frames the active step explicitly as "Last known step"
  * instead of presenting it as a current action.
  */
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun CampfireAttuneBreakdownSheet(
     evaluation: AttuneCampfireEvaluation.VerifiedStepAvailable,
@@ -541,6 +714,9 @@ fun CampfireAttuneBreakdownSheet(
         allChains.firstOrNull { it.chain.chainId == selectedChainId } ?: evaluation
     } else {
         evaluation
+    }
+    val chainLabels = remember(allChains) {
+        AttuneCampfirePlanner.disambiguatedChainLabels(allChains)
     }
     val stepIndexByTitle = buildMap {
         current.steps.forEachIndexed { idx, evaluated ->
@@ -567,21 +743,25 @@ fun CampfireAttuneBreakdownSheet(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             if (allChains.size > 1 && onSelectChain != null) {
-                FlowRow(
+                LazyRow(
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("campfire_attune_sheet_chain_switcher"),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    contentPadding = PaddingValues(end = 4.dp)
                 ) {
-                    allChains.forEach { candidate ->
+                    items(
+                        items = allChains,
+                        key = { it.chain.chainId }
+                    ) { candidate ->
                         val selected = candidate.chain.chainId == current.chain.chainId
+                        val chipLabel = chainLabels[candidate.chain.chainId] ?: candidate.chain.chainName
                         FilterChip(
                             selected = selected,
                             onClick = { onSelectChain(candidate.chain.chainId) },
                             label = {
                                 Text(
-                                    text = candidate.chain.chainName,
+                                    text = chipLabel,
                                     style = MaterialTheme.typography.labelMedium,
                                     maxLines = 1,
                                     softWrap = false,
@@ -601,7 +781,7 @@ fun CampfireAttuneBreakdownSheet(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = current.chain.chainName,
+                        text = chainLabels[current.chain.chainId] ?: current.chain.chainName,
                         style = MaterialTheme.typography.titleLarge,
                         color = MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier

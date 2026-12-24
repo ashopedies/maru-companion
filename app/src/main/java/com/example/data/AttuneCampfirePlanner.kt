@@ -4,6 +4,7 @@ import com.example.domain.ForeverCharacter
 import com.example.domain.WowClass
 import com.example.domain.WowFaction
 import com.example.domain.formatRelativeAge
+import java.util.Locale
 
 /**
  * Single verified step in a World of Warcraft: Forever Attune chain.
@@ -347,15 +348,16 @@ object AttuneCampfirePlanner {
     ): AttuneCampfireEvaluation {
         if (character == null) return AttuneCampfireEvaluation.Hidden
 
+        val uniqueChains = chains.distinctBy { it.chainId.trim() }
         val normalizedLocallySkipped = locallySkippedChainIds
             .mapNotNull { it.trim().takeIf(String::isNotEmpty) }
             .toSet()
         // Filter locally skipped chains from the full candidate pool FIRST — before evaluating,
         // ranking, or selecting the active proposal.
         val candidateChains = if (normalizedLocallySkipped.isEmpty()) {
-            chains
+            uniqueChains
         } else {
-            chains.filterNot { it.chainId.trim() in normalizedLocallySkipped }
+            uniqueChains.filterNot { it.chainId.trim() in normalizedLocallySkipped }
         }
 
         val hasSnapshot = snapshot != null && snapshot.hasUsableData
@@ -373,7 +375,7 @@ object AttuneCampfirePlanner {
                     val surveyAgeLabel = formatSurveyAge(record, nowMs)
                     val stale = isSurveyStale(record, nowMs, staleThresholdMs)
 
-                    if (chains.isEmpty()) {
+                    if (uniqueChains.isEmpty()) {
                         return AttuneCampfireEvaluation.AwaitingVerifiedDefinitions(
                             characterName = character.name,
                             surveyAgeLabel = surveyAgeLabel,
@@ -400,13 +402,13 @@ object AttuneCampfirePlanner {
                     }
                     if (ready.isNotEmpty()) {
                         val effectiveLevel = character.level.takeIf { it > 0 } ?: record.level
-                        val ranked = rankEligibleChains(ready, record, effectiveLevel)
+                        val ranked = deduplicateIdenticalEvaluations(rankEligibleChains(ready, record, effectiveLevel))
                         val primary = ranked.first()
                         return primary.copy(otherChains = ranked.drop(1))
                     }
                     // Only surface AllLocallySkipped when zero eligible unskipped chains remain.
                     val locallySkippedNames = if (normalizedLocallySkipped.isNotEmpty()) {
-                        chains.filter { it.chainId.trim() in normalizedLocallySkipped }
+                        uniqueChains.filter { it.chainId.trim() in normalizedLocallySkipped }
                             .filter { chain ->
                                 evaluateSingleChainForSyncedRecord(
                                     record = record,
@@ -435,7 +437,7 @@ object AttuneCampfirePlanner {
             }
         }
 
-        if (chains.isEmpty()) {
+        if (uniqueChains.isEmpty()) {
             return AttuneCampfireEvaluation.Hidden
         }
 
@@ -453,13 +455,15 @@ object AttuneCampfirePlanner {
             (eval as? AttuneCampfireEvaluation.VerifiedStepAvailable)?.let { idx to it }
         }
         if (ready.isNotEmpty()) {
-            val ranked = rankEligibleChains(ready, record = null, effectiveLevel = effectiveLevel)
+            val ranked = deduplicateIdenticalEvaluations(
+                rankEligibleChains(ready, record = null, effectiveLevel = effectiveLevel)
+            )
             val primary = ranked.first()
             return primary.copy(otherChains = ranked.drop(1))
         }
         // Only surface AllLocallySkipped when zero eligible unskipped chains remain.
         val locallySkippedNames = if (normalizedLocallySkipped.isNotEmpty()) {
-            chains.filter { it.chainId.trim() in normalizedLocallySkipped }
+            uniqueChains.filter { it.chainId.trim() in normalizedLocallySkipped }
                 .filter { chain ->
                     evaluateSingleChainUnsynced(
                         character = character,
@@ -726,30 +730,191 @@ object AttuneCampfirePlanner {
         )
     }
 
+    private const val LEVEL_APPROPRIATE_DELTA = 12
+
+    /**
+     * Produces unique, concise display labels for [chains] so distinct chains that share the same
+     * raw name in `AttuneData.lua` (e.g. two separate "Blackrock Depths" chains for the Shadowforge
+     * Key vs. dungeon/raid attunement) never render duplicate identical chips.
+     */
+    fun disambiguatedChainLabels(
+        chains: List<AttuneCampfireEvaluation.VerifiedStepAvailable>
+    ): Map<String, String> {
+        if (chains.isEmpty()) return emptyMap()
+        val result = linkedMapOf<String, String>()
+        val groups = chains.groupBy { it.chain.chainName.trim().lowercase(Locale.ROOT) }
+        for ((_, group) in groups) {
+            if (group.size == 1) {
+                val single = group.single()
+                result[single.chain.chainId] = single.chain.chainName.trim()
+                continue
+            }
+
+            val distinctFactions = group.mapNotNull { it.chain.factionGate }.toSet().size > 1
+            val distinctClasses = group.map { it.chain.classGate to it.chain.allowedClasses }.toSet().size > 1
+            val distinctLevels = group.map { it.chain.minLevel }.toSet().size > 1
+            val baseTags = group.map { eval ->
+                inferChainDisambiguatorTag(
+                    eval = eval,
+                    distinctFactions = distinctFactions,
+                    distinctClasses = distinctClasses,
+                    distinctLevels = distinctLevels
+                )
+            }
+            val anyTaggedAsKeyOrAttune = baseTags.any { it != null }
+            val provisional = group.mapIndexed { idx, eval ->
+                val baseName = eval.chain.chainName.trim()
+                val tag = baseTags[idx] ?: when {
+                    distinctLevels -> "Lv ${eval.chain.minLevel}+"
+                    anyTaggedAsKeyOrAttune -> "Quests"
+                    else -> null
+                }
+                if (tag != null) "$baseName ($tag)" else baseName
+            }
+
+            val labelCounts = provisional.groupingBy { it.lowercase(Locale.ROOT) }.eachCount()
+            val usedLabels = mutableSetOf<String>()
+            group.forEachIndexed { idx, eval ->
+                val baseName = eval.chain.chainName.trim()
+                var candidate = provisional[idx]
+                if ((labelCounts[candidate.lowercase(Locale.ROOT)] ?: 0) > 1 ||
+                    candidate.lowercase(Locale.ROOT) in usedLabels
+                ) {
+                    val levelCandidate = "$baseName (Lv ${eval.chain.minLevel}+)"
+                    candidate = if (distinctLevels && levelCandidate.lowercase(Locale.ROOT) !in usedLabels) {
+                        levelCandidate
+                    } else {
+                        var suffix = idx + 1
+                        var numbered = "$baseName (#$suffix)"
+                        while (numbered.lowercase(Locale.ROOT) in usedLabels) {
+                            suffix += 1
+                            numbered = "$baseName (#$suffix)"
+                        }
+                        numbered
+                    }
+                }
+                usedLabels += candidate.lowercase(Locale.ROOT)
+                result[eval.chain.chainId] = candidate
+            }
+        }
+        return result
+    }
+
+    private fun inferChainDisambiguatorTag(
+        eval: AttuneCampfireEvaluation.VerifiedStepAvailable,
+        distinctFactions: Boolean,
+        distinctClasses: Boolean,
+        distinctLevels: Boolean
+    ): String? {
+        val chain = eval.chain
+        if (distinctFactions && chain.factionGate != null) {
+            return chain.factionGate.label
+        }
+        if (distinctClasses) {
+            val classLabel = when {
+                chain.allowedClasses.isNotEmpty() -> chain.allowedClasses.joinToString("/") { it.displayName }
+                chain.classGate != null -> chain.classGate.displayName
+                else -> null
+            }
+            if (classLabel != null) return classLabel
+        }
+        val corpus = buildString {
+            chain.steps.forEach { step ->
+                append(step.questTitle).append(' ')
+                append(step.actionSummary).append(' ')
+            }
+        }.lowercase(Locale.ROOT)
+        return when {
+            chain.chainId.trim() == AttuneZipImporter.SUPPORTED_CHAIN_ID ||
+                corpus.contains("shadowforge key") ||
+                corpus.contains("dark iron legacy") ||
+                corpus.contains("franclorn forgewright") ||
+                corpus.contains("skeleton key") ||
+                corpus.contains("scarlet key") ||
+                corpus.contains("crescent key") ||
+                corpus.contains("workshop key") ||
+                corpus.contains("key to the city") ||
+                corpus.contains("mallet of zul'farrak") ||
+                corpus.contains("scepter of celebras") ||
+                corpus.contains("seal of ascension") ||
+                Regex("""\bkey\b""").containsMatchIn(corpus) -> "Key"
+            corpus.contains("attunement to the core") ||
+                corpus.contains("core fragment") ||
+                corpus.contains("molten core") -> "MC Attune"
+            corpus.contains("onyxia") ||
+                corpus.contains("marshal windsor") ||
+                corpus.contains("jail break") ||
+                corpus.contains("drakefire") -> "Onyxia"
+            corpus.contains("blackhand's command") ||
+                corpus.contains("blackwing") -> "BWL Attune"
+            distinctLevels -> "Lv ${chain.minLevel}+"
+            else -> null
+        }
+    }
+
+    private fun deduplicateIdenticalEvaluations(
+        ranked: List<AttuneCampfireEvaluation.VerifiedStepAvailable>
+    ): List<AttuneCampfireEvaluation.VerifiedStepAvailable> {
+        if (ranked.size <= 1) return ranked
+        val seenIds = mutableSetOf<String>()
+        val seenSignatures = mutableSetOf<String>()
+        return ranked.filter { eval ->
+            val idKey = eval.chain.chainId.trim()
+            if (!seenIds.add(idKey)) return@filter false
+            val stepSig = eval.steps.joinToString("|") { evaluated ->
+                "${evaluated.step.stepKind?.name.orEmpty()}:${evaluated.step.questTitle.trim().lowercase(Locale.ROOT)}"
+            }
+            val contentSig = "${eval.chain.chainName.trim().lowercase(Locale.ROOT)}::$stepSig"
+            seenSignatures.add(contentSig)
+        }
+    }
+
     private fun rankEligibleChains(
         ready: List<Pair<Int, AttuneCampfireEvaluation.VerifiedStepAvailable>>,
         record: AttuneToonRecord?,
         effectiveLevel: Int
     ): List<AttuneCampfireEvaluation.VerifiedStepAvailable> {
+        fun nonLevelProgress(eval: AttuneCampfireEvaluation.VerifiedStepAvailable): Pair<Int, Double> {
+            val nonLevelSteps = eval.steps.filter { it.step.stepKind != AttuneStepKind.LEVEL }
+            val nonLevelDone = nonLevelSteps.count { it.state == AttuneStepState.DONE }
+            val ratio = if (nonLevelSteps.isNotEmpty()) {
+                nonLevelDone.toDouble() / nonLevelSteps.size.toDouble()
+            } else {
+                0.0
+            }
+            return nonLevelDone to ratio
+        }
+
+        fun levelDelta(eval: AttuneCampfireEvaluation.VerifiedStepAvailable): Int =
+            (effectiveLevel - eval.chain.minLevel).coerceAtLeast(0)
+
+        fun priorityTier(eval: AttuneCampfireEvaluation.VerifiedStepAvailable): Int {
+            val (nonLevelDone, nonLevelRatio) = nonLevelProgress(eval)
+            val isLevelAppropriate = levelDelta(eval) <= LEVEL_APPROPRIATE_DELTA
+            return when {
+                nonLevelDone > 0 && (isLevelAppropriate || nonLevelRatio >= 0.5) -> 3
+                nonLevelDone > 0 -> 2
+                isLevelAppropriate -> 1
+                else -> 0
+            }
+        }
+
         return ready.sortedWith(
             compareByDescending<Pair<Int, AttuneCampfireEvaluation.VerifiedStepAvailable>> { (_, eval) ->
-                // Prioritize chains with synced quest/step progress beyond a mere level gate
-                val nonLevelDone = eval.steps.count {
-                    it.state == AttuneStepState.DONE && it.step.stepKind != AttuneStepKind.LEVEL
-                }
-                val hasSyncedDone = record != null && eval.steps.any { it.step.stepKey in record.doneSteps }
-                when {
-                    nonLevelDone > 0 -> 2
-                    hasSyncedDone -> 1
-                    else -> 0
-                }
+                priorityTier(eval)
+            }.thenByDescending { (_, eval) ->
+                // Within active chains, surface almost-done chains (e.g. 17/18) first;
+                // unstarted chains have ratio 0.0 so short low-level chains never jump ahead
+                // because of a lone LEVEL gate.
+                nonLevelProgress(eval).second
+            }.thenByDescending { (_, eval) ->
+                // For level-appropriate unstarted chains, prefer synced Attune.lua progress/next hints.
+                if (record != null && eval.steps.any { it.step.stepKey in record.doneSteps }) 1 else 0
             }.thenByDescending { (_, eval) ->
                 if (record != null && eval.nextStep.stepKey in record.nextSteps) 1 else 0
-            }.thenByDescending { (_, eval) ->
-                if (eval.totalCount > 0) eval.completedCount.toDouble() / eval.totalCount.toDouble() else 0.0
             }.thenBy { (_, eval) ->
-                // Closest eligible dungeon bracket to the character's current level
-                (effectiveLevel - eval.chain.minLevel).coerceAtLeast(0)
+                // Closest eligible dungeon bracket to the character's current level.
+                levelDelta(eval)
             }.thenByDescending { (_, eval) ->
                 eval.chain.minLevel
             }.thenBy { (idx, _) ->

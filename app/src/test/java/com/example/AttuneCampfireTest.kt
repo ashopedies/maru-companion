@@ -1226,7 +1226,9 @@ class AttuneCampfireTest {
             .assertTextContains("Blackrock Depths Key")
         composeRule.onNodeWithTag("campfire_attune_chain_switcher").assertIsDisplayed()
 
-        // Tap Onyxia's Lair chip for Talan
+        // Tap Onyxia's Lair chip for Talan (scroll horizontal LazyRow switcher first for narrow viewports)
+        composeRule.onNodeWithTag("campfire_attune_chain_switcher")
+            .performScrollToNode(hasTestTag("campfire_attune_chain_chip_210"))
         composeRule.onNodeWithTag("campfire_attune_chain_chip_210").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("campfire_attune_chain_name")
@@ -1748,6 +1750,284 @@ class AttuneCampfireTest {
         composeRule.onNodeWithTag("campfire_attune_chain_name")
             .assertTextContains("Sleeping Bag")
     }
+
+    @Test
+    fun manyChainsAndDuplicateNames_deduplicatesAndDisambiguatesChips_prioritizesLevelAppropriate_andKeepsCardCompact() {
+        val nowMs = 1_774_521_600_000L // 2026-03-26T08:00:00Z
+        val drugFreeyth = ForeverCharacter(
+            id = "drug_freeyth_shaman",
+            name = "Drug Freeyth",
+            realm = "Everlook",
+            region = WowRegion.EU,
+            ruleset = WowRuleset.NORMAL,
+            faction = WowFaction.HORDE,
+            wowClass = WowClass.SHAMAN,
+            spec = "Elemental",
+            level = 57,
+            sourceType = CharacterSourceType.MANUAL
+        )
+
+        fun simpleDungeonChain(
+            id: String,
+            name: String,
+            minLevel: Int,
+            questTitle: String,
+            actionSummary: String
+        ): AttuneChainDefinition = AttuneChainDefinition(
+            chainId = id,
+            chainName = name,
+            location = name,
+            minLevel = minLevel,
+            steps = listOf(
+                AttuneStepDefinition(
+                    stepKey = "$id-10",
+                    order = 1,
+                    questTitle = "Reach level $minLevel",
+                    actionSummary = "Reach level $minLevel",
+                    minLevel = minLevel,
+                    stepKind = AttuneStepKind.LEVEL
+                ),
+                AttuneStepDefinition(
+                    stepKey = "$id-20",
+                    order = 2,
+                    questTitle = questTitle,
+                    actionSummary = actionSummary,
+                    minLevel = minLevel,
+                    prerequisiteStepKeys = listOf("$id-10"),
+                    stepKind = AttuneStepKind.QUEST
+                )
+            ),
+            verifiedSource = "Attune-Forever-v16001-52.zip"
+        )
+
+        // 1. Almost-complete chain (17/18 done): City of Dalaran
+        val dalaranSteps = (1..18).map { idx ->
+            AttuneStepDefinition(
+                stepKey = "300-${idx * 10}",
+                order = idx,
+                questTitle = if (idx == 18) "Return to Archmage Cedric" else "Dalaran Task $idx",
+                actionSummary = if (idx == 18) "Turn in final Dalaran report" else "Complete Dalaran task $idx",
+                minLevel = 20,
+                prerequisiteStepKeys = if (idx == 1) emptyList() else listOf("300-${(idx - 1) * 10}"),
+                stepKind = AttuneStepKind.QUEST
+            )
+        }
+        val cityOfDalaran = AttuneChainDefinition(
+            chainId = "300",
+            chainName = "City of Dalaran",
+            location = "Alterac Mountains",
+            minLevel = 20,
+            steps = dalaranSteps,
+            verifiedSource = "Attune-Forever-v16001-52.zip"
+        )
+
+        // 2. Two distinct chains sharing the raw name "Blackrock Depths" + one exact duplicate of 120
+        val brdKey = simpleDungeonChain(
+            id = "120",
+            name = "Blackrock Depths",
+            minLevel = 48,
+            questTitle = "Dark Iron Legacy",
+            actionSummary = "Speak with Franclorn Forgewright for the Shadowforge Key"
+        )
+        val brdKeyExactDuplicate = brdKey.copy(
+            chainId = "120_dup",
+            steps = brdKey.steps.map { step ->
+                step.copy(
+                    stepKey = step.stepKey.replace("120-", "120_dup-"),
+                    prerequisiteStepKeys = step.prerequisiteStepKeys.map { it.replace("120-", "120_dup-") }
+                )
+            }
+        )
+        val brdMcAttune = simpleDungeonChain(
+            id = "125",
+            name = "Blackrock Depths",
+            minLevel = 55,
+            questTitle = "Attunement to the Core",
+            actionSummary = "Loot Core Fragment inside Blackrock Depths"
+        )
+
+        // 3. Level-appropriate Lv 50-57 endgame dungeons/raids
+        val highLevelChains = listOf(
+            simpleDungeonChain("210", "Onyxia's Lair", 55, "Warlord's Command", "Speak with Warlord Goretooth"),
+            simpleDungeonChain("220", "Upper Blackrock Spire", 55, "Seal of Ascension", "Collect three gems in LBRS"),
+            simpleDungeonChain("230", "Scholomance", 55, "The Skeleton Key", "Complete Plaguelands key quests"),
+            simpleDungeonChain("240", "Stratholme", 55, "Key to the City", "Defeat Magistrate Barthilas"),
+            simpleDungeonChain("250", "Blackwing Lair", 55, "Blackhand's Command", "Loot Blackhand's Command")
+        )
+
+        // 4. Ten outleveled unstarted low-level dungeons (with LEVEL steps already marked done in Attune.lua)
+        val lowLevelSpecs = listOf(
+            Triple("10", "Ragefire Chasm", 13),
+            Triple("15", "Wailing Caverns", 15),
+            Triple("20", "Blackfathom Deeps", 20),
+            Triple("22", "Shadowfang Keep", 22),
+            Triple("24", "Razorfen Kraul", 24),
+            Triple("28", "Gnomeregan", 28),
+            Triple("32", "Scarlet Monastery", 32),
+            Triple("35", "Razorfen Downs", 35),
+            Triple("38", "Uldaman", 38),
+            Triple("42", "Zul'Farrak", 42)
+        )
+        val lowLevelChains = lowLevelSpecs.map { (id, name, lvl) ->
+            simpleDungeonChain(
+                id = id,
+                name = name,
+                minLevel = lvl,
+                questTitle = "$name Intro",
+                actionSummary = "Enter $name"
+            )
+        }
+
+        // Seed low-level chains first in the package to prove ranking moves them behind level-appropriate chains.
+        val allSeededChains = lowLevelChains + listOf(
+            brdKey,
+            brdKeyExactDuplicate,
+            brdMcAttune,
+            cityOfDalaran
+        ) + highLevelChains
+        assertEquals(18, allSeededChains.size)
+
+        val pkg = AttuneDefinitionPackage(
+            addonVersion = "v16001-52",
+            sourceName = "Attune-Forever-v16001-52.zip",
+            importedAtEpochMs = nowMs - 10_000L,
+            chains = allSeededChains
+        )
+
+        val doneStepKeys = buildSet {
+            // 17 of 18 steps done in City of Dalaran
+            (1..17).forEach { idx -> add("300-${idx * 10}") }
+            // Real Attune.lua marks met LEVEL steps done on every low-level dungeon
+            lowLevelSpecs.forEach { (id, _, _) -> add("$id-10") }
+            add("120-10")
+            add("120_dup-10")
+            add("125-10")
+            highLevelChains.forEach { add("${it.chainId}-10") }
+        }
+
+        val snapshot = AttuneSnapshot(
+            importedAtEpochMs = nowMs - 5_000L,
+            addonVersion = "v16001-52",
+            toons = listOf(
+                AttuneToonRecord(
+                    characterKey = "Drug Freeyth-Everlook",
+                    name = "Drug Freeyth",
+                    realm = "Everlook",
+                    faction = WowFaction.HORDE,
+                    wowClass = WowClass.SHAMAN,
+                    level = 57,
+                    surveyEpochSeconds = (nowMs - 60_000L) / 1000L,
+                    doneSteps = doneStepKeys,
+                    nextSteps = setOf("300-180")
+                )
+            )
+        )
+
+        // 1. Planner checks: exact duplicate dropped, distinct same-named chains disambiguated, proper ordering
+        val evaluation = AttuneCampfirePlanner.evaluateAll(
+            character = drugFreeyth,
+            snapshot = snapshot,
+            definitionPackage = pkg,
+            nowMs = nowMs
+        )
+        assertTrue(evaluation is AttuneCampfireEvaluation.VerifiedStepAvailable)
+        val verified = evaluation as AttuneCampfireEvaluation.VerifiedStepAvailable
+
+        // 18 seeded chains -> 1 exact duplicate ("120_dup") dropped -> 17 unique chains
+        assertEquals(17, verified.allEligibleChains.size)
+        assertFalse(verified.allEligibleChains.any { it.chain.chainId == "120_dup" })
+
+        // City of Dalaran (17/18) ranks #1
+        assertEquals("300", verified.chain.chainId)
+        assertEquals(17, verified.completedCount)
+        assertEquals(18, verified.totalCount)
+
+        // Every Lv 48-57 dungeon/raid ranks ahead of every outleveled unstarted dungeon (Lv 13-42)
+        val rankedIds = verified.allEligibleChains.map { it.chain.chainId }
+        val highLevelIds = setOf("120", "125", "210", "220", "230", "240", "250")
+        val lowLevelIds = lowLevelSpecs.map { it.first }.toSet()
+        val lastHighIdx = rankedIds.indexOfLast { it in highLevelIds }
+        val firstLowIdx = rankedIds.indexOfFirst { it in lowLevelIds }
+        assertTrue(
+            "Expected all Lv 48-57 chains (last index=$lastHighIdx) ahead of low-level unstarted chains (first index=$firstLowIdx); order=$rankedIds",
+            lastHighIdx in 1 until firstLowIdx
+        )
+
+        // Disambiguated labels are 100% unique and distinguish both Blackrock Depths chains
+        val labels = AttuneCampfirePlanner.disambiguatedChainLabels(verified.allEligibleChains)
+        assertEquals(verified.allEligibleChains.size, labels.values.map { it.lowercase() }.toSet().size)
+        assertEquals("Blackrock Depths (Key)", labels["120"])
+        assertEquals("Blackrock Depths (MC Attune)", labels["125"])
+
+        // 2. Compose UI check: single compact horizontal switcher + More (12) + picker sheet selection
+        composeRule.setContent {
+            MaruTheme(darkTheme = true, activeClass = drugFreeyth.wowClass, useClassColor = false) {
+                CampfireScreen(
+                    uiState = MaruUiState(
+                        activeCharacter = drugFreeyth,
+                        characters = listOf(drugFreeyth),
+                        attuneSnapshot = snapshot,
+                        attunePackage = pkg
+                    ),
+                    onNavigateTab = {},
+                    onOpenGold = {},
+                    onPreviewFixInSim = { _, _ -> },
+                    onInspectMarketItem = {},
+                    onOpenQuickPriceCheck = {},
+                    reducedMotionOverride = true,
+                    isOfflineOverride = false,
+                    nowMs = nowMs
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("campfire_list")
+            .performScrollToNode(hasTestTag("campfire_attune_card"))
+
+        val switcherBounds = composeRule.onNodeWithTag("campfire_attune_chain_switcher").getBoundsInRoot()
+        val switcherHeight = switcherBounds.bottom - switcherBounds.top
+        assertTrue(
+            "Expected single-row Attune switcher height < 72.dp, got $switcherHeight",
+            switcherHeight < 72.dp
+        )
+
+        composeRule.onNodeWithTag("campfire_attune_chain_name")
+            .assertIsDisplayed()
+            .assertTextContains("City of Dalaran")
+        composeRule.onNodeWithTag("campfire_attune_progress_count")
+            .assertIsDisplayed()
+            .assertTextContains("17/18 done")
+        composeRule.onNodeWithTag("campfire_attune_next_action")
+            .assertIsDisplayed()
+            .assertTextContains("Return to Archmage Cedric", substring = true)
+
+        // Inline chips are capped at 5 + "More (12)" chip
+        composeRule.onNodeWithTag("campfire_attune_chain_switcher")
+            .performScrollToNode(hasTestTag("campfire_attune_more_chains_btn"))
+        composeRule.onNodeWithTag("campfire_attune_more_chains_btn")
+            .assertIsDisplayed()
+            .assertTextContains("More (12)")
+            .performClick()
+        composeRule.waitForIdle()
+
+        // Picker sheet shows all 17 deduplicated chains with disambiguated Blackrock Depths labels
+        composeRule.onNodeWithTag("campfire_attune_chain_picker_sheet").assertIsDisplayed()
+        composeRule.onNodeWithTag("campfire_attune_picker_list")
+            .performScrollToNode(hasTestTag("campfire_attune_picker_row_120"))
+        composeRule.onNodeWithTag("campfire_attune_picker_row_120")
+            .assertIsDisplayed()
+            .assertTextContains("Blackrock Depths (Key)", substring = true)
+            .performClick()
+        composeRule.waitForIdle()
+
+        // Selecting from picker updates the active card immediately and pins it into the top bar
+        composeRule.onNodeWithTag("campfire_attune_chain_name")
+            .assertTextContains("Blackrock Depths (Key)")
+        composeRule.onNodeWithTag("campfire_attune_next_action")
+            .assertTextContains("Dark Iron Legacy", substring = true)
+    }
 }
+
 
 

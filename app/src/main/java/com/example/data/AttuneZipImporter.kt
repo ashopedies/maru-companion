@@ -111,6 +111,14 @@ data class AttuneDefinitionPackage(
 
     val totalSkippedChainCount: Int
         get() = skippedChainBreakdown.sumOf { it.count }
+
+    val reimportableSpacerSkipCount: Int
+        get() = skippedChainBreakdown
+            .filter { it.reasonLabel.contains("Spacer", ignoreCase = true) }
+            .sumOf { it.count }
+
+    val hasReimportableSpacerSkips: Boolean
+        get() = reimportableSpacerSkipCount > 0
 }
 
 enum class AttuneStepDiffKind {
@@ -1690,7 +1698,9 @@ object AttuneZipImporter {
             ?: return ParseOutcome.Failure("Chain $chainId is missing a display name in AttuneData.lua.")
         val chainName = stripWowColorCodes(resolveLocaleKeyIfPresent(rawChainName, localeStrings))
 
-        val chainFaction = parseFactionGate(chainEntry.stringCI("FACTION"))
+        val chainFactionRaw = chainEntry.stringCI("FACTION")
+            ?.let { stripWowColorCodes(resolveLocaleKeyIfPresent(it, localeStrings)) }
+        val chainFaction = parseFactionGate(chainFactionRaw)
             ?: return ParseOutcome.Failure(
                 "Chain $chainId declares an unsupported faction gate ('${chainEntry.stringCI("FACTION")}')."
             )
@@ -1731,7 +1741,7 @@ object AttuneZipImporter {
                     val spacerPrereqs = (parsePrerequisites(stepTbl, spacerKey, chainId) as? ParseOutcome.Ok)
                         ?.value
                         .orEmpty()
-                    spacerPrereqsByKey[spacerKey] = spacerPrereqs
+                    spacerPrereqsByKey[spacerKey] = (spacerPrereqsByKey[spacerKey].orEmpty() + spacerPrereqs).distinct()
                 }
                 continue
             }
@@ -1763,7 +1773,9 @@ object AttuneZipImporter {
                 is ParseOutcome.Ok -> prereqOutcome.value
             }
 
-            val stepFaction = parseFactionGate(stepTbl.stringCI("FACTION"))
+            val stepFactionRaw = stepTbl.stringCI("FACTION")
+                ?.let { stripWowColorCodes(resolveLocaleKeyIfPresent(it, localeStrings)) }
+            val stepFaction = parseFactionGate(stepFactionRaw)
                 ?: return ParseOutcome.Failure(
                     "Step $stepKey declares an unsupported faction gate ('${stepTbl.stringCI("FACTION")}')."
                 )
@@ -1831,21 +1843,23 @@ object AttuneZipImporter {
             return ParseOutcome.Failure("Chain $chainId contains no actionable steps.")
         }
 
+        val parsedStepKeys = parsedSteps.mapTo(mutableSetOf()) { it.stepKey }
         fun resolveVisiblePrereqs(ownerKey: String, rawPrereqs: List<String>): List<String> {
             if (disabledKeys.isEmpty() && spacerPrereqsByKey.isEmpty()) return rawPrereqs
             val resolved = linkedSetOf<String>()
             val visited = mutableSetOf(ownerKey)
-            fun collect(keys: List<String>) {
+            fun collect(keys: List<String>, viaSpacer: Boolean) {
                 for (key in keys) {
                     if (!visited.add(key)) continue
                     when {
                         key in disabledKeys -> Unit
-                        key in spacerPrereqsByKey -> collect(spacerPrereqsByKey.getValue(key))
+                        key in spacerPrereqsByKey -> collect(spacerPrereqsByKey.getValue(key), viaSpacer = true)
+                        viaSpacer && key !in parsedStepKeys -> Unit
                         else -> resolved += key
                     }
                 }
             }
-            collect(rawPrereqs)
+            collect(rawPrereqs, viaSpacer = false)
             return resolved.toList()
         }
 
@@ -1916,10 +1930,20 @@ object AttuneZipImporter {
                 it.classGate == null &&
                 it.allowedClasses.isEmpty()
         }?.explicitLevel
+        val lowestRootLevelGate = normalizedSteps
+            .filter { it.stepKind == AttuneStepKind.LEVEL && it.prereqs.isEmpty() }
+            .mapNotNull { it.explicitLevel }
+            .minOrNull()
+        val earliestRootStepLevel = normalizedSteps
+            .filter { it.stepKind != AttuneStepKind.END && it.prereqs.isEmpty() }
+            .mapNotNull { it.explicitLevel }
+            .minOrNull()
         val chainMinLevel = when {
             explicitMinLevel != null && rootLevelGate != null -> maxOf(explicitMinLevel, rootLevelGate)
             explicitMinLevel != null -> explicitMinLevel
             rootLevelGate != null -> rootLevelGate
+            lowestRootLevelGate != null -> lowestRootLevelGate
+            earliestRootStepLevel != null -> earliestRootStepLevel
             fallbackLevel != null -> fallbackLevel
             else -> 1
         }
