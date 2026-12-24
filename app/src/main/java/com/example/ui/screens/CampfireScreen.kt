@@ -3403,7 +3403,7 @@ private fun CampfireHearthSnapshotCard(
                         }
                         Text(
                             text = summary,
-                            style = MaterialTheme.typography.bodySmall.copy(fontFamily = maruTabularFontFamily()),
+                            style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis
@@ -4320,7 +4320,6 @@ private fun CampfireLedgerMilestonesCard(
                                 Text(
                                     text = "${formatLedgerInteger(resolved.totalUnitsSold)} unit${if (resolved.totalUnitsSold == 1L) "" else "s"} sold",
                                     style = MaterialTheme.typography.labelSmall,
-                                    fontFamily = maruTabularFontFamily(),
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
@@ -4350,7 +4349,6 @@ private fun CampfireLedgerMilestonesCard(
                                 Text(
                                     text = "${formatLedgerInteger(resolved.totalUnitsBought)} unit${if (resolved.totalUnitsBought == 1L) "" else "s"} bought",
                                     style = MaterialTheme.typography.labelSmall,
-                                    fontFamily = maruTabularFontFamily(),
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
@@ -4512,7 +4510,6 @@ private fun CampfireLedgerMilestoneRow(
                 Text(
                     text = metricSubtext,
                     style = MaterialTheme.typography.labelSmall,
-                    fontFamily = maruTabularFontFamily(),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
