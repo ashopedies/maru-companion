@@ -1754,17 +1754,10 @@ class AttuneCampfireTest {
     @Test
     fun manyChainsAndDuplicateNames_deduplicatesAndDisambiguatesChips_prioritizesLevelAppropriate_andKeepsCardCompact() {
         val nowMs = 1_774_521_600_000L // 2026-03-26T08:00:00Z
-        val drugFreeyth = ForeverCharacter(
+        val drugFreeyth = talanHero(level = 57).copy(
             id = "drug_freeyth_shaman",
             name = "Drug Freeyth",
-            realm = "Everlook",
-            region = WowRegion.EU,
-            ruleset = WowRuleset.NORMAL,
-            faction = WowFaction.HORDE,
-            wowClass = WowClass.SHAMAN,
-            spec = "Elemental",
-            level = 57,
-            sourceType = CharacterSourceType.MANUAL
+            spec = "Elemental"
         )
 
         fun simpleDungeonChain(
@@ -1776,12 +1769,10 @@ class AttuneCampfireTest {
         ): AttuneChainDefinition = AttuneChainDefinition(
             chainId = id,
             chainName = name,
-            location = name,
             minLevel = minLevel,
             steps = listOf(
                 AttuneStepDefinition(
                     stepKey = "$id-10",
-                    order = 1,
                     questTitle = "Reach level $minLevel",
                     actionSummary = "Reach level $minLevel",
                     minLevel = minLevel,
@@ -1789,7 +1780,6 @@ class AttuneCampfireTest {
                 ),
                 AttuneStepDefinition(
                     stepKey = "$id-20",
-                    order = 2,
                     questTitle = questTitle,
                     actionSummary = actionSummary,
                     minLevel = minLevel,
@@ -1804,7 +1794,6 @@ class AttuneCampfireTest {
         val dalaranSteps = (1..18).map { idx ->
             AttuneStepDefinition(
                 stepKey = "300-${idx * 10}",
-                order = idx,
                 questTitle = if (idx == 18) "Return to Archmage Cedric" else "Dalaran Task $idx",
                 actionSummary = if (idx == 18) "Turn in final Dalaran report" else "Complete Dalaran task $idx",
                 minLevel = 20,
@@ -1815,7 +1804,6 @@ class AttuneCampfireTest {
         val cityOfDalaran = AttuneChainDefinition(
             chainId = "300",
             chainName = "City of Dalaran",
-            location = "Alterac Mountains",
             minLevel = 20,
             steps = dalaranSteps,
             verifiedSource = "Attune-Forever-v16001-52.zip"
@@ -1888,9 +1876,13 @@ class AttuneCampfireTest {
         assertEquals(18, allSeededChains.size)
 
         val pkg = AttuneDefinitionPackage(
-            addonVersion = "v16001-52",
-            sourceName = "Attune-Forever-v16001-52.zip",
-            importedAtEpochMs = nowMs - 10_000L,
+            addonVersion = "16001-52",
+            interfaceVersions = listOf("16001"),
+            author = "Attune",
+            sourceFileName = "Attune-Forever-v16001-52.zip",
+            importedAtMs = nowMs - 10_000L,
+            contentHash = "hash_many_chains",
+            chain = cityOfDalaran,
             chains = allSeededChains
         )
 
@@ -1906,17 +1898,17 @@ class AttuneCampfireTest {
         }
 
         val snapshot = AttuneSnapshot(
-            importedAtEpochMs = nowMs - 5_000L,
-            addonVersion = "v16001-52",
+            addonVersion = "16001-52",
+            syncedAtMs = nowMs - 5_000L,
             toons = listOf(
                 AttuneToonRecord(
-                    characterKey = "Drug Freeyth-Everlook",
+                    tableKey = "Drug Freeyth",
                     name = "Drug Freeyth",
-                    realm = "Everlook",
                     faction = WowFaction.HORDE,
                     wowClass = WowClass.SHAMAN,
                     level = 57,
-                    surveyEpochSeconds = (nowMs - 60_000L) / 1000L,
+                    ownerRaw = 1,
+                    surveyEpochSec = (nowMs - 60_000L) / 1000L,
                     doneSteps = doneStepKeys,
                     nextSteps = setOf("300-180")
                 )
@@ -1925,9 +1917,9 @@ class AttuneCampfireTest {
 
         // 1. Planner checks: exact duplicate dropped, distinct same-named chains disambiguated, proper ordering
         val evaluation = AttuneCampfirePlanner.evaluateAll(
-            character = drugFreeyth,
             snapshot = snapshot,
-            definitionPackage = pkg,
+            character = drugFreeyth,
+            chains = allSeededChains,
             nowMs = nowMs
         )
         assertTrue(evaluation is AttuneCampfireEvaluation.VerifiedStepAvailable)
