@@ -54,6 +54,7 @@ import com.example.ui.AttuneImportState
 import com.example.ui.MaruUiState
 import com.example.ui.MaruViewModel
 import com.example.ui.components.CampfireAttuneBreakdownSheet
+import com.example.ui.components.CampfireAttuneCard
 import com.example.ui.components.SettingsBottomSheet
 import com.example.ui.screens.CampfireScreen
 import com.example.ui.theme.MaruTheme
@@ -2206,6 +2207,255 @@ class AttuneCampfireTest {
             .assertDoesNotExist()
         composeRule.onNodeWithTag("campfire_attune_restore_skipped_btn")
             .assertDoesNotExist()
+    }
+
+    @Test
+    fun lv57SelectorPool_excludesCompletedAndGreyXpDungeonsWithPartialProgressOrMissingLevelMetadata_whileKeepingActiveDalaran() {
+        val nowMs = 1_774_521_600_000L
+        val surveySec = (nowMs - 180_000L) / 1000L
+        val drugFreeyth = talanHero(level = 57).copy(id = "hero_drug_lv57", name = "Drug Freeyth")
+        val lv60Hero = talanHero(level = 60).copy(id = "hero_cap_60", name = "Cap Hero")
+
+        // 1. Wailing Caverns: missing level metadata (minLevel = 1) AND partial old leveling quests in done/next
+        val wailingCavernsPartialNoLevel = AttuneChainDefinition(
+            chainId = "15",
+            chainName = "Wailing Caverns",
+            minLevel = 1,
+            verifiedSource = "Attune-Forever-v16001-52.zip",
+            steps = listOf(
+                AttuneStepDefinition("15-10", "Serpentbloom", "Collect Serpentbloom", 1, zoneName = "Wailing Caverns", stepKind = AttuneStepKind.QUEST),
+                AttuneStepDefinition("15-20", "Deviate Eradication", "Slay Deviate creatures", 1, prerequisiteStepKeys = listOf("15-10"), zoneName = "Wailing Caverns", stepKind = AttuneStepKind.QUEST),
+                AttuneStepDefinition("15-30", "Leaders of the Fang", "Defeat the four Druid Lords", 1, prerequisiteStepKeys = listOf("15-20"), zoneName = "Wailing Caverns", stepKind = AttuneStepKind.QUEST),
+                AttuneStepDefinition("15-90", "Done", "Complete", 1, prerequisiteStepKeys = listOf("15-30"), stepKind = AttuneStepKind.END)
+            )
+        )
+
+        // 2. The Temple of Atal'Hakkar ("The Temple"): partial old progress AND a Lv 50 late quest step
+        val sunkenTemplePartialWithLv50Step = AttuneChainDefinition(
+            chainId = "45",
+            chainName = "The Temple of Atal'Hakkar",
+            minLevel = 45,
+            verifiedSource = "Attune-Forever-v16001-52.zip",
+            steps = listOf(
+                AttuneStepDefinition("45-10", "Into the Temple", "Speak with Brohann Caskbelly", 45, zoneName = "Swamp of Sorrows", stepKind = AttuneStepKind.QUEST),
+                AttuneStepDefinition("45-20", "Jammal'an the Prophet", "Defeat Jammal'an", 50, prerequisiteStepKeys = listOf("45-10"), zoneName = "The Temple of Atal'Hakkar", stepKind = AttuneStepKind.QUEST),
+                AttuneStepDefinition("45-90", "Done", "Complete", 50, prerequisiteStepKeys = listOf("45-20"), stepKind = AttuneStepKind.END)
+            )
+        )
+        val shortNamedTemple = AttuneChainDefinition(
+            chainId = "46",
+            chainName = "The Temple",
+            minLevel = 1,
+            verifiedSource = "Attune-Forever-v16001-52.zip",
+            steps = listOf(
+                AttuneStepDefinition("46-10", "The God Hakkar", "Enter the Sunken Temple", 1, stepKind = AttuneStepKind.QUEST),
+                AttuneStepDefinition("46-20", "The Essence of Eranikus", "Slay Shade of Eranikus", 50, prerequisiteStepKeys = listOf("46-10"), stepKind = AttuneStepKind.QUEST),
+                AttuneStepDefinition("46-90", "Done", "Complete", 50, prerequisiteStepKeys = listOf("46-20"), stepKind = AttuneStepKind.END)
+            )
+        )
+
+        // 3. Un-leveled non-dungeon chain (minLevel = 1, no dungeon match, low/zero progress):
+        // explicitly classified as level-1 (OutLeveled for Lv 6+) instead of silently kept.
+        val unleveledBarrensChain = AttuneChainDefinition(
+            chainId = "77",
+            chainName = "Crossroads Logistics",
+            minLevel = 1,
+            verifiedSource = "Attune-Forever-v16001-52.zip",
+            steps = listOf(
+                AttuneStepDefinition("77-10", "Supply Crate", "Collect crates", 1, stepKind = AttuneStepKind.QUEST),
+                AttuneStepDefinition("77-20", "Report to Sergra", "Report back", 1, prerequisiteStepKeys = listOf("77-10"), stepKind = AttuneStepKind.QUEST),
+                AttuneStepDefinition("77-30", "Deliver Manifest", "Deliver manifest", 1, prerequisiteStepKeys = listOf("77-20"), stepKind = AttuneStepKind.QUEST),
+                AttuneStepDefinition("77-40", "Final Signoff", "Turn in signoff", 1, prerequisiteStepKeys = listOf("77-30"), stepKind = AttuneStepKind.QUEST),
+                AttuneStepDefinition("77-90", "Done", "Complete", 1, prerequisiteStepKeys = listOf("77-40"), stepKind = AttuneStepKind.END)
+            )
+        )
+
+        // 4. Completed chain (100% / all actionable steps done)
+        val completedBrd = AttuneChainDefinition(
+            chainId = "120",
+            chainName = "Blackrock Depths",
+            minLevel = 48,
+            verifiedSource = "Attune-Forever-v16001-52.zip",
+            steps = listOf(
+                AttuneStepDefinition("120-10", "Dark Iron Legacy", "Obtain Shadowforge Key", 48, stepKind = AttuneStepKind.QUEST),
+                AttuneStepDefinition("120-90", "Done", "Complete", 48, prerequisiteStepKeys = listOf("120-10"), stepKind = AttuneStepKind.END)
+            )
+        )
+
+        // 5. Explicitly active near-completion chain: City of Dalaran (17/18 done)
+        val dalaranSteps = (1..18).map { idx ->
+            AttuneStepDefinition(
+                stepKey = "300-${idx * 10}",
+                questTitle = if (idx == 18) "Return to Archmage Cedric" else "Dalaran Task $idx",
+                actionSummary = if (idx == 18) "Turn in final Dalaran report" else "Complete Dalaran task $idx",
+                minLevel = 1, // Even without level metadata, 17/18 active completion keeps it visible
+                prerequisiteStepKeys = if (idx == 1) emptyList() else listOf("300-${(idx - 1) * 10}"),
+                stepKind = AttuneStepKind.QUEST
+            )
+        } + AttuneStepDefinition(
+            stepKey = "300-900",
+            questTitle = "Done",
+            actionSummary = "Complete",
+            minLevel = 1,
+            prerequisiteStepKeys = listOf("300-180"),
+            stepKind = AttuneStepKind.END
+        )
+        val cityOfDalaran = AttuneChainDefinition(
+            chainId = "300",
+            chainName = "City of Dalaran",
+            minLevel = 1,
+            verifiedSource = "Attune-Forever-v16001-52.zip",
+            steps = dalaranSteps
+        )
+
+        // 6. Eligible Lv 50-55 endgame chains + Lv 60 Temple of Ahn'Qiraj (must NOT match Sunken Temple!)
+        val onyxia = AttuneChainDefinition(
+            chainId = "210",
+            chainName = "Onyxia's Lair",
+            minLevel = 50,
+            verifiedSource = "Attune-Forever-v16001-52.zip",
+            steps = listOf(
+                AttuneStepDefinition("210-10", "Warlord's Command", "Speak with Warlord Goretooth", 50, stepKind = AttuneStepKind.QUEST),
+                AttuneStepDefinition("210-90", "Done", "Complete", 50, prerequisiteStepKeys = listOf("210-10"), stepKind = AttuneStepKind.END)
+            )
+        )
+        val bwl = AttuneChainDefinition(
+            chainId = "220",
+            chainName = "Blackwing Lair",
+            minLevel = 55,
+            verifiedSource = "Attune-Forever-v16001-52.zip",
+            steps = listOf(
+                AttuneStepDefinition("220-10", "Blackhand's Command", "Loot Blackhand's Command", 55, stepKind = AttuneStepKind.QUEST),
+                AttuneStepDefinition("220-90", "Done", "Complete", 55, prerequisiteStepKeys = listOf("220-10"), stepKind = AttuneStepKind.END)
+            )
+        )
+        val templeOfAhnQiraj = AttuneChainDefinition(
+            chainId = "280",
+            chainName = "Temple of Ahn'Qiraj",
+            minLevel = 60,
+            verifiedSource = "Attune-Forever-v16001-52.zip",
+            steps = listOf(
+                AttuneStepDefinition("280-10", "The Scepter of the Shifting Sands", "Begin AQ40 scepter line", 60, stepKind = AttuneStepKind.QUEST),
+                AttuneStepDefinition("280-90", "Done", "Complete", 60, prerequisiteStepKeys = listOf("280-10"), stepKind = AttuneStepKind.END)
+            )
+        )
+
+        val doneSteps = buildSet {
+            // Partial old progress in Wailing Caverns (2/3 done) and Sunken Temple (1/2 done)
+            add("15-10")
+            add("15-20")
+            add("45-10")
+            add("46-10")
+            // Low partial progress in un-leveled chain (1/4 done)
+            add("77-10")
+            // Completed BRD
+            add("120-10")
+            // 17/18 done in City of Dalaran
+            for (idx in 1..17) add("300-${idx * 10}")
+        }
+        val snapshot = AttuneSnapshot(
+            addonVersion = "16001-52",
+            syncedAtMs = nowMs,
+            toons = listOf(
+                AttuneToonRecord(
+                    tableKey = "Drug Freeyth",
+                    name = "Drug Freeyth",
+                    faction = WowFaction.HORDE,
+                    wowClass = WowClass.SHAMAN,
+                    level = 57,
+                    ownerRaw = 1,
+                    surveyEpochSec = surveySec,
+                    doneSteps = doneSteps,
+                    nextSteps = setOf("15-30", "45-20", "46-20", "77-20", "300-180")
+                )
+            )
+        )
+
+        val allChains = listOf(
+            wailingCavernsPartialNoLevel,
+            sunkenTemplePartialWithLv50Step,
+            shortNamedTemple,
+            unleveledBarrensChain,
+            completedBrd,
+            cityOfDalaran,
+            onyxia,
+            bwl,
+            templeOfAhnQiraj
+        )
+
+        // Documented no-level-metadata classification check
+        val wcClass = AttuneCampfirePlanner.resolveChainLevelInfo(
+            wailingCavernsPartialNoLevel,
+            wailingCavernsPartialNoLevel.steps.filter { it.stepKind != AttuneStepKind.END }
+        )
+        assertEquals(15, wcClass.effectiveLevel)
+        assertTrue(wcClass.isKnownClassicLevelingDungeon)
+        val unleveledClass = AttuneCampfirePlanner.resolveChainLevelInfo(
+            unleveledBarrensChain,
+            unleveledBarrensChain.steps.filter { it.stepKind != AttuneStepKind.END }
+        )
+        assertEquals(1, unleveledClass.effectiveLevel)
+        assertFalse(unleveledClass.hasExplicitLevelMetadata)
+        assertFalse(unleveledClass.isKnownClassicLevelingDungeon)
+
+        // Planner check for Lv 57 Drug Freeyth: ONLY City of Dalaran (17/18) + Onyxia + BWL survive
+        val eval = AttuneCampfirePlanner.evaluateAll(
+            snapshot = snapshot,
+            character = drugFreeyth,
+            chains = allChains,
+            nowMs = nowMs
+        )
+        assertTrue("Expected VerifiedStepAvailable, got $eval", eval is AttuneCampfireEvaluation.VerifiedStepAvailable)
+        val verified = eval as AttuneCampfireEvaluation.VerifiedStepAvailable
+        val eligibleIds = verified.allEligibleChains.map { it.chain.chainId }
+        assertEquals(listOf("300", "220", "210"), eligibleIds)
+        assertEquals("300", verified.chain.chainId)
+        assertEquals(17, verified.completedCount)
+        assertEquals(18, verified.totalCount)
+
+        // Temple of Ahn'Qiraj is NOT misclassified as Sunken Temple at Lv 60
+        val lv60Eval = AttuneCampfirePlanner.evaluateAll(
+            snapshot = null,
+            character = lv60Hero,
+            chains = listOf(sunkenTemplePartialWithLv50Step, templeOfAhnQiraj),
+            nowMs = nowMs
+        ) as AttuneCampfireEvaluation.VerifiedStepAvailable
+        assertEquals(listOf("280"), lv60Eval.allEligibleChains.map { it.chain.chainId })
+
+        // Compose UI check: selector chips exclude WC, The Temple, completed BRD, and un-leveled chain,
+        // and a stale selectedChainId pointing to an excluded chain ("15") cannot bypass filtering.
+        composeRule.setContent {
+            MaruTheme(darkTheme = true, activeClass = drugFreeyth.wowClass, useClassColor = false) {
+                CampfireAttuneCard(
+                    evaluation = verified,
+                    onOpenBreakdown = {},
+                    onSync = {},
+                    busySyncing = false,
+                    selectedChainId = "15",
+                    onSelectChain = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("campfire_attune_chain_name")
+            .assertIsDisplayed()
+            .assertTextContains("City of Dalaran")
+        composeRule.onNodeWithTag("campfire_attune_progress_count")
+            .assertIsDisplayed()
+            .assertTextContains("17/18 done")
+        composeRule.onNodeWithTag("campfire_attune_chain_chip_300").assertIsDisplayed()
+        composeRule.onNodeWithTag("campfire_attune_chain_switcher")
+            .performScrollToNode(hasTestTag("campfire_attune_chain_chip_220"))
+        composeRule.onNodeWithTag("campfire_attune_chain_chip_220").assertIsDisplayed()
+        composeRule.onNodeWithTag("campfire_attune_chain_switcher")
+            .performScrollToNode(hasTestTag("campfire_attune_chain_chip_210"))
+        composeRule.onNodeWithTag("campfire_attune_chain_chip_210").assertIsDisplayed()
+        composeRule.onNodeWithTag("campfire_attune_chain_chip_15").assertDoesNotExist()
+        composeRule.onNodeWithTag("campfire_attune_chain_chip_45").assertDoesNotExist()
+        composeRule.onNodeWithTag("campfire_attune_chain_chip_46").assertDoesNotExist()
+        composeRule.onNodeWithTag("campfire_attune_chain_chip_77").assertDoesNotExist()
+        composeRule.onNodeWithTag("campfire_attune_chain_chip_120").assertDoesNotExist()
     }
 }
 

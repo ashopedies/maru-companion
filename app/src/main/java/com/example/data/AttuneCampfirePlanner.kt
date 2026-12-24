@@ -614,20 +614,18 @@ object AttuneCampfirePlanner {
             return AttuneCampfireEvaluation.Completed(chainDefinition.chainName)
         }
 
-        // Exclude grey-XP / out-leveled chains when the character has no real (non-LEVEL) Attune.lua
-        // progress on the chain, while preserving active in-progress chains (e.g. 17/18 done) and
-        // cap-level/endgame attunements (Lv 48+ at level 60).
-        val effectiveChainLevel = maxOf(
-            chainDefinition.minLevel,
-            actionableSteps.maxOfOrNull { it.minLevel } ?: 1
-        )
-        val hasRealSyncedProgress = actionableSteps.any { step ->
-            step.stepKind != AttuneStepKind.LEVEL && step.stepKey in record.doneSteps
-        }
-        if (!hasRealSyncedProgress && isChainGreyXp(effectiveChainLevel, effectiveLevel)) {
+        // Exclude grey-XP / out-leveled chains consistently across the selector pool. Known Classic
+        // leveling dungeons (e.g. Wailing Caverns, The Temple of Atal'Hakkar) are excluded once
+        // out-leveled even when old leveling quests remain in `Attune.lua`'s `done` table, while
+        // explicitly active near-completion non-dungeon chains (e.g. City of Dalaran 17/18 done)
+        // stay visible so the player can finish them.
+        val levelInfo = resolveChainLevelInfo(chainDefinition, actionableSteps)
+        if (isChainGreyXp(levelInfo.effectiveLevel, effectiveLevel) &&
+            !shouldPreserveInProgressGreyXpChain(levelInfo, actionableSteps, record)
+        ) {
             return AttuneCampfireEvaluation.OutLeveled(
                 chainName = chainDefinition.chainName,
-                chainLevel = effectiveChainLevel,
+                chainLevel = levelInfo.effectiveLevel,
                 characterLevel = effectiveLevel
             )
         }
@@ -736,14 +734,11 @@ object AttuneCampfirePlanner {
             )
         }
 
-        val effectiveChainLevel = maxOf(
-            chainDefinition.minLevel,
-            actionableSteps.maxOfOrNull { it.minLevel } ?: 1
-        )
-        if (isChainGreyXp(effectiveChainLevel, effectiveLevel)) {
+        val levelInfo = resolveChainLevelInfo(chainDefinition, actionableSteps)
+        if (isChainGreyXp(levelInfo.effectiveLevel, effectiveLevel)) {
             return AttuneCampfireEvaluation.OutLeveled(
                 chainName = chainDefinition.chainName,
-                chainLevel = effectiveChainLevel,
+                chainLevel = levelInfo.effectiveLevel,
                 characterLevel = effectiveLevel
             )
         }
@@ -850,6 +845,136 @@ object AttuneCampfirePlanner {
             else -> (level - 10).coerceAtLeast(0)
         }
         return rawCutoff.coerceAtMost(capCutoff)
+    }
+
+    private const val ACTIVE_GREY_XP_NEAR_COMPLETE_RATIO: Double = 0.75
+
+    /**
+     * Known pre-endgame Classic leveling dungeons and their representative level brackets (all
+     * strictly below [DEFAULT_ENDGAME_MIN_LEVEL] = 48). Used to:
+     * 1. Classify chains whose `AttuneData.lua` entry lacks numeric level metadata (`minLevel <= 1`),
+     * 2. Anchor pre-endgame dungeons like The Temple of Atal'Hakkar even if a late quest step has a
+     *    higher level, and
+     * 3. Prevent stale partial leveling quests in `Attune.lua` from resurrecting out-leveled
+     *    dungeons on high-level characters.
+     */
+    private val KNOWN_CLASSIC_LEVELING_DUNGEON_LEVELS: List<Pair<String, Int>> = listOf(
+        "ragefire chasm" to 13,
+        "wailing caverns" to 15,
+        "deadmines" to 15,
+        "shadowfang keep" to 18,
+        "blackfathom deeps" to 20,
+        "stockade" to 22,
+        "gnomeregan" to 24,
+        "razorfen kraul" to 24,
+        "scarlet monastery" to 34,
+        "razorfen downs" to 35,
+        "uldaman" to 38,
+        "maraudon" to 42,
+        "zul'farrak" to 44,
+        "zul farrak" to 44,
+        "zulfarrak" to 44,
+        "temple of atal'hakkar" to 45,
+        "atal'hakkar" to 45,
+        "sunken temple" to 45
+    )
+
+    internal data class ChainLevelClassification(
+        val effectiveLevel: Int,
+        val hasExplicitLevelMetadata: Boolean,
+        val isKnownClassicLevelingDungeon: Boolean
+    )
+
+    private fun normalizeDungeonLookupText(raw: String): String =
+        raw.trim()
+            .lowercase(Locale.ROOT)
+            .replace('\u2019', '\'')
+            .replace('\u2018', '\'')
+            .replace('`', '\'')
+            .replace(Regex("""\s+"""), " ")
+
+    private fun matchKnownClassicLevelingDungeonLevel(
+        chainName: String,
+        zoneNames: List<String>
+    ): Int? {
+        fun matchSingle(raw: String): Int? {
+            val norm = normalizeDungeonLookupText(raw)
+            if (norm.isEmpty()) return null
+            // Never misclassify Temple of Ahn'Qiraj (AQ40) as Sunken Temple.
+            if (norm.contains("ahn'qiraj") || norm.contains("ahn qiraj")) return null
+            if (norm == "the temple" || norm == "temple") return 45
+            return KNOWN_CLASSIC_LEVELING_DUNGEON_LEVELS
+                .firstOrNull { (token, _) -> norm.contains(token) }
+                ?.second
+        }
+
+        matchSingle(chainName)?.let { return it }
+        for (zone in zoneNames) {
+            matchSingle(zone)?.let { return it }
+        }
+        return null
+    }
+
+    /**
+     * Resolves a chain's effective level bracket for grey-XP filtering:
+     * - Prefers explicit `chainDefinition.minLevel` (`> 1`), or the lowest explicit step level (`> 1`)
+     *   if the chain header lacks a level (never inflating a dungeon bracket via a lone late quest).
+     * - Matches known pre-endgame Classic leveling dungeons by chain/zone name so missing level
+     *   metadata or a late quest step cannot leak them into endgame proposals.
+     * - **No-level-metadata policy:** chains with no explicit numeric level (`<= 1` on chain and all
+     *   steps) and no known Classic dungeon match are classified as level `1` (`hasExplicitLevelMetadata = false`),
+     *   which is treated as grey-XP (`OutLeveled`) for characters Lv 6+ unless actively near
+     *   completion in `Attune.lua` — rather than silently keeping every un-leveled low-level chain.
+     */
+    internal fun resolveChainLevelInfo(
+        chainDefinition: AttuneChainDefinition,
+        actionableSteps: List<AttuneStepDefinition>
+    ): ChainLevelClassification {
+        val explicitLevel = chainDefinition.minLevel.takeIf { it > 1 }
+            ?: actionableSteps.map { it.minLevel }.filter { it > 1 }.minOrNull()
+        val knownDungeonLevel = matchKnownClassicLevelingDungeonLevel(
+            chainName = chainDefinition.chainName,
+            zoneNames = actionableSteps.mapNotNull { it.zoneName }
+        )
+        val effectiveLevel = when {
+            knownDungeonLevel != null && explicitLevel != null ->
+                explicitLevel.coerceAtMost(knownDungeonLevel)
+            knownDungeonLevel != null -> knownDungeonLevel
+            explicitLevel != null -> explicitLevel
+            else -> 1
+        }
+        return ChainLevelClassification(
+            effectiveLevel = effectiveLevel,
+            hasExplicitLevelMetadata = explicitLevel != null,
+            isKnownClassicLevelingDungeon = knownDungeonLevel != null
+        )
+    }
+
+    private fun shouldPreserveInProgressGreyXpChain(
+        levelInfo: ChainLevelClassification,
+        actionableSteps: List<AttuneStepDefinition>,
+        record: AttuneToonRecord
+    ): Boolean {
+        // Known Classic leveling dungeons (e.g. Wailing Caverns, Sunken Temple) are always
+        // filtered out once grey-XP, even if old leveling quests exist in `record.doneSteps`.
+        if (levelInfo.isKnownClassicLevelingDungeon) return false
+
+        val nonLevelSteps = actionableSteps.filter { it.stepKind != AttuneStepKind.LEVEL }
+        if (nonLevelSteps.isEmpty()) return false
+        val nonLevelDone = nonLevelSteps.count { it.stepKey in record.doneSteps }
+        if (nonLevelDone == 0) return false
+
+        val nonLevelRemaining = nonLevelSteps.size - nonLevelDone
+        if (nonLevelRemaining <= 0) return false
+
+        val completionRatio = nonLevelDone.toDouble() / nonLevelSteps.size.toDouble()
+        val hasActiveNextHint = nonLevelSteps.any { step ->
+            step.stepKey !in record.doneSteps && step.stepKey in record.nextSteps
+        }
+        // Keep active, nearly finished non-dungeon chains (e.g. City of Dalaran 17/18 done or a
+        // 1-step-left quest line) without keeping abandoned/low-progress old leveling chains.
+        return nonLevelRemaining <= 1 ||
+            (completionRatio >= ACTIVE_GREY_XP_NEAR_COMPLETE_RATIO && hasActiveNextHint)
     }
 
     fun isChainGreyXp(

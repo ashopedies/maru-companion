@@ -92,16 +92,21 @@ fun CampfireAttuneCard(
 ) {
     if (!evaluation.shouldShowCampfireCard) return
 
-    val activeVerified = (evaluation as? AttuneCampfireEvaluation.VerifiedStepAvailable)?.let { verified ->
-        val incomplete = verified.allEligibleChains.filterNot {
-            it.totalCount > 0 && it.completedCount >= it.totalCount
-        }
-        val pool = incomplete.ifEmpty { verified.allEligibleChains }
+    val verifiedEligiblePool = (evaluation as? AttuneCampfireEvaluation.VerifiedStepAvailable)
+        ?.allEligibleChains
+        ?.filterNot { it.totalCount > 0 && it.completedCount >= it.totalCount }
+        .orEmpty()
+    if (evaluation is AttuneCampfireEvaluation.VerifiedStepAvailable && verifiedEligiblePool.isEmpty()) {
+        return
+    }
+    val activeVerified = if (verifiedEligiblePool.isNotEmpty()) {
         if (selectedChainId != null) {
-            pool.firstOrNull { it.chain.chainId == selectedChainId } ?: pool.first()
+            verifiedEligiblePool.firstOrNull { it.chain.chainId == selectedChainId } ?: verifiedEligiblePool.first()
         } else {
-            pool.first()
+            verifiedEligiblePool.first()
         }
+    } else {
+        null
     }
     var chainPickerOpen by remember(evaluation) { mutableStateOf(false) }
 
@@ -787,8 +792,8 @@ fun CampfireAttuneBreakdownSheet(
     val allChains = remember(evaluation) {
         evaluation.allEligibleChains
             .filterNot { it.totalCount > 0 && it.completedCount >= it.totalCount }
-            .ifEmpty { evaluation.allEligibleChains }
     }
+    if (allChains.isEmpty()) return
     val current = if (selectedChainId != null) {
         allChains.firstOrNull { it.chain.chainId == selectedChainId } ?: allChains.first()
     } else {

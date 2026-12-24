@@ -822,9 +822,14 @@ fun CampfireScreen(
 
     val verifiedAttuneEval = attuneEvaluation as? AttuneCampfireEvaluation.VerifiedStepAvailable
     val awaitingAttuneEval = attuneEvaluation as? AttuneCampfireEvaluation.AwaitingVerifiedDefinitions
-    LaunchedEffect(verifiedAttuneEval == null, awaitingAttuneEval == null) {
+    LaunchedEffect(verifiedAttuneEval, awaitingAttuneEval, selectedAttuneChainId) {
         if (verifiedAttuneEval == null && awaitingAttuneEval == null) {
             attuneBreakdownOpen = false
+        }
+        if (selectedAttuneChainId != null &&
+            verifiedAttuneEval?.allEligibleChains?.none { it.chain.chainId == selectedAttuneChainId } != false
+        ) {
+            selectedAttuneChainId = null
         }
     }
     if (attuneBreakdownOpen && verifiedAttuneEval != null) {
