@@ -59,6 +59,7 @@ import com.example.data.AttuneStepKind
 import com.example.data.AttuneStepState
 import com.example.data.EvaluatedAttuneStep
 import com.example.ui.theme.maruColors
+import com.example.ui.theme.maruTabularFontFamily
 
 /**
  * Compact Attune card for Campfire.
@@ -92,10 +93,14 @@ fun CampfireAttuneCard(
     if (!evaluation.shouldShowCampfireCard) return
 
     val activeVerified = (evaluation as? AttuneCampfireEvaluation.VerifiedStepAvailable)?.let { verified ->
+        val incomplete = verified.allEligibleChains.filterNot {
+            it.totalCount > 0 && it.completedCount >= it.totalCount
+        }
+        val pool = incomplete.ifEmpty { verified.allEligibleChains }
         if (selectedChainId != null) {
-            verified.allEligibleChains.firstOrNull { it.chain.chainId == selectedChainId } ?: verified
+            pool.firstOrNull { it.chain.chainId == selectedChainId } ?: pool.first()
         } else {
-            verified
+            pool.first()
         }
     }
     var chainPickerOpen by remember(evaluation) { mutableStateOf(false) }
@@ -112,7 +117,8 @@ fun CampfireAttuneCard(
             }
         }
         is AttuneCampfireEvaluation.AwaitingVerifiedDefinitions,
-        is AttuneCampfireEvaluation.AllLocallySkipped ->
+        is AttuneCampfireEvaluation.AllLocallySkipped,
+        is AttuneCampfireEvaluation.NoXpWorthyRemaining ->
             MaterialTheme.maruColors.cardBorder
         else -> MaterialTheme.maruColors.cardBorder
     }
@@ -128,8 +134,8 @@ fun CampfireAttuneCard(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             when (evaluation) {
                 is AttuneCampfireEvaluation.AmbiguousMatch -> {
@@ -212,7 +218,10 @@ fun CampfireAttuneCard(
                                 .heightIn(min = 48.dp)
                                 .testTag("campfire_attune_open_status")
                         ) {
-                            Text("Attune status")
+                            Text(
+                                text = "Attune status",
+                                style = MaterialTheme.typography.labelLarge
+                            )
                             Spacer(modifier = Modifier.width(2.dp))
                             Icon(
                                 imageVector = Icons.Rounded.ChevronRight,
@@ -270,9 +279,65 @@ fun CampfireAttuneCard(
                     }
                 }
 
+                is AttuneCampfireEvaluation.NoXpWorthyRemaining -> {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("campfire_attune_no_xp_worthy_state"),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = "No XP-worthy attunements remaining",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        val detailParts = buildList {
+                            if (evaluation.outLeveledCount > 0) {
+                                val noun = if (evaluation.outLeveledCount == 1) "chain" else "chains"
+                                add("${evaluation.outLeveledCount} grey-XP $noun hidden for Lv ${evaluation.characterLevel}")
+                            }
+                            if (evaluation.completedCount > 0) {
+                                add("${evaluation.completedCount} completed")
+                            }
+                        }
+                        if (detailParts.isNotEmpty()) {
+                            Text(
+                                text = detailParts.joinToString(" · ") + ".",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        if (skippedChainCount > 0 && onRestoreSkippedChains != null) {
+                            OutlinedButton(
+                                onClick = onRestoreSkippedChains,
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                modifier = Modifier
+                                    .heightIn(min = 40.dp)
+                                    .testTag("campfire_attune_restore_skipped_btn")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Restore,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "$skippedChainCount skipped · Restore",
+                                    style = MaterialTheme.typography.labelLarge
+                                )
+                            }
+                        }
+                    }
+                }
+
                 is AttuneCampfireEvaluation.VerifiedStepAvailable -> {
-                    val allChains = evaluation.allEligibleChains
-                    val current = activeVerified ?: evaluation
+                    val allChains = remember(evaluation) {
+                        evaluation.allEligibleChains.filterNot {
+                            it.totalCount > 0 && it.completedCount >= it.totalCount
+                        }
+                    }
+                    if (allChains.isEmpty()) return@Column
+                    val current = activeVerified ?: allChains.first()
                     val chainLabels = remember(allChains) {
                         AttuneCampfirePlanner.disambiguatedChainLabels(allChains)
                     }
@@ -312,7 +377,7 @@ fun CampfireAttuneCard(
                                     label = {
                                         Text(
                                             text = chipLabel,
-                                            style = MaterialTheme.typography.labelMedium,
+                                            style = MaterialTheme.typography.labelLarge,
                                             maxLines = 1,
                                             softWrap = false,
                                             overflow = TextOverflow.Ellipsis
@@ -329,7 +394,7 @@ fun CampfireAttuneCard(
                                         label = {
                                             Text(
                                                 text = "More ($overflowCount)",
-                                                style = MaterialTheme.typography.labelMedium,
+                                                style = MaterialTheme.typography.labelLarge,
                                                 maxLines = 1,
                                                 softWrap = false
                                             )
@@ -376,7 +441,9 @@ fun CampfireAttuneCard(
                             } else {
                                 "Lv ${current.chain.minLevel}+ · ${current.totalCount} steps"
                             },
-                            style = MaterialTheme.typography.labelSmall,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontFamily = maruTabularFontFamily()
+                            ),
                             color = MaterialTheme.maruColors.mutedText,
                             maxLines = 1,
                             softWrap = false,
@@ -424,6 +491,7 @@ fun CampfireAttuneCard(
                             ) {
                                 Text(
                                     text = "Last known step",
+                                    style = MaterialTheme.typography.labelLarge,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -448,7 +516,10 @@ fun CampfireAttuneCard(
                                     modifier = Modifier.size(16.dp)
                                 )
                                 Spacer(modifier = Modifier.width(4.dp))
-                                Text(if (busySyncing) "Syncing…" else "Refresh")
+                                Text(
+                                    text = if (busySyncing) "Syncing…" else "Refresh",
+                                    style = MaterialTheme.typography.labelLarge
+                                )
                             }
                             if (onSkipChain != null) {
                                 TextButton(
@@ -476,7 +547,6 @@ fun CampfireAttuneCard(
                         Text(
                             text = nextActionLine,
                             style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.Medium,
                             color = MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.testTag("campfire_attune_next_action")
                         )
@@ -532,7 +602,10 @@ fun CampfireAttuneCard(
                                     .heightIn(min = 48.dp)
                                     .testTag("campfire_attune_open_breakdown")
                             ) {
-                                Text("Quest breakdown")
+                                Text(
+                                    text = "Quest breakdown",
+                                    style = MaterialTheme.typography.labelLarge
+                                )
                                 Spacer(modifier = Modifier.width(2.dp))
                                 Icon(
                                     imageVector = Icons.Rounded.ChevronRight,
@@ -603,7 +676,8 @@ private fun CampfireAttuneChainPickerSheet(
         ) {
             Text(
                 text = "Attune chains (${chains.size})",
-                style = MaterialTheme.typography.titleLarge,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onSurface
             )
             HorizontalDivider(color = MaterialTheme.maruColors.cardBorder.copy(alpha = 0.7f))
@@ -659,15 +733,16 @@ private fun CampfireAttuneChainPickerSheet(
                             ) {
                                 Text(
                                     text = label,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                                    style = MaterialTheme.typography.titleSmall,
                                     color = MaterialTheme.colorScheme.onSurface,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
                                     text = meta,
-                                    style = MaterialTheme.typography.labelSmall,
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontFamily = maruTabularFontFamily()
+                                    ),
                                     color = MaterialTheme.maruColors.mutedText,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
@@ -709,11 +784,15 @@ fun CampfireAttuneBreakdownSheet(
     skippedChainCount: Int = 0,
     onRestoreSkippedChains: (() -> Unit)? = null
 ) {
-    val allChains = evaluation.allEligibleChains
+    val allChains = remember(evaluation) {
+        evaluation.allEligibleChains
+            .filterNot { it.totalCount > 0 && it.completedCount >= it.totalCount }
+            .ifEmpty { evaluation.allEligibleChains }
+    }
     val current = if (selectedChainId != null) {
-        allChains.firstOrNull { it.chain.chainId == selectedChainId } ?: evaluation
+        allChains.firstOrNull { it.chain.chainId == selectedChainId } ?: allChains.first()
     } else {
-        evaluation
+        allChains.first()
     }
     val chainLabels = remember(allChains) {
         AttuneCampfirePlanner.disambiguatedChainLabels(allChains)
@@ -762,7 +841,7 @@ fun CampfireAttuneBreakdownSheet(
                             label = {
                                 Text(
                                     text = chipLabel,
-                                    style = MaterialTheme.typography.labelMedium,
+                                    style = MaterialTheme.typography.labelLarge,
                                     maxLines = 1,
                                     softWrap = false,
                                     overflow = TextOverflow.Ellipsis
@@ -782,7 +861,8 @@ fun CampfireAttuneBreakdownSheet(
                 ) {
                     Text(
                         text = chainLabels[current.chain.chainId] ?: current.chain.chainName,
-                        style = MaterialTheme.typography.titleLarge,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier
                             .weight(1f)
@@ -866,7 +946,10 @@ fun CampfireAttuneBreakdownSheet(
                                 modifier = Modifier.size(16.dp)
                             )
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text(if (busySyncing) "Syncing…" else "Refresh Linked Lua Files")
+                            Text(
+                                text = if (busySyncing) "Syncing…" else "Refresh Linked Lua Files",
+                                style = MaterialTheme.typography.labelLarge
+                            )
                         }
                     }
                 }
@@ -902,7 +985,10 @@ fun CampfireAttuneBreakdownSheet(
                                 modifier = Modifier.size(16.dp)
                             )
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text(if (busySyncing) "Syncing…" else "Refresh Linked Lua Files")
+                            Text(
+                                text = if (busySyncing) "Syncing…" else "Refresh Linked Lua Files",
+                                style = MaterialTheme.typography.labelLarge
+                            )
                         }
                     }
                 }
@@ -1078,8 +1164,7 @@ private fun AttuneStepBreakdownRow(
                 ) {
                     Text(
                         text = "$index. ${step.questTitle}",
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = if (isHighlighted) FontWeight.SemiBold else FontWeight.Medium,
+                        style = MaterialTheme.typography.titleSmall,
                         color = MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier
                             .weight(1f)
@@ -1179,7 +1264,8 @@ fun CampfireAttuneStatusSheet(
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
                     text = "Attune status · ${evaluation.characterName}",
-                    style = MaterialTheme.typography.titleLarge,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.testTag("campfire_attune_status_sheet_title")
                 )
@@ -1222,7 +1308,10 @@ fun CampfireAttuneStatusSheet(
                         modifier = Modifier.size(18.dp)
                     )
                     Spacer(modifier = Modifier.width(8.dp))
-                    Text("Import Attune ZIP")
+                    Text(
+                        text = "Import Attune ZIP",
+                        style = MaterialTheme.typography.labelLarge
+                    )
                 }
             }
 
@@ -1240,7 +1329,10 @@ fun CampfireAttuneStatusSheet(
                     modifier = Modifier.size(16.dp)
                 )
                 Spacer(modifier = Modifier.width(6.dp))
-                Text(if (busySyncing) "Syncing…" else "Refresh Linked Lua Files")
+                Text(
+                    text = if (busySyncing) "Syncing…" else "Refresh Linked Lua Files",
+                    style = MaterialTheme.typography.labelLarge
+                )
             }
 
             Spacer(modifier = Modifier.size(8.dp))

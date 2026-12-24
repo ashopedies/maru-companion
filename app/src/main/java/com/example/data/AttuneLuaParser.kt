@@ -3,6 +3,7 @@ package com.example.data
 import com.example.domain.WowClass
 import com.example.domain.WowFaction
 import com.example.domain.WowRegion
+import kotlin.math.roundToInt
 
 /**
  * Single character entry extracted from `Attune_DB.toons` in `Attune.lua` SavedVariables.
@@ -128,7 +129,7 @@ object AttuneLuaParser {
             val attunedPercentages = linkedMapOf<String, Int>()
             toonTable.table("attuned")?.entries()?.forEach { (k, v) ->
                 val chainId = k.toString().trim()
-                val pct = v.asIntOrNull()
+                val pct = parseAttunedPercentage(v)
                 if (chainId.isNotEmpty() && pct != null) {
                     attunedPercentages[chainId] = pct.coerceIn(0, 100)
                 }
@@ -197,10 +198,28 @@ object AttuneLuaParser {
         }
     }
 
+    private fun parseAttunedPercentage(value: LuaValue): Int? = when (value) {
+        is LuaValue.Bool -> if (value.value) 100 else 0
+        is LuaValue.Num -> value.value.roundToInt()
+        is LuaValue.Str -> {
+            val trimmed = value.value.trim()
+            when {
+                trimmed.equals("true", ignoreCase = true) -> 100
+                trimmed.equals("false", ignoreCase = true) -> 0
+                else -> trimmed.toDoubleOrNull()?.roundToInt()
+            }
+        }
+        LuaValue.Nil, is LuaValue.Table -> null
+    }
+
     private fun isRecordedFlag(value: LuaValue): Boolean = when (value) {
         is LuaValue.Bool -> value.value
-        is LuaValue.Num -> value.value == 1.0
-        is LuaValue.Str -> value.value.equals("true", ignoreCase = true) || value.value.trim() == "1"
+        is LuaValue.Num -> value.value > 0.0
+        is LuaValue.Str -> {
+            val trimmed = value.value.trim()
+            trimmed.equals("true", ignoreCase = true) ||
+                (trimmed.toDoubleOrNull()?.let { it > 0.0 } == true)
+        }
         LuaValue.Nil, is LuaValue.Table -> false
     }
 }

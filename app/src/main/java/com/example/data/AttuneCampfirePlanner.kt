@@ -140,6 +140,27 @@ sealed interface AttuneCampfireEvaluation {
         override val shouldShowCampfireCard: Boolean = false
     }
 
+    data class OutLeveled(
+        val chainName: String,
+        val chainLevel: Int,
+        val characterLevel: Int
+    ) : AttuneCampfireEvaluation {
+        override val shouldShowCampfireCard: Boolean = false
+    }
+
+    /**
+     * All non-completed chains for the active character are grey-XP / out-leveled and none are
+     * currently locally skipped. Shown distinctly from [AllLocallySkipped].
+     */
+    data class NoXpWorthyRemaining(
+        val characterName: String,
+        val characterLevel: Int,
+        val outLeveledCount: Int,
+        val completedCount: Int = 0
+    ) : AttuneCampfireEvaluation {
+        override val shouldShowCampfireCard: Boolean = true
+    }
+
     data class Skipped(val chainName: String) : AttuneCampfireEvaluation {
         override val shouldShowCampfireCard: Boolean = false
     }
@@ -398,10 +419,12 @@ object AttuneCampfirePlanner {
                         )
                     }
                     val ready = perChain.mapNotNull { (idx, eval) ->
-                        (eval as? AttuneCampfireEvaluation.VerifiedStepAvailable)?.let { idx to it }
+                        (eval as? AttuneCampfireEvaluation.VerifiedStepAvailable)
+                            ?.takeUnless { it.totalCount > 0 && it.completedCount >= it.totalCount }
+                            ?.let { idx to it }
                     }
+                    val effectiveLevel = character.level.takeIf { it > 0 } ?: record.level
                     if (ready.isNotEmpty()) {
-                        val effectiveLevel = character.level.takeIf { it > 0 } ?: record.level
                         val ranked = deduplicateIdenticalEvaluations(rankEligibleChains(ready, record, effectiveLevel))
                         val primary = ranked.first()
                         return primary.copy(otherChains = ranked.drop(1))
@@ -410,14 +433,16 @@ object AttuneCampfirePlanner {
                     val locallySkippedNames = if (normalizedLocallySkipped.isNotEmpty()) {
                         uniqueChains.filter { it.chainId.trim() in normalizedLocallySkipped }
                             .filter { chain ->
-                                evaluateSingleChainForSyncedRecord(
+                                val skippedEval = evaluateSingleChainForSyncedRecord(
                                     record = record,
                                     character = character,
                                     chainDefinition = chain,
                                     surveyAgeLabel = surveyAgeLabel,
                                     surveyMs = surveyMs,
                                     stale = stale
-                                ) is AttuneCampfireEvaluation.VerifiedStepAvailable
+                                )
+                                skippedEval is AttuneCampfireEvaluation.VerifiedStepAvailable &&
+                                    !(skippedEval.totalCount > 0 && skippedEval.completedCount >= skippedEval.totalCount)
                             }
                             .map { it.chainName }
                     } else {
@@ -429,7 +454,11 @@ object AttuneCampfirePlanner {
                             skippedChainNames = locallySkippedNames
                         )
                     }
-                    return summarizeNoReadyChains(perChain.map { it.second })
+                    return summarizeNoReadyChains(
+                        evaluations = perChain.map { it.second },
+                        characterName = character.name,
+                        characterLevel = effectiveLevel
+                    )
                 }
                 AttuneCharacterMatch.NotFound -> {
                     // Fall through to unsynced fallback below if verified chains are imported.
@@ -452,7 +481,9 @@ object AttuneCampfirePlanner {
             )
         }
         val ready = perChain.mapNotNull { (idx, eval) ->
-            (eval as? AttuneCampfireEvaluation.VerifiedStepAvailable)?.let { idx to it }
+            (eval as? AttuneCampfireEvaluation.VerifiedStepAvailable)
+                ?.takeUnless { it.totalCount > 0 && it.completedCount >= it.totalCount }
+                ?.let { idx to it }
         }
         if (ready.isNotEmpty()) {
             val ranked = deduplicateIdenticalEvaluations(
@@ -465,11 +496,13 @@ object AttuneCampfirePlanner {
         val locallySkippedNames = if (normalizedLocallySkipped.isNotEmpty()) {
             uniqueChains.filter { it.chainId.trim() in normalizedLocallySkipped }
                 .filter { chain ->
-                    evaluateSingleChainUnsynced(
+                    val skippedEval = evaluateSingleChainUnsynced(
                         character = character,
                         effectiveLevel = effectiveLevel,
                         chainDefinition = chain
-                    ) is AttuneCampfireEvaluation.VerifiedStepAvailable
+                    )
+                    skippedEval is AttuneCampfireEvaluation.VerifiedStepAvailable &&
+                        !(skippedEval.totalCount > 0 && skippedEval.completedCount >= skippedEval.totalCount)
                 }
                 .map { it.chainName }
         } else {
@@ -481,7 +514,11 @@ object AttuneCampfirePlanner {
                 skippedChainNames = locallySkippedNames
             )
         }
-        return summarizeNoReadyChains(perChain.map { it.second })
+        return summarizeNoReadyChains(
+            evaluations = perChain.map { it.second },
+            characterName = character.name,
+            characterLevel = effectiveLevel
+        )
     }
 
     private fun evaluateSingleChainForSyncedRecord(
@@ -507,7 +544,10 @@ object AttuneCampfirePlanner {
             )
         }
 
-        if (chainDefinition.chainId in record.skippedChains) {
+        val normalizedChainId = chainDefinition.chainId.trim()
+        if (normalizedChainId in record.skippedChains ||
+            record.skippedChains.any { it.trim() == normalizedChainId }
+        ) {
             return AttuneCampfireEvaluation.Skipped(chainDefinition.chainName)
         }
 
@@ -528,10 +568,11 @@ object AttuneCampfirePlanner {
             )
         }
 
-        val reportedPct = record.attunedPercentages[chainDefinition.chainId]
+        val reportedPct = record.attunedPercentages[normalizedChainId]
+            ?: record.attunedPercentages.entries.firstOrNull { it.key.trim() == normalizedChainId }?.value
         val terminalDone = terminalSteps.any { it.stepKey in record.doneSteps }
-        val allActionableDone = actionableSteps.all { it.stepKey in record.doneSteps }
-        if (reportedPct == 100 || terminalDone || allActionableDone) {
+        val allRawActionableDone = actionableSteps.all { it.stepKey in record.doneSteps }
+        if ((reportedPct != null && reportedPct >= 100) || terminalDone || allRawActionableDone) {
             return AttuneCampfireEvaluation.Completed(chainDefinition.chainName)
         }
 
@@ -562,6 +603,35 @@ object AttuneCampfirePlanner {
             record.doneSteps + metLevelStepKeys
         }
 
+        // Also treat the chain as completed when every actionable step is done (including met LEVEL
+        // gates) or when a terminal END step's prerequisites are all satisfied.
+        val allEffectiveActionableDone = actionableSteps.all { it.stepKey in effectiveDoneSteps }
+        val terminalPrereqsSatisfied = terminalSteps.any { terminal ->
+            val relevantPrereqs = terminal.prerequisiteStepKeys.filterNot { it in excludedChainStepKeys }
+            relevantPrereqs.isNotEmpty() && relevantPrereqs.all { it in effectiveDoneSteps }
+        }
+        if (allEffectiveActionableDone || terminalPrereqsSatisfied) {
+            return AttuneCampfireEvaluation.Completed(chainDefinition.chainName)
+        }
+
+        // Exclude grey-XP / out-leveled chains when the character has no real (non-LEVEL) Attune.lua
+        // progress on the chain, while preserving active in-progress chains (e.g. 17/18 done) and
+        // cap-level/endgame attunements (Lv 48+ at level 60).
+        val effectiveChainLevel = maxOf(
+            chainDefinition.minLevel,
+            actionableSteps.maxOfOrNull { it.minLevel } ?: 1
+        )
+        val hasRealSyncedProgress = actionableSteps.any { step ->
+            step.stepKind != AttuneStepKind.LEVEL && step.stepKey in record.doneSteps
+        }
+        if (!hasRealSyncedProgress && isChainGreyXp(effectiveChainLevel, effectiveLevel)) {
+            return AttuneCampfireEvaluation.OutLeveled(
+                chainName = chainDefinition.chainName,
+                chainLevel = effectiveChainLevel,
+                characterLevel = effectiveLevel
+            )
+        }
+
         val titleByStepKey = actionableSteps.associate { it.stepKey to it.questTitle }
         val evaluatedSteps = actionableSteps.map { step ->
             val relevantPrereqs = step.prerequisiteStepKeys.filterNot { it in excludedChainStepKeys }
@@ -588,6 +658,11 @@ object AttuneCampfirePlanner {
             }
         }
 
+        val completedCount = evaluatedSteps.count { it.state == AttuneStepState.DONE }
+        if (evaluatedSteps.isNotEmpty() && completedCount >= evaluatedSteps.size) {
+            return AttuneCampfireEvaluation.Completed(chainDefinition.chainName)
+        }
+
         // Confirm next candidates against verified eligibility and prerequisites; unfamiliar keys are ignored.
         val readySteps = evaluatedSteps.filter { it.state == AttuneStepState.READY_NEXT }
         val readyStep = readySteps.firstOrNull { it.step.stepKey in record.nextSteps }
@@ -607,7 +682,6 @@ object AttuneCampfirePlanner {
             )
         }
 
-        val completedCount = evaluatedSteps.count { it.state == AttuneStepState.DONE }
         return AttuneCampfireEvaluation.VerifiedStepAvailable(
             chain = chainDefinition,
             nextStep = readyStep.step,
@@ -658,6 +732,18 @@ object AttuneCampfirePlanner {
             return AttuneCampfireEvaluation.UnderLeveled(
                 chainName = chainDefinition.chainName,
                 requiredLevel = chainDefinition.minLevel,
+                characterLevel = effectiveLevel
+            )
+        }
+
+        val effectiveChainLevel = maxOf(
+            chainDefinition.minLevel,
+            actionableSteps.maxOfOrNull { it.minLevel } ?: 1
+        )
+        if (isChainGreyXp(effectiveChainLevel, effectiveLevel)) {
+            return AttuneCampfireEvaluation.OutLeveled(
+                chainName = chainDefinition.chainName,
+                chainLevel = effectiveChainLevel,
                 characterLevel = effectiveLevel
             )
         }
@@ -715,11 +801,16 @@ object AttuneCampfirePlanner {
             )
         }
 
+        val completedCount = evaluatedSteps.count { it.state == AttuneStepState.DONE }
+        if (evaluatedSteps.isNotEmpty() && completedCount >= evaluatedSteps.size) {
+            return AttuneCampfireEvaluation.Completed(chainDefinition.chainName)
+        }
+
         return AttuneCampfireEvaluation.VerifiedStepAvailable(
             chain = chainDefinition,
             nextStep = readyStep.step,
             steps = evaluatedSteps,
-            completedCount = metLevelStepKeys.size,
+            completedCount = completedCount,
             totalCount = evaluatedSteps.size,
             surveyAgeLabel = "No Attune.lua progress synced yet",
             surveyEpochMs = null,
@@ -731,6 +822,42 @@ object AttuneCampfirePlanner {
     }
 
     private const val LEVEL_APPROPRIATE_DELTA = 12
+    const val CLASSIC_MAX_LEVEL: Int = 60
+    const val DEFAULT_ENDGAME_MIN_LEVEL: Int = 48
+
+    /**
+     * Classic WoW grey-XP quest/dungeon cutoff for a character at [characterLevel].
+     *
+     * Returns the highest chain level considered trivial (grey XP):
+     * - Lv 1–5: `0` (nothing is trivial)
+     * - Lv 6–39: `characterLevel - (characterLevel / 10) - 5`
+     * - Lv 40–59: `characterLevel - 10`, capped at `endgameMinLevel - 1` (47) so Lv 48+ endgame
+     *   dungeons/attunements (BRD, UBRS, Scholo, Strat, Onyxia, MC, BWL, Naxx) remain eligible.
+     * - Lv 60+ (level cap): `endgameMinLevel - 1` (47), excluding low-level leveling dungeons while
+     *   preserving all cap-level/endgame raids and attunements.
+     */
+    fun greyXpThresholdLevel(
+        characterLevel: Int,
+        endgameMinLevel: Int = DEFAULT_ENDGAME_MIN_LEVEL,
+        maxLevel: Int = CLASSIC_MAX_LEVEL
+    ): Int {
+        val level = characterLevel.coerceAtLeast(1)
+        val capCutoff = (endgameMinLevel - 1).coerceAtLeast(0)
+        if (level >= maxLevel) return capCutoff
+        val rawCutoff = when {
+            level <= 5 -> 0
+            level <= 39 -> (level - (level / 10) - 5).coerceAtLeast(0)
+            else -> (level - 10).coerceAtLeast(0)
+        }
+        return rawCutoff.coerceAtMost(capCutoff)
+    }
+
+    fun isChainGreyXp(
+        chainLevel: Int,
+        characterLevel: Int,
+        endgameMinLevel: Int = DEFAULT_ENDGAME_MIN_LEVEL,
+        maxLevel: Int = CLASSIC_MAX_LEVEL
+    ): Boolean = chainLevel <= greyXpThresholdLevel(characterLevel, endgameMinLevel, maxLevel)
 
     /**
      * Produces unique, concise display labels for [chains] so distinct chains that share the same
@@ -924,9 +1051,21 @@ object AttuneCampfirePlanner {
     }
 
     private fun summarizeNoReadyChains(
-        evaluations: List<AttuneCampfireEvaluation>
+        evaluations: List<AttuneCampfireEvaluation>,
+        characterName: String = "",
+        characterLevel: Int = 0
     ): AttuneCampfireEvaluation {
         if (evaluations.size == 1) return evaluations.single()
+        val outLeveledCount = evaluations.count { it is AttuneCampfireEvaluation.OutLeveled }
+        val completedCount = evaluations.count { it is AttuneCampfireEvaluation.Completed }
+        if (outLeveledCount > 0) {
+            return AttuneCampfireEvaluation.NoXpWorthyRemaining(
+                characterName = characterName,
+                characterLevel = characterLevel,
+                outLeveledCount = outLeveledCount,
+                completedCount = completedCount
+            )
+        }
         evaluations.firstOrNull { it is AttuneCampfireEvaluation.Completed }?.let { return it }
         evaluations.filterIsInstance<AttuneCampfireEvaluation.UnderLeveled>()
             .minByOrNull { it.requiredLevel }

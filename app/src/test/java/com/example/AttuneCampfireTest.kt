@@ -1188,7 +1188,9 @@ class AttuneCampfireTest {
         val elaraEval = AttuneCampfirePlanner.evaluateAll(snapshot, elaraUnsynced, allChains, nowMs)
             as AttuneCampfireEvaluation.VerifiedStepAvailable
         assertFalse(elaraEval.hasSyncedProgress)
-        assertEquals(setOf("120", "200", "220", "230"), elaraEval.allEligibleChains.map { it.chain.chainId }.toSet())
+        // Lv 30 Scarlet Monastery Key ("220") is grey-XP for Lv 60 Elara and filtered out,
+        // while Lv 48-60 endgame chains (BRD, MC, Benediction) remain eligible at cap.
+        assertEquals(setOf("120", "200", "230"), elaraEval.allEligibleChains.map { it.chain.chainId }.toSet())
         val elaraBrd = elaraEval.allEligibleChains.first { it.chain.chainId == "120" }
         assertEquals("Lv 60 unsynced character should treat Lv 48 LEVEL step as met", "120-20", elaraBrd.nextStep.stepKey)
 
@@ -1265,15 +1267,16 @@ class AttuneCampfireTest {
 
     private fun sleepingBagTestChain(
         actionSummary: String = "Inspect camp in Westfall",
-        verifiedSource: String = "Attune Forever v16001-52"
+        verifiedSource: String = "Attune Forever v16001-52",
+        minLevel: Int = 48
     ) = AttuneChainDefinition(
         chainId = "10",
         chainName = "Sleeping Bag",
-        minLevel = 25,
+        minLevel = minLevel,
         verifiedSource = verifiedSource,
         steps = listOf(
-            AttuneStepDefinition("10-10", "Find the Sleeping Bag", actionSummary, 25, stepKind = AttuneStepKind.CLICK),
-            AttuneStepDefinition("10-90", "Done", "Chain complete", 25, prerequisiteStepKeys = listOf("10-10"), stepKind = AttuneStepKind.END)
+            AttuneStepDefinition("10-10", "Find the Sleeping Bag", actionSummary, minLevel, stepKind = AttuneStepKind.CLICK),
+            AttuneStepDefinition("10-90", "Done", "Chain complete", minLevel, prerequisiteStepKeys = listOf("10-10"), stepKind = AttuneStepKind.END)
         )
     )
 
@@ -1834,16 +1837,31 @@ class AttuneCampfireTest {
             actionSummary = "Loot Core Fragment inside Blackrock Depths"
         )
 
-        // 3. Level-appropriate Lv 50-57 endgame dungeons/raids
+        // 3. Level-appropriate Lv 50-57 endgame dungeons/raids + 2 already-completed chains
         val highLevelChains = listOf(
             simpleDungeonChain("210", "Onyxia's Lair", 55, "Warlord's Command", "Speak with Warlord Goretooth"),
             simpleDungeonChain("220", "Upper Blackrock Spire", 55, "Seal of Ascension", "Collect three gems in LBRS"),
             simpleDungeonChain("230", "Scholomance", 55, "The Skeleton Key", "Complete Plaguelands key quests"),
             simpleDungeonChain("240", "Stratholme", 55, "Key to the City", "Defeat Magistrate Barthilas"),
-            simpleDungeonChain("250", "Blackwing Lair", 55, "Blackhand's Command", "Loot Blackhand's Command")
+            simpleDungeonChain("250", "Blackwing Lair", 55, "Blackhand's Command", "Loot Blackhand's Command"),
+            simpleDungeonChain("255", "Dire Maul", 50, "Crescent Key", "Chase Pusillin in Dire Maul East")
+        )
+        val completedByPctChain = simpleDungeonChain(
+            id = "200",
+            name = "Molten Core",
+            minLevel = 55,
+            questTitle = "Attunement to the Core",
+            actionSummary = "Return Core Fragment to Lothos"
+        )
+        val completedByStepsChain = simpleDungeonChain(
+            id = "260",
+            name = "Naxxramas Prep",
+            minLevel = 55,
+            questTitle = "The Dread Citadel",
+            actionSummary = "Speak with Archmage Angela Dosantos"
         )
 
-        // 4. Ten outleveled unstarted low-level dungeons (with LEVEL steps already marked done in Attune.lua)
+        // 4. Ten outleveled grey-XP low-level dungeons (with only LEVEL steps marked done in Attune.lua)
         val lowLevelSpecs = listOf(
             Triple("10", "Ragefire Chasm", 13),
             Triple("15", "Wailing Caverns", 15),
@@ -1854,7 +1872,7 @@ class AttuneCampfireTest {
             Triple("32", "Scarlet Monastery", 32),
             Triple("35", "Razorfen Downs", 35),
             Triple("38", "Uldaman", 38),
-            Triple("42", "Zul'Farrak", 42)
+            Triple("45", "The Temple of Atal'Hakkar", 45)
         )
         val lowLevelChains = lowLevelSpecs.map { (id, name, lvl) ->
             simpleDungeonChain(
@@ -1866,14 +1884,16 @@ class AttuneCampfireTest {
             )
         }
 
-        // Seed low-level chains first in the package to prove ranking moves them behind level-appropriate chains.
+        // Seed low-level grey-XP and completed chains alongside active/endgame chains.
         val allSeededChains = lowLevelChains + listOf(
             brdKey,
             brdKeyExactDuplicate,
             brdMcAttune,
-            cityOfDalaran
+            cityOfDalaran,
+            completedByPctChain,
+            completedByStepsChain
         ) + highLevelChains
-        assertEquals(19, allSeededChains.size)
+        assertEquals(22, allSeededChains.size)
 
         val pkg = AttuneDefinitionPackage(
             addonVersion = "16001-52",
@@ -1887,14 +1907,16 @@ class AttuneCampfireTest {
         )
 
         val doneStepKeys = buildSet {
-            // 17 of 18 steps done in City of Dalaran
+            // 17 of 18 steps done in City of Dalaran (real quest progress -> kept!)
             (1..17).forEach { idx -> add("300-${idx * 10}") }
-            // Real Attune.lua marks met LEVEL steps done on every low-level dungeon
+            // Real Attune.lua marks met LEVEL steps done on every low-level dungeon (NOT real quest progress)
             lowLevelSpecs.forEach { (id, _, _) -> add("$id-10") }
             add("120-10")
             add("120_dup-10")
             add("125-10")
             highLevelChains.forEach { add("${it.chainId}-10") }
+            // Completed by steps: all actionable steps done (even without attunedPercentages entry)
+            add("260-20")
         }
 
         val snapshot = AttuneSnapshot(
@@ -1909,13 +1931,14 @@ class AttuneCampfireTest {
                     level = 57,
                     ownerRaw = 1,
                     surveyEpochSec = (nowMs - 60_000L) / 1000L,
+                    attunedPercentages = mapOf("200" to 100),
                     doneSteps = doneStepKeys,
                     nextSteps = setOf("300-180")
                 )
             )
         )
 
-        // 1. Planner checks: exact duplicate dropped, distinct same-named chains disambiguated, proper ordering
+        // 1. Planner checks: completed & grey-XP chains excluded, duplicate dropped, distinct same-named disambiguated
         val evaluation = AttuneCampfirePlanner.evaluateAll(
             snapshot = snapshot,
             character = drugFreeyth,
@@ -1925,24 +1948,25 @@ class AttuneCampfireTest {
         assertTrue(evaluation is AttuneCampfireEvaluation.VerifiedStepAvailable)
         val verified = evaluation as AttuneCampfireEvaluation.VerifiedStepAvailable
 
-        // 19 seeded chains -> 1 exact duplicate ("120_dup") dropped -> 18 unique chains
-        assertEquals(18, verified.allEligibleChains.size)
-        assertFalse(verified.allEligibleChains.any { it.chain.chainId == "120_dup" })
+        // 22 seeded -> 10 grey-XP excluded, 2 completed excluded, 1 exact duplicate dropped -> 9 eligible chains
+        assertEquals(9, verified.allEligibleChains.size)
+        val rankedIds = verified.allEligibleChains.map { it.chain.chainId }
+        assertFalse("Exact duplicate should be dropped", "120_dup" in rankedIds)
+        assertFalse("Completed chain (100% attuned) should be excluded", "200" in rankedIds)
+        assertFalse("Completed chain (all steps done) should be excluded", "260" in rankedIds)
+        lowLevelSpecs.forEach { (id, name, _) ->
+            assertFalse("Grey-XP chain $name should be excluded for Lv 57", id in rankedIds)
+        }
 
-        // City of Dalaran (17/18) ranks #1
+        // City of Dalaran (17/18 real progress) ranks #1
         assertEquals("300", verified.chain.chainId)
         assertEquals(17, verified.completedCount)
         assertEquals(18, verified.totalCount)
 
-        // Every Lv 48-57 dungeon/raid ranks ahead of every outleveled unstarted dungeon (Lv 13-42)
-        val rankedIds = verified.allEligibleChains.map { it.chain.chainId }
-        val highLevelIds = setOf("120", "125", "210", "220", "230", "240", "250")
-        val lowLevelIds = lowLevelSpecs.map { it.first }.toSet()
-        val lastHighIdx = rankedIds.indexOfLast { it in highLevelIds }
-        val firstLowIdx = rankedIds.indexOfFirst { it in lowLevelIds }
-        assertTrue(
-            "Expected all Lv 48-57 chains (last index=$lastHighIdx) ahead of low-level unstarted chains (first index=$firstLowIdx); order=$rankedIds",
-            lastHighIdx in 1 until firstLowIdx
+        // All 8 Lv 48-57 endgame chains follow City of Dalaran
+        assertEquals(
+            setOf("300", "120", "125", "210", "220", "230", "240", "250", "255"),
+            rankedIds.toSet()
         )
 
         // Disambiguated labels are 100% unique and distinguish both Blackrock Depths chains
@@ -1951,7 +1975,7 @@ class AttuneCampfireTest {
         assertEquals("Blackrock Depths (Key)", labels["120"])
         assertEquals("Blackrock Depths (MC Attune)", labels["125"])
 
-        // 2. Compose UI check: single compact horizontal switcher + More (13) + picker sheet selection
+        // 2. Compose UI check: single compact horizontal switcher + More (4) + picker sheet selection
         composeRule.setContent {
             MaruTheme(darkTheme = true, activeClass = drugFreeyth.wowClass, useClassColor = false) {
                 CampfireScreen(
@@ -1994,16 +2018,16 @@ class AttuneCampfireTest {
             .assertIsDisplayed()
             .assertTextContains("Return to Archmage Cedric", substring = true)
 
-        // Inline chips are capped at 5 + "More (13)" chip
+        // Inline chips are capped at 5 + "More (4)" chip
         composeRule.onNodeWithTag("campfire_attune_chain_switcher")
             .performScrollToNode(hasTestTag("campfire_attune_more_chains_btn"))
         composeRule.onNodeWithTag("campfire_attune_more_chains_btn")
             .assertIsDisplayed()
-            .assertTextContains("More (13)")
+            .assertTextContains("More (4)")
             .performClick()
         composeRule.waitForIdle()
 
-        // Picker sheet shows all 18 deduplicated chains with disambiguated Blackrock Depths labels
+        // Picker sheet shows all 9 eligible chains with disambiguated Blackrock Depths labels
         composeRule.onNodeWithTag("campfire_attune_chain_picker_sheet").assertIsDisplayed()
         composeRule.onNodeWithTag("campfire_attune_picker_list")
             .performScrollToNode(hasTestTag("campfire_attune_picker_row_120"))
@@ -2019,7 +2043,172 @@ class AttuneCampfireTest {
         composeRule.onNodeWithTag("campfire_attune_next_action")
             .assertTextContains("Dark Iron Legacy", substring = true)
     }
+
+    @Test
+    fun completedAndGreyXpChains_areExcluded_andEmptyFallbackDistinguishesNoXpWorthyVsSkipped() {
+        val nowMs = 1_774_521_600_000L
+        val surveySec = (nowMs - 120_000L) / 1000L
+        val lv57Shaman = talanHero(level = 57).copy(id = "hero_lv57", name = "Drug Freeyth")
+        val lv60Shaman = talanHero(level = 60).copy(id = "hero_lv60", name = "Cap Hero")
+
+        val wailingCaverns = AttuneChainDefinition(
+            chainId = "15",
+            chainName = "Wailing Caverns",
+            minLevel = 15,
+            verifiedSource = "Attune-Forever-v16001-52.zip",
+            steps = listOf(
+                AttuneStepDefinition("15-10", "Reach level 15", "Reach level 15", 15, stepKind = AttuneStepKind.LEVEL),
+                AttuneStepDefinition("15-20", "Leaders of the Fang", "Defeat the four Druid Lords", 15, prerequisiteStepKeys = listOf("15-10"), stepKind = AttuneStepKind.QUEST),
+                AttuneStepDefinition("15-90", "Done", "Complete", 15, prerequisiteStepKeys = listOf("15-20"), stepKind = AttuneStepKind.END)
+            )
+        )
+        val sunkenTemple = AttuneChainDefinition(
+            chainId = "45",
+            chainName = "The Temple of Atal'Hakkar",
+            minLevel = 45,
+            verifiedSource = "Attune-Forever-v16001-52.zip",
+            steps = listOf(
+                AttuneStepDefinition("45-10", "Reach level 45", "Reach level 45", 45, stepKind = AttuneStepKind.LEVEL),
+                AttuneStepDefinition("45-20", "Into the Temple", "Enter the Temple of Atal'Hakkar", 45, prerequisiteStepKeys = listOf("45-10"), stepKind = AttuneStepKind.QUEST),
+                AttuneStepDefinition("45-90", "Done", "Complete", 45, prerequisiteStepKeys = listOf("45-20"), stepKind = AttuneStepKind.END)
+            )
+        )
+        val brdDoneBySteps = AttuneChainDefinition(
+            chainId = "120",
+            chainName = "Blackrock Depths",
+            minLevel = 48,
+            verifiedSource = "Attune-Forever-v16001-52.zip",
+            steps = listOf(
+                AttuneStepDefinition("120-10", "Reach level 48", "Reach level 48", 48, stepKind = AttuneStepKind.LEVEL),
+                AttuneStepDefinition("120-20", "Dark Iron Legacy", "Obtain Shadowforge Key", 48, prerequisiteStepKeys = listOf("120-10"), stepKind = AttuneStepKind.QUEST),
+                AttuneStepDefinition("120-90", "Done", "Complete", 48, prerequisiteStepKeys = listOf("120-20"), stepKind = AttuneStepKind.END)
+            )
+        )
+        val mcDoneByLuaBool = AttuneChainDefinition(
+            chainId = "200",
+            chainName = "Molten Core",
+            minLevel = 55,
+            verifiedSource = "Attune-Forever-v16001-52.zip",
+            steps = listOf(
+                AttuneStepDefinition("200-10", "Attunement to the Core", "Loot Core Fragment", 55, stepKind = AttuneStepKind.QUEST),
+                AttuneStepDefinition("200-90", "Done", "Complete", 55, prerequisiteStepKeys = listOf("200-10"), stepKind = AttuneStepKind.END)
+            )
+        )
+        val naxxLv60 = AttuneChainDefinition(
+            chainId = "290",
+            chainName = "Naxxramas",
+            minLevel = 60,
+            verifiedSource = "Attune-Forever-v16001-52.zip",
+            steps = listOf(
+                AttuneStepDefinition("290-10", "The Dread Citadel", "Attune to Naxxramas", 60, stepKind = AttuneStepKind.QUEST),
+                AttuneStepDefinition("290-90", "Done", "Complete", 60, prerequisiteStepKeys = listOf("290-10"), stepKind = AttuneStepKind.END)
+            )
+        )
+
+        // 1. AttuneLuaParser handles boolean/decimal attuned percentages & positive numeric done timestamps
+        val parsed = AttuneLuaParser.parse(
+            """
+            Attune_DB = {
+                ["version"] = "16001-52",
+                ["toons"] = {
+                    ["Drug Freeyth"] = {
+                        ["name"] = "Drug Freeyth",
+                        ["class"] = "SHAMAN",
+                        ["level"] = "57",
+                        ["faction"] = "Horde",
+                        ["owner"] = 1,
+                        ["survey"] = $surveySec,
+                        ["attuned"] = {
+                            ["200"] = true,
+                        },
+                        ["done"] = {
+                            ["120-20"] = 1774500000,
+                            ["15-10"] = 1,
+                            ["45-10"] = 1,
+                        },
+                        ["next"] = {},
+                        ["skip"] = {},
+                    },
+                },
+            }
+            """.trimIndent()
+        )
+        val snapshot = parsed.toSnapshot(syncedAtMs = nowMs)
+        val parsedToon = snapshot.toons.single()
+        assertEquals(100, parsedToon.attunedPercentages["200"])
+        assertTrue("120-20" in parsedToon.doneSteps)
+
+        // 2. Lv 57: BRD completed (met LEVEL + done QUEST), MC completed (attuned = true), WC & ST grey-XP -> NoXpWorthyRemaining
+        val chains = listOf(wailingCaverns, sunkenTemple, brdDoneBySteps, mcDoneByLuaBool)
+        val evalLv57 = AttuneCampfirePlanner.evaluateAll(
+            snapshot = snapshot,
+            character = lv57Shaman,
+            chains = chains,
+            nowMs = nowMs
+        )
+        assertTrue("Expected NoXpWorthyRemaining, got $evalLv57", evalLv57 is AttuneCampfireEvaluation.NoXpWorthyRemaining)
+        val noXp = evalLv57 as AttuneCampfireEvaluation.NoXpWorthyRemaining
+        assertEquals(2, noXp.outLeveledCount)
+        assertEquals(2, noXp.completedCount)
+
+        // 3. Lv 60 cap handling: BRD (48), MC (55), and Naxx (60) all stay eligible at Lv 60 while WC (15) & ST (45) stay excluded
+        val evalLv60 = AttuneCampfirePlanner.evaluateAll(
+            snapshot = null,
+            character = lv60Shaman,
+            chains = chains + naxxLv60,
+            nowMs = nowMs
+        )
+        assertTrue("Expected VerifiedStepAvailable at Lv 60, got $evalLv60", evalLv60 is AttuneCampfireEvaluation.VerifiedStepAvailable)
+        val lv60Ids = (evalLv60 as AttuneCampfireEvaluation.VerifiedStepAvailable).allEligibleChains.map { it.chain.chainId }.toSet()
+        assertEquals(setOf("120", "200", "290"), lv60Ids)
+
+        // 4. CampfireScreen UI distinguishes "No XP-worthy attunements remaining" from "N skipped · Restore"
+        val pkg = AttuneDefinitionPackage(
+            addonVersion = "16001-52",
+            interfaceVersions = listOf("16001"),
+            author = "Attune",
+            sourceFileName = "Attune-Forever-v16001-52.zip",
+            importedAtMs = nowMs,
+            contentHash = "hash_no_xp_worthy",
+            chain = brdDoneBySteps,
+            chains = chains
+        )
+        composeRule.setContent {
+            MaruTheme(darkTheme = true, activeClass = lv57Shaman.wowClass, useClassColor = false) {
+                CampfireScreen(
+                    uiState = MaruUiState(
+                        activeCharacter = lv57Shaman,
+                        characters = listOf(lv57Shaman),
+                        attuneSnapshot = snapshot,
+                        attunePackage = pkg,
+                        skippedAttuneChainIds = emptySet()
+                    ),
+                    onNavigateTab = {},
+                    onOpenGold = {},
+                    onPreviewFixInSim = { _, _ -> },
+                    onInspectMarketItem = {},
+                    onOpenQuickPriceCheck = {},
+                    reducedMotionOverride = true,
+                    isOfflineOverride = false,
+                    nowMs = nowMs
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("campfire_list")
+            .performScrollToNode(hasTestTag("campfire_attune_card"))
+        composeRule.onNodeWithTag("campfire_attune_no_xp_worthy_state")
+            .assertIsDisplayed()
+        composeRule.onNodeWithText("No XP-worthy attunements remaining")
+            .assertIsDisplayed()
+        composeRule.onNodeWithTag("campfire_attune_all_skipped_state")
+            .assertDoesNotExist()
+        composeRule.onNodeWithTag("campfire_attune_restore_skipped_btn")
+            .assertDoesNotExist()
+    }
 }
+
 
 
 

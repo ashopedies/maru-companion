@@ -892,7 +892,10 @@ fun SettingsBottomSheet(
                                                 modifier = Modifier.size(16.dp),
                                                 strokeWidth = 2.dp
                                             )
-                                            Text(attuneImportingMessage)
+                                            Text(
+                                                text = attuneImportingMessage,
+                                                style = MaterialTheme.typography.labelLarge
+                                            )
                                         }
                                     } else {
                                         Icon(
@@ -901,7 +904,10 @@ fun SettingsBottomSheet(
                                             modifier = Modifier.size(18.dp)
                                         )
                                         Spacer(modifier = Modifier.width(8.dp))
-                                        Text(if (attunePackage == null) "Import Attune ZIP" else "Import Attune ZIP (Update)")
+                                        Text(
+                                            text = if (attunePackage == null) "Import Attune ZIP" else "Import Attune ZIP (Update)",
+                                            style = MaterialTheme.typography.labelLarge
+                                        )
                                     }
                                 }
                             }
@@ -936,7 +942,10 @@ fun SettingsBottomSheet(
                                         onClick = onClearAttuneImportStatus,
                                         modifier = Modifier.heightIn(min = 48.dp)
                                     ) {
-                                        Text("Dismiss")
+                                        Text(
+                                            text = "Dismiss",
+                                            style = MaterialTheme.typography.labelLarge
+                                        )
                                     }
                                 }
                             }
@@ -981,7 +990,10 @@ fun SettingsBottomSheet(
                                         onClick = onClearAttuneImportError,
                                         modifier = Modifier.align(Alignment.End)
                                     ) {
-                                        Text("Dismiss")
+                                        Text(
+                                            text = "Dismiss",
+                                            style = MaterialTheme.typography.labelLarge
+                                        )
                                     }
                                 }
                             }
