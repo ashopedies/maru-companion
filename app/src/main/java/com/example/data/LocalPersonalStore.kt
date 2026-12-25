@@ -4159,6 +4159,9 @@ private fun encodeAttuneChainJson(chain: AttuneChainDefinition): JSONObject {
                 .put("classGate", step.classGate?.name ?: JSONObject.NULL)
                 .put("allowedClasses", JSONArray(step.allowedClasses.map { it.name }))
                 .put("prerequisiteStepKeys", JSONArray(step.prerequisiteStepKeys))
+                .put("prerequisiteMode", step.prerequisiteMode.name)
+                .put("isOrChoice", step.isOrChoice)
+                .put("stage", step.stage ?: JSONObject.NULL)
                 .put("stepKind", step.stepKind?.name ?: JSONObject.NULL)
                 .put("refType", step.refType?.name ?: JSONObject.NULL)
                 .put("refId", step.refId ?: JSONObject.NULL)
@@ -4232,6 +4235,15 @@ private fun decodeAttuneChainJson(chainObj: JSONObject, addonVersion: String): A
             else sObj.optString("giverHint").trim().takeIf { it.isNotEmpty() && it != "null" }
             val zoneName = if (sObj.isNull("zoneName")) null
             else sObj.optString("zoneName").trim().takeIf { it.isNotEmpty() && it != "null" }
+            val prerequisiteMode = if (!sObj.has("prerequisiteMode") || sObj.isNull("prerequisiteMode")) {
+                AttunePrerequisiteMode.ALL
+            } else {
+                runCatching { AttunePrerequisiteMode.valueOf(sObj.optString("prerequisiteMode").trim()) }
+                    .getOrDefault(AttunePrerequisiteMode.ALL)
+            }
+            val isOrChoice = sObj.optBoolean("isOrChoice", false)
+            val stage = if (!sObj.has("stage") || sObj.isNull("stage")) null
+            else sObj.optInt("stage").takeIf { it >= 0 }
             val directions = if (sObj.isNull("directions")) null
             else sObj.optString("directions").trim().takeIf { it.isNotEmpty() && it != "null" }
             add(
@@ -4250,7 +4262,10 @@ private fun decodeAttuneChainJson(chainObj: JSONObject, addonVersion: String): A
                     zoneName = zoneName,
                     classGate = stepClass,
                     allowedClasses = stepAllowedClasses,
-                    directions = directions
+                    directions = directions,
+                    prerequisiteMode = prerequisiteMode,
+                    isOrChoice = isOrChoice,
+                    stage = stage
                 )
             )
         }

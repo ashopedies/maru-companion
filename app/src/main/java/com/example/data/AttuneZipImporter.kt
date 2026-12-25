@@ -242,6 +242,17 @@ private fun diffAttuneStepFields(
         val newP = newPrereqs.joinToString(", ").ifBlank { "none" }
         details += "prereq $oldP → $newP"
     }
+    if (previous.prerequisiteMode != incoming.prerequisiteMode) {
+        val oldMode = if (previous.prerequisiteMode == AttunePrerequisiteMode.ANY) "OR" else "AND"
+        val newMode = if (incoming.prerequisiteMode == AttunePrerequisiteMode.ANY) "OR" else "AND"
+        details += "prereq mode $oldMode → $newMode"
+    }
+    if (previous.isOrChoice != incoming.isOrChoice) {
+        details += "choice flag ${previous.isOrChoice} → ${incoming.isOrChoice}"
+    }
+    if (previous.stage != incoming.stage) {
+        details += "stage ${previous.stage ?: "none"} → ${incoming.stage ?: "none"}"
+    }
     if (previous.factionGate != incoming.factionGate) {
         details += "faction ${formatAttuneFactionRestriction(previous.factionGate)} → ${formatAttuneFactionRestriction(incoming.factionGate)}"
     }
@@ -290,7 +301,7 @@ internal fun canonicalAttuneDefinitionsString(chains: List<AttuneChainDefinition
         .values
         .sortedBy { it.chainId.trim() }
     return buildString {
-        append("attune-semantic-v2\n")
+        append("attune-semantic-v3\n")
         for (chain in uniqueSortedChains) {
             append("C|")
                 .append(escapeCanonicalField(chain.chainId.trim())).append('|')
@@ -314,6 +325,9 @@ internal fun canonicalAttuneDefinitionsString(chains: List<AttuneChainDefinition
                     .append(escapeCanonicalField(step.refId?.toString())).append('|')
                     .append(escapeCanonicalField(step.questId?.toString())).append('|')
                     .append(escapeCanonicalField(prereqs)).append('|')
+                    .append(escapeCanonicalField(step.prerequisiteMode.name)).append('|')
+                    .append(step.isOrChoice).append('|')
+                    .append(escapeCanonicalField(step.stage?.toString())).append('|')
                     .append(step.minLevel).append('|')
                     .append(escapeCanonicalField(step.factionGate?.name)).append('|')
                     .append(escapeCanonicalField(step.classGate?.name)).append('|')
@@ -1907,7 +1921,8 @@ object AttuneZipImporter {
             }
         }
         return when {
-            reason.contains("unsupported OR prerequisite", ignoreCase = true) ||
+            reason.contains("mixed prerequisite", ignoreCase = true) ||
+                reason.contains("unsupported OR prerequisite", ignoreCase = true) ||
                 reason.contains("unsupported prerequisite mode", ignoreCase = true) ->
                 "OR prerequisite branches"
             reason.contains("missing its terminal End step", ignoreCase = true) ->
@@ -1994,6 +2009,7 @@ object AttuneZipImporter {
                 if (spacerKey != null && spacerKey.startsWith("$chainId-") && spacerKey.substringAfter('-').isNotBlank()) {
                     val spacerPrereqs = (parsePrerequisites(stepTbl, spacerKey, chainId) as? ParseOutcome.Ok)
                         ?.value
+                        ?.keys
                         .orEmpty()
                     spacerPrereqsByKey[spacerKey] = (spacerPrereqsByKey[spacerKey].orEmpty() + spacerPrereqs).distinct()
                 }
@@ -2027,10 +2043,12 @@ object AttuneZipImporter {
                 )
 
             val prereqOutcome = parsePrerequisites(stepTbl, stepKey, chainId)
-            val prereqs = when (prereqOutcome) {
+            val parsedPrereqs = when (prereqOutcome) {
                 is ParseOutcome.Failure -> return prereqOutcome
                 is ParseOutcome.Ok -> prereqOutcome.value
             }
+            val isOrChoice = stepTbl.boolCI("OR") == true
+            val stage = stepTbl.intCI("STAGE")?.takeIf { it >= 0 }
 
             val stepFactionRaw = stepTbl.stringCI("FACTION")
                 ?.let { stripWowColorCodes(resolveLocaleKeyIfPresent(it, localeStrings)) }
@@ -2102,7 +2120,10 @@ object AttuneZipImporter {
             parsedSteps += ParsedRawStep(
                 stepKey = stepKey,
                 stepKind = stepKind,
-                prereqs = prereqs,
+                prereqs = parsedPrereqs.keys,
+                prerequisiteMode = parsedPrereqs.mode,
+                isOrChoice = isOrChoice,
+                stage = stage,
                 refType = refType,
                 refId = refId,
                 questId = questId,
@@ -2201,7 +2222,11 @@ object AttuneZipImporter {
             memoLevel[key]?.let { return it }
             val step = stepByKey.getValue(key)
             val own = step.explicitLevel ?: 1
-            val inherited = step.prereqs.maxOfOrNull { effectiveMinLevel(it) } ?: 1
+            val inherited = if (step.prerequisiteMode == AttunePrerequisiteMode.ANY) {
+                step.prereqs.minOfOrNull { effectiveMinLevel(it) } ?: 1
+            } else {
+                step.prereqs.maxOfOrNull { effectiveMinLevel(it) } ?: 1
+            }
             val resolved = maxOf(own, inherited)
             memoLevel[key] = resolved
             return resolved
@@ -2280,7 +2305,10 @@ object AttuneZipImporter {
                 zoneName = raw.zoneName,
                 classGate = raw.classGate,
                 allowedClasses = raw.allowedClasses,
-                directions = raw.directions
+                directions = raw.directions,
+                prerequisiteMode = raw.prerequisiteMode,
+                isOrChoice = raw.isOrChoice,
+                stage = raw.stage
             )
         }
 
@@ -2485,53 +2513,114 @@ object AttuneZipImporter {
     private fun normalizePrereqToken(token: String, chainId: String): String =
         if ('-' in token) token else "$chainId-$token"
 
+    private data class ParsedPrereqs(
+        val keys: List<String>,
+        val mode: AttunePrerequisiteMode = AttunePrerequisiteMode.ALL
+    )
+
+    private val PREREQ_WORD_OR_REGEX = Regex("""\bOR\b""", RegexOption.IGNORE_CASE)
+    private val PREREQ_WORD_AND_REGEX = Regex("""\bAND\b""", RegexOption.IGNORE_CASE)
+
     private fun parsePrereqString(
         raw: String,
         stepKey: String,
         chainId: String
-    ): ParseOutcome<List<String>> {
+    ): ParseOutcome<ParsedPrereqs> {
         val trimmed = raw.trim()
         if (trimmed.isEmpty() || trimmed == "0" || trimmed.equals("none", ignoreCase = true)) {
-            return ParseOutcome.Ok(emptyList())
+            return ParseOutcome.Ok(ParsedPrereqs(emptyList(), AttunePrerequisiteMode.ALL))
         }
-        if ('|' in trimmed || Regex("""\bOR\b""", RegexOption.IGNORE_CASE).containsMatchIn(trimmed)) {
+        val hasPipe = '|' in trimmed
+        val hasWordOr = PREREQ_WORD_OR_REGEX.containsMatchIn(trimmed)
+        val hasOrOp = hasPipe || hasWordOr
+        val hasAndPunct = '&' in trimmed || ',' in trimmed || ';' in trimmed
+        val hasWordAnd = PREREQ_WORD_AND_REGEX.containsMatchIn(trimmed)
+        val hasAndOp = hasAndPunct || hasWordAnd
+        if (hasOrOp && hasAndOp) {
             return ParseOutcome.Failure(
-                "Step $stepKey uses unsupported OR prerequisite gating ('$trimmed')."
+                "Step $stepKey uses unsupported mixed prerequisite operators ('$trimmed')."
             )
         }
-        val keys = trimmed.split('&', ',', ';')
-            .map { it.trim() }
-            .filter { it.isNotEmpty() && it != "0" && !it.equals("none", ignoreCase = true) }
-            .map { normalizePrereqToken(it, chainId) }
-        return ParseOutcome.Ok(keys.distinct())
+        val parts = if (hasOrOp) {
+            trimmed.split(Regex("""\||\bOR\b""", RegexOption.IGNORE_CASE))
+        } else {
+            trimmed.split(Regex("""[&,;]|\bAND\b""", RegexOption.IGNORE_CASE))
+        }
+        val mode = if (hasOrOp) AttunePrerequisiteMode.ANY else AttunePrerequisiteMode.ALL
+        val cleaned = mutableListOf<String>()
+        for (part in parts) {
+            val token = part.trim()
+            if (token.isEmpty()) {
+                return ParseOutcome.Failure(
+                    "Step $stepKey has malformed prerequisite expression ('$trimmed')."
+                )
+            }
+            if (token != "0" && !token.equals("none", ignoreCase = true)) {
+                cleaned += normalizePrereqToken(token, chainId)
+            }
+        }
+        val distinctKeys = cleaned.distinct()
+        return ParseOutcome.Ok(
+            ParsedPrereqs(
+                keys = distinctKeys,
+                mode = if (distinctKeys.size > 1) mode else AttunePrerequisiteMode.ALL
+            )
+        )
     }
 
     private fun parsePrerequisites(
         stepTbl: LuaDataVal.Table,
         stepKey: String,
         chainId: String
-    ): ParseOutcome<List<String>> {
+    ): ParseOutcome<ParsedPrereqs> {
         val raw = stepTbl.getCI("FOLLOWS", "PREREQ", "PREREQS", "REQ", "PREV", "PARENT", "PARENTS", "LINK", "LINKS", "REQUIRES", "NEED")
-            ?: return ParseOutcome.Ok(emptyList())
+            ?: return ParseOutcome.Ok(ParsedPrereqs(emptyList(), AttunePrerequisiteMode.ALL))
         return when (raw) {
-            LuaDataVal.Nil -> ParseOutcome.Ok(emptyList())
+            LuaDataVal.Nil -> ParseOutcome.Ok(ParsedPrereqs(emptyList(), AttunePrerequisiteMode.ALL))
             is LuaDataVal.Num -> {
                 if (!raw.value.isFinite() || raw.value % 1.0 != 0.0 || raw.value < 0.0) {
                     ParseOutcome.Failure("Step $stepKey has invalid prerequisite value '${raw.value}'.")
                 } else {
                     val numId = raw.value.toLong()
-                    if (numId == 0L) ParseOutcome.Ok(emptyList())
-                    else ParseOutcome.Ok(listOf("$chainId-$numId"))
+                    if (numId == 0L) ParseOutcome.Ok(ParsedPrereqs(emptyList(), AttunePrerequisiteMode.ALL))
+                    else ParseOutcome.Ok(ParsedPrereqs(listOf("$chainId-$numId"), AttunePrerequisiteMode.ALL))
                 }
             }
             is LuaDataVal.Str -> parsePrereqString(raw.value, stepKey, chainId)
             is LuaDataVal.Table -> {
                 val keys = mutableListOf<String>()
+                var explicitMode: AttunePrerequisiteMode? = null
+                var inferredMode: AttunePrerequisiteMode? = null
+                fun recordInferredMode(m: AttunePrerequisiteMode, count: Int): String? {
+                    if (count <= 1) return null
+                    if (inferredMode != null && inferredMode != m) {
+                        return "Step $stepKey uses unsupported mixed prerequisite operators in table."
+                    }
+                    inferredMode = m
+                    return null
+                }
+                if (raw.mapEntries.isNotEmpty()) {
+                    val modeStr = raw.stringCI("MODE", "OP")
+                    if (modeStr != null) {
+                        explicitMode = when {
+                            modeStr.equals("AND", ignoreCase = true) || modeStr.equals("ALL", ignoreCase = true) ->
+                                AttunePrerequisiteMode.ALL
+                            modeStr.equals("OR", ignoreCase = true) || modeStr.equals("ANY", ignoreCase = true) ->
+                                AttunePrerequisiteMode.ANY
+                            else -> return ParseOutcome.Failure("Step $stepKey uses unsupported prerequisite mode '$modeStr'.")
+                        }
+                    }
+                }
                 for (item in raw.arrayItems) {
                     when (item) {
                         is LuaDataVal.Str -> when (val parsed = parsePrereqString(item.value, stepKey, chainId)) {
                             is ParseOutcome.Failure -> return parsed
-                            is ParseOutcome.Ok -> keys += parsed.value
+                            is ParseOutcome.Ok -> {
+                                recordInferredMode(parsed.value.mode, parsed.value.keys.size)?.let {
+                                    return ParseOutcome.Failure(it)
+                                }
+                                keys += parsed.value.keys
+                            }
                         }
                         is LuaDataVal.Num -> {
                             if (!item.value.isFinite() || item.value % 1.0 != 0.0 || item.value < 0.0) {
@@ -2550,16 +2639,17 @@ object AttuneZipImporter {
                     }
                 }
                 if (raw.mapEntries.isNotEmpty()) {
-                    val mode = raw.stringCI("MODE", "OP")
-                    if (mode != null && !mode.equals("AND", ignoreCase = true) && !mode.equals("ALL", ignoreCase = true)) {
-                        return ParseOutcome.Failure("Step $stepKey uses unsupported prerequisite mode '$mode'.")
-                    }
                     raw.mapEntries.forEach { (k, v) ->
                         if (k.lowercase(Locale.ROOT) !in setOf("mode", "op")) {
                             when (v) {
                                 is LuaDataVal.Str -> when (val parsed = parsePrereqString(v.value, stepKey, chainId)) {
                                     is ParseOutcome.Failure -> return parsed
-                                    is ParseOutcome.Ok -> keys += parsed.value
+                                    is ParseOutcome.Ok -> {
+                                        recordInferredMode(parsed.value.mode, parsed.value.keys.size)?.let {
+                                            return ParseOutcome.Failure(it)
+                                        }
+                                        keys += parsed.value.keys
+                                    }
                                 }
                                 is LuaDataVal.Num -> {
                                     if (v.value.isFinite() && v.value % 1.0 == 0.0 && v.value > 0.0) {
@@ -2571,7 +2661,26 @@ object AttuneZipImporter {
                         }
                     }
                 }
-                ParseOutcome.Ok(keys.distinct())
+                if (explicitMode != null && inferredMode != null && explicitMode != inferredMode) {
+                    return ParseOutcome.Failure(
+                        "Step $stepKey uses unsupported mixed prerequisite operators (table mode vs expression)."
+                    )
+                }
+                val valueEntryCount = raw.arrayItems.size + raw.mapEntries.count { (k, _) ->
+                    k.lowercase(Locale.ROOT) !in setOf("mode", "op")
+                }
+                if (explicitMode == null && inferredMode == AttunePrerequisiteMode.ANY && valueEntryCount > 1) {
+                    return ParseOutcome.Failure(
+                        "Step $stepKey uses unsupported mixed prerequisite operators in table."
+                    )
+                }
+                val distinctKeys = keys.distinct()
+                val finalMode = if (distinctKeys.size > 1) {
+                    explicitMode ?: inferredMode ?: AttunePrerequisiteMode.ALL
+                } else {
+                    AttunePrerequisiteMode.ALL
+                }
+                ParseOutcome.Ok(ParsedPrereqs(distinctKeys, finalMode))
             }
             else -> ParseOutcome.Failure("Step $stepKey has an unsupported prerequisite format.")
         }
@@ -2792,6 +2901,7 @@ object AttuneZipImporter {
                     ?: "Complete $cleanTitle"
                 val directions = explicitDirections
                     ?: explicitText?.takeIf(::isInstructionalOrDirectionText)
+                    ?: refId?.let { localeStrings["Q2_$it"] }?.takeIf { it.isNotBlank() }
                 StepDisplay(cleanTitle, action, directions)
             }
             AttuneStepKind.PICK_UP -> {
@@ -2805,6 +2915,7 @@ object AttuneZipImporter {
                     ?: "Pick up $cleanTitle"
                 val directions = explicitDirections
                     ?: explicitText?.takeIf(::isInstructionalOrDirectionText)
+                    ?: refId?.let { localeStrings["Q2_$it"] }?.takeIf { it.isNotBlank() }
                 StepDisplay(cleanTitle, action, directions)
             }
             AttuneStepKind.KILL -> {
@@ -2862,6 +2973,7 @@ object AttuneZipImporter {
                     ?: "Turn in $cleanTitle"
                 val directions = explicitDirections
                     ?: explicitText?.takeIf(::isInstructionalOrDirectionText)
+                    ?: refId?.let { localeStrings["Q2_$it"] }?.takeIf { it.isNotBlank() }
                 StepDisplay(cleanTitle, action, directions)
             }
             AttuneStepKind.ITEM -> {
@@ -3224,6 +3336,9 @@ object AttuneZipImporter {
         val stepKey: String,
         val stepKind: AttuneStepKind,
         val prereqs: List<String>,
+        val prerequisiteMode: AttunePrerequisiteMode = AttunePrerequisiteMode.ALL,
+        val isOrChoice: Boolean = false,
+        val stage: Int? = null,
         val refType: AttuneStepRefType,
         val refId: Int?,
         val questId: Int?,

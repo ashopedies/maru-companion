@@ -7,6 +7,16 @@ import com.example.domain.formatRelativeAge
 import java.util.Locale
 
 /**
+ * Prerequisite evaluation mode for an [AttuneStepDefinition]'s [prerequisiteStepKeys].
+ * - [ALL]: Every listed prerequisite must be satisfied (`AND` semantics; default for linear chains).
+ * - [ANY]: Any single listed prerequisite satisfies the gate (`OR` semantics; alternative branches).
+ */
+enum class AttunePrerequisiteMode {
+    ALL,
+    ANY
+}
+
+/**
  * Single verified step in a World of Warcraft: Forever Attune chain.
  *
  * All fields must come from verified Forever Attune addon definitions — never guessed from
@@ -27,7 +37,10 @@ data class AttuneStepDefinition(
     val zoneName: String? = null,
     val classGate: WowClass? = null,
     val allowedClasses: Set<WowClass> = emptySet(),
-    val directions: String? = null
+    val directions: String? = null,
+    val prerequisiteMode: AttunePrerequisiteMode = AttunePrerequisiteMode.ALL,
+    val isOrChoice: Boolean = false,
+    val stage: Int? = null
 ) {
     fun matchesClass(wowClass: WowClass): Boolean =
         (classGate == null || classGate == wowClass) &&
@@ -98,7 +111,10 @@ enum class AttuneStepState {
 data class EvaluatedAttuneStep(
     val step: AttuneStepDefinition,
     val state: AttuneStepState,
-    val missingPrereqTitles: List<String> = emptyList()
+    val missingPrereqTitles: List<String> = emptyList(),
+    val prerequisiteMode: AttunePrerequisiteMode = step.prerequisiteMode,
+    val isAlternativePath: Boolean = false,
+    val pathQualifier: String? = null
 )
 
 sealed interface AttuneCampfireEvaluation {
@@ -139,7 +155,10 @@ sealed interface AttuneCampfireEvaluation {
         val otherChains: List<VerifiedStepAvailable> = emptyList(),
         val hasSyncedProgress: Boolean = true,
         val characterName: String = "",
-        val characterLevel: Int = 0
+        val characterLevel: Int = 0,
+        val hasAlternativePaths: Boolean = false,
+        val alternativePathCount: Int = 0,
+        val readyAlternativeCount: Int = 0
     ) : AttuneCampfireEvaluation {
         override val shouldShowCampfireCard: Boolean = true
 
@@ -718,12 +737,18 @@ object AttuneCampfirePlanner {
             record.doneSteps + metLevelStepKeys
         }
 
-        // Also treat the chain as completed when every actionable step is done (including met LEVEL
-        // gates) or when a terminal END step's prerequisites are all satisfied.
-        val allEffectiveActionableDone = actionableSteps.all { it.stepKey in effectiveDoneSteps }
+        // Also treat the chain as completed when a terminal END step's prerequisites are satisfied
+        // (ALL for AND steps, ANY for OR steps). For linear chains with no alternative branches,
+        // completing every actionable step also marks the chain done. For branching chains, rep
+        // steps alone never satisfy a terminal END step that requires completing a quest branch.
+        val hasAlternativePaths = detectHasAlternativePaths(terminalSteps, actionableSteps)
+        val alternativeBranchKeys = computeAlternativeBranchKeys(terminalSteps, actionableSteps)
+        val alternativePathCount = countAlternativePaths(terminalSteps, actionableSteps)
+        val allEffectiveActionableDone = !hasAlternativePaths &&
+            actionableSteps.all { it.stepKey in effectiveDoneSteps }
         val terminalPrereqsSatisfied = terminalSteps.any { terminal ->
             val relevantPrereqs = terminal.prerequisiteStepKeys.filterNot { it in excludedChainStepKeys }
-            relevantPrereqs.isNotEmpty() && relevantPrereqs.all { it in effectiveDoneSteps }
+            relevantPrereqs.isNotEmpty() && arePrereqsSatisfied(terminal, relevantPrereqs, effectiveDoneSteps)
         }
         if (allEffectiveActionableDone || terminalPrereqsSatisfied) {
             return AttuneCampfireEvaluation.Completed(chainDefinition.chainName)
@@ -742,41 +767,71 @@ object AttuneCampfirePlanner {
             )
         }
 
-        val titleByStepKey = actionableSteps.associate { it.stepKey to it.questTitle }
+        val pathQualifiersByKey = computePathQualifiers(actionableSteps, alternativeBranchKeys)
+        val titleByStepKey = actionableSteps.associate { step ->
+            val qualifier = pathQualifiersByKey[step.stepKey]
+            step.stepKey to if (qualifier != null) "${step.questTitle} ($qualifier)" else step.questTitle
+        }
         val evaluatedSteps = actionableSteps.map { step ->
             val relevantPrereqs = step.prerequisiteStepKeys.filterNot { it in excludedChainStepKeys }
+            val isAlt = step.stepKey in alternativeBranchKeys
+            val qualifier = pathQualifiersByKey[step.stepKey]
             when {
                 step.stepKey in effectiveDoneSteps ->
-                    EvaluatedAttuneStep(step = step, state = AttuneStepState.DONE)
+                    EvaluatedAttuneStep(
+                        step = step,
+                        state = AttuneStepState.DONE,
+                        prerequisiteMode = step.prerequisiteMode,
+                        isAlternativePath = isAlt,
+                        pathQualifier = qualifier
+                    )
 
-                relevantPrereqs.any { prereq -> prereq !in effectiveDoneSteps } -> {
+                !arePrereqsSatisfied(step, relevantPrereqs, effectiveDoneSteps) -> {
                     val missingTitles = relevantPrereqs
                         .filter { it !in effectiveDoneSteps }
                         .map { key -> titleByStepKey[key] ?: "Step $key" }
                     EvaluatedAttuneStep(
                         step = step,
                         state = AttuneStepState.LOCKED_PREREQ,
-                        missingPrereqTitles = missingTitles
+                        missingPrereqTitles = missingTitles,
+                        prerequisiteMode = step.prerequisiteMode,
+                        isAlternativePath = isAlt,
+                        pathQualifier = qualifier
                     )
                 }
 
                 effectiveLevel < step.minLevel ->
-                    EvaluatedAttuneStep(step = step, state = AttuneStepState.LOCKED_LEVEL)
+                    EvaluatedAttuneStep(
+                        step = step,
+                        state = AttuneStepState.LOCKED_LEVEL,
+                        prerequisiteMode = step.prerequisiteMode,
+                        isAlternativePath = isAlt,
+                        pathQualifier = qualifier
+                    )
 
                 else ->
-                    EvaluatedAttuneStep(step = step, state = AttuneStepState.READY_NEXT)
+                    EvaluatedAttuneStep(
+                        step = step,
+                        state = AttuneStepState.READY_NEXT,
+                        prerequisiteMode = step.prerequisiteMode,
+                        isAlternativePath = isAlt,
+                        pathQualifier = qualifier
+                    )
             }
         }
 
         val completedCount = evaluatedSteps.count { it.state == AttuneStepState.DONE }
-        if (evaluatedSteps.isNotEmpty() && completedCount >= evaluatedSteps.size) {
+        if (!hasAlternativePaths && evaluatedSteps.isNotEmpty() && completedCount >= evaluatedSteps.size) {
             return AttuneCampfireEvaluation.Completed(chainDefinition.chainName)
         }
 
         // Confirm next candidates against verified eligibility and prerequisites; unfamiliar keys are ignored.
         val readySteps = evaluatedSteps.filter { it.state == AttuneStepState.READY_NEXT }
-        val readyStep = readySteps.firstOrNull { it.step.stepKey in record.nextSteps }
-            ?: readySteps.firstOrNull()
+        val readyStep = selectPreferredReadyStep(
+            readySteps = readySteps,
+            preferredKeys = record.nextSteps,
+            hasAlternativePaths = hasAlternativePaths
+        )
         if (readyStep == null) {
             val levelLockedStep = evaluatedSteps.firstOrNull { it.state == AttuneStepState.LOCKED_LEVEL }
             if (levelLockedStep != null) {
@@ -792,6 +847,12 @@ object AttuneCampfirePlanner {
             )
         }
 
+        val readyAlternativeCount = if (hasAlternativePaths) {
+            readySteps.count { it.isAlternativePath }
+        } else {
+            0
+        }
+
         return AttuneCampfireEvaluation.VerifiedStepAvailable(
             chain = chainDefinition,
             nextStep = readyStep.step,
@@ -803,7 +864,10 @@ object AttuneCampfirePlanner {
             isStale = stale,
             hasSyncedProgress = true,
             characterName = character.name,
-            characterLevel = effectiveLevel
+            characterLevel = effectiveLevel,
+            hasAlternativePaths = hasAlternativePaths,
+            alternativePathCount = alternativePathCount,
+            readyAlternativeCount = readyAlternativeCount
         )
     }
 
@@ -866,33 +930,69 @@ object AttuneCampfirePlanner {
             .filter { it.stepKind == AttuneStepKind.LEVEL && effectiveLevel >= it.minLevel }
             .mapTo(mutableSetOf()) { it.stepKey }
 
-        val titleByStepKey = actionableSteps.associate { it.stepKey to it.questTitle }
+        val terminalSteps = applicableSteps.filter { it.stepKind == AttuneStepKind.END }
+        val hasAlternativePaths = detectHasAlternativePaths(terminalSteps, actionableSteps)
+        val alternativeBranchKeys = computeAlternativeBranchKeys(terminalSteps, actionableSteps)
+        val alternativePathCount = countAlternativePaths(terminalSteps, actionableSteps)
+        val pathQualifiersByKey = computePathQualifiers(actionableSteps, alternativeBranchKeys)
+        val titleByStepKey = actionableSteps.associate { step ->
+            val qualifier = pathQualifiersByKey[step.stepKey]
+            step.stepKey to if (qualifier != null) "${step.questTitle} ($qualifier)" else step.questTitle
+        }
         val evaluatedSteps = actionableSteps.map { step ->
             val relevantPrereqs = step.prerequisiteStepKeys.filterNot { it in excludedChainStepKeys }
+            val isAlt = step.stepKey in alternativeBranchKeys
+            val qualifier = pathQualifiersByKey[step.stepKey]
             when {
                 step.stepKey in metLevelStepKeys ->
-                    EvaluatedAttuneStep(step = step, state = AttuneStepState.DONE)
+                    EvaluatedAttuneStep(
+                        step = step,
+                        state = AttuneStepState.DONE,
+                        prerequisiteMode = step.prerequisiteMode,
+                        isAlternativePath = isAlt,
+                        pathQualifier = qualifier
+                    )
 
-                relevantPrereqs.any { prereq -> prereq !in metLevelStepKeys } -> {
+                !arePrereqsSatisfied(step, relevantPrereqs, metLevelStepKeys) -> {
                     val missingTitles = relevantPrereqs
                         .filter { it !in metLevelStepKeys }
                         .map { key -> titleByStepKey[key] ?: "Step $key" }
                     EvaluatedAttuneStep(
                         step = step,
                         state = AttuneStepState.LOCKED_PREREQ,
-                        missingPrereqTitles = missingTitles
+                        missingPrereqTitles = missingTitles,
+                        prerequisiteMode = step.prerequisiteMode,
+                        isAlternativePath = isAlt,
+                        pathQualifier = qualifier
                     )
                 }
 
                 effectiveLevel < step.minLevel ->
-                    EvaluatedAttuneStep(step = step, state = AttuneStepState.LOCKED_LEVEL)
+                    EvaluatedAttuneStep(
+                        step = step,
+                        state = AttuneStepState.LOCKED_LEVEL,
+                        prerequisiteMode = step.prerequisiteMode,
+                        isAlternativePath = isAlt,
+                        pathQualifier = qualifier
+                    )
 
                 else ->
-                    EvaluatedAttuneStep(step = step, state = AttuneStepState.READY_NEXT)
+                    EvaluatedAttuneStep(
+                        step = step,
+                        state = AttuneStepState.READY_NEXT,
+                        prerequisiteMode = step.prerequisiteMode,
+                        isAlternativePath = isAlt,
+                        pathQualifier = qualifier
+                    )
             }
         }
 
-        val readyStep = evaluatedSteps.firstOrNull { it.state == AttuneStepState.READY_NEXT }
+        val readySteps = evaluatedSteps.filter { it.state == AttuneStepState.READY_NEXT }
+        val readyStep = selectPreferredReadyStep(
+            readySteps = readySteps,
+            preferredKeys = emptySet(),
+            hasAlternativePaths = hasAlternativePaths
+        )
         if (readyStep == null) {
             val levelLockedStep = evaluatedSteps.firstOrNull { it.state == AttuneStepState.LOCKED_LEVEL }
             if (levelLockedStep != null) {
@@ -909,8 +1009,14 @@ object AttuneCampfirePlanner {
         }
 
         val completedCount = evaluatedSteps.count { it.state == AttuneStepState.DONE }
-        if (evaluatedSteps.isNotEmpty() && completedCount >= evaluatedSteps.size) {
+        if (!hasAlternativePaths && evaluatedSteps.isNotEmpty() && completedCount >= evaluatedSteps.size) {
             return AttuneCampfireEvaluation.Completed(chainDefinition.chainName)
+        }
+
+        val readyAlternativeCount = if (hasAlternativePaths) {
+            readySteps.count { it.isAlternativePath }
+        } else {
+            0
         }
 
         return AttuneCampfireEvaluation.VerifiedStepAvailable(
@@ -924,8 +1030,159 @@ object AttuneCampfirePlanner {
             isStale = false,
             hasSyncedProgress = false,
             characterName = character.name,
-            characterLevel = effectiveLevel
+            characterLevel = effectiveLevel,
+            hasAlternativePaths = hasAlternativePaths,
+            alternativePathCount = alternativePathCount,
+            readyAlternativeCount = readyAlternativeCount
         )
+    }
+
+    private fun arePrereqsSatisfied(
+        step: AttuneStepDefinition,
+        relevantPrereqs: List<String>,
+        doneSet: Set<String>
+    ): Boolean {
+        if (relevantPrereqs.isEmpty()) return true
+        return when (step.prerequisiteMode) {
+            AttunePrerequisiteMode.ANY -> relevantPrereqs.any { it in doneSet }
+            AttunePrerequisiteMode.ALL -> relevantPrereqs.all { it in doneSet }
+        }
+    }
+
+    private fun detectHasAlternativePaths(
+        terminalSteps: List<AttuneStepDefinition>,
+        actionableSteps: List<AttuneStepDefinition>
+    ): Boolean = terminalSteps.any {
+        it.prerequisiteMode == AttunePrerequisiteMode.ANY && it.prerequisiteStepKeys.size > 1
+    } || actionableSteps.any {
+        it.isOrChoice || (it.prerequisiteMode == AttunePrerequisiteMode.ANY && it.prerequisiteStepKeys.size > 1)
+    }
+
+    private fun countAlternativePaths(
+        terminalSteps: List<AttuneStepDefinition>,
+        actionableSteps: List<AttuneStepDefinition>
+    ): Int {
+        val terminalAny = terminalSteps.firstOrNull {
+            it.prerequisiteMode == AttunePrerequisiteMode.ANY && it.prerequisiteStepKeys.size > 1
+        }
+        if (terminalAny != null) {
+            return terminalAny.prerequisiteStepKeys.distinct().size
+        }
+        val orChoiceCount = actionableSteps.count { it.isOrChoice }
+        if (orChoiceCount > 1) return orChoiceCount
+        val mergeAny = actionableSteps.firstOrNull {
+            it.prerequisiteMode == AttunePrerequisiteMode.ANY && it.prerequisiteStepKeys.size > 1
+        }
+        return mergeAny?.prerequisiteStepKeys?.distinct()?.size ?: 0
+    }
+
+    private fun computeAlternativeBranchKeys(
+        terminalSteps: List<AttuneStepDefinition>,
+        actionableSteps: List<AttuneStepDefinition>
+    ): Set<String> {
+        val stepByKey = actionableSteps.associateBy { it.stepKey }
+        val result = linkedSetOf<String>()
+        val anyGates = (terminalSteps + actionableSteps).filter {
+            it.prerequisiteMode == AttunePrerequisiteMode.ANY && it.prerequisiteStepKeys.size > 1
+        }
+        val sharedRootCandidates = mutableMapOf<String, Int>()
+        val branchEntries = anyGates.flatMap { it.prerequisiteStepKeys }.distinct()
+        if (branchEntries.isNotEmpty()) {
+            // Walk upstream from each ANY branch entry; steps exclusive to fewer than all branches
+            // belong to an alternative path (while shared roots like "Reach level 60" do not).
+            val perBranchAncestors = branchEntries.map { entry ->
+                val visited = linkedSetOf<String>()
+                fun walk(k: String) {
+                    if (!visited.add(k)) return
+                    val step = stepByKey[k] ?: return
+                    for (p in step.prerequisiteStepKeys) {
+                        walk(p)
+                    }
+                }
+                walk(entry)
+                visited
+            }
+            perBranchAncestors.forEach { set ->
+                set.forEach { key -> sharedRootCandidates[key] = (sharedRootCandidates[key] ?: 0) + 1 }
+            }
+            val branchCount = perBranchAncestors.size
+            sharedRootCandidates.forEach { (key, count) ->
+                if (count < branchCount) {
+                    result += key
+                }
+            }
+        }
+        actionableSteps.forEach { if (it.isOrChoice) result += it.stepKey }
+        return result
+    }
+
+    private val STANDING_QUALIFIER_WORDS = listOf(
+        "Exalted", "Revered", "Honored", "Friendly", "Neutral"
+    )
+
+    private fun extractStandingQualifier(step: AttuneStepDefinition): String? {
+        val text = "${step.questTitle} ${step.actionSummary}"
+        return STANDING_QUALIFIER_WORDS.firstOrNull { word ->
+            Regex("""\b$word\b""", RegexOption.IGNORE_CASE).containsMatchIn(text)
+        }
+    }
+
+    private fun computePathQualifiers(
+        actionableSteps: List<AttuneStepDefinition>,
+        alternativeBranchKeys: Set<String>
+    ): Map<String, String> {
+        val stepByKey = actionableSteps.associateBy { it.stepKey }
+        val groupedByTitle = actionableSteps.groupBy { it.questTitle.trim().lowercase(Locale.ROOT) }
+        val qualifiers = mutableMapOf<String, String>()
+        for ((_, group) in groupedByTitle) {
+            if (group.size < 2) continue
+            val candidateQualifiers = group.associate { step ->
+                val repStanding = step.prerequisiteStepKeys
+                    .mapNotNull { stepByKey[it] }
+                    .firstOrNull { it.stepKind == AttuneStepKind.REP }
+                    ?.let(::extractStandingQualifier)
+                val fallback = step.directions
+                    ?.let { dir ->
+                        STANDING_QUALIFIER_WORDS.firstOrNull { word ->
+                            Regex("""\b$word\b""", RegexOption.IGNORE_CASE).containsMatchIn(dir)
+                        }
+                    }
+                    ?: step.zoneName?.takeIf { it.isNotBlank() && group.map { g -> g.zoneName }.distinct().size > 1 }
+                    ?: step.questId?.let { "Quest #$it" }
+                step.stepKey to (repStanding ?: fallback)
+            }
+            val usedLabels = candidateQualifiers.values.filterNotNull()
+            if (usedLabels.size == group.size && usedLabels.distinct().size == usedLabels.size) {
+                candidateQualifiers.forEach { (k, v) -> if (v != null) qualifiers[k] = v }
+            } else {
+                group.forEach { step ->
+                    val label = candidateQualifiers[step.stepKey] ?: step.questId?.let { "Quest #$it" }
+                    if (label != null && (step.stepKey in alternativeBranchKeys || group.size > 1)) {
+                        qualifiers[step.stepKey] = label
+                    }
+                }
+            }
+        }
+        return qualifiers
+    }
+
+    private fun selectPreferredReadyStep(
+        readySteps: List<EvaluatedAttuneStep>,
+        preferredKeys: Set<String>,
+        hasAlternativePaths: Boolean
+    ): EvaluatedAttuneStep? {
+        if (readySteps.isEmpty()) return null
+        val preferred = readySteps.filter { it.step.stepKey in preferredKeys }
+        if (preferred.isNotEmpty()) {
+            if (hasAlternativePaths) {
+                preferred.firstOrNull { it.step.stepKind != AttuneStepKind.REP }?.let { return it }
+            }
+            return preferred.first()
+        }
+        if (hasAlternativePaths) {
+            readySteps.firstOrNull { it.step.stepKind != AttuneStepKind.REP }?.let { return it }
+        }
+        return readySteps.first()
     }
 
     private const val LEVEL_APPROPRIATE_DELTA = 12

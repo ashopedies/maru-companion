@@ -739,7 +739,7 @@ class AttuneZipImportTest {
             assertEquals("16001-52", goodPkg!!.addonVersion)
 
             val badCases = listOf(
-                "unsupported OR FOLLOWS" to realStyleSteps.replace("""FOLLOWS = "20"""", """FOLLOWS = "10|20""""),
+                "unsupported mixed AND/OR FOLLOWS" to realStyleSteps.replace("""FOLLOWS = "20"""", """FOLLOWS = "10&20|30""""),
                 "missing ID_WOWHEAD on Quest" to realStyleSteps.replace("""ID_WOWHEAD = 3801,""", ""),
                 "invalid negative FOLLOWS" to realStyleSteps.replace("""FOLLOWS = 10,""", """FOLLOWS = -1,""")
             )
@@ -1602,7 +1602,7 @@ class AttuneZipImportTest {
                         STEPS = {
                             { ID = "902-10", TYPE = "Quest", ID_WOWHEAD = 1001, NAME = "Path A", LEVEL = 50, FOLLOWS = 0 },
                             { ID = "902-20", TYPE = "Quest", ID_WOWHEAD = 1002, NAME = "Path B", LEVEL = 50, FOLLOWS = 0 },
-                            { ID = "902-30", TYPE = "Quest", ID_WOWHEAD = 1003, NAME = "Merge", LEVEL = 50, FOLLOWS = "10|20" },
+                            { ID = "902-30", TYPE = "Quest", ID_WOWHEAD = 1003, NAME = "Merge", LEVEL = 50, FOLLOWS = "10&20|30" },
                             { ID = "902-90", TYPE = "End", NAME = "Done", FOLLOWS = "30" },
                         },
                     },

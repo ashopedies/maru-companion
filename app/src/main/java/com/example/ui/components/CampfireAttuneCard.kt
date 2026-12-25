@@ -440,10 +440,15 @@ fun CampfireAttuneCard(
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = if (current.hasSyncedProgress) {
-                                "${current.completedCount}/${current.totalCount} done"
-                            } else {
-                                "Lv ${current.chain.minLevel}+ · ${current.totalCount} steps"
+                            text = when {
+                                current.hasAlternativePaths && current.alternativePathCount > 1 ->
+                                    "Choose 1 of ${current.alternativePathCount}"
+                                current.hasAlternativePaths ->
+                                    "Choose 1 path"
+                                current.hasSyncedProgress ->
+                                    "${current.completedCount}/${current.totalCount} done"
+                                else ->
+                                    "Lv ${current.chain.minLevel}+ · ${current.totalCount} steps"
                             },
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.maruColors.mutedText,
@@ -540,12 +545,22 @@ fun CampfireAttuneCard(
                             }
                         }
                     } else {
-                        val headlinePrefix = if (current.hasSyncedProgress) "Next" else "Start"
-                        val nextActionLine = formatAttuneStepHeadline(
-                            prefix = headlinePrefix,
-                            title = current.nextStep.questTitle,
-                            actionSummary = current.nextStep.actionSummary
-                        )
+                        val nextActionLine = if (current.hasAlternativePaths && current.readyAlternativeCount > 1) {
+                            "Choose one path · ${current.readyAlternativeCount} available"
+                        } else {
+                            val headlinePrefix = if (current.hasSyncedProgress) "Next" else "Start"
+                            val nextEvaluated = current.steps.firstOrNull { it.step.stepKey == current.nextStep.stepKey }
+                            val qualifier = nextEvaluated?.pathQualifier
+                            if (qualifier != null) {
+                                "$headlinePrefix: ${current.nextStep.questTitle} ($qualifier)"
+                            } else {
+                                formatAttuneStepHeadline(
+                                    prefix = headlinePrefix,
+                                    title = current.nextStep.questTitle,
+                                    actionSummary = current.nextStep.actionSummary
+                                )
+                            }
+                        }
                         Text(
                             text = nextActionLine,
                             style = MaterialTheme.typography.bodyMedium,
@@ -697,10 +712,13 @@ private fun CampfireAttuneChainPickerSheet(
                 ) { candidate ->
                     val isSelected = candidate.chain.chainId == selectedChainId
                     val label = chainLabels[candidate.chain.chainId] ?: candidate.chain.chainName
-                    val meta = if (candidate.hasSyncedProgress) {
-                        "${candidate.completedCount}/${candidate.totalCount} done · Lv ${candidate.chain.minLevel}+"
-                    } else {
-                        "Lv ${candidate.chain.minLevel}+ · ${candidate.totalCount} steps"
+                    val meta = when {
+                        candidate.hasAlternativePaths ->
+                            "Choose 1 path · Lv ${candidate.chain.minLevel}+"
+                        candidate.hasSyncedProgress ->
+                            "${candidate.completedCount}/${candidate.totalCount} done · Lv ${candidate.chain.minLevel}+"
+                        else ->
+                            "Lv ${candidate.chain.minLevel}+ · ${candidate.totalCount} steps"
                     }
                     Surface(
                         shape = RoundedCornerShape(12.dp),
@@ -893,10 +911,15 @@ fun CampfireAttuneBreakdownSheet(
                     }
                 }
                 Text(
-                    text = if (current.hasSyncedProgress) {
-                        "${current.completedCount} of ${current.totalCount} verified steps complete · ${current.surveyAgeLabel}"
-                    } else {
-                        "${current.totalCount} verified steps · ${current.surveyAgeLabel}"
+                    text = when {
+                        current.hasAlternativePaths && current.alternativePathCount > 1 ->
+                            "Choose 1 of ${current.alternativePathCount} paths · ${current.surveyAgeLabel}"
+                        current.hasAlternativePaths ->
+                            "Choose one path · ${current.surveyAgeLabel}"
+                        current.hasSyncedProgress ->
+                            "${current.completedCount} of ${current.totalCount} verified steps complete · ${current.surveyAgeLabel}"
+                        else ->
+                            "${current.totalCount} verified steps · ${current.surveyAgeLabel}"
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = if (current.isStale) {
@@ -1044,7 +1067,8 @@ private const val MAX_INLINE_PREREQ_TITLE_LEN = 44
 
 internal fun formatAttunePrerequisiteLabel(
     missingPrereqTitles: List<String>,
-    stepIndexByTitle: Map<String, Int>
+    stepIndexByTitle: Map<String, Int>,
+    prerequisiteMode: AttunePrerequisiteMode = AttunePrerequisiteMode.ALL
 ): String {
     if (missingPrereqTitles.isEmpty()) return "Prerequisites incomplete"
     val formatted = missingPrereqTitles.mapNotNull { rawTitle ->
@@ -1062,7 +1086,11 @@ internal fun formatAttunePrerequisiteLabel(
         }
     }
     return if (formatted.isNotEmpty()) {
-        "Requires ${formatted.joinToString(", ")}"
+        if (prerequisiteMode == AttunePrerequisiteMode.ANY && formatted.size > 1) {
+            "Requires any of: ${formatted.joinToString(", ")}"
+        } else {
+            "Requires ${formatted.joinToString(", ")}"
+        }
     } else {
         "Prerequisites incomplete"
     }
@@ -1114,10 +1142,18 @@ private fun AttuneStepBreakdownRow(
         evaluated.state == AttuneStepState.READY_NEXT
     val statusLabel = when (evaluated.state) {
         AttuneStepState.DONE -> "Done"
-        AttuneStepState.READY_NEXT -> if (isStale) "Last known step" else "Next step"
+        AttuneStepState.READY_NEXT -> when {
+            isStale -> "Last known step"
+            evaluated.isAlternativePath -> "Alternative"
+            else -> "Next step"
+        }
         AttuneStepState.LOCKED_LEVEL -> "Requires Lv ${step.minLevel}"
         AttuneStepState.LOCKED_PREREQ ->
-            formatAttunePrerequisiteLabel(evaluated.missingPrereqTitles, stepIndexByTitle)
+            formatAttunePrerequisiteLabel(
+                missingPrereqTitles = evaluated.missingPrereqTitles,
+                stepIndexByTitle = stepIndexByTitle,
+                prerequisiteMode = evaluated.prerequisiteMode
+            )
     }
     val statusColor = when (evaluated.state) {
         AttuneStepState.DONE -> MaterialTheme.maruColors.dealGreen
@@ -1170,8 +1206,11 @@ private fun AttuneStepBreakdownRow(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.Top
                 ) {
+                    val displayTitle = evaluated.pathQualifier?.let { qualifier ->
+                        "${step.questTitle} ($qualifier)"
+                    } ?: step.questTitle
                     Text(
-                        text = "$index. ${step.questTitle}",
+                        text = "$index. $displayTitle",
                         style = MaterialTheme.typography.titleSmall,
                         color = MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier
