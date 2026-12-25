@@ -1110,10 +1110,11 @@ object AttuneCampfirePlanner {
             .map { it.minLevel }
             .filter { it > 1 }
             .maxOrNull()
-        val explicitMinLevel = listOfNotNull(
+        val mandatoryMinLevel = listOfNotNull(
             chainDefinition.minLevel.takeIf { it > 1 },
             rootLevelGate
-        ).maxOrNull() ?: explicitStepLevels.minOrNull()
+        ).maxOrNull()
+        val explicitMinLevel = mandatoryMinLevel ?: explicitStepLevels.minOrNull()
         val explicitMaxLevel = listOfNotNull(
             chainDefinition.maxLevel?.takeIf { it > 1 },
             explicitStepLevels.maxOrNull(),
@@ -1122,12 +1123,19 @@ object AttuneCampfirePlanner {
 
         val matchedKnownDungeonRange = matchKnownClassicLevelingDungeonRange(chainDefinition.chainName)
         // A fallback pre-endgame dungeon classification must never lower or invert a chain whose
-        // explicit mandatory minimum level is already above that leveling bracket.
+        // explicit mandatory minimum level (chain metadata or root LEVEL gate) is already above
+        // that leveling bracket. A downstream quest step level alone (e.g. a Lv 50 finale step in
+        // an otherwise un-leveled "The Temple" chain) must NOT override the dungeon's XP bracket.
         val knownDungeonRange = matchedKnownDungeonRange?.takeIf { range ->
-            explicitMinLevel == null || explicitMinLevel <= range.last
+            mandatoryMinLevel == null || mandatoryMinLevel <= range.last
         }
 
-        val effectiveMinLevel = explicitMinLevel ?: knownDungeonRange?.first ?: 1
+        val effectiveMinLevel = when {
+            mandatoryMinLevel != null -> mandatoryMinLevel
+            knownDungeonRange != null -> knownDungeonRange.first
+            explicitMinLevel != null -> explicitMinLevel
+            else -> 1
+        }
         val effectiveMaxLevel = when {
             knownDungeonRange != null -> knownDungeonRange.last
             explicitMaxLevel != null -> maxOf(explicitMaxLevel, effectiveMinLevel)
