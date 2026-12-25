@@ -19,6 +19,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToKey
+import androidx.compose.ui.test.performScrollToNode
 import androidx.test.core.app.ApplicationProvider
 import com.example.domain.CharacterProfessionEntry
 import com.example.domain.CharacterProfessionProfile
@@ -45,6 +46,7 @@ import com.example.domain.WowRegion
 import com.example.domain.WowRuleset
 import com.example.ui.MaruUiState
 import com.example.ui.components.HearthItemCatalogIndex
+import com.example.ui.components.resolveCraftRecipeEffectText
 import com.example.ui.screens.MakeGoldScreen
 import com.example.ui.screens.formatCompactCraftMathLines
 import com.example.ui.screens.formatCompactDemandBadgeLabel
@@ -669,5 +671,198 @@ class CraftSelfUseAndEffectDetailsTest {
             .performScrollTo()
             .performClick()
         assertTrue(undoCalled)
+    }
+
+    @Test
+    fun craftAndMaterialDetailSheet_shareDbEffectTextForWildvinePotion() {
+        val dbFile = File(context.filesDir, "forever-upgrade-items.db")
+        val wildvineEffect = "Use: Restores 1 to 1500 health and 1 to 1500 mana."
+        SQLiteDatabase.openOrCreateDatabase(dbFile, null).use { db ->
+            db.execSQL(
+                """
+                CREATE TABLE items (
+                    id INTEGER PRIMARY KEY,
+                    name TEXT,
+                    quality INTEGER,
+                    item_level INTEGER,
+                    required_level INTEGER,
+                    item_class TEXT,
+                    subclass TEXT,
+                    effects TEXT
+                )
+                """.trimIndent()
+            )
+            db.execSQL(
+                """
+                INSERT INTO items (id, name, quality, item_level, required_level, item_class, subclass, effects)
+                VALUES (9144, 'Wildvine Potion', 1, 45, 35, 'Consumable', 'Potion', '$wildvineEffect')
+                """.trimIndent()
+            )
+        }
+        ItemDisplayResolver.warmFromUpgradeDb(context)
+
+        val hero = testHero()
+        val wildvineOpp = sampleCraftOpp(
+            itemId = 9144,
+            name = "Wildvine Potion",
+            profession = "Alchemy",
+            requiredSkill = 225,
+            outputQty = 1,
+            finishedUnitBuyoutCopper = 12_000L,
+            fullMaterialCostCopper = 9_500L,
+            cashOutlayNowCopper = 2_500L,
+            reagents = listOf(
+                CraftReagentBreakdown(
+                    itemId = 8153,
+                    itemName = "Wildvine",
+                    requiredQty = 1,
+                    ownedQty = 4,
+                    toBuyQty = 0,
+                    unitBuyoutCopper = 7_000L,
+                    fullOpportunityCostCopper = 7_000L,
+                    cashOutlayCopper = 0L
+                ),
+                CraftReagentBreakdown(
+                    itemId = 8831,
+                    itemName = "Purple Lotus",
+                    requiredQty = 1,
+                    ownedQty = 0,
+                    toBuyQty = 1,
+                    unitBuyoutCopper = 2_000L,
+                    fullOpportunityCostCopper = 2_000L,
+                    cashOutlayCopper = 2_000L
+                ),
+                CraftReagentBreakdown(
+                    itemId = 8925,
+                    itemName = "Crystal Vial",
+                    requiredQty = 1,
+                    ownedQty = 0,
+                    toBuyQty = 1,
+                    unitBuyoutCopper = 500L,
+                    fullOpportunityCostCopper = 500L,
+                    cashOutlayCopper = 500L
+                )
+            )
+        ).copy(markedGain = 1_900L)
+
+        // Wildvine Potion is not in static ConsumableEffectCatalog, so parity comes from the shared DB lookup
+        assertNull(wildvineOpp.effectSummary)
+        assertEquals(wildvineEffect, resolveCraftRecipeEffectText(wildvineOpp))
+
+        fun quote(id: Int, name: String, category: String, buyout: Long) = MarketItemSnapshot(
+            itemId = id,
+            name = name,
+            category = category,
+            rarity = ItemRarity.COMMON,
+            minBuyoutCopper = buyout,
+            marketAvg7dCopper = buyout,
+            quantity = 12,
+            volatilityPct = 5.0,
+            pctVsAvg = 0.0,
+            dealScore = DealScore.FAIR,
+            provenance = QuoteProvenance.VERIFIED_UNIT_BUYOUT,
+            observedRegion = WowRegion.EU,
+            observedRuleset = WowRuleset.Normal,
+            observedAtEpochMs = 1_796_560_000_000L,
+            sourceLabel = "AHledger"
+        )
+
+        var filterState by mutableStateOf(MakeGoldFilterState(segment = MakeGoldSegment.CRAFT))
+        composeRule.setContent {
+            MaruTheme(darkTheme = true) {
+                MakeGoldScreen(
+                    uiState = MaruUiState(
+                        activeCharacter = hero,
+                        characters = listOf(hero),
+                        activeProfessionProfile = CharacterProfessionProfile(
+                            characterId = hero.id,
+                            professions = listOf(CharacterProfessionEntry("Alchemy", 300)),
+                            knownRecipeIds = setOf(9144),
+                            ownedMaterials = mapOf(8153 to 4)
+                        ),
+                        marketItems = mapOf(
+                            8153 to quote(8153, "Wildvine", "Trade Goods", 7_000L),
+                            8831 to quote(8831, "Purple Lotus", "Trade Goods", 2_000L),
+                            8925 to quote(8925, "Crystal Vial", "Trade Goods", 500L),
+                            9144 to quote(9144, "Wildvine Potion", "Consumables", 12_000L)
+                        ),
+                        marketLastSyncedMs = 1_796_560_000_000L,
+                        makeGoldFilter = filterState,
+                        craftGoldOpportunities = listOf(wildvineOpp)
+                    ),
+                    listState = LazyListState(),
+                    onUpdateFilter = { transform -> filterState = transform(filterState) },
+                    onRefreshMarket = {},
+                    onSaveProfessions = { _, _, _, _ -> },
+                    onPinFarm = {},
+                    onPinCraft = {},
+                    onUnpinPlan = {},
+                    onOpenArmory = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // 1. Craft tab displays the offline DB effect text for Wildvine Potion
+        composeRule.onNodeWithTag("make_gold_list").performScrollToKey(9144)
+        composeRule.onNodeWithTag("craft_card_9144").performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("craft_effect_lines_9144", useUnmergedTree = true)
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule.onNode(
+            hasText(wildvineEffect, substring = true) and
+                hasAnyAncestor(hasTestTag("craft_effect_lines_9144")),
+            useUnmergedTree = true
+        ).assertIsDisplayed()
+
+        // 2. Materials detail sheet displays the exact same effect text under Wildvine Potion / Alchemy 225
+        composeRule.runOnIdle {
+            filterState = MakeGoldFilterState(segment = MakeGoldSegment.PROFESSIONS)
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("make_gold_list").performScrollToNode(hasTestTag("material_row_8153"))
+        composeRule.onNodeWithTag("material_row_8153").performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("maru_offline_item_sheet").assertIsDisplayed()
+        composeRule.onNodeWithTag("item_sheet_recipe_effect_9144", useUnmergedTree = true)
+            .performScrollTo()
+            .assertIsDisplayed()
+            .assertTextContains(wildvineEffect, substring = true)
+
+        val skillLineBottom = composeRule.onNode(
+            hasText("Alchemy 225 · Yields 1x/batch", substring = true) and
+                hasAnyAncestor(hasTestTag("item_sheet_recipe_context")),
+            useUnmergedTree = true
+        ).fetchSemanticsNode().boundsInRoot.bottom
+        val effectBounds = composeRule.onNodeWithTag("item_sheet_recipe_effect_9144", useUnmergedTree = true)
+            .fetchSemanticsNode().boundsInRoot
+        val profitTop = composeRule.onNode(
+            hasText("Craft vs selling marked inputs:", substring = true) and
+                hasAnyAncestor(hasTestTag("item_sheet_recipe_context")),
+            useUnmergedTree = true
+        ).fetchSemanticsNode().boundsInRoot.top
+
+        assertTrue(
+            "Expected effect text (top=${effectBounds.top}) directly below skill line (bottom=$skillLineBottom)",
+            effectBounds.top >= skillLineBottom
+        )
+        assertTrue(
+            "Expected effect text (bottom=${effectBounds.bottom}) above crafting math (top=$profitTop)",
+            effectBounds.bottom <= profitTop
+        )
+
+        composeRule.onNodeWithTag("item_sheet_open_craft_9144", useUnmergedTree = true)
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule.onNodeWithTag("item_sheet_find_farm_button", useUnmergedTree = true)
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule.onNodeWithTag("item_sheet_close_button", useUnmergedTree = true)
+            .performScrollTo()
+            .assertIsDisplayed()
     }
 }

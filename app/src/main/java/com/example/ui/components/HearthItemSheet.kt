@@ -1332,6 +1332,26 @@ private fun MarketQuoteAndHistoryCard(
     }
 }
 
+/**
+ * Resolves the effect text for a crafted recipe output using the same
+ * [HearthItemCatalogIndex.resolveBaseItemFacts] offline item DB lookup that the Craft tab
+ * displays, falling back to [CraftGoldOpportunity.effectSummary] when the offline DB has no
+ * effect lines for that item.
+ */
+internal fun resolveCraftRecipeEffectText(recipe: CraftGoldOpportunity): String? {
+    val dbEffectLines = HearthItemCatalogIndex.resolveBaseItemFacts(
+        itemId = recipe.spec.finishedItemId,
+        fallbackName = recipe.spec.name,
+        fallbackCategory = recipe.spec.profession
+    ).effectLines
+        .map { it.trim() }
+        .filter { it.isNotEmpty() }
+    if (dbEffectLines.isNotEmpty()) {
+        return dbEffectLines.joinToString(" · ")
+    }
+    return recipe.effectSummary?.trim()?.takeIf { it.isNotEmpty() }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun RecipeContextCard(
@@ -1421,11 +1441,11 @@ private fun RecipeContextCard(
                     RecipeLearningLink(recipe.spec.name)
                 }
 
-                recipe.effectSummary?.takeIf { it.isNotBlank() }?.let { effect ->
+                resolveCraftRecipeEffectText(recipe)?.let { effect ->
                     Text(
                         text = effect,
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.maruColors.mutedText,
+                        color = MaterialTheme.maruColors.dealGreen,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.testTag("item_sheet_recipe_effect_${recipe.spec.finishedItemId}")
@@ -2454,7 +2474,7 @@ fun buildUnifiedItemSheetData(
 
     val watchedIds = uiState.watchedItemIds + uiState.marketRadarPrefs.pinnedItemIds
     val relatedRecipes = rememberOrComputeRelatedRecipes(itemId, focusCraft, uiState.craftGoldOpportunities)
-    val recipeCtx = recipeContextOverride ?: if (relatedRecipes.isNotEmpty()) {
+    val rawRecipeCtx = recipeContextOverride ?: if (relatedRecipes.isNotEmpty()) {
         val isCraftedOutput = relatedRecipes.any { it.spec.finishedItemId == itemId }
         ItemRecipeContext(
             heading = if (isCraftedOutput) "Crafting recipe" else "Used in crafting",
@@ -2469,6 +2489,16 @@ fun buildUnifiedItemSheetData(
             onInspectReagent = onInspectReagent
         )
     } else null
+    val recipeCtx = rawRecipeCtx?.copy(
+        recipes = rawRecipeCtx.recipes.map { recipe ->
+            val resolvedEffect = resolveCraftRecipeEffectText(recipe)
+            if (resolvedEffect != null && resolvedEffect != recipe.effectSummary) {
+                recipe.copy(effectSummary = resolvedEffect)
+            } else {
+                recipe
+            }
+        }
+    )
 
     val resolvedFarm = focusFarm
         ?: uiState.farmGoldOpportunities.firstOrNull { it.spec.primaryItemId == itemId }
