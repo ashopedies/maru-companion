@@ -256,7 +256,8 @@ fun HearthKeepsakeStoryDialog(
                             Text(
                                 text = formatKeepsakeStoryText(extra, includeCharacterName = true),
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.testTag("hearth_keepsake_dialog_other_${extra.id}")
                             )
                             Text(
                                 text = "${extra.characterName.ifBlank { "Unknown character" }} · ${formatKeepsakeDateLabel(extra)}",

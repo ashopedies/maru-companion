@@ -136,6 +136,196 @@ data class AttuneStepDiff(
     val summary: String
 )
 
+data class AttuneChainDiff(
+    val chainId: String,
+    val chainName: String,
+    val details: List<String>
+) {
+    val summary: String
+        get() = "$chainName: ${details.joinToString(" · ")}"
+}
+
+private fun normAttuneText(raw: String?): String? =
+    raw?.trim()?.takeIf { it.isNotEmpty() }
+
+private fun normAttunePrereqs(keys: List<String>): Set<String> =
+    keys.mapNotNull { normAttuneText(it) }.toSortedSet()
+
+private fun normAttuneClasses(classes: Set<WowClass>): Set<WowClass> =
+    classes.toSortedSet(compareBy { it.name })
+
+private fun formatAttuneLevelRange(min: Int?, max: Int?): String = when {
+    min != null && max != null && min == max -> "Lv $min"
+    min != null && max != null -> "Lv $min–$max"
+    min != null -> "Lv $min+"
+    max != null -> "up to Lv $max"
+    else -> "none"
+}
+
+private fun formatAttuneClassRestriction(classGate: WowClass?, allowedClasses: Set<WowClass>): String {
+    val classes = buildSet {
+        if (classGate != null) add(classGate)
+        addAll(allowedClasses)
+    }.sortedBy { it.name }
+    return if (classes.isEmpty()) "all classes" else classes.joinToString(", ") { it.displayName }
+}
+
+private fun formatAttuneFactionRestriction(factionGate: WowFaction?): String =
+    factionGate?.label ?: "both factions"
+
+private fun escapeCanonicalField(value: String?): String =
+    if (value == null) "-" else "${value.length}:$value"
+
+private fun diffAttuneChainMetadata(
+    previous: AttuneChainDefinition,
+    incoming: AttuneChainDefinition
+): List<String> {
+    val details = mutableListOf<String>()
+    val oldName = normAttuneText(previous.chainName).orEmpty()
+    val newName = normAttuneText(incoming.chainName).orEmpty()
+    if (oldName != newName) {
+        details += "name \"$oldName\" → \"$newName\""
+    }
+    val oldGroup = normAttuneText(previous.groupName)
+    val newGroup = normAttuneText(incoming.groupName)
+    if (oldGroup != newGroup) {
+        details += "category ${oldGroup ?: "none"} → ${newGroup ?: "none"}"
+    }
+    if (previous.minLevel != incoming.minLevel) {
+        details += "minimum Lv ${previous.minLevel} → Lv ${incoming.minLevel}"
+    }
+    if (previous.maxLevel != incoming.maxLevel) {
+        details += "maximum ${previous.maxLevel?.let { "Lv $it" } ?: "none"} → ${incoming.maxLevel?.let { "Lv $it" } ?: "none"}"
+    }
+    if (previous.recommendedMinLevel != incoming.recommendedMinLevel ||
+        previous.recommendedMaxLevel != incoming.recommendedMaxLevel
+    ) {
+        details += "recommended ${formatAttuneLevelRange(previous.recommendedMinLevel, previous.recommendedMaxLevel)} → ${formatAttuneLevelRange(incoming.recommendedMinLevel, incoming.recommendedMaxLevel)}"
+    }
+    if (previous.factionGate != incoming.factionGate) {
+        details += "faction ${formatAttuneFactionRestriction(previous.factionGate)} → ${formatAttuneFactionRestriction(incoming.factionGate)}"
+    }
+    if (previous.classGate != incoming.classGate ||
+        normAttuneClasses(previous.allowedClasses) != normAttuneClasses(incoming.allowedClasses)
+    ) {
+        details += "classes ${formatAttuneClassRestriction(previous.classGate, previous.allowedClasses)} → ${formatAttuneClassRestriction(incoming.classGate, incoming.allowedClasses)}"
+    }
+    return details
+}
+
+private fun diffAttuneStepFields(
+    previous: AttuneStepDefinition,
+    incoming: AttuneStepDefinition
+): List<String> {
+    val details = mutableListOf<String>()
+    if (previous.stepKind != incoming.stepKind) {
+        details += "kind ${previous.stepKind?.displayName ?: "?"} → ${incoming.stepKind?.displayName ?: "?"}"
+    }
+    if (previous.refType != incoming.refType || previous.refId != incoming.refId) {
+        val oldRef = "${previous.refType?.label ?: "none"}${previous.refId?.let { " #$it" } ?: ""}"
+        val newRef = "${incoming.refType?.label ?: "none"}${incoming.refId?.let { " #$it" } ?: ""}"
+        details += "target $oldRef → $newRef"
+    }
+    if (previous.questId != incoming.questId) {
+        details += "quest ID ${previous.questId ?: "none"} → ${incoming.questId ?: "none"}"
+    }
+    if (previous.minLevel != incoming.minLevel) {
+        details += "Lv ${previous.minLevel} → Lv ${incoming.minLevel}"
+    }
+    val oldPrereqs = normAttunePrereqs(previous.prerequisiteStepKeys)
+    val newPrereqs = normAttunePrereqs(incoming.prerequisiteStepKeys)
+    if (oldPrereqs != newPrereqs) {
+        val oldP = oldPrereqs.joinToString(", ").ifBlank { "none" }
+        val newP = newPrereqs.joinToString(", ").ifBlank { "none" }
+        details += "prereq $oldP → $newP"
+    }
+    if (previous.factionGate != incoming.factionGate) {
+        details += "faction ${formatAttuneFactionRestriction(previous.factionGate)} → ${formatAttuneFactionRestriction(incoming.factionGate)}"
+    }
+    if (previous.classGate != incoming.classGate ||
+        normAttuneClasses(previous.allowedClasses) != normAttuneClasses(incoming.allowedClasses)
+    ) {
+        details += "classes ${formatAttuneClassRestriction(previous.classGate, previous.allowedClasses)} → ${formatAttuneClassRestriction(incoming.classGate, incoming.allowedClasses)}"
+    }
+    val oldTitle = normAttuneText(previous.questTitle).orEmpty()
+    val newTitle = normAttuneText(incoming.questTitle).orEmpty()
+    if (oldTitle != newTitle) {
+        details += "title \"$oldTitle\" → \"$newTitle\""
+    }
+    val oldAction = normAttuneText(previous.actionSummary).orEmpty()
+    val newAction = normAttuneText(incoming.actionSummary).orEmpty()
+    if (oldAction != newAction) {
+        details += "\"$newAction\""
+    }
+    val oldGiver = normAttuneText(previous.giverHint)
+    val newGiver = normAttuneText(incoming.giverHint)
+    if (oldGiver != newGiver) {
+        details += "giver ${oldGiver ?: "none"} → ${newGiver ?: "none"}"
+    }
+    val oldZone = normAttuneText(previous.zoneName)
+    val newZone = normAttuneText(incoming.zoneName)
+    if (oldZone != newZone) {
+        details += "location ${oldZone ?: "none"} → ${newZone ?: "none"}"
+    }
+    val oldDirections = normAttuneText(previous.directions)
+    val newDirections = normAttuneText(incoming.directions)
+    if (oldDirections != newDirections) {
+        details += "directions updated"
+    }
+    return details
+}
+
+/**
+ * Builds the canonical, collision-free representation of all semantically meaningful chain & step
+ * definitions. Intentionally excludes addon version, interface list, author, filename, import
+ * timestamp, raw comments/formatting, `verifiedSource`, chain ordering, and unordered set ordering
+ * (`allowedClasses`, `prerequisiteStepKeys`), while preserving step order inside each chain.
+ */
+internal fun canonicalAttuneDefinitionsString(chains: List<AttuneChainDefinition>): String {
+    val uniqueSortedChains = chains
+        .associateBy { it.chainId.trim() }
+        .values
+        .sortedBy { it.chainId.trim() }
+    return buildString {
+        append("attune-semantic-v2\n")
+        for (chain in uniqueSortedChains) {
+            append("C|")
+                .append(escapeCanonicalField(chain.chainId.trim())).append('|')
+                .append(escapeCanonicalField(normAttuneText(chain.chainName).orEmpty())).append('|')
+                .append(escapeCanonicalField(normAttuneText(chain.groupName))).append('|')
+                .append(chain.minLevel).append('|')
+                .append(escapeCanonicalField(chain.maxLevel?.toString())).append('|')
+                .append(escapeCanonicalField(chain.recommendedMinLevel?.toString())).append('|')
+                .append(escapeCanonicalField(chain.recommendedMaxLevel?.toString())).append('|')
+                .append(escapeCanonicalField(chain.factionGate?.name)).append('|')
+                .append(escapeCanonicalField(chain.classGate?.name)).append('|')
+                .append(escapeCanonicalField(normAttuneClasses(chain.allowedClasses).joinToString(",") { it.name }))
+                .append('\n')
+            for (step in chain.steps) {
+                val prereqs = normAttunePrereqs(step.prerequisiteStepKeys).joinToString(",")
+                val stepClasses = normAttuneClasses(step.allowedClasses).joinToString(",") { it.name }
+                append("S|")
+                    .append(escapeCanonicalField(step.stepKey.trim())).append('|')
+                    .append(escapeCanonicalField(step.stepKind?.name)).append('|')
+                    .append(escapeCanonicalField(step.refType?.name)).append('|')
+                    .append(escapeCanonicalField(step.refId?.toString())).append('|')
+                    .append(escapeCanonicalField(step.questId?.toString())).append('|')
+                    .append(escapeCanonicalField(prereqs)).append('|')
+                    .append(step.minLevel).append('|')
+                    .append(escapeCanonicalField(step.factionGate?.name)).append('|')
+                    .append(escapeCanonicalField(step.classGate?.name)).append('|')
+                    .append(escapeCanonicalField(stepClasses)).append('|')
+                    .append(escapeCanonicalField(normAttuneText(step.questTitle).orEmpty())).append('|')
+                    .append(escapeCanonicalField(normAttuneText(step.actionSummary).orEmpty())).append('|')
+                    .append(escapeCanonicalField(normAttuneText(step.giverHint))).append('|')
+                    .append(escapeCanonicalField(normAttuneText(step.zoneName))).append('|')
+                    .append(escapeCanonicalField(normAttuneText(step.directions)))
+                    .append('\n')
+            }
+        }
+    }
+}
+
 data class AttunePackageDiff(
     val previousVersion: String?,
     val incomingVersion: String,
@@ -148,15 +338,52 @@ data class AttunePackageDiff(
     val stepChanges: List<AttuneStepDiff>,
     val addedChainNames: List<String> = emptyList(),
     val removedChainNames: List<String> = emptyList(),
-    val updatedChainCount: Int = 0
+    val updatedChainCount: Int = 0,
+    val chainChanges: List<AttuneChainDiff> = emptyList()
 ) {
+    val versionChanged: Boolean
+        get() = previousVersion != null && previousVersion != incomingVersion
+
+    val isSameVersionReimport: Boolean
+        get() = previousVersion != null && previousVersion == incomingVersion
+
     val hasDefinitionChanges: Boolean
         get() = chainNameChanged ||
             minLevelChanged ||
             stepChanges.isNotEmpty() ||
             addedChainNames.isNotEmpty() ||
             removedChainNames.isNotEmpty() ||
-            updatedChainCount > 0
+            updatedChainCount > 0 ||
+            chainChanges.isNotEmpty()
+
+    val isIdenticalReimport: Boolean
+        get() = previousVersion != null && !hasDefinitionChanges && !versionChanged
+
+    val compactCountsSummary: String
+        get() = buildList {
+            if (addedChainNames.isNotEmpty()) {
+                val n = addedChainNames.size
+                add(if (n == 1) "1 new chain" else "$n new chains")
+            }
+            if (updatedChainCount > 0) {
+                if (isSameVersionReimport && addedChainNames.isEmpty() && removedChainNames.isEmpty()) {
+                    add(
+                        if (updatedChainCount == 1) "1 dungeon definition improved"
+                        else "$updatedChainCount dungeon definitions improved"
+                    )
+                } else {
+                    add("$updatedChainCount updated")
+                }
+            }
+            if (removedChainNames.isNotEmpty()) {
+                val n = removedChainNames.size
+                add("$n removed")
+            }
+            if (isEmpty() && stepChanges.isNotEmpty()) {
+                val n = stepChanges.size
+                add(if (n == 1) "1 step updated" else "$n steps updated")
+            }
+        }.joinToString(" · ")
 
     companion object {
         fun compute(
@@ -177,12 +404,13 @@ data class AttunePackageDiff(
                 )
             }
 
-            val prevById = previous.allChains.associateBy { it.chainId }
-            val nextById = incoming.allChains.associateBy { it.chainId }
-            val allChainIds = (previous.allChains.map { it.chainId } + incoming.allChains.map { it.chainId }).distinct()
+            val prevById = previous.allChains.associateBy { it.chainId.trim() }
+            val nextById = incoming.allChains.associateBy { it.chainId.trim() }
+            val allChainIds = (prevById.keys + nextById.keys).distinct()
 
             val addedChainNames = mutableListOf<String>()
             val removedChainNames = mutableListOf<String>()
+            val chainChanges = mutableListOf<AttuneChainDiff>()
             var updatedChainCount = 0
             val stepChanges = mutableListOf<AttuneStepDiff>()
 
@@ -193,17 +421,17 @@ data class AttunePackageDiff(
                     oldChain == null && newChain != null -> addedChainNames += newChain.chainName
                     oldChain != null && newChain == null -> removedChainNames += oldChain.chainName
                     oldChain != null && newChain != null -> {
-                        val chainStepDiffs = diffChainSteps(oldChain, newChain)
-                        if (chainStepDiffs.isNotEmpty() ||
-                            oldChain.chainName != newChain.chainName ||
-                            oldChain.minLevel != newChain.minLevel ||
-                            oldChain.maxLevel != newChain.maxLevel ||
-                            oldChain.recommendedMinLevel != newChain.recommendedMinLevel ||
-                            oldChain.recommendedMaxLevel != newChain.recommendedMaxLevel ||
-                            oldChain.factionGate != newChain.factionGate ||
-                            oldChain.classGate != newChain.classGate ||
-                            oldChain.allowedClasses != newChain.allowedClasses
-                        ) {
+                        val metadataDiffs = diffAttuneChainMetadata(oldChain, newChain)
+                        val (chainStepDiffs, orderChanged) = diffChainSteps(oldChain, newChain)
+                        val allMetaDiffs = if (orderChanged) metadataDiffs + "step order updated" else metadataDiffs
+                        if (allMetaDiffs.isNotEmpty()) {
+                            chainChanges += AttuneChainDiff(
+                                chainId = cid,
+                                chainName = newChain.chainName,
+                                details = allMetaDiffs
+                            )
+                        }
+                        if (allMetaDiffs.isNotEmpty() || chainStepDiffs.isNotEmpty()) {
                             updatedChainCount += 1
                         }
                         stepChanges += chainStepDiffs
@@ -211,10 +439,12 @@ data class AttunePackageDiff(
                 }
             }
 
+            val prevPrimaryName = normAttuneText(previous.chain.chainName).orEmpty()
+            val nextPrimaryName = normAttuneText(incoming.chain.chainName).orEmpty()
             return AttunePackageDiff(
                 previousVersion = previous.addonVersion,
                 incomingVersion = incoming.addonVersion,
-                chainNameChanged = previous.chain.chainName != incoming.chain.chainName,
+                chainNameChanged = prevPrimaryName != nextPrimaryName,
                 previousChainName = previous.chain.chainName,
                 incomingChainName = incoming.chain.chainName,
                 minLevelChanged = previous.chain.minLevel != incoming.chain.minLevel,
@@ -223,17 +453,18 @@ data class AttunePackageDiff(
                 stepChanges = stepChanges,
                 addedChainNames = addedChainNames,
                 removedChainNames = removedChainNames,
-                updatedChainCount = updatedChainCount
+                updatedChainCount = updatedChainCount,
+                chainChanges = chainChanges
             )
         }
 
         private fun diffChainSteps(
             previous: AttuneChainDefinition,
             incoming: AttuneChainDefinition
-        ): List<AttuneStepDiff> {
-            val prevSteps = previous.steps.associateBy { it.stepKey }
-            val nextSteps = incoming.steps.associateBy { it.stepKey }
-            val orderedKeys = (previous.steps.map { it.stepKey } + incoming.steps.map { it.stepKey }).distinct()
+        ): Pair<List<AttuneStepDiff>, Boolean> {
+            val prevSteps = previous.steps.associateBy { it.stepKey.trim() }
+            val nextSteps = incoming.steps.associateBy { it.stepKey.trim() }
+            val orderedKeys = (previous.steps.map { it.stepKey.trim() } + incoming.steps.map { it.stepKey.trim() }).distinct()
             val stepChanges = mutableListOf<AttuneStepDiff>()
 
             for (key in orderedKeys) {
@@ -255,30 +486,7 @@ data class AttunePackageDiff(
                         )
                     }
                     oldStep != null && newStep != null -> {
-                        val details = mutableListOf<String>()
-                        if (oldStep.stepKind != newStep.stepKind) {
-                            details += "kind ${oldStep.stepKind?.displayName ?: "?"} → ${newStep.stepKind?.displayName ?: "?"}"
-                        }
-                        if (oldStep.minLevel != newStep.minLevel) {
-                            details += "Lv ${oldStep.minLevel} → Lv ${newStep.minLevel}"
-                        }
-                        if (oldStep.prerequisiteStepKeys != newStep.prerequisiteStepKeys) {
-                            val oldP = oldStep.prerequisiteStepKeys.joinToString(", ").ifBlank { "none" }
-                            val newP = newStep.prerequisiteStepKeys.joinToString(", ").ifBlank { "none" }
-                            details += "prereq $oldP → $newP"
-                        }
-                        if (oldStep.questId != newStep.questId || oldStep.refId != newStep.refId) {
-                            details += "ref ${oldStep.refId ?: oldStep.questId ?: "—"} → ${newStep.refId ?: newStep.questId ?: "—"}"
-                        }
-                        if (oldStep.questTitle != newStep.questTitle) {
-                            details += "title \"${oldStep.questTitle}\" → \"${newStep.questTitle}\""
-                        }
-                        if (oldStep.actionSummary != newStep.actionSummary) {
-                            details += "\"${newStep.actionSummary}\""
-                        }
-                        if (oldStep.directions != newStep.directions) {
-                            details += "directions updated"
-                        }
+                        val details = diffAttuneStepFields(oldStep, newStep)
                         if (details.isNotEmpty()) {
                             stepChanges += AttuneStepDiff(
                                 stepKey = key,
@@ -289,7 +497,11 @@ data class AttunePackageDiff(
                     }
                 }
             }
-            return stepChanges
+
+            val sharedPrevOrder = previous.steps.map { it.stepKey.trim() }.filter { it in nextSteps }
+            val sharedNextOrder = incoming.steps.map { it.stepKey.trim() }.filter { it in prevSteps }
+            val orderChanged = sharedPrevOrder != sharedNextOrder
+            return stepChanges to orderChanged
         }
     }
 }
@@ -547,33 +759,7 @@ object AttuneZipImporter {
         val allChains = parsedChains.chains
         val primaryChain = allChains.firstOrNull { it.chainId == SUPPORTED_CHAIN_ID } ?: allChains.first()
 
-        val hashInput = buildString {
-            append(tocMeta.version).append('\n')
-            append(tocMeta.interfaceVersions.joinToString(",")).append('\n')
-            allChains.forEach { chain ->
-                append(chain.chainId).append('|')
-                    .append(chain.chainName).append('|')
-                    .append(chain.minLevel).append('|')
-                    .append(chain.maxLevel).append('|')
-                    .append(chain.recommendedMinLevel).append('|')
-                    .append(chain.recommendedMaxLevel).append('|')
-                    .append(chain.factionGate?.name).append('|')
-                    .append(chain.classGate?.name).append('|')
-                    .append(chain.allowedClasses.map { it.name }.sorted().joinToString(",")).append('\n')
-                chain.steps.forEach { step ->
-                    append(step.stepKey).append('|')
-                        .append(step.stepKind?.name).append('|')
-                        .append(step.minLevel).append('|')
-                        .append(step.prerequisiteStepKeys.joinToString(",")).append('|')
-                        .append(step.refType?.name).append('|')
-                        .append(step.refId).append('|')
-                        .append(step.questId).append('|')
-                        .append(step.questTitle).append('|')
-                        .append(step.actionSummary).append('\n')
-                }
-            }
-        }
-        val contentHash = computeSha256Hex(hashInput)
+        val contentHash = computeSha256Hex(canonicalAttuneDefinitionsString(allChains))
 
         return AttuneZipImportResult.Success(
             AttuneDefinitionPackage(

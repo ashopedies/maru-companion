@@ -876,12 +876,27 @@ internal class GoldController(
     fun confirmPendingAttuneImport() {
         val pending = localState.value.pendingAttuneImport ?: return
         val incoming = pending.incomingPackage
-        // Persist only validated definitions; never overwrite linked files, progress, or survey timestamp.
-        personalStore.saveAttunePackage(incoming)
-        val summary = if (incoming.chainCount > 1) {
-            "Imported Attune v${incoming.addonVersion} · ${incoming.chainCount} chains (${incoming.totalActionableStepCount} steps)"
-        } else {
-            "Imported Attune v${incoming.addonVersion} · ${incoming.chain.chainName} (${incoming.actionableStepCount} steps)"
+        val diff = pending.diff
+        // Persist only validated definitions when something changed; never overwrite linked files, progress, or survey timestamp.
+        if (!diff.isIdenticalReimport) {
+            personalStore.saveAttunePackage(incoming)
+        }
+        val countsText = diff.compactCountsSummary
+        val summary = when {
+            diff.isIdenticalReimport ->
+                "Attune v${incoming.addonVersion} definitions are already up to date (no changes needed)."
+            diff.versionChanged && !diff.hasDefinitionChanges ->
+                "Updated Attune v${diff.previousVersion} → v${diff.incomingVersion} (no gameplay definition changes)."
+            diff.isSameVersionReimport && diff.hasDefinitionChanges ->
+                if (countsText.isNotBlank()) "Updated Attune v${incoming.addonVersion} · $countsText"
+                else "Updated Attune v${incoming.addonVersion} definitions."
+            diff.previousVersion != null && diff.hasDefinitionChanges ->
+                if (countsText.isNotBlank()) "Updated Attune v${diff.previousVersion} → v${diff.incomingVersion} · $countsText"
+                else "Updated Attune v${diff.previousVersion} → v${diff.incomingVersion}."
+            incoming.chainCount > 1 ->
+                "Imported Attune v${incoming.addonVersion} · ${incoming.chainCount} chains (${incoming.totalActionableStepCount} steps)"
+            else ->
+                "Imported Attune v${incoming.addonVersion} · ${incoming.chain.chainName} (${incoming.actionableStepCount} steps)"
         }
         localState.update {
             it.copy(

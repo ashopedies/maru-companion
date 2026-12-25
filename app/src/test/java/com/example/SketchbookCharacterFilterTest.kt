@@ -377,10 +377,9 @@ class SketchbookCharacterFilterTest {
         composeRule.onNodeWithTag("hearth_keepsake_dialog_story", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithTag("hearth_keepsake_dialog_placement", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithText("Also earned by", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNodeWithText(
-            "Already achieved when Maru met Drug Freeyth at level 57.",
-            useUnmergedTree = true
-        ).assertIsDisplayed()
+        composeRule.onNodeWithTag("hearth_keepsake_dialog_other_ks_drug_20", useUnmergedTree = true)
+            .assertIsDisplayed()
+            .assert(hasText("Already achieved when Maru met Drug Freeyth at level 57."))
         composeRule.onNodeWithTag("hearth_keepsake_dialog_close", useUnmergedTree = true).performClick()
         composeRule.waitForIdle()
 

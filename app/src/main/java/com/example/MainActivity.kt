@@ -1126,12 +1126,28 @@ internal fun MaruCompanionShell(viewModel: MaruViewModel) {
             uiState.pendingAttuneImport?.let { pending ->
                 val diff = pending.diff
                 val isUpdate = diff.previousVersion != null
+                val incomingPkg = pending.incomingPackage
+                val hasDetailedChanges = diff.addedChainNames.isNotEmpty() ||
+                    diff.removedChainNames.isNotEmpty() ||
+                    diff.chainChanges.isNotEmpty() ||
+                    diff.stepChanges.isNotEmpty() ||
+                    diff.chainNameChanged ||
+                    diff.minLevelChanged
+                var showChangeDetails by remember(pending) { mutableStateOf(false) }
+
+                val dialogTitle = when {
+                    !isUpdate -> "Import Attune definitions?"
+                    diff.isIdenticalReimport -> "Attune is up to date"
+                    diff.isSameVersionReimport && diff.hasDefinitionChanges -> "Updated quest information available"
+                    else -> "Update Attune definitions?"
+                }
+
                 AlertDialog(
                     onDismissRequest = viewModel::dismissPendingAttuneImport,
                     modifier = Modifier.testTag("attune_import_confirm_dialog"),
                     title = {
                         Text(
-                            text = if (isUpdate) "Update Attune definitions?" else "Import Attune definitions?",
+                            text = dialogTitle,
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold
                         )
@@ -1143,30 +1159,58 @@ internal fun MaruCompanionShell(viewModel: MaruViewModel) {
                                 .verticalScroll(rememberScrollState()),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            val incomingPkg = pending.incomingPackage
-                            val chainSummaryLines = if (incomingPkg.chainCount > 1) {
-                                "Chains: ${incomingPkg.chainCount} dungeons & attunements\n" +
-                                    "Verified steps: ${incomingPkg.totalActionableStepCount}"
-                            } else {
-                                "Chain: ${incomingPkg.chain.chainName} (Lv ${incomingPkg.chain.minLevel}+)\n" +
-                                    "Verified steps: ${incomingPkg.actionableStepCount}"
+                            when {
+                                !isUpdate -> {
+                                    val chainSummaryLines = if (incomingPkg.chainCount > 1) {
+                                        "Chains: ${incomingPkg.chainCount} dungeons & attunements\n" +
+                                            "Verified steps: ${incomingPkg.totalActionableStepCount}"
+                                    } else {
+                                        "Chain: ${incomingPkg.chain.chainName} (Lv ${incomingPkg.chain.minLevel}+)\n" +
+                                            "Verified steps: ${incomingPkg.actionableStepCount}"
+                                    }
+                                    Text(
+                                        text = "Attune ${diff.incomingVersion}\n$chainSummaryLines",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+
+                                diff.isIdenticalReimport -> {
+                                    Text(
+                                        text = "Attune ${diff.incomingVersion} matches your saved definitions. No quest or dungeon changes were found.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+
+                                diff.isSameVersionReimport && diff.hasDefinitionChanges -> {
+                                    Text(
+                                        text = "Attune ${diff.incomingVersion} · ${diff.compactCountsSummary}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+
+                                else -> {
+                                    Text(
+                                        text = "Attune ${diff.previousVersion} → ${diff.incomingVersion}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = if (diff.hasDefinitionChanges) {
+                                            diff.compactCountsSummary
+                                        } else {
+                                            "No gameplay definition changes detected."
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
                             }
-                            Text(
-                                text = if (isUpdate) {
-                                    "Version: v${diff.previousVersion} → v${diff.incomingVersion}\n$chainSummaryLines"
-                                } else {
-                                    "Version: v${diff.incomingVersion}\n$chainSummaryLines"
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            if (pending.sourceFileName.isNotBlank()) {
-                                Text(
-                                    text = "File: ${pending.sourceFileName}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
+
                             if (incomingPkg.warnings.isNotEmpty()) {
                                 incomingPkg.warnings.forEach { warning ->
                                     Text(
@@ -1176,93 +1220,135 @@ internal fun MaruCompanionShell(viewModel: MaruViewModel) {
                                     )
                                 }
                             }
-                            if (incomingPkg.skippedChainBreakdown.isNotEmpty()) {
-                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                    incomingPkg.skippedChainBreakdown.take(5).forEach { bucket ->
-                                        val samples = if (bucket.sampleChains.isNotEmpty()) {
-                                            " (${bucket.sampleChains.joinToString(", ")})"
-                                        } else {
-                                            ""
-                                        }
+
+                            if ((isUpdate && hasDetailedChanges) ||
+                                pending.sourceFileName.isNotBlank() ||
+                                incomingPkg.skippedChainBreakdown.isNotEmpty()
+                            ) {
+                                TextButton(
+                                    onClick = { showChangeDetails = !showChangeDetails },
+                                    contentPadding = PaddingValues(horizontal = 0.dp, vertical = 2.dp),
+                                    modifier = Modifier
+                                        .heightIn(min = 32.dp)
+                                        .testTag("attune_import_details_toggle")
+                                ) {
+                                    Text(
+                                        text = if (showChangeDetails) "Hide change details" else "Show change details",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                            }
+
+                            if (showChangeDetails) {
+                                HorizontalDivider(color = MaterialTheme.maruColors.cardBorder)
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("attune_import_details_content"),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    if (pending.sourceFileName.isNotBlank()) {
                                         Text(
-                                            text = "• ${bucket.reasonLabel}: ${bucket.count}$samples",
+                                            text = "File: ${pending.sourceFileName}",
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                     }
-                                }
-                            }
-                            if (isUpdate) {
-                                HorizontalDivider(color = MaterialTheme.maruColors.cardBorder)
-                                if (!diff.hasDefinitionChanges) {
-                                    Text(
-                                        text = "No chain definition changes detected compared to your current Attune definitions.",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                } else {
-                                    if (diff.addedChainNames.isNotEmpty()) {
-                                        Text(
-                                            text = "• Added chains: ${diff.addedChainNames.joinToString(", ")}",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                    if (diff.removedChainNames.isNotEmpty()) {
-                                        Text(
-                                            text = "• Removed chains: ${diff.removedChainNames.joinToString(", ")}",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                    if (diff.chainNameChanged) {
-                                        Text(
-                                            text = "• Chain name: ${diff.previousChainName} → ${diff.incomingChainName}",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                    if (diff.minLevelChanged) {
-                                        Text(
-                                            text = "• Minimum level: Lv ${diff.previousMinLevel} → Lv ${diff.incomingMinLevel}",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                    if (diff.stepChanges.isNotEmpty()) {
-                                        Text(
-                                            text = "Changed steps (${diff.stepChanges.size}):",
-                                            style = MaterialTheme.typography.labelMedium,
-                                            fontWeight = FontWeight.SemiBold
-                                        )
-                                        diff.stepChanges.take(12).forEach { stepDiff ->
+                                    if (isUpdate && hasDetailedChanges) {
+                                        if (diff.addedChainNames.isNotEmpty()) {
                                             Text(
-                                                text = "• ${stepDiff.summary}",
+                                                text = "• Added chains: ${diff.addedChainNames.joinToString(", ")}",
                                                 style = MaterialTheme.typography.bodySmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                                             )
                                         }
-                                        if (diff.stepChanges.size > 12) {
+                                        if (diff.removedChainNames.isNotEmpty()) {
                                             Text(
-                                                text = "+${diff.stepChanges.size - 12} more step changes",
+                                                text = "• Removed chains: ${diff.removedChainNames.joinToString(", ")}",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        if (diff.chainChanges.isNotEmpty()) {
+                                            diff.chainChanges.take(12).forEach { chainDiff ->
+                                                Text(
+                                                    text = "• ${chainDiff.summary}",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                            if (diff.chainChanges.size > 12) {
+                                                Text(
+                                                    text = "+${diff.chainChanges.size - 12} more chain updates",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                        } else {
+                                            if (diff.chainNameChanged) {
+                                                Text(
+                                                    text = "• Chain name: ${diff.previousChainName} → ${diff.incomingChainName}",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                            if (diff.minLevelChanged) {
+                                                Text(
+                                                    text = "• Minimum level: Lv ${diff.previousMinLevel} → Lv ${diff.incomingMinLevel}",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                        }
+                                        if (diff.stepChanges.isNotEmpty()) {
+                                            Text(
+                                                text = "Changed steps (${diff.stepChanges.size}):",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.SemiBold
+                                            )
+                                            diff.stepChanges.take(12).forEach { stepDiff ->
+                                                Text(
+                                                    text = "• ${stepDiff.summary}",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                            if (diff.stepChanges.size > 12) {
+                                                Text(
+                                                    text = "+${diff.stepChanges.size - 12} more step changes",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                        }
+                                    }
+                                    if (incomingPkg.skippedChainBreakdown.isNotEmpty()) {
+                                        incomingPkg.skippedChainBreakdown.take(5).forEach { bucket ->
+                                            val samples = if (bucket.sampleChains.isNotEmpty()) {
+                                                " (${bucket.sampleChains.joinToString(", ")})"
+                                            } else {
+                                                ""
+                                            }
+                                            Text(
+                                                text = "• ${bucket.reasonLabel}: ${bucket.count}$samples",
                                                 style = MaterialTheme.typography.labelSmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                                             )
                                         }
                                     }
                                 }
-                                Text(
-                                    text = "Your linked Attune.lua file, character progress, and survey timestamp will be kept untouched.",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.primary
-                                )
-                            } else {
-                                Text(
-                                    text = "Only the validated chain definitions and addon version are saved on this phone. Your linked Attune.lua progress stays untouched.",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
                             }
+
+                            Text(
+                                text = if (isUpdate) {
+                                    "Your linked Attune.lua file, character progress, skipped chains, and Campfire memories stay untouched."
+                                } else {
+                                    "Only the validated chain definitions and addon version are saved on this phone. Your linked Attune.lua progress stays untouched."
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (isUpdate) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
                     },
                     confirmButton = {
@@ -1272,17 +1358,27 @@ internal fun MaruCompanionShell(viewModel: MaruViewModel) {
                                 .heightIn(min = 48.dp)
                                 .testTag("attune_import_confirm_apply")
                         ) {
-                            Text(if (isUpdate) "Apply update" else "Apply Attune definitions")
+                            Text(
+                                when {
+                                    !isUpdate -> "Apply Attune definitions"
+                                    diff.isIdenticalReimport -> "Done"
+                                    else -> "Apply update"
+                                }
+                            )
                         }
                     },
-                    dismissButton = {
-                        TextButton(
-                            onClick = viewModel::dismissPendingAttuneImport,
-                            modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag("attune_import_confirm_cancel")
-                        ) {
-                            Text("Cancel")
+                    dismissButton = if (diff.isIdenticalReimport) {
+                        null
+                    } else {
+                        {
+                            TextButton(
+                                onClick = viewModel::dismissPendingAttuneImport,
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("attune_import_confirm_cancel")
+                            ) {
+                                Text("Cancel")
+                            }
                         }
                     }
                 )
