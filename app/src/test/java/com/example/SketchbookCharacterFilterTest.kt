@@ -341,7 +341,8 @@ class SketchbookCharacterFilterTest {
         composeRule.onNodeWithTag("maru_sketchbook_sheet").assertIsDisplayed()
         composeRule.onNodeWithTag("sketchbook_filter_hero").assertIsSelected()
         composeRule.onNodeWithTag("sketchbook_filter_all").assertIsNotSelected()
-        composeRule.onNodeWithTag("sketchbook_filter_all").assert(hasAnyDescendant(hasText("All characters (8)")))
+        composeRule.onNodeWithTag("sketchbook_filter_all", useUnmergedTree = true)
+            .assert(hasAnyDescendant(hasText("All characters (8)")))
         composeRule.onAllNodesWithText("All hearth", substring = true, useUnmergedTree = true).assertCountEquals(0)
 
         // Hero chip appears before "All characters" chip
@@ -357,10 +358,10 @@ class SketchbookCharacterFilterTest {
         composeRule.onNodeWithTag("sketchbook_keepsake_slot_level_30_lantern", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithTag("sketchbook_lazy_list").performScrollToKey("keepsake_slot_level_40_bridle")
         composeRule.onNodeWithTag("sketchbook_keepsake_slot_level_40_bridle", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNodeWithTag("sketchbook_lazy_list").performScrollToKey("keepsake_slot_level_50_astrolabe")
-        composeRule.onNodeWithTag("sketchbook_keepsake_slot_level_50_astrolabe", useUnmergedTree = true).assertIsDisplayed()
         // Reuses existing overlay_keepsake_mount artwork thumbnail even on locked slot
         composeRule.onNodeWithTag("sketchbook_keepsake_artwork_level_40_bridle", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("sketchbook_lazy_list").performScrollToKey("keepsake_slot_level_50_astrolabe")
+        composeRule.onNodeWithTag("sketchbook_keepsake_slot_level_50_astrolabe", useUnmergedTree = true).assertIsDisplayed()
 
         // 3. Switch to "All characters": sees 6 unique keepsakes (5/7 + blank-owner Lv 55 = 6/7), prefers Wita for shared Lv 20, shows Drug for Lv 40
         composeRule.onNodeWithTag("sketchbook_lazy_list").performScrollToKey("sketchbook_filter_controls")

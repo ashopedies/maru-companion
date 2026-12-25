@@ -1910,7 +1910,7 @@ class GuildHallSceneTest {
         // 1. Fresh level-up arriving while scene is invisible remains unacknowledged
         assertTrue("Event must remain unacknowledged while scene is invisible", ackCalls.isEmpty())
         composeRule.onNodeWithTag("guild_hall_scene_card")
-            .assert(diagnosticsContains("ambientActive:false|levelUpCelebrations:0"))
+            .assert(diagnosticsContains("ambientActive:false|bookmark:true|levelUpCelebrations:0"))
 
         // 2. Making the scene visible triggers exactly one acknowledgement
         composeRule.runOnIdle { visible = true }
@@ -1918,7 +1918,7 @@ class GuildHallSceneTest {
 
         assertEquals("Exactly one acknowledgement must fire when scene becomes visible", 1, ackCalls.size)
         composeRule.onNodeWithTag("guild_hall_scene_card")
-            .assert(diagnosticsContains("ambientActive:true|levelUpCelebrations:1"))
+            .assert(diagnosticsContains("ambientActive:true|bookmark:true|levelUpCelebrations:1"))
 
         // 3. Scrolling away and returning does not replay it
         composeRule.runOnIdle { visible = false }
@@ -2068,7 +2068,7 @@ class GuildHallSceneTest {
         // Background state: pending event is preserved without premature acknowledgement
         assertTrue("Event must remain pending while app is in background", ackCalls.isEmpty())
         composeRule.onNodeWithTag("guild_hall_scene_card")
-            .assert(diagnosticsContains("ambientActive:false|levelUpCelebrations:0"))
+            .assert(diagnosticsContains("ambientActive:false|bookmark:true|levelUpCelebrations:0"))
 
         // Resume to foreground
         composeRule.runOnIdle { lifecycleActive = true }
@@ -2076,7 +2076,7 @@ class GuildHallSceneTest {
 
         assertEquals("Foreground resumption must trigger celebration acknowledgement", 1, ackCalls.size)
         composeRule.onNodeWithTag("guild_hall_scene_card")
-            .assert(diagnosticsContains("ambientActive:true|levelUpCelebrations:1"))
+            .assert(diagnosticsContains("ambientActive:true|bookmark:true|levelUpCelebrations:1"))
     }
 
     @Test
@@ -2133,7 +2133,7 @@ class GuildHallSceneTest {
 
         assertEquals("Visible reduced-motion scene must acknowledge once", 1, ackCalls.size)
         composeRule.onNodeWithTag("guild_hall_scene_card")
-            .assert(diagnosticsContains("reducedMotion:true|ambientActive:false|levelUpCelebrations:0"))
+            .assert(diagnosticsContains("reducedMotion:true|ambientActive:false|bookmark:true|levelUpCelebrations:0"))
     }
 
     @Test
