@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -40,15 +41,20 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.imageResource
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.example.data.HearthKeepsakeCategory
 import com.example.data.HearthKeepsakeKind
 import kotlin.math.PI
+import kotlin.math.roundToInt
 import kotlin.math.sin
 
 /** Exact native aspect ratio of `img_maru_campfire_quiet_sleep.webp` (`1280×714`). */
@@ -307,8 +313,45 @@ private fun buildWarmCandlelightColorFilter(pulse: Float): ColorFilter {
 }
 
 /**
+ * Normalized crop rectangle (0f..1f of the 1280×714 full-canvas overlay) around each painted
+ * keepsake prop already in `res/drawable/`, keeping thumbnails crisp and density-independent.
+ */
+private data class NormalizedOverlayCrop(
+    val left: Float,
+    val top: Float,
+    val width: Float,
+    val height: Float
+)
+
+private fun fullCanvasOverlayThumbnailCrop(kind: HearthKeepsakeKind): NormalizedOverlayCrop? = when (kind) {
+    // overlay_keepsake_mount.webp: 1280×714, trim=152×116+804+480 (+10px transparent margin)
+    HearthKeepsakeKind.LEVEL_40_BRIDLE -> NormalizedOverlayCrop(
+        left = 794f / 1280f,
+        top = 470f / 714f,
+        width = 172f / 1280f,
+        height = 136f / 714f
+    )
+    // overlay_keepsake_level60.webp: 1280×714, trim=140×124+942+554 (+10px transparent margin)
+    HearthKeepsakeKind.LEVEL_60_CREST -> NormalizedOverlayCrop(
+        left = 932f / 1280f,
+        top = 544f / 714f,
+        width = 160f / 1280f,
+        height = 144f / 714f
+    )
+    // overlay_keepsake_alchemy.webp: 1280×714, trim=162×170+942+390 (+10px transparent margin)
+    HearthKeepsakeKind.PROF_ALCHEMY_300 -> NormalizedOverlayCrop(
+        left = 932f / 1280f,
+        top = 380f / 714f,
+        width = 182f / 1280f,
+        height = 190f / 714f
+    )
+    else -> null
+}
+
+/**
  * Thumbnail shown inside `MaruSketchbookSheet` rows (never overlaid on the Hearth painting).
- * Uses the standalone painted sprite when present in `res/drawable-nodpi/keepsake_<id>.webp`;
+ * Uses the standalone painted sprite when present in `res/drawable-nodpi/keepsake_<id>.webp`,
+ * or crops an existing hand-painted full-canvas overlay in `res/drawable/` preserving aspect ratio;
  * otherwise displays a warm dark-fantasy medallion emblem matching the Sketchbook sheet.
  */
 @Composable
@@ -319,6 +362,14 @@ fun SketchbookKeepsakeThumbnail(
 ) {
     val context = LocalContext.current
     val asset = remember(context, kind) { resolveHearthKeepsakeAsset(context, kind) }
+    val overlayCrop = remember(asset, kind) {
+        if (asset is HearthKeepsakeAsset.FullCanvasOverlay) fullCanvasOverlayThumbnailCrop(kind)
+        else null
+    }
+    val grayscaleFilter = remember(isUnlocked) {
+        if (isUnlocked) null
+        else ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0.15f) })
+    }
 
     Box(
         contentAlignment = Alignment.Center,
@@ -349,35 +400,68 @@ fun SketchbookKeepsakeThumbnail(
                 shape = RoundedCornerShape(10.dp)
             )
     ) {
-        if (asset is HearthKeepsakeAsset.AnchoredSprite) {
-            val grayscaleFilter = remember(isUnlocked) {
-                if (isUnlocked) null
-                else ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0.15f) })
+        when {
+            asset is HearthKeepsakeAsset.AnchoredSprite -> {
+                Image(
+                    painter = painterResource(asset.drawableRes),
+                    contentDescription = null,
+                    contentScale = ContentScale.Fit,
+                    colorFilter = grayscaleFilter,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .alpha(if (isUnlocked) 1f else 0.45f)
+                        .testTag("sketchbook_keepsake_artwork_${kind.name.lowercase()}")
+                )
             }
-            Image(
-                painter = painterResource(asset.drawableRes),
-                contentDescription = null,
-                contentScale = ContentScale.Fit,
-                colorFilter = grayscaleFilter,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .alpha(if (isUnlocked) 1f else 0.45f)
-            )
-        } else {
-            val emblemIcon = when {
-                !isUnlocked -> Icons.Filled.Lock
-                kind.category == HearthKeepsakeCategory.LEVEL_MILESTONES -> Icons.Filled.EmojiEvents
-                kind.category == HearthKeepsakeCategory.PROFESSION_MASTERY -> Icons.Filled.Build
-                kind.category == HearthKeepsakeCategory.ECONOMY_AH -> Icons.Filled.Storefront
-                kind.category == HearthKeepsakeCategory.HABITS_SYNCS -> Icons.Filled.Sync
-                else -> Icons.Filled.AutoAwesome
+
+            asset is HearthKeepsakeAsset.FullCanvasOverlay && overlayCrop != null -> {
+                val bitmap = ImageBitmap.imageResource(id = asset.drawableRes)
+                Canvas(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(4.dp)
+                        .alpha(if (isUnlocked) 1f else 0.45f)
+                        .testTag("sketchbook_keepsake_artwork_${kind.name.lowercase()}")
+                ) {
+                    val bmpW = bitmap.width
+                    val bmpH = bitmap.height
+                    if (bmpW <= 0 || bmpH <= 0 || size.width <= 0f || size.height <= 0f) return@Canvas
+                    val srcX = (bmpW * overlayCrop.left).roundToInt().coerceIn(0, bmpW - 1)
+                    val srcY = (bmpH * overlayCrop.top).roundToInt().coerceIn(0, bmpH - 1)
+                    val srcW = (bmpW * overlayCrop.width).roundToInt().coerceIn(1, bmpW - srcX)
+                    val srcH = (bmpH * overlayCrop.height).roundToInt().coerceIn(1, bmpH - srcY)
+                    val scale = minOf(size.width / srcW.toFloat(), size.height / srcH.toFloat())
+                    val dstW = (srcW * scale).roundToInt().coerceAtLeast(1)
+                    val dstH = (srcH * scale).roundToInt().coerceAtLeast(1)
+                    val dstX = ((size.width - dstW) / 2f).roundToInt()
+                    val dstY = ((size.height - dstH) / 2f).roundToInt()
+                    drawImage(
+                        image = bitmap,
+                        srcOffset = IntOffset(srcX, srcY),
+                        srcSize = IntSize(srcW, srcH),
+                        dstOffset = IntOffset(dstX, dstY),
+                        dstSize = IntSize(dstW, dstH),
+                        colorFilter = grayscaleFilter
+                    )
+                }
             }
-            Icon(
-                imageVector = emblemIcon,
-                contentDescription = null,
-                tint = if (isUnlocked) HearthFirelightGold else HearthFirelightGold.copy(alpha = 0.34f),
-                modifier = Modifier.size(20.dp)
-            )
+
+            else -> {
+                val emblemIcon = when {
+                    !isUnlocked -> Icons.Filled.Lock
+                    kind.category == HearthKeepsakeCategory.LEVEL_MILESTONES -> Icons.Filled.EmojiEvents
+                    kind.category == HearthKeepsakeCategory.PROFESSION_MASTERY -> Icons.Filled.Build
+                    kind.category == HearthKeepsakeCategory.ECONOMY_AH -> Icons.Filled.Storefront
+                    kind.category == HearthKeepsakeCategory.HABITS_SYNCS -> Icons.Filled.Sync
+                    else -> Icons.Filled.AutoAwesome
+                }
+                Icon(
+                    imageVector = emblemIcon,
+                    contentDescription = null,
+                    tint = if (isUnlocked) HearthFirelightGold else HearthFirelightGold.copy(alpha = 0.34f),
+                    modifier = Modifier.size(20.dp)
+                )
+            }
         }
     }
 }

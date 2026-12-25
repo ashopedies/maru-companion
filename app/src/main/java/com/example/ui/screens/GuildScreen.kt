@@ -78,6 +78,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
@@ -138,7 +139,8 @@ fun GuildScreen(
     onAcknowledgeGuildHallEvent: (String) -> Unit = {},
     listState: LazyListState = rememberLazyListState(),
     isOfflineOverride: Boolean? = null,
-    nowMs: Long? = null
+    nowMs: Long? = null,
+    isTabActive: Boolean = true
 ) {
     val context = LocalContext.current
     val isOffline = isOfflineOverride ?: rememberIsDeviceOffline(context)
@@ -282,10 +284,23 @@ fun GuildScreen(
         )
     }
 
-    val isHeaderVisible by remember(listState) {
+    val density = LocalDensity.current
+    val isHeaderVisible by remember(listState, density, reconciledGuild != null) {
         derivedStateOf {
+            if (reconciledGuild == null) return@derivedStateOf false
             val visibleItems = listState.layoutInfo.visibleItemsInfo
-            visibleItems.isEmpty() || visibleItems.any { it.key == "guild_header" }
+            if (visibleItems.isEmpty()) return@derivedStateOf false
+            val headerItem = visibleItems.firstOrNull { it.key == "guild_header" }
+                ?: return@derivedStateOf false
+            val viewportStart = listState.layoutInfo.viewportStartOffset
+            val viewportEnd = listState.layoutInfo.viewportEndOffset
+
+            val artworkHeightPx = with(density) { 174.dp.roundToPx() }
+            val minVisibleArtworkPx = with(density) { 32.dp.roundToPx() }
+            val artworkTop = headerItem.offset
+            val artworkBottom = headerItem.offset + minOf(headerItem.size, artworkHeightPx)
+            val visibleArtworkSpan = minOf(artworkBottom, viewportEnd) - maxOf(artworkTop, viewportStart)
+            visibleArtworkSpan >= minVisibleArtworkPx
         }
     }
 
@@ -378,6 +393,7 @@ fun GuildScreen(
                 activeCharacterClass = activeHero?.wowClass,
                 reducedMotion = reducedMotion,
                 isSceneVisible = isHeaderVisible,
+                isTabActive = isTabActive,
                 onMarkLevelUpSeen = onAcknowledgeGuildHallEvent,
                 marketContextLabel = marketContextLabel,
                 isOffline = isOffline,
@@ -1476,6 +1492,7 @@ private fun GuildScreenHeaderCard(
     activeCharacterClass: WowClass?,
     reducedMotion: Boolean,
     isSceneVisible: Boolean = true,
+    isTabActive: Boolean = true,
     onMarkLevelUpSeen: (String) -> Unit = {},
     marketContextLabel: String,
     isOffline: Boolean,
@@ -1513,6 +1530,8 @@ private fun GuildScreenHeaderCard(
                     reducedMotion = reducedMotion,
                     embedded = true,
                     isSceneVisible = isSceneVisible,
+                    isTabActive = isTabActive,
+                    nowMs = nowMs,
                     onMarkLevelUpSeen = onMarkLevelUpSeen,
                     bottomOverlayContent = {
                         Row(

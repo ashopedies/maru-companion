@@ -371,9 +371,16 @@ fun CampfireScreen(
     }
     val activeHeroKeepsakes = remember(hearthKeepsakesList, activeHero?.id) {
         if (activeHero != null) {
-            hearthKeepsakesList.filter { it.characterId == activeHero.id || it.characterId.isBlank() }
+            hearthKeepsakesList.filter { it.characterId == activeHero.id }
         } else {
             hearthKeepsakesList
+        }
+    }
+    val activeHeroMemories = remember(uiState.sketchbookMemories, activeHero?.id) {
+        if (activeHero != null) {
+            uiState.sketchbookMemories.filter { it.characterId == activeHero.id }
+        } else {
+            uiState.sketchbookMemories
         }
     }
     val unlockedKeepsakeKinds = remember(activeHeroKeepsakes) {
@@ -648,6 +655,7 @@ fun CampfireScreen(
         }
     }
     var selectedSketchMemoryId by rememberSaveable(activeHero?.id) { mutableStateOf<String?>(null) }
+    var sketchbookFilterByActiveHero by rememberSaveable(activeHero?.id) { mutableStateOf(activeHero != null) }
     var reopenSketchbookAfterDetailDismiss by remember(activeHero?.id) { mutableStateOf(false) }
     var localSeenKeepsakeIds by remember { mutableStateOf(emptySet<String>()) }
     val unseenKeepsakeIds = remember(activeHeroKeepsakes, uiState.acknowledgedArrivalKeys, localSeenKeepsakeIds) {
@@ -808,14 +816,19 @@ fun CampfireScreen(
             keepsakes = hearthKeepsakesList,
             unseenKeepsakeIds = unseenKeepsakesAtSheetOpen,
             onInspectKeepsake = { ks ->
-                localSeenKeepsakeIds = localSeenKeepsakeIds + ks.id
-                onAcknowledgeArrival("keepsake_seen|${ks.id}")
+                if (activeHero == null || ks.characterId == activeHero.id) {
+                    localSeenKeepsakeIds = localSeenKeepsakeIds + ks.id
+                    onAcknowledgeArrival("keepsake_seen|${ks.id}")
+                }
             },
             campfireMemoriesByKey = uiState.campfireMemoriesByKey,
             keepsakeEvalContext = sketchbookKeepsakeEvalContext,
             activeProfessions = activeHeroProfessions,
+            filterByActiveHero = sketchbookFilterByActiveHero,
+            onFilterByActiveHeroChange = { sketchbookFilterByActiveHero = it },
             onDismiss = {
                 reopenSketchbookAfterDetailDismiss = false
+                sketchbookFilterByActiveHero = activeHero != null
                 markOpenKeepsakesSeen()
                 sketchbookOpen = false
             }
@@ -1547,16 +1560,24 @@ fun CampfireScreen(
         // 3. Interactive Hearth Prompts: responsive action group with unified Chronicle Sketchbook bar
         if (activeHero != null || uiState.sketchbookMemories.isNotEmpty() || hearthKeepsakesList.isNotEmpty()) {
             item(key = "campfire_prompt_controls") {
-                val sketchCount = uiState.sketchbookMemories.size + hearthKeepsakesList.size
+                val sketchCount = if (activeHero != null) {
+                    activeHeroMemories.size + activeHeroKeepsakes.size
+                } else {
+                    uiState.sketchbookMemories.size + hearthKeepsakesList.size
+                }
                 val sketchLabel = if (sketchCount > 0) "Sketchbook ($sketchCount)" else "Sketchbook"
                 val sketchBadge = if (unseenKeepsakeIds.isNotEmpty()) "New" else null
-                val unlockedKeepsakeKinds = remember(hearthKeepsakesList) {
-                    hearthKeepsakesList.mapTo(mutableSetOf()) { it.kind }
+                val entryKeepsakeKinds = remember(activeHero?.id, unlockedKeepsakeKinds, hearthKeepsakesList) {
+                    if (activeHero != null) {
+                        unlockedKeepsakeKinds
+                    } else {
+                        hearthKeepsakesList.mapTo(mutableSetOf()) { it.kind }
+                    }
                 }
-                val totalVisibleKeepsakeKinds = remember(unlockedKeepsakeKinds) {
-                    HearthKeepsakeKind.visibleEntries(unlockedKeepsakeKinds).size
+                val totalVisibleKeepsakeKinds = remember(entryKeepsakeKinds) {
+                    HearthKeepsakeKind.visibleEntries(entryKeepsakeKinds).size
                 }
-                val keepsakeCountPill = "${unlockedKeepsakeKinds.size}/$totalVisibleKeepsakeKinds"
+                val keepsakeCountPill = "${entryKeepsakeKinds.size}/$totalVisibleKeepsakeKinds"
                 val openSketchbookAction = {
                     unseenKeepsakesAtSheetOpen = unseenKeepsakeIds
                     sketchbookOpen = true

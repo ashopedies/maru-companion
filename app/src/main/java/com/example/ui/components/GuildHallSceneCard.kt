@@ -377,6 +377,9 @@ fun GuildHallSceneCard(
     embedded: Boolean = false,
     artworkHeight: Dp? = null,
     isSceneVisible: Boolean = true,
+    isTabActive: Boolean = true,
+    isLifecycleActiveOverride: Boolean? = null,
+    nowMs: Long? = null,
     onMarkLevelUpSeen: (String) -> Unit = {},
     propDrawableResolver: ((String) -> Int)? = null,
     bottomOverlayContent: (@Composable () -> Unit)? = null
@@ -407,19 +410,40 @@ fun GuildHallSceneCard(
         (LocalReducedMotion.current == true) ||
         (LocalMotionDurationScale.current?.let { it <= 0f } == true)
     val reactionState = rememberGuildHallReactionState(reducedMotion = effectiveReducedMotion)
-    val isAmbientRunning = !effectiveReducedMotion && isSceneVisible && isLifecycleActive
+    val effectiveLifecycleActive = isLifecycleActiveOverride ?: isLifecycleActive
+    val effectiveSceneVisible = isTabActive && isSceneVisible
+    val isAmbientRunning = !effectiveReducedMotion && effectiveSceneVisible && effectiveLifecycleActive
     val isSyncingGuild = sceneState.activityReason == GuildHallActivityReason.SYNCING
 
     var showAchievementsSheet by rememberSaveable { mutableStateOf(false) }
 
-    // Acknowledge fresh confirmed guildmate level-up once per Guild Hall visit (no replay on re-entry).
+    // Acknowledge fresh confirmed guildmate level-up once per Guild Hall visit,
+    // only when the Guild tab is active, the scene artwork is actually visible,
+    // the application is in an appropriate foreground lifecycle state, and the event remains fresh.
     var celebratedInVisitKey by rememberSaveable { mutableStateOf<String?>(null) }
     val pendingSeenKey = sceneState.levelUpSeenKey
-    LaunchedEffect(pendingSeenKey, sceneState.hasPendingLevelUpCelebration, effectiveReducedMotion) {
-        if (sceneState.hasPendingLevelUpCelebration &&
-            pendingSeenKey != null &&
-            pendingSeenKey != celebratedInVisitKey
-        ) {
+    val event = sceneState.latestConfirmedLevelUp
+    val isEventFresh = if (event != null && event.observedAtEpochMs > 0L) {
+        val currentMs = nowMs ?: System.currentTimeMillis()
+        (currentMs - event.observedAtEpochMs) in 0L..GuildHallSceneResolver.LEVEL_UP_CELEBRATION_WINDOW_MS
+    } else {
+        sceneState.isFreshLevelUpForCelebration
+    }
+    val canCelebrateLevelUp = effectiveSceneVisible &&
+        effectiveLifecycleActive &&
+        isEventFresh &&
+        sceneState.hasPendingLevelUpCelebration &&
+        pendingSeenKey != null &&
+        pendingSeenKey != celebratedInVisitKey
+
+    LaunchedEffect(
+        pendingSeenKey,
+        sceneState.hasPendingLevelUpCelebration,
+        effectiveSceneVisible,
+        effectiveLifecycleActive,
+        isEventFresh
+    ) {
+        if (canCelebrateLevelUp && pendingSeenKey != null) {
             celebratedInVisitKey = pendingSeenKey
             onMarkLevelUpSeen(pendingSeenKey)
             reactionState.triggerLevelUpWarmth()

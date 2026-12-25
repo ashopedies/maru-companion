@@ -91,6 +91,94 @@ import com.example.domain.formatRelativeAge
 import com.example.ui.theme.maruTabularFontFamily
 import com.example.ui.theme.maruColors
 
+private val REDUNDANT_STORY_DATE_SUFFIX = Regex("""\s+(?:on|as of|by)\s+[A-Z][a-z]{2}\s+\d{1,2},\s+\d{4}\.$""")
+
+private fun HearthKeepsakeKind.levelMilestoneThresholdOrNull(): Int? = when (this) {
+    HearthKeepsakeKind.LEVEL_10_SIGNPOST -> 10
+    HearthKeepsakeKind.LEVEL_20_SATCHEL -> 20
+    HearthKeepsakeKind.LEVEL_30_LANTERN -> 30
+    HearthKeepsakeKind.LEVEL_40_BRIDLE -> 40
+    HearthKeepsakeKind.LEVEL_50_ASTROLABE -> 50
+    HearthKeepsakeKind.LEVEL_55_PENNANT -> 55
+    HearthKeepsakeKind.LEVEL_60_CREST -> 60
+    else -> null
+}
+
+/**
+ * Deterministically picks one representative [HearthKeepsakeRecord] per [HearthKeepsakeKind]
+ * without overwriting the active character's record (avoiding `associateBy`'s last-wins bug).
+ *
+ * - When [filterByActiveHero] is true and [activeCharacterId] is present, only records strictly
+ *   owned by that character are included (unknown/blank ownership is never attributed to a hero).
+ * - In combined mode, the active character's record wins whenever present; otherwise confirmed
+ *   observations beat baseline sightings, then earliest recorded timestamp, then record id.
+ */
+internal fun selectRepresentativeKeepsakesByKind(
+    keepsakes: List<HearthKeepsakeRecord>,
+    activeCharacterId: String?,
+    filterByActiveHero: Boolean
+): Map<HearthKeepsakeKind, HearthKeepsakeRecord> {
+    val filtered = if (filterByActiveHero && activeCharacterId != null) {
+        keepsakes.filter { it.characterId == activeCharacterId }
+    } else {
+        keepsakes
+    }
+    val ordered = filtered.sortedWith(
+        compareByDescending<HearthKeepsakeRecord> {
+            activeCharacterId != null && it.characterId == activeCharacterId
+        }.thenByDescending { !it.isBaselineSighting }
+            .thenBy { it.earnedAtEpochMs }
+            .thenBy { it.id }
+    )
+    val selected = LinkedHashMap<HearthKeepsakeKind, HearthKeepsakeRecord>()
+    for (record in ordered) {
+        if (record.kind !in selected) {
+            selected[record.kind] = record
+        }
+    }
+    return selected
+}
+
+/**
+ * Formats natural, non-repetitive keepsake copy grounded strictly in stored fields.
+ * Never fabricates an earned date for baseline observations.
+ */
+internal fun formatKeepsakeStoryText(
+    keepsake: HearthKeepsakeRecord,
+    includeCharacterName: Boolean
+): String {
+    val threshold = keepsake.kind.levelMilestoneThresholdOrNull()
+    val heroName = keepsake.characterName.trim().ifBlank { "this character" }
+    if (threshold != null) {
+        return if (keepsake.isBaselineSighting) {
+            val observedLevel = keepsake.observedValue
+            when {
+                observedLevel != null && includeCharacterName ->
+                    "Already achieved when Maru met $heroName at level $observedLevel."
+                observedLevel != null ->
+                    "Already achieved when Maru first saw you at level $observedLevel."
+                includeCharacterName ->
+                    "Already achieved when Maru first met $heroName."
+                else ->
+                    "Already achieved when Maru first met you."
+            }
+        } else {
+            if (includeCharacterName) {
+                "Maru was there when $heroName reached level $threshold."
+            } else {
+                "Maru was there for level $threshold."
+            }
+        }
+    }
+    val cleaned = keepsake.story.trim().replace(REDUNDANT_STORY_DATE_SUFFIX, ".")
+    return cleaned.ifBlank { keepsake.kind.unlockRequirement }
+}
+
+private fun formatKeepsakeDateLabel(keepsake: HearthKeepsakeRecord): String {
+    val formattedDate = HearthCompanion.formatHearthDate(keepsake.earnedAtEpochMs)
+    return if (keepsake.isBaselineSighting) "Recorded $formattedDate" else formattedDate
+}
+
 @Composable
 fun HearthKeepsakeStoryDialog(
     keepsake: HearthKeepsakeRecord,
@@ -98,7 +186,13 @@ fun HearthKeepsakeStoryDialog(
     onDismiss: () -> Unit
 ) {
     val others = remember(keepsake, allMatchingKind) {
-        allMatchingKind.filterNot { it.id == keepsake.id }
+        allMatchingKind
+            .filterNot { it.id == keepsake.id }
+            .sortedWith(
+                compareByDescending<HearthKeepsakeRecord> { !it.isBaselineSighting }
+                    .thenBy { it.earnedAtEpochMs }
+                    .thenBy { it.id }
+            )
     }
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -120,9 +214,9 @@ fun HearthKeepsakeStoryDialog(
                     )
                     Text(
                         text = if (keepsake.isBaselineSighting) {
-                            "Baseline sighting"
+                            "Already achieved when first met"
                         } else {
-                            "Confirmed hearth keepsake"
+                            "Observed milestone"
                         },
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.primary
@@ -133,24 +227,43 @@ fun HearthKeepsakeStoryDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    text = keepsake.story,
+                    text = formatKeepsakeStoryText(keepsake, includeCharacterName = true),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.testTag("hearth_keepsake_dialog_story")
                 )
                 Text(
-                    text = "${keepsake.characterName} · ${HearthCompanion.formatHearthDate(keepsake.earnedAtEpochMs)}",
+                    text = "${keepsake.characterName.ifBlank { "Unknown character" }} · ${formatKeepsakeDateLabel(keepsake)}",
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+                Text(
+                    text = "Resting place · ${keepsake.kind.placementLabel}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.maruColors.mutedText,
+                    modifier = Modifier.testTag("hearth_keepsake_dialog_placement")
+                )
                 if (others.isNotEmpty()) {
                     HorizontalDivider(color = MaterialTheme.maruColors.cardBorder)
+                    Text(
+                        text = "Also earned by",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
                     others.forEach { extra ->
-                        Text(
-                            text = "${extra.characterName}: ${extra.story}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = formatKeepsakeStoryText(extra, includeCharacterName = true),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = "${extra.characterName.ifBlank { "Unknown character" }} · ${formatKeepsakeDateLabel(extra)}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.maruColors.mutedText
+                            )
+                        }
                     }
                 }
             }
@@ -167,7 +280,7 @@ fun HearthKeepsakeStoryDialog(
 }
 
 internal fun keepsakeUnlockTriggerLabel(keepsake: HearthKeepsakeRecord): String {
-    val prefix = if (keepsake.isBaselineSighting) "Baseline" else "Unlocked"
+    val prefix = if (keepsake.isBaselineSighting) "Already earned" else "Unlocked"
     return when (keepsake.kind.category) {
         HearthKeepsakeCategory.LEVEL_MILESTONES -> when (keepsake.kind) {
             HearthKeepsakeKind.LEVEL_10_SIGNPOST -> "$prefix · Reached Level 10"
@@ -619,7 +732,7 @@ internal fun HearthChronicleMilestoneCard(
     isUnlocked: Boolean,
     primaryMeta: String?,
     description: String,
-    footerMeta: String,
+    footerMeta: String?,
     leadingContent: @Composable () -> Unit,
     modifier: Modifier = Modifier,
     rowContentTag: String? = null,
@@ -767,11 +880,13 @@ internal fun HearthChronicleMilestoneCard(
                     modifier = if (descriptionTag != null) Modifier.testTag(descriptionTag) else Modifier
                 )
 
-                Text(
-                    text = footerMeta,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.maruColors.mutedText
-                )
+                footerMeta?.takeIf { it.isNotBlank() }?.let { meta ->
+                    Text(
+                        text = meta,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.maruColors.mutedText
+                    )
+                }
             }
         }
     }
@@ -863,41 +978,63 @@ fun MaruSketchbookSheet(
     campfireMemoriesByKey: Map<String, com.example.data.CampfireMemory> = emptyMap(),
     keepsakeEvalContext: HearthKeepsakeEvalContext = HearthKeepsakeEvalContext(),
     activeProfessions: List<CharacterProfessionEntry> = emptyList(),
+    filterByActiveHero: Boolean? = null,
+    onFilterByActiveHeroChange: ((Boolean) -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var filterByActiveHero by remember(activeCharacter?.id) { mutableStateOf(false) }
+    var localFilterByActiveHero by remember(activeCharacter?.id) {
+        mutableStateOf(activeCharacter != null)
+    }
+    val effectiveFilterByActiveHero = if (activeCharacter == null) {
+        false
+    } else {
+        filterByActiveHero ?: localFilterByActiveHero
+    }
+    val updateFilterByActiveHero: (Boolean) -> Unit = { newValue ->
+        val resolved = if (activeCharacter == null) false else newValue
+        if (onFilterByActiveHeroChange != null) {
+            onFilterByActiveHeroChange(resolved)
+        } else {
+            localFilterByActiveHero = resolved
+        }
+    }
     var showAllPages by remember(activeCharacter?.id) { mutableStateOf(false) }
     var currentMemoryId by remember(activeCharacter?.id, selectedMemoryId) { mutableStateOf(selectedMemoryId) }
     var pageDirection by remember { mutableIntStateOf(1) }
     var inspectedKeepsake by remember { mutableStateOf<HearthKeepsakeRecord?>(null) }
 
-    val visibleMemories = remember(memories, filterByActiveHero, activeCharacter?.id) {
-        val base = if (filterByActiveHero && activeCharacter != null) {
+    val visibleMemories = remember(memories, effectiveFilterByActiveHero, activeCharacter?.id) {
+        val base = if (effectiveFilterByActiveHero && activeCharacter != null) {
             memories.filter { it.characterId == activeCharacter.id }
         } else {
             memories
         }
         base.sortedWith(
             compareByDescending<SketchbookMemoryRecord> {
-                !filterByActiveHero && activeCharacter != null && it.characterId == activeCharacter.id
+                !effectiveFilterByActiveHero && activeCharacter != null && it.characterId == activeCharacter.id
             }.thenByDescending { it.observedAtEpochMs }
                 .thenBy { it.id }
         )
     }
 
-    val visibleKeepsakes = remember(keepsakes, filterByActiveHero, activeCharacter?.id) {
-        val base = if (filterByActiveHero && activeCharacter != null) {
+    val visibleKeepsakes = remember(keepsakes, effectiveFilterByActiveHero, activeCharacter?.id) {
+        val base = if (effectiveFilterByActiveHero && activeCharacter != null) {
             keepsakes.filter { it.characterId == activeCharacter.id }
         } else {
             keepsakes
         }
         base.sortedWith(
             compareByDescending<HearthKeepsakeRecord> {
-                !filterByActiveHero && activeCharacter != null && it.characterId == activeCharacter.id
-            }.thenByDescending { it.earnedAtEpochMs }
+                !effectiveFilterByActiveHero && activeCharacter != null && it.characterId == activeCharacter.id
+            }.thenByDescending { !it.isBaselineSighting }
+                .thenBy { it.earnedAtEpochMs }
                 .thenBy { it.id }
         )
+    }
+
+    val matchingRecordsByKind = remember(keepsakes) {
+        keepsakes.groupBy { it.kind }
     }
 
     val currentIndex = remember(visibleMemories, currentMemoryId) {
@@ -951,8 +1088,12 @@ fun MaruSketchbookSheet(
                 onDismiss = onDismiss
             )
 
-            val unlockedByKind = remember(visibleKeepsakes) {
-                visibleKeepsakes.associateBy { it.kind }
+            val unlockedByKind = remember(keepsakes, activeCharacter?.id, effectiveFilterByActiveHero) {
+                selectRepresentativeKeepsakesByKind(
+                    keepsakes = keepsakes,
+                    activeCharacterId = activeCharacter?.id,
+                    filterByActiveHero = effectiveFilterByActiveHero
+                )
             }
             val visibleKinds = remember(unlockedByKind) {
                 HearthKeepsakeKind.visibleEntries(unlockedByKind.keys)
@@ -973,19 +1114,24 @@ fun MaruSketchbookSheet(
                 verticalArrangement = Arrangement.spacedBy(ChronicleSheetSectionSpacing)
             ) {
                 item(key = "sketchbook_snapshot_card") {
-                    val snapshotTitle = if (filterByActiveHero && activeCharacter != null) {
+                    val snapshotTitle = if (effectiveFilterByActiveHero && activeCharacter != null) {
                         activeCharacter.name
                     } else {
-                        activeCharacter?.let { "${it.name} · Shared Hearth" } ?: "Shared Hearth"
+                        "All characters"
                     }
                     val snapshotSubtitle = activeCharacter?.let { hero ->
-                        listOfNotNull(
+                        val baseMeta = listOfNotNull(
                             "Lv ${hero.level} ${hero.wowClass.displayName}",
                             marketPoolLabel.takeIf { it.isNotBlank() }
                         ).joinToString(" · ")
+                        if (effectiveFilterByActiveHero) baseMeta else "Progress for ${hero.name} · $baseMeta"
                     } ?: marketPoolLabel.takeIf { it.isNotBlank() }
                     val pagesLabel = "${visibleMemories.size} sketch page${if (visibleMemories.size == 1) "" else "s"}"
-                    val keepsakesLabel = "${visibleKeepsakes.size} keepsake${if (visibleKeepsakes.size == 1) "" else "s"} logged"
+                    val keepsakesLabel = if (effectiveFilterByActiveHero) {
+                        "${visibleKeepsakes.size} keepsake${if (visibleKeepsakes.size == 1) "" else "s"} logged"
+                    } else {
+                        "${unlockedByKind.size} unique · ${visibleKeepsakes.size} logged"
+                    }
                     HearthChronicleSnapshotCard(
                         title = snapshotTitle,
                         badgeText = "${unlockedByKind.size} / $totalKinds keepsakes",
@@ -1009,34 +1155,17 @@ fun MaruSketchbookSheet(
                                 verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 if (activeCharacter != null) {
-                                    val totalAll = memories.size + keepsakes.size
-                                    FilterChip(
-                                        selected = !filterByActiveHero,
-                                        onClick = { filterByActiveHero = false },
-                                        shape = chipShape,
-                                        label = { Text("All hearth ($totalAll)") },
-                                        colors = chronicleChipColors,
-                                        border = FilterChipDefaults.filterChipBorder(
-                                            enabled = true,
-                                            selected = !filterByActiveHero,
-                                            borderColor = MaterialTheme.maruColors.cardBorder,
-                                            selectedBorderColor = chroniclePalette.pillBorder,
-                                            borderWidth = ChronicleBadgeBorderWidth,
-                                            selectedBorderWidth = ChronicleBadgeBorderWidth
-                                        ),
-                                        modifier = Modifier.testTag("sketchbook_filter_all")
-                                    )
                                     val heroCount = memories.count { it.characterId == activeCharacter.id } +
                                         keepsakes.count { it.characterId == activeCharacter.id }
                                     FilterChip(
-                                        selected = filterByActiveHero,
-                                        onClick = { filterByActiveHero = true },
+                                        selected = effectiveFilterByActiveHero,
+                                        onClick = { updateFilterByActiveHero(true) },
                                         shape = chipShape,
                                         label = { Text("${activeCharacter.name} ($heroCount)") },
                                         colors = chronicleChipColors,
                                         border = FilterChipDefaults.filterChipBorder(
                                             enabled = true,
-                                            selected = filterByActiveHero,
+                                            selected = effectiveFilterByActiveHero,
                                             borderColor = MaterialTheme.maruColors.cardBorder,
                                             selectedBorderColor = chroniclePalette.pillBorder,
                                             borderWidth = ChronicleBadgeBorderWidth,
@@ -1044,8 +1173,25 @@ fun MaruSketchbookSheet(
                                         ),
                                         modifier = Modifier.testTag("sketchbook_filter_hero")
                                     )
+                                    val totalAll = memories.size + keepsakes.size
+                                    FilterChip(
+                                        selected = !effectiveFilterByActiveHero,
+                                        onClick = { updateFilterByActiveHero(false) },
+                                        shape = chipShape,
+                                        label = { Text("All characters ($totalAll)") },
+                                        colors = chronicleChipColors,
+                                        border = FilterChipDefaults.filterChipBorder(
+                                            enabled = true,
+                                            selected = !effectiveFilterByActiveHero,
+                                            borderColor = MaterialTheme.maruColors.cardBorder,
+                                            selectedBorderColor = chroniclePalette.pillBorder,
+                                            borderWidth = ChronicleBadgeBorderWidth,
+                                            selectedBorderWidth = ChronicleBadgeBorderWidth
+                                        ),
+                                        modifier = Modifier.testTag("sketchbook_filter_all")
+                                    )
                                 }
-                                if (memories.isNotEmpty()) {
+                                if (visibleMemories.isNotEmpty()) {
                                     FilterChip(
                                         selected = showAllPages,
                                         onClick = { showAllPages = !showAllPages },
@@ -1490,10 +1636,39 @@ fun MaruSketchbookSheet(
                             progress.isFutureGoal -> "Upcoming"
                             else -> "Locked"
                         }
-                        val footerText = if (ks != null) {
-                            "${ks.characterName} · ${HearthCompanion.formatHearthDate(ks.earnedAtEpochMs)} · ${kind.placementLabel}"
+                        val otherEarnersCount = if (ks != null && !effectiveFilterByActiveHero) {
+                            (matchingRecordsByKind[kind]?.count { it.id != ks.id } ?: 0)
                         } else {
-                            "Hearth spot · ${kind.placementLabel}"
+                            0
+                        }
+                        val footerText = if (ks != null) {
+                            val dateLabel = formatKeepsakeDateLabel(ks)
+                            if (effectiveFilterByActiveHero && activeCharacter != null) {
+                                dateLabel
+                            } else {
+                                val ownerLabel = ks.characterName.ifBlank { "Unknown character" }
+                                val othersSuffix = if (otherEarnersCount > 0) " (+$otherEarnersCount more)" else ""
+                                "$ownerLabel$othersSuffix · $dateLabel"
+                            }
+                        } else {
+                            null
+                        }
+                        val lockedProgressDetail = if (!isUnlocked) {
+                            progress.detail ?: if (!effectiveFilterByActiveHero && activeCharacter != null && !progress.isFutureGoal) {
+                                "For ${activeCharacter.name}"
+                            } else {
+                                null
+                            }
+                        } else {
+                            null
+                        }
+                        val cardDescription = if (ks != null) {
+                            formatKeepsakeStoryText(
+                                keepsake = ks,
+                                includeCharacterName = !effectiveFilterByActiveHero || activeCharacter == null
+                            )
+                        } else {
+                            kind.unlockRequirement
                         }
                         HearthChronicleMilestoneCard(
                             title = ks?.title ?: kind.defaultTitle,
@@ -1514,8 +1689,8 @@ fun MaruSketchbookSheet(
                             } else {
                                 null
                             },
-                            progressDetail = if (!isUnlocked) progress.detail else null,
-                            description = ks?.story?.takeIf { it.isNotBlank() } ?: kind.unlockRequirement,
+                            progressDetail = lockedProgressDetail,
+                            description = cardDescription,
                             descriptionTag = ks?.let { "sketchbook_keepsake_story_${it.id}" },
                             footerMeta = footerText,
                             leadingContent = {

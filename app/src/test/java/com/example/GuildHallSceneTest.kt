@@ -62,6 +62,8 @@ import com.example.ui.components.isAnimatorDurationScaleDisabled
 import com.example.ui.components.resolveGuildHallSceneDrawableRes
 import com.example.ui.components.resolveHearthAmbientParticles
 import com.example.ui.components.resolveOptionalGuildPropDrawableRes
+import androidx.compose.foundation.lazy.LazyListState
+import kotlinx.coroutines.runBlocking
 import com.example.ui.screens.GuildScreen
 import com.example.ui.theme.MaruTheme
 import org.junit.Assert.assertEquals
@@ -1859,5 +1861,436 @@ class GuildHallSceneTest {
         } finally {
             Settings.Global.putFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f)
         }
+    }
+
+    @Test
+    fun freshLevelUp_whileSceneInvisible_remainsUnacknowledged_untilMadeVisible() {
+        val roster = listOf(
+            member("Drug", 54, WowClass.SHAMAN, rankId = 0, avgIlvl = 52),
+            member("Wita", 52, WowClass.PRIEST, rankId = 1, avgIlvl = 48)
+        )
+        val freshMilestone = GuildMilestone(
+            kind = GuildMilestoneKind.LEVEL_UP,
+            headline = "Wita reached Lv 52 (+1)",
+            detail = "Up from Lv 51 · Priest",
+            characterSlug = "wita",
+            memberName = "Wita",
+            fromLevel = 51,
+            toLevel = 52,
+            detectedAtMillis = baseNowMs - 30 * 60_000L
+        )
+        val guild = guildRecord(
+            members = roster,
+            lastCheckedMs = baseNowMs - 30 * 60_000L,
+            milestones = listOf(freshMilestone)
+        )
+        val state = GuildHallSceneResolver.resolve(
+            guild = guild,
+            resolvedMembers = emptyList(),
+            nowMs = baseNowMs,
+            activeCharacterName = "Drug"
+        )
+        assertTrue(state.hasPendingLevelUpCelebration)
+
+        var visible by mutableStateOf(false)
+        val ackCalls = mutableListOf<String>()
+
+        composeRule.setContent {
+            MaruTheme(darkTheme = true) {
+                GuildHallSceneCard(
+                    sceneState = state,
+                    isSceneVisible = visible,
+                    nowMs = baseNowMs,
+                    onMarkLevelUpSeen = { ackCalls += it }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // 1. Fresh level-up arriving while scene is invisible remains unacknowledged
+        assertTrue("Event must remain unacknowledged while scene is invisible", ackCalls.isEmpty())
+        composeRule.onNodeWithTag("guild_hall_scene_card")
+            .assert(diagnosticsContains("ambientActive:false|levelUpCelebrations:0"))
+
+        // 2. Making the scene visible triggers exactly one acknowledgement
+        composeRule.runOnIdle { visible = true }
+        composeRule.waitForIdle()
+
+        assertEquals("Exactly one acknowledgement must fire when scene becomes visible", 1, ackCalls.size)
+        composeRule.onNodeWithTag("guild_hall_scene_card")
+            .assert(diagnosticsContains("ambientActive:true|levelUpCelebrations:1"))
+
+        // 3. Scrolling away and returning does not replay it
+        composeRule.runOnIdle { visible = false }
+        composeRule.waitForIdle()
+        composeRule.runOnIdle { visible = true }
+        composeRule.waitForIdle()
+
+        assertEquals("Scrolling away and returning must not replay celebration", 1, ackCalls.size)
+        composeRule.onNodeWithTag("guild_hall_scene_card")
+            .assert(diagnosticsContains("levelUpCelebrations:1"))
+    }
+
+    @Test
+    fun freshLevelUp_inGuildScreen_whileScrolledAway_remainsUnacknowledged_untilScrolledToArtwork() {
+        val roster = (1..15).map { i ->
+            member("Member$i", 50 + (i % 10), if (i % 2 == 0) WowClass.WARRIOR else WowClass.PRIEST)
+        }
+        val freshMilestone = GuildMilestone(
+            kind = GuildMilestoneKind.LEVEL_UP,
+            headline = "Member1 reached Lv 52 (+1)",
+            detail = "Up from Lv 51",
+            characterSlug = "member1",
+            memberName = "Member1",
+            fromLevel = 51,
+            toLevel = 52,
+            detectedAtMillis = baseNowMs - 15 * 60_000L
+        )
+        val guild = guildRecord(
+            members = roster,
+            lastCheckedMs = baseNowMs - 15 * 60_000L,
+            milestones = listOf(freshMilestone)
+        )
+        val hero = ForeverCharacter(
+            id = "drug_id",
+            name = "Drug",
+            region = WowRegion.EU,
+            ruleset = WowRuleset.Normal,
+            faction = WowFaction.HORDE,
+            wowClass = WowClass.SHAMAN,
+            spec = "Enhancement",
+            level = 54,
+            averageItemLevel = 52,
+            sourceType = CharacterSourceType.BLIZZARD_ARMORY
+        )
+        val ackCalls = mutableListOf<String>()
+        val listState = LazyListState(firstVisibleItemIndex = 5)
+
+        composeRule.setContent {
+            MaruTheme(darkTheme = true) {
+                GuildScreen(
+                    uiState = MaruUiState(
+                        activeCharacter = hero,
+                        characters = listOf(hero),
+                        followedGuilds = listOf(guild),
+                        selectedManualGuildKey = guildKey
+                    ),
+                    searchQuery = "",
+                    onSearchQueryChange = {},
+                    nearLevelOnly = false,
+                    onNearLevelOnlyChange = {},
+                    onFollowGuild = { _, _, _ -> },
+                    onSyncGuild = {},
+                    onSelectManualGuild = {},
+                    onInspectGuildmate = { _, _, _ -> },
+                    onOpenArmory = {},
+                    onAcknowledgeGuildHallEvent = { ackCalls += it },
+                    listState = listState,
+                    nowMs = baseNowMs
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // When scrolled down in the list, header is not visible, event remains unacknowledged
+        assertTrue("Scrolled-away GuildScreen must not acknowledge celebration", ackCalls.isEmpty())
+
+        // Scroll back to the top where Guild Hall artwork is visible
+        composeRule.runOnIdle {
+            runBlocking {
+                listState.scrollToItem(0)
+            }
+        }
+        composeRule.waitForIdle()
+
+        assertEquals("Scrolling back to top must trigger exactly one acknowledgement", 1, ackCalls.size)
+
+        // Scrolling down and back again does not duplicate
+        composeRule.runOnIdle {
+            runBlocking {
+                listState.scrollToItem(5)
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.runOnIdle {
+            runBlocking {
+                listState.scrollToItem(0)
+            }
+        }
+        composeRule.waitForIdle()
+
+        assertEquals("Re-scrolling must not duplicate acknowledgement", 1, ackCalls.size)
+    }
+
+    @Test
+    fun freshLevelUp_arrivingInBackground_remainsPendingUntilForegroundVisibility() {
+        val roster = listOf(
+            member("Drug", 54, WowClass.SHAMAN, rankId = 0, avgIlvl = 52),
+            member("Wita", 52, WowClass.PRIEST, rankId = 1, avgIlvl = 48)
+        )
+        val freshMilestone = GuildMilestone(
+            kind = GuildMilestoneKind.LEVEL_UP,
+            headline = "Wita reached Lv 52 (+1)",
+            detail = "Up from Lv 51 · Priest",
+            characterSlug = "wita",
+            memberName = "Wita",
+            fromLevel = 51,
+            toLevel = 52,
+            detectedAtMillis = baseNowMs - 10 * 60_000L
+        )
+        val guild = guildRecord(
+            members = roster,
+            lastCheckedMs = baseNowMs - 10 * 60_000L,
+            milestones = listOf(freshMilestone)
+        )
+        val state = GuildHallSceneResolver.resolve(
+            guild = guild,
+            resolvedMembers = emptyList(),
+            nowMs = baseNowMs,
+            activeCharacterName = "Drug"
+        )
+        val ackCalls = mutableListOf<String>()
+        var lifecycleActive by mutableStateOf(false)
+
+        composeRule.setContent {
+            MaruTheme(darkTheme = true) {
+                GuildHallSceneCard(
+                    sceneState = state,
+                    isSceneVisible = true,
+                    isLifecycleActiveOverride = lifecycleActive,
+                    nowMs = baseNowMs,
+                    onMarkLevelUpSeen = { ackCalls += it }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Background state: pending event is preserved without premature acknowledgement
+        assertTrue("Event must remain pending while app is in background", ackCalls.isEmpty())
+        composeRule.onNodeWithTag("guild_hall_scene_card")
+            .assert(diagnosticsContains("ambientActive:false|levelUpCelebrations:0"))
+
+        // Resume to foreground
+        composeRule.runOnIdle { lifecycleActive = true }
+        composeRule.waitForIdle()
+
+        assertEquals("Foreground resumption must trigger celebration acknowledgement", 1, ackCalls.size)
+        composeRule.onNodeWithTag("guild_hall_scene_card")
+            .assert(diagnosticsContains("ambientActive:true|levelUpCelebrations:1"))
+    }
+
+    @Test
+    fun reducedMotionUser_remainsUnacknowledgedWhenInvisible_andAcknowledgesOnceWhenVisibleWithoutAnimation() {
+        val roster = listOf(
+            member("Drug", 54, WowClass.SHAMAN, rankId = 0, avgIlvl = 52),
+            member("Wita", 55, WowClass.PRIEST, rankId = 1, avgIlvl = 51)
+        )
+        val freshMilestone = GuildMilestone(
+            kind = GuildMilestoneKind.LEVEL_UP,
+            headline = "Wita reached Lv 55 (+1)",
+            detail = "Up from Lv 54 · Priest",
+            characterSlug = "wita",
+            memberName = "Wita",
+            fromLevel = 54,
+            toLevel = 55,
+            detectedAtMillis = baseNowMs - 20 * 60_000L
+        )
+        val guild = guildRecord(
+            members = roster,
+            lastCheckedMs = baseNowMs - 20 * 60_000L,
+            milestones = listOf(freshMilestone)
+        )
+        val state = GuildHallSceneResolver.resolve(
+            guild = guild,
+            resolvedMembers = emptyList(),
+            nowMs = baseNowMs,
+            activeCharacterName = "Drug"
+        )
+        val ackCalls = mutableListOf<String>()
+        var visible by mutableStateOf(false)
+
+        composeRule.setContent {
+            CompositionLocalProvider(LocalReducedMotion provides true) {
+                MaruTheme(darkTheme = true) {
+                    GuildHallSceneCard(
+                        sceneState = state,
+                        reducedMotion = true,
+                        isSceneVisible = visible,
+                        nowMs = baseNowMs,
+                        onMarkLevelUpSeen = { ackCalls += it }
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Invisible under reduced motion: no acknowledgement
+        assertTrue("Invisible reduced-motion scene must not acknowledge", ackCalls.isEmpty())
+
+        // Make visible under reduced motion: exactly 1 acknowledgement, 0 celebration animations (settled static state)
+        composeRule.runOnIdle { visible = true }
+        composeRule.waitForIdle()
+
+        assertEquals("Visible reduced-motion scene must acknowledge once", 1, ackCalls.size)
+        composeRule.onNodeWithTag("guild_hall_scene_card")
+            .assert(diagnosticsContains("reducedMotion:true|ambientActive:false|levelUpCelebrations:0"))
+    }
+
+    @Test
+    fun expiredEvent_whileInvisible_doesNotTriggerDelayedCelebrationWhenVisible() {
+        val roster = listOf(
+            member("Drug", 54, WowClass.SHAMAN, rankId = 0, avgIlvl = 52),
+            member("Wita", 52, WowClass.PRIEST, rankId = 1, avgIlvl = 48)
+        )
+        // 25 hours old: outside 24h celebration window
+        val expiredMilestone = GuildMilestone(
+            kind = GuildMilestoneKind.LEVEL_UP,
+            headline = "Wita reached Lv 52 (+1)",
+            detail = "Up from Lv 51 · Priest",
+            characterSlug = "wita",
+            memberName = "Wita",
+            fromLevel = 51,
+            toLevel = 52,
+            detectedAtMillis = baseNowMs - 25L * 3600_000L
+        )
+        val guild = guildRecord(
+            members = roster,
+            lastCheckedMs = baseNowMs - 25L * 3600_000L,
+            milestones = listOf(expiredMilestone)
+        )
+        val state = GuildHallSceneResolver.resolve(
+            guild = guild,
+            resolvedMembers = emptyList(),
+            nowMs = baseNowMs,
+            activeCharacterName = "Drug"
+        )
+        assertFalse("Expired event must not have pending celebration", state.hasPendingLevelUpCelebration)
+        assertTrue("Expired event still supplies settled bookmark in stored history", state.hasLedgerBookmark)
+
+        val ackCalls = mutableListOf<String>()
+
+        composeRule.setContent {
+            MaruTheme(darkTheme = true) {
+                GuildHallSceneCard(
+                    sceneState = state,
+                    isSceneVisible = true,
+                    nowMs = baseNowMs,
+                    onMarkLevelUpSeen = { ackCalls += it }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        assertTrue("Expired event must not trigger delayed celebration or acknowledgement", ackCalls.isEmpty())
+        composeRule.onNodeWithTag("guild_hall_scene_card")
+            .assert(diagnosticsContains("levelUpCelebrations:0"))
+        composeRule.onNodeWithTag("guild_hall_ledger_bookmark", useUnmergedTree = true)
+            .assertIsDisplayed()
+            .assert(stateDescriptionContains("settled"))
+    }
+
+    @Test
+    fun recompositionAndRotation_doesNotDuplicateAcknowledgement() {
+        val roster = listOf(
+            member("Drug", 54, WowClass.SHAMAN, rankId = 0, avgIlvl = 52),
+            member("Wita", 52, WowClass.PRIEST, rankId = 1, avgIlvl = 48)
+        )
+        val freshMilestone = GuildMilestone(
+            kind = GuildMilestoneKind.LEVEL_UP,
+            headline = "Wita reached Lv 52 (+1)",
+            detail = "Up from Lv 51 · Priest",
+            characterSlug = "wita",
+            memberName = "Wita",
+            fromLevel = 51,
+            toLevel = 52,
+            detectedAtMillis = baseNowMs - 10 * 60_000L
+        )
+        val guild = guildRecord(
+            members = roster,
+            lastCheckedMs = baseNowMs - 10 * 60_000L,
+            milestones = listOf(freshMilestone)
+        )
+        val state = GuildHallSceneResolver.resolve(
+            guild = guild,
+            resolvedMembers = emptyList(),
+            nowMs = baseNowMs,
+            activeCharacterName = "Drug"
+        )
+        val ackCalls = mutableListOf<String>()
+        var recomposeTrigger by mutableStateOf(0)
+
+        composeRule.setContent {
+            MaruTheme(darkTheme = true) {
+                recomposeTrigger.let { /* observe */ }
+                GuildHallSceneCard(
+                    sceneState = state,
+                    isSceneVisible = true,
+                    nowMs = baseNowMs,
+                    onMarkLevelUpSeen = { ackCalls += it }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        assertEquals(1, ackCalls.size)
+
+        // Trigger multiple recompositions
+        composeRule.runOnIdle { recomposeTrigger += 1 }
+        composeRule.waitForIdle()
+        composeRule.runOnIdle { recomposeTrigger += 1 }
+        composeRule.waitForIdle()
+
+        assertEquals("Recomposition must never duplicate celebration acknowledgement", 1, ackCalls.size)
+    }
+
+    @Test
+    fun inactiveGuildTab_preservesPendingCelebrationUntilTabBecomesActive() {
+        val roster = listOf(
+            member("Drug", 54, WowClass.SHAMAN, rankId = 0, avgIlvl = 52),
+            member("Wita", 52, WowClass.PRIEST, rankId = 1, avgIlvl = 48)
+        )
+        val freshMilestone = GuildMilestone(
+            kind = GuildMilestoneKind.LEVEL_UP,
+            headline = "Wita reached Lv 52 (+1)",
+            detail = "Up from Lv 51 · Priest",
+            characterSlug = "wita",
+            memberName = "Wita",
+            fromLevel = 51,
+            toLevel = 52,
+            detectedAtMillis = baseNowMs - 15 * 60_000L
+        )
+        val guild = guildRecord(
+            members = roster,
+            lastCheckedMs = baseNowMs - 15 * 60_000L,
+            milestones = listOf(freshMilestone)
+        )
+        val state = GuildHallSceneResolver.resolve(
+            guild = guild,
+            resolvedMembers = emptyList(),
+            nowMs = baseNowMs,
+            activeCharacterName = "Drug"
+        )
+        val ackCalls = mutableListOf<String>()
+        var tabActive by mutableStateOf(false)
+
+        composeRule.setContent {
+            MaruTheme(darkTheme = true) {
+                GuildHallSceneCard(
+                    sceneState = state,
+                    isSceneVisible = true,
+                    isTabActive = tabActive,
+                    nowMs = baseNowMs,
+                    onMarkLevelUpSeen = { ackCalls += it }
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        assertTrue("Inactive tab must preserve celebration unacknowledged", ackCalls.isEmpty())
+
+        // Switch to Guild tab
+        composeRule.runOnIdle { tabActive = true }
+        composeRule.waitForIdle()
+
+        assertEquals("Activating Guild tab must trigger celebration acknowledgement", 1, ackCalls.size)
     }
 }
