@@ -28,6 +28,8 @@ import com.example.data.AttuneStepKind
 import com.example.data.AttuneStepRefType
 import com.example.data.AttuneStepState
 import com.example.data.AttuneToonRecord
+import com.example.data.AttuneZipImportResult
+import com.example.data.AttuneZipImporter
 import com.example.data.EvaluatedAttuneStep
 import com.example.data.InMemoryPersonalStore
 import com.example.data.MaruRepository
@@ -79,6 +81,9 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.io.ByteArrayOutputStream
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -2589,6 +2594,284 @@ class AttuneCampfireTest {
             nowMs = nowMs
         ).filter { it.included }.map { it.chainName }.toSet()
         assertEquals(setOf("Blackrock Depths", "Onyxia's Lair", "Molten Core"), lv55Included)
+    }
+
+    @Test
+    fun incidentalTempleOfAtalHakkarLocation_doesNotMisclassifyLbrsOrScepter_acrossLevels45And55To60SyncedAndUnsynced() {
+        fun zipEntries(entries: Map<String, String>): ByteArray {
+            val out = ByteArrayOutputStream()
+            ZipOutputStream(out).use { zos ->
+                entries.forEach { (path, content) ->
+                    zos.putNextEntry(ZipEntry(path))
+                    zos.write(content.toByteArray(Charsets.UTF_8))
+                    zos.closeEntry()
+                }
+            }
+            return out.toByteArray()
+        }
+
+        // Realistic Attune Forever 16001-52 addon structures (no synthetic fields):
+        // 1. Lower Blackrock Spire explicitly declares LEVELS = "55-60" and includes an incidental
+        //    quest step located in "The Temple of Atal'Hakkar".
+        // 2. Scepter of the Shifting Sands (chain 100) has an explicit Reach level 60 step, a
+        //    parallel Rep step (Brood of Nozdormu), and an incidental Green Scepter Shard step in
+        //    "The Temple of Atal'Hakkar" (no LEVELS field on the chain entry).
+        // 3. The Temple of Atal'Hakkar itself remains a genuine 45..47 leveling dungeon.
+        val toc = """
+            ## Interface: 16001
+            ## Title: Attune
+            ## Version: 16001-52
+            ## SavedVariables: Attune_DB
+            Locales\enUS.lua
+            AttuneData.lua
+        """.trimIndent()
+        val enUs = """
+            AttuneLang = {}
+            AttuneLang["C_45"] = "The Temple of Atal'Hakkar"
+            AttuneLang["C_60"] = "Lower Blackrock Spire"
+            AttuneLang["C_100"] = "Scepter of the Shifting Sands"
+        """.trimIndent()
+        val dataLua = """
+            Attune_Data = {
+                attunes = {
+                    {
+                        ID = 45,
+                        NAME = AttuneLang["C_45"],
+                        GROUP = "Dungeons",
+                        LEVELS = "45-50",
+                        FACTION = "Both",
+                        STEPS = {
+                            { ID = "45-10", ACTION = "Quest", ID_WOWHEAD = 3446, NAME = "Into the Depths", LOCATION = "Swamp of Sorrows", FOLLOWS = 0 },
+                            { ID = "45-20", ACTION = "Kill", ID_WOWHEAD = 5710, NAME = "Jammal'an the Prophet", LOCATION = "The Temple of Atal'Hakkar", FOLLOWS = "10" },
+                            { ID = "45-90", ACTION = "End", ID_WOWHEAD = 0, FOLLOWS = "20" },
+                        },
+                    },
+                    {
+                        ID = 60,
+                        NAME = AttuneLang["C_60"],
+                        GROUP = "Dungeons",
+                        LEVELS = "55-60",
+                        FACTION = "Both",
+                        STEPS = {
+                            { ID = "60-10", ACTION = "Quest", ID_WOWHEAD = 4701, NAME = "Put Her Down", LOCATION = "Badlands", FOLLOWS = 0 },
+                            { ID = "60-20", ACTION = "Quest", ID_WOWHEAD = 4788, NAME = "The Final Tablets", LOCATION = "The Temple of Atal'Hakkar", FOLLOWS = "10" },
+                            { ID = "60-30", ACTION = "Kill", ID_WOWHEAD = 9568, NAME = "Overlord Wyrmthalak", LOCATION = "Lower Blackrock Spire", FOLLOWS = "20" },
+                            { ID = "60-90", ACTION = "End", ID_WOWHEAD = 0, FOLLOWS = "30" },
+                        },
+                    },
+                    {
+                        ID = 100,
+                        NAME = AttuneLang["C_100"],
+                        GROUP = "Raids",
+                        FACTION = "Both",
+                        STEPS = {
+                            { ID = "100-10", ACTION = "Level", ID_WOWHEAD = 60, FOLLOWS = 0 },
+                            { ID = "100-15", ACTION = "Rep", ID_WOWHEAD = 910, QTY = 4, FOLLOWS = 0 },
+                            { ID = "100-20", ACTION = "Quest", ID_WOWHEAD = 8286, NAME = "What Tomorrow Brings", LOCATION = "Silithus", FOLLOWS = "10" },
+                            { ID = "100-30", ACTION = "Quest", ID_WOWHEAD = 8733, NAME = "Eranikus, Tyrant of the Dream", LOCATION = "The Temple of Atal'Hakkar", FOLLOWS = "20" },
+                            { ID = "100-90", ACTION = "End", ID_WOWHEAD = 0, FOLLOWS = "15&30" },
+                        },
+                    },
+                },
+            }
+        """.trimIndent()
+
+        val importResult = AttuneZipImporter.importFromBytes(
+            zipBytes = zipEntries(
+                linkedMapOf(
+                    "Attune/Attune.toc" to toc,
+                    "Attune/Locales/enUS.lua" to enUs,
+                    "Attune/AttuneData.lua" to dataLua
+                )
+            ),
+            sourceFileName = "Attune-Forever-16001-52.zip"
+        )
+        assertTrue("Expected clean ZIP import, got $importResult", importResult is AttuneZipImportResult.Success)
+        val pkg = (importResult as AttuneZipImportResult.Success).pkg
+        assertEquals(3, pkg.chainCount)
+        assertEquals(0, pkg.totalSkippedChainCount)
+
+        val chainsById = pkg.allChains.associateBy { it.chainId }
+        val templeChain = chainsById.getValue("45")
+        val lbrsChain = chainsById.getValue("60")
+        val scepterChain = chainsById.getValue("100")
+
+        // Importer parses LEVELS = "55-60" on Lower Blackrock Spire and Reach level 60 on Scepter (100)
+        assertEquals(55, lbrsChain.minLevel)
+        assertEquals(60, lbrsChain.maxLevel)
+        assertEquals(60, scepterChain.minLevel)
+        assertEquals(60, scepterChain.maxLevel)
+
+        // Planner level classification must NOT be poisoned by incidental Temple of Atal'Hakkar steps
+        val lbrsInfo = AttuneCampfirePlanner.resolveChainLevelInfo(
+            lbrsChain,
+            lbrsChain.steps.filter { it.stepKind != AttuneStepKind.END }
+        )
+        assertEquals(55, lbrsInfo.effectiveMinLevel)
+        assertEquals(60, lbrsInfo.effectiveMaxLevel)
+        assertFalse(lbrsInfo.isKnownClassicLevelingDungeon)
+        assertFalse(lbrsInfo.isDungeonChain)
+
+        val scepterInfo = AttuneCampfirePlanner.resolveChainLevelInfo(
+            scepterChain,
+            scepterChain.steps.filter { it.stepKind != AttuneStepKind.END }
+        )
+        assertEquals(60, scepterInfo.effectiveMinLevel)
+        assertEquals(60, scepterInfo.effectiveMaxLevel)
+        assertFalse(scepterInfo.isKnownClassicLevelingDungeon)
+        assertFalse(scepterInfo.isDungeonChain)
+
+        // Genuine Temple of Atal'Hakkar chain stays classified as 45..47 pre-endgame dungeon
+        val templeInfo = AttuneCampfirePlanner.resolveChainLevelInfo(
+            templeChain,
+            templeChain.steps.filter { it.stepKind != AttuneStepKind.END }
+        )
+        assertEquals(45, templeInfo.effectiveMinLevel)
+        assertEquals(47, templeInfo.effectiveMaxLevel)
+        assertTrue(templeInfo.isKnownClassicLevelingDungeon)
+        assertTrue(templeInfo.isDungeonChain)
+
+        // Fallback dungeon range must NEVER lower an explicit mandatory minimum level even if a
+        // chain name itself matches a classic dungeon token alongside a mandatory Lv 60 requirement.
+        val heroicTemple = AttuneChainDefinition(
+            chainId = "945",
+            chainName = "The Temple of Atal'Hakkar",
+            minLevel = 60,
+            verifiedSource = "Test",
+            maxLevel = 60,
+            steps = listOf(
+                AttuneStepDefinition("945-10", "Reach level 60", "Reach level 60", 60, stepKind = AttuneStepKind.LEVEL),
+                AttuneStepDefinition("945-20", "Clear Sanctuary", "Clear Sanctuary", 60, prerequisiteStepKeys = listOf("945-10"), stepKind = AttuneStepKind.QUEST),
+                AttuneStepDefinition("945-90", "Done", "Chain complete", 60, prerequisiteStepKeys = listOf("945-20"), stepKind = AttuneStepKind.END)
+            )
+        )
+        val heroicTempleInfo = AttuneCampfirePlanner.resolveChainLevelInfo(
+            heroicTemple,
+            heroicTemple.steps.filter { it.stepKind != AttuneStepKind.END }
+        )
+        assertEquals(60, heroicTempleInfo.effectiveMinLevel)
+        assertEquals(60, heroicTempleInfo.effectiveMaxLevel)
+        assertFalse(heroicTempleInfo.isKnownClassicLevelingDungeon)
+
+        val surveySec = 1_700_000_000L
+        val nowMs = (surveySec + 1_800L) * 1000L
+
+        fun hordeShamanAt(level: Int) = ForeverCharacter(
+            id = "horde_shaman_$level",
+            name = "Drug Freeyth",
+            wowClass = WowClass.SHAMAN,
+            spec = "Enhancement",
+            level = level,
+            averageItemLevel = level,
+            region = WowRegion.EU,
+            ruleset = WowRuleset.Normal,
+            faction = WowFaction.HORDE,
+            sourceType = CharacterSourceType.BLIZZARD_ARMORY
+        )
+
+        fun syncedSnapshotAt(level: Int): AttuneSnapshot = AttuneSnapshot(
+            addonVersion = "16001-52",
+            syncedAtMs = nowMs,
+            toons = listOf(
+                AttuneToonRecord(
+                    tableKey = "Drug Freeyth",
+                    name = "Drug Freeyth",
+                    wowClass = WowClass.SHAMAN,
+                    faction = WowFaction.HORDE,
+                    level = level,
+                    surveyEpochSec = surveySec,
+                    addonVersion = "16001-52",
+                    attunedPercentages = mapOf("45" to 50, "60" to 33, "100" to 25),
+                    doneSteps = setOf("45-10", "60-10", "100-15"),
+                    nextSteps = setOf("45-20", "60-20", "100-20"),
+                    skippedChains = emptySet()
+                )
+            )
+        )
+
+        val testLevels = listOf(45, 55, 56, 57, 58, 59, 60)
+        for (synced in listOf(false, true)) {
+            for (level in testLevels) {
+                val hero = hordeShamanAt(level)
+                val snapshot = if (synced) syncedSnapshotAt(level) else null
+                val modeLabel = if (synced) "synced" else "unsynced"
+
+                val lbrsEval = AttuneCampfirePlanner.evaluateAll(
+                    snapshot = snapshot,
+                    character = hero,
+                    chains = listOf(lbrsChain),
+                    nowMs = nowMs
+                )
+                val scepterEval = AttuneCampfirePlanner.evaluateAll(
+                    snapshot = snapshot,
+                    character = hero,
+                    chains = listOf(scepterChain),
+                    nowMs = nowMs
+                )
+                val templeEval = AttuneCampfirePlanner.evaluateAll(
+                    snapshot = snapshot,
+                    character = hero,
+                    chains = listOf(templeChain),
+                    nowMs = nowMs
+                )
+                val allEval = AttuneCampfirePlanner.evaluateAll(
+                    snapshot = snapshot,
+                    character = hero,
+                    chains = pkg.allChains,
+                    nowMs = nowMs
+                )
+                val eligibleIds = (allEval as? AttuneCampfireEvaluation.VerifiedStepAvailable)
+                    ?.allEligibleChains
+                    ?.map { it.chain.chainId }
+                    ?.toSet()
+                    .orEmpty()
+
+                // Lower Blackrock Spire (LEVELS="55-60"): under-leveled at 45, eligible at 55..60
+                if (level < 55) {
+                    assertTrue(
+                        "Expected LBRS UnderLeveled at Lv $level ($modeLabel), got $lbrsEval",
+                        lbrsEval is AttuneCampfireEvaluation.UnderLeveled && lbrsEval.requiredLevel == 55
+                    )
+                    assertFalse("LBRS should not be eligible at Lv $level ($modeLabel)", "60" in eligibleIds)
+                } else {
+                    assertTrue(
+                        "Expected LBRS VerifiedStepAvailable at Lv $level ($modeLabel), got $lbrsEval",
+                        lbrsEval is AttuneCampfireEvaluation.VerifiedStepAvailable
+                    )
+                    assertTrue("Expected LBRS in eligible selector at Lv $level ($modeLabel), got $eligibleIds", "60" in eligibleIds)
+                }
+
+                // Scepter of the Shifting Sands (chain 100, Reach level 60): under-leveled at 45 & 55..59, eligible only at 60
+                if (level < 60) {
+                    assertTrue(
+                        "Expected Scepter UnderLeveled(60) at Lv $level ($modeLabel), got $scepterEval",
+                        scepterEval is AttuneCampfireEvaluation.UnderLeveled && scepterEval.requiredLevel == 60
+                    )
+                    assertFalse("Scepter must NOT appear at Lv $level ($modeLabel), got $eligibleIds", "100" in eligibleIds)
+                } else {
+                    assertTrue(
+                        "Expected Scepter VerifiedStepAvailable at Lv 60 ($modeLabel), got $scepterEval",
+                        scepterEval is AttuneCampfireEvaluation.VerifiedStepAvailable
+                    )
+                    assertTrue("Expected Scepter in eligible selector at Lv 60 ($modeLabel), got $eligibleIds", "100" in eligibleIds)
+                }
+
+                // Genuine Temple of Atal'Hakkar (45..47): eligible at 45, 55, 56; grey-XP excluded at 57..60
+                if (level <= 56) {
+                    assertTrue(
+                        "Expected Temple of Atal'Hakkar eligible at Lv $level ($modeLabel), got $templeEval",
+                        templeEval is AttuneCampfireEvaluation.VerifiedStepAvailable
+                    )
+                    assertTrue("Expected Temple in eligible selector at Lv $level ($modeLabel), got $eligibleIds", "45" in eligibleIds)
+                } else {
+                    assertTrue(
+                        "Expected Temple of Atal'Hakkar OutLeveled at Lv $level ($modeLabel), got $templeEval",
+                        templeEval is AttuneCampfireEvaluation.OutLeveled
+                    )
+                    assertFalse("Temple must be excluded at Lv $level ($modeLabel), got $eligibleIds", "45" in eligibleIds)
+                }
+            }
+        }
     }
 }
 

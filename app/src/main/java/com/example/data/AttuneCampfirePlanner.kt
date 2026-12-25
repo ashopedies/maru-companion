@@ -1051,28 +1051,17 @@ object AttuneCampfirePlanner {
             .replace('`', '\'')
             .replace(Regex("""\s+"""), " ")
 
-    private fun matchKnownClassicLevelingDungeonRange(
-        chainName: String,
-        zoneNames: List<String>
-    ): IntRange? {
-        fun matchSingle(raw: String): IntRange? {
-            val norm = normalizeDungeonLookupText(raw)
-            if (norm.isEmpty()) return null
-            // Never misclassify Temple of Ahn'Qiraj (AQ40) or Scarlet Enclave raid as leveling dungeons.
-            if (norm.contains("ahn'qiraj") || norm.contains("ahn qiraj") || norm.contains("enclave")) {
-                return null
-            }
-            if (norm == "the temple" || norm == "temple") return 45..47
-            return KNOWN_CLASSIC_LEVELING_DUNGEON_RANGES
-                .firstOrNull { (token, _) -> norm.contains(token) }
-                ?.second
+    private fun matchKnownClassicLevelingDungeonRange(chainName: String): IntRange? {
+        val norm = normalizeDungeonLookupText(chainName)
+        if (norm.isEmpty()) return null
+        // Never misclassify Temple of Ahn'Qiraj (AQ40) or Scarlet Enclave raid as leveling dungeons.
+        if (norm.contains("ahn'qiraj") || norm.contains("ahn qiraj") || norm.contains("enclave")) {
+            return null
         }
-
-        matchSingle(chainName)?.let { return it }
-        for (zone in zoneNames) {
-            matchSingle(zone)?.let { return it }
-        }
-        return null
+        if (norm == "the temple" || norm == "temple") return 45..47
+        return KNOWN_CLASSIC_LEVELING_DUNGEON_RANGES
+            .firstOrNull { (token, _) -> norm.contains(token) }
+            ?.second
     }
 
     private fun isPreEndgameDungeonByMetadata(
@@ -1081,6 +1070,7 @@ object AttuneCampfirePlanner {
         knownDungeonRange: IntRange?
     ): Boolean {
         if (knownDungeonRange != null) return true
+        if (effectiveMaxLevel >= DEFAULT_ENDGAME_MIN_LEVEL) return false
         val normGroup = chainDefinition.groupName?.let(::normalizeDungeonLookupText).orEmpty()
         if (normGroup.isNotEmpty() &&
             !normGroup.contains("raid") &&
@@ -1088,7 +1078,6 @@ object AttuneCampfirePlanner {
         ) {
             return true
         }
-        if (effectiveMaxLevel >= DEFAULT_ENDGAME_MIN_LEVEL) return false
         val normName = normalizeDungeonLookupText(chainDefinition.chainName)
         if (normName.contains("ahn'qiraj") || normName.contains("ahn qiraj") || normName.contains("dalaran")) {
             return false
@@ -1101,10 +1090,11 @@ object AttuneCampfirePlanner {
      * for under-level and grey-XP filtering:
      * - Uses explicit `chainDefinition.minLevel` (`> 1`), `chainDefinition.maxLevel` (`> 1`), and
      *   step levels from `AttuneData.lua`.
-     * - Anchors known pre-endgame Classic & Forever leveling dungeons to their verified
-     *   `min..max` brackets (`KNOWN_CLASSIC_LEVELING_DUNGEON_RANGES`) so missing `maxLevel`,
-     *   missing `minLevel`, or a late quest step never lets a leveling dungeon leak at Lv 57–60
-     *   nor falsely hides Ragefire Chasm / Wailing Caverns at Lv 20.
+     * - Anchors known pre-endgame Classic & Forever leveling dungeons by `chainName` ONLY (never by
+     *   incidental quest step `zoneName`, so endgame chains like Lower Blackrock Spire or Scepter of
+     *   the Shifting Sands that visit The Temple of Atal'Hakkar are never misclassified).
+     * - Never lowers an explicitly verified mandatory minimum level via a fallback dungeon bracket,
+     *   and ignores any pre-endgame fallback bracket when `explicitMinLevel` already exceeds it.
      * - **No-level-metadata policy:** chains with no explicit numeric level (`<= 1` on chain and all
      *   steps) and no known Classic dungeon match are classified as `1..1`
      *   (`hasExplicitLevelMetadata = false`), which is strictly excluded (`OutLeveled`) for
@@ -1115,26 +1105,29 @@ object AttuneCampfirePlanner {
         actionableSteps: List<AttuneStepDefinition>
     ): ChainLevelClassification {
         val explicitStepLevels = actionableSteps.map { it.minLevel }.filter { it > 1 }
-        val explicitMinLevel = chainDefinition.minLevel.takeIf { it > 1 }
-            ?: explicitStepLevels.minOrNull()
+        val rootLevelGate = actionableSteps
+            .filter { it.stepKind == AttuneStepKind.LEVEL && it.prerequisiteStepKeys.isEmpty() }
+            .map { it.minLevel }
+            .filter { it > 1 }
+            .maxOrNull()
+        val explicitMinLevel = listOfNotNull(
+            chainDefinition.minLevel.takeIf { it > 1 },
+            rootLevelGate
+        ).maxOrNull() ?: explicitStepLevels.minOrNull()
         val explicitMaxLevel = listOfNotNull(
             chainDefinition.maxLevel?.takeIf { it > 1 },
             explicitStepLevels.maxOrNull(),
             explicitMinLevel
         ).maxOrNull()
 
-        val knownDungeonRange = matchKnownClassicLevelingDungeonRange(
-            chainName = chainDefinition.chainName,
-            zoneNames = actionableSteps.mapNotNull { it.zoneName }
-        )
-
-        val effectiveMinLevel = when {
-            explicitMinLevel != null && knownDungeonRange != null ->
-                explicitMinLevel.coerceAtMost(knownDungeonRange.last)
-            explicitMinLevel != null -> explicitMinLevel
-            knownDungeonRange != null -> knownDungeonRange.first
-            else -> 1
+        val matchedKnownDungeonRange = matchKnownClassicLevelingDungeonRange(chainDefinition.chainName)
+        // A fallback pre-endgame dungeon classification must never lower or invert a chain whose
+        // explicit mandatory minimum level is already above that leveling bracket.
+        val knownDungeonRange = matchedKnownDungeonRange?.takeIf { range ->
+            explicitMinLevel == null || explicitMinLevel <= range.last
         }
+
+        val effectiveMinLevel = explicitMinLevel ?: knownDungeonRange?.first ?: 1
         val effectiveMaxLevel = when {
             knownDungeonRange != null -> knownDungeonRange.last
             explicitMaxLevel != null -> maxOf(explicitMaxLevel, effectiveMinLevel)

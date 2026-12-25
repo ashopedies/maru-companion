@@ -1991,7 +1991,9 @@ object AttuneZipImporter {
             return resolved
         }
 
-        val parsedRange = parseLevelRange(chainEntry.stringCI("LEVEL", "LVL", "LEVEL_RANGE"))
+        val rawLevelSpec = chainEntry.stringCI("LEVELS", "LEVEL", "LVL", "LEVEL_RANGE")
+            ?.let { stripWowColorCodes(resolveLocaleKeyIfPresent(it, localeStrings)) }
+        val parsedRange = parseLevelRange(rawLevelSpec)
         val explicitMinLevel = chainEntry.intCI("MIN_LEVEL", "REQ_LEVEL", "LEVEL_MIN", "MIN_LVL", "REQ_LVL")
             ?: parsedRange?.first
         val explicitMaxLevel = listOfNotNull(
@@ -1999,7 +2001,7 @@ object AttuneZipImporter {
             chainEntry.intCI("RECOMMENDED_LEVEL", "REC_LEVEL", "SUGGESTED_LEVEL"),
             parsedRange?.second
         ).filter { it in 1..80 }.maxOrNull()
-        val fallbackLevel = chainEntry.intCI("LEVEL", "LVL")?.takeIf { it in 1..80 }
+        val fallbackLevel = chainEntry.intCI("LEVEL", "LVL", "LEVELS")?.takeIf { it in 1..80 }
             ?: parsedRange?.first
         val rootLevelGate = normalizedSteps.firstOrNull {
             it.stepKind == AttuneStepKind.LEVEL &&
@@ -2085,7 +2087,8 @@ object AttuneZipImporter {
                 return minOf(lo, hi) to maxOf(lo, hi)
             }
         }
-        val singleMatch = Regex("""^(\d{1,2})\+?$""").matchEntire(text)
+        val singleMatch = Regex("""^(?:(?:lv|lvl|level)\.?\s*)?(\d{1,2})\+?$""", RegexOption.IGNORE_CASE)
+            .matchEntire(text)
         val single = singleMatch?.groupValues?.get(1)?.toIntOrNull()
         return if (single != null && single in 1..80) single to single else null
     }
