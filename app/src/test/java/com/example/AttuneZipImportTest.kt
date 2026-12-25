@@ -2007,15 +2007,18 @@ class AttuneZipImportTest {
         assertEquals(AttuneStepKind.REP, timbermawRep.stepKind)
         assertEquals("Reach Friendly with Timbermaw Hold", timbermawRep.actionSummary)
 
-        // Verify persistence round-trip preserves REP stepKind and REPUTATION refType
+        // Verify persistence round-trip preserves REP stepKind, REPUTATION refType, faction refId, and summary
         val context = ApplicationProvider.getApplicationContext<Context>()
-        val store = SharedPreferencesPersonalStore(context, "test_attune_rep_${System.nanoTime()}")
-        store.saveAttuneDefinitionPackage(pkg)
-        val reloaded = store.loadAttuneDefinitionPackage()
+        val prefsName = "test_attune_rep_${System.nanoTime()}"
+        val store = SharedPreferencesPersonalStore(context, prefsName)
+        store.saveAttunePackage(pkg)
+        val reloaded = SharedPreferencesPersonalStore(context, prefsName).state.value.attunePackage
         assertNotNull(reloaded)
         val reloadedNaxxRep = reloaded!!.allChains.first { it.chainId == "901" }.steps.first { it.stepKey == "901-10" }
         assertEquals(AttuneStepKind.REP, reloadedNaxxRep.stepKind)
         assertEquals(AttuneStepRefType.REPUTATION, reloadedNaxxRep.refType)
+        assertEquals(529, reloadedNaxxRep.refId)
+        assertEquals("Reach Honored with Argent Dawn", reloadedNaxxRep.questTitle)
         assertEquals("Reach Honored with Argent Dawn", reloadedNaxxRep.actionSummary)
 
         // Planner evaluation: incomplete 'Rep' step is READY_NEXT (does not crash or block parallel step)
