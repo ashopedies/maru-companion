@@ -908,10 +908,9 @@ class AhPriceHistoryAndFontTest {
         assertEquals(MaruFontChoice.BARLOW_SEMI_CONDENSED, decodedExpresswayBackup.personalState.appearance.fontChoice)
 
         // Legacy backup without fontChoice field defaults safely to Maru default
-        val legacyJson = encoded
-            .replace("\"fontChoice\": \"barlow_semi_condensed\",", "")
-            .replace(",\n      \"fontChoice\": \"barlow_semi_condensed\"", "")
-            .replace("\"fontChoice\": \"barlow_semi_condensed\"", "")
+        val legacyJson = org.json.JSONObject(encoded).apply {
+            getJSONObject("personalState").getJSONObject("appearance").remove("fontChoice")
+        }.toString()
         val decodedLegacy = PhoneTransferCodec.decodeBundle(legacyJson).getOrThrow()
         assertEquals(MaruFontChoice.DEFAULT, decodedLegacy.personalState.appearance.fontChoice)
 

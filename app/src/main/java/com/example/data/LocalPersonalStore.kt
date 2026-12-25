@@ -87,6 +87,33 @@ data class MaterialVerdictObservation(
     }
 }
 
+/**
+ * Tracks which scalar preference fields were explicitly present in a decoded transfer file so older
+ * backups that omit newer fields (e.g., fontChoice or marketRadar) preserve the receiving phone's
+ * local settings instead of resetting them to defaults.
+ */
+data class TransferPersonalPresence(
+    val enchantReminders: Boolean = true,
+    val ignoreRareTrinketsRingsRelics: Boolean = true,
+    val appearanceUseClassColor: Boolean = true,
+    val appearanceMatchMaruClassLook: Boolean = true,
+    val appearanceDarkTheme: Boolean = true,
+    val appearanceShowResetTimers: Boolean = true,
+    val appearanceFontChoice: Boolean = true,
+    val marketRadarSensitivity: Boolean = true
+)
+
+/**
+ * Non-secret reminder that a SavedVariables file was linked on the phone a backup came from.
+ * Storage Access Framework grants cannot move between devices, so a restored phone keeps the
+ * parsed snapshots plus these hints and asks the player to relink the file. Never holds a URI.
+ */
+data class LinkedLuaRelinkHint(
+    val displayName: String,
+    val detectedKind: String? = null,
+    val lastSyncedAtMs: Long? = null
+)
+
 data class PersonalLocalState(
     val enchantReminders: Boolean = true,
     val ignoreRareTrinketsRingsRelicsForUpgradePrompts: Boolean = true,
@@ -129,8 +156,37 @@ data class PersonalLocalState(
     val marketRadar: MarketRadarPreferences = MarketRadarPreferences(),
     val watchedItems: List<WatchedItemRecord> = emptyList(),
     val poisePackage: PoiseWeightPackage? = null,
-    val poiseSelectionsByCharId: Map<String, CharacterPoiseSelection> = emptyMap()
+    val poiseSelectionsByCharId: Map<String, CharacterPoiseSelection> = emptyMap(),
+    val linkedLuaRelinkHints: List<LinkedLuaRelinkHint> = emptyList()
 ) {
+    /**
+     * Hints (from a restored backup) for addon files that are not currently linked on this phone.
+     * A hint counts as resolved once a linked file has the same name or the same detected kind.
+     */
+    fun unresolvedLuaRelinkHints(): List<LinkedLuaRelinkHint> =
+        linkedLuaRelinkHints.filter { hint ->
+            linkedLuaFiles.none { file ->
+                file.displayName.equals(hint.displayName, ignoreCase = true) ||
+                    (hint.detectedKind != null && file.detectedKind == hint.detectedKind)
+            }
+        }
+
+    /**
+     * Hints to carry in a backup: every currently linked file (by name/kind only, never its URI)
+     * plus any still-unresolved hints inherited from an earlier restore.
+     */
+    fun luaRelinkHintsForExport(): List<LinkedLuaRelinkHint> {
+        val fromLinked = linkedLuaFiles.map {
+            LinkedLuaRelinkHint(it.displayName, it.detectedKind, it.lastSyncedAtMs)
+        }
+        return (fromLinked + unresolvedLuaRelinkHints())
+            .filter { it.displayName.isNotBlank() }
+            .groupBy { it.displayName.lowercase() }
+            .values
+            .map { group -> group.maxByOrNull { it.lastSyncedAtMs ?: 0L }!! }
+            .sortedBy { it.displayName.lowercase() }
+    }
+
     /**
      * Resolves the Armory profile belonging specifically to [character], never returning
      * another character's profile. Falls back to a link-only record only when [character] is null.
@@ -251,7 +307,10 @@ interface PersonalStore {
         epochMs: Long,
         countsTowardAmbientSilence: Boolean = true
     ) {}
-    fun mergeTransferPersonalState(incoming: PersonalLocalState) {}
+    fun mergeTransferPersonalState(
+        incoming: PersonalLocalState,
+        presence: TransferPersonalPresence = TransferPersonalPresence()
+    ) {}
     fun updateCloudBackupMetadata(transform: (CloudBackupMetadata) -> CloudBackupMetadata)
     fun saveLinkedLuaFiles(files: List<LinkedLuaFile>) {}
     fun upsertLinkedLuaFiles(incoming: List<LinkedLuaFile>) {}
@@ -668,8 +727,11 @@ class InMemoryPersonalStore(
         }
     }
 
-    override fun mergeTransferPersonalState(incoming: PersonalLocalState) {
-        _state.value = mergePersonalStateIdempotent(_state.value, incoming)
+    override fun mergeTransferPersonalState(
+        incoming: PersonalLocalState,
+        presence: TransferPersonalPresence
+    ) {
+        _state.value = mergePersonalStateIdempotent(_state.value, incoming, presence)
     }
 
     override fun updateCloudBackupMetadata(transform: (CloudBackupMetadata) -> CloudBackupMetadata) {
@@ -1221,8 +1283,11 @@ class SharedPreferencesPersonalStore(
         prefs.edit().putString(KEY_MARU_GREETING_HISTORY, encodeMaruGreetingMemoryJson(next).toString()).apply()
     }
 
-    override fun mergeTransferPersonalState(incoming: PersonalLocalState) {
-        val merged = mergePersonalStateIdempotent(_state.value, incoming)
+    override fun mergeTransferPersonalState(
+        incoming: PersonalLocalState,
+        presence: TransferPersonalPresence
+    ) {
+        val merged = mergePersonalStateIdempotent(_state.value, incoming, presence)
         _state.value = merged
         persistFullState(merged)
     }
@@ -1309,7 +1374,32 @@ class SharedPreferencesPersonalStore(
         editor.putString(KEY_MARKET_RADAR_PREFS, encodeMarketRadarPreferences(state.marketRadar))
         editor.putString(KEY_WATCHED_ITEMS, encodeWatchedItemsJson(state.watchedItems))
         editor.putBoolean(KEY_WATCH_MIGRATION_DONE, true)
+        persistTransferredAddonState(editor, state)
         editor.apply()
+    }
+
+    /**
+     * Persists addon-derived snapshots and Poise/Attune data restored from a phone transfer using the
+     * same serializers as the live save paths. Absent values are left untouched (never wiped).
+     */
+    private fun persistTransferredAddonState(editor: SharedPreferences.Editor, state: PersonalLocalState) {
+        if (state.syndicatorSnapshots.isNotEmpty()) {
+            editor.putString(KEY_SYNDICATOR_SNAPSHOTS, encodeSyndicatorSnapshotsJson(state.syndicatorSnapshots))
+        }
+        state.journalatorStatsSnapshot?.let {
+            editor.putString(KEY_JOURNALATOR_STATS_SNAPSHOT, encodeJournalatorStatsSnapshotJson(it))
+        }
+        state.attuneSnapshot?.let { editor.putString(KEY_ATTUNE_SNAPSHOT, encodeAttuneSnapshotJson(it)) }
+        state.attunePackage?.let { editor.putString(KEY_ATTUNE_PACKAGE, encodeAttunePackageJson(it)) }
+        state.poisePackage?.let { editor.putString(KEY_POISE_PACKAGE, encodePoisePackageJson(it)) }
+        if (state.poiseSelectionsByCharId.isNotEmpty()) {
+            editor.putString(KEY_POISE_SELECTIONS, encodePoiseSelectionsJson(state.poiseSelectionsByCharId))
+        }
+        if (state.linkedLuaRelinkHints.isEmpty()) {
+            editor.remove(KEY_LUA_RELINK_HINTS)
+        } else {
+            editor.putString(KEY_LUA_RELINK_HINTS, encodeLuaRelinkHintsJson(state.linkedLuaRelinkHints))
+        }
     }
 
     override fun updateCloudBackupMetadata(transform: (CloudBackupMetadata) -> CloudBackupMetadata) {
@@ -1827,7 +1917,8 @@ class SharedPreferencesPersonalStore(
             marketRadar = resolvedRadar,
             watchedItems = resolvedWatched,
             poisePackage = decodePoisePackageJson(prefs.getString(KEY_POISE_PACKAGE, null)),
-            poiseSelectionsByCharId = decodePoiseSelectionsJson(prefs.getString(KEY_POISE_SELECTIONS, null))
+            poiseSelectionsByCharId = decodePoiseSelectionsJson(prefs.getString(KEY_POISE_SELECTIONS, null)),
+            linkedLuaRelinkHints = decodeLuaRelinkHintsJson(prefs.getString(KEY_LUA_RELINK_HINTS, null))
         )
     }
 
@@ -2345,266 +2436,6 @@ class SharedPreferencesPersonalStore(
         }.getOrDefault(CloudBackupMetadata())
     }
 
-    private fun encodeLinkedLuaFilesJson(files: List<LinkedLuaFile>): String {
-        val arr = JSONArray()
-        files.forEach { file ->
-            if (file.uriString.isBlank()) return@forEach
-            arr.put(
-                JSONObject()
-                    .put("uriString", file.uriString)
-                    .put("displayName", file.displayName)
-                    .put("detectedKind", file.detectedKind ?: JSONObject.NULL)
-                    .put("lastSyncedAtMs", file.lastSyncedAtMs ?: JSONObject.NULL)
-                    .put("lastError", file.lastError ?: JSONObject.NULL)
-                    .put("syncNote", file.syncNote ?: JSONObject.NULL)
-            )
-        }
-        return arr.toString()
-    }
-
-    private fun decodeLinkedLuaFilesJson(raw: String?): List<LinkedLuaFile> {
-        if (raw.isNullOrBlank()) return emptyList()
-        return runCatching {
-            val arr = JSONArray(raw)
-            val list = ArrayList<LinkedLuaFile>(arr.length())
-            for (i in 0 until arr.length()) {
-                val obj = arr.optJSONObject(i) ?: continue
-                val uri = obj.optString("uriString").trim().takeIf { it.isNotBlank() && it != "null" } ?: continue
-                val display = obj.optString("displayName").trim()
-                    .takeIf { it.isNotBlank() && it != "null" }
-                    ?: "SavedVariables.lua"
-                val kind = if (obj.isNull("detectedKind")) null
-                else obj.optString("detectedKind").trim().takeIf { it.isNotBlank() && it != "null" }
-                val syncedAt = if (obj.isNull("lastSyncedAtMs")) null
-                else obj.optLong("lastSyncedAtMs", 0L).takeIf { it > 0L }
-                val error = if (obj.isNull("lastError")) null
-                else obj.optString("lastError").trim().takeIf { it.isNotBlank() && it != "null" }
-                val syncNote = if (!obj.has("syncNote") || obj.isNull("syncNote")) null
-                else obj.optString("syncNote").trim().takeIf { it.isNotBlank() && it != "null" }
-                list += LinkedLuaFile(
-                    uriString = uri,
-                    displayName = display,
-                    detectedKind = kind,
-                    lastSyncedAtMs = syncedAt,
-                    lastError = error,
-                    syncNote = syncNote
-                )
-            }
-            normalizeLinkedLuaFiles(list)
-        }.getOrDefault(emptyList())
-    }
-
-    private fun encodeSyndicatorSnapshotsJson(map: Map<String, SyndicatorCharacterSnapshot>): String {
-        val root = JSONObject()
-        map.values.forEach { snap ->
-            if (snap.characterId.isBlank()) return@forEach
-            fun Map<Int, Int>.toJson(): JSONObject = JSONObject().apply {
-                forEach { (id, qty) -> if (id > 0 && qty > 0) put(id.toString(), qty) }
-            }
-            val snapObj = JSONObject()
-                .put("characterId", snap.characterId)
-                .put("bags", snap.bagsByItemId.toJson())
-                .put("bank", snap.bankByItemId.toJson())
-                .put("mail", snap.mailByItemId.toJson())
-                .put("moneyCopper", snap.moneyCopper)
-                .put("syncedAtMs", snap.syncedAtMs)
-            if (snap.observedItemNames.isNotEmpty()) {
-                snapObj.put("observedItemNames", JSONArray(snap.observedItemNames))
-            }
-            root.put(snap.characterId, snapObj)
-        }
-        return root.toString()
-    }
-
-    private fun decodeSyndicatorSnapshotsJson(raw: String?): Map<String, SyndicatorCharacterSnapshot> {
-        if (raw.isNullOrBlank()) return emptyMap()
-        return runCatching {
-            val root = JSONObject(raw)
-            val out = LinkedHashMap<String, SyndicatorCharacterSnapshot>()
-            fun JSONObject?.toIntMap(): Map<Int, Int> {
-                if (this == null) return emptyMap()
-                val res = LinkedHashMap<Int, Int>()
-                keys().forEach { k ->
-                    val id = k.toIntOrNull()
-                    val qty = optInt(k, 0)
-                    if (id != null && id > 0 && qty > 0) res[id] = qty
-                }
-                return res
-            }
-            root.keys().forEach { key ->
-                val obj = root.optJSONObject(key) ?: return@forEach
-                val charId = obj.optString("characterId").ifBlank { key }.takeIf { it.isNotBlank() } ?: return@forEach
-                val namesArr = obj.optJSONArray("observedItemNames")
-                val observedNames = if (namesArr != null) {
-                    buildList {
-                        for (i in 0 until namesArr.length()) {
-                            val name = namesArr.optString(i).trim()
-                            if (name.isNotEmpty()) add(name)
-                        }
-                    }.distinct()
-                } else {
-                    emptyList()
-                }
-                out[charId] = SyndicatorCharacterSnapshot(
-                    characterId = charId,
-                    bagsByItemId = obj.optJSONObject("bags").toIntMap(),
-                    bankByItemId = obj.optJSONObject("bank").toIntMap(),
-                    mailByItemId = obj.optJSONObject("mail").toIntMap(),
-                    moneyCopper = obj.optLong("moneyCopper", 0L).coerceAtLeast(0L),
-                    syncedAtMs = obj.optLong("syncedAtMs", 0L).coerceAtLeast(0L),
-                    observedItemNames = observedNames
-                )
-            }
-            out
-        }.getOrDefault(emptyMap())
-    }
-
-    private fun encodeJournalatorMilestoneJson(milestone: JournalatorItemMilestone): JSONObject =
-        JSONObject()
-            .put("itemKey", milestone.itemKey)
-            .put("itemId", milestone.itemId ?: JSONObject.NULL)
-            .put("itemName", milestone.itemName)
-            .put("copperValue", milestone.copperValue)
-            .put("unitCount", milestone.unitCount)
-            .put("successes", milestone.successes)
-            .put("failures", milestone.failures)
-
-    private fun decodeJournalatorMilestoneJson(obj: JSONObject?): JournalatorItemMilestone? {
-        if (obj == null) return null
-        val itemName = obj.optString("itemName").trim().takeIf { it.isNotEmpty() && it != "null" } ?: return null
-        val itemKey = obj.optString("itemKey").trim().ifBlank { itemName }
-        val itemId = if (!obj.has("itemId") || obj.isNull("itemId")) {
-            null
-        } else {
-            obj.optInt("itemId", 0).takeIf { it > 0 }
-        }
-        return JournalatorItemMilestone(
-            itemKey = itemKey,
-            itemId = itemId,
-            itemName = itemName,
-            copperValue = obj.optLong("copperValue", 0L).coerceAtLeast(0L),
-            unitCount = obj.optLong("unitCount", 0L).coerceAtLeast(0L),
-            successes = obj.optLong("successes", 0L).coerceAtLeast(0L),
-            failures = obj.optLong("failures", 0L).coerceAtLeast(0L)
-        )
-    }
-
-    private fun encodeJournalatorCharacterStatsJson(entry: JournalatorCharacterStats): JSONObject {
-        val bucketsArr = JSONArray()
-        entry.realmBuckets.filter { it.isNotBlank() }.distinct().forEach { bucketsArr.put(it) }
-        return JSONObject()
-            .put("characterKey", entry.characterKey)
-            .put("characterName", entry.characterName)
-            .put("realm", entry.realm ?: JSONObject.NULL)
-            .put("characterGuid", entry.characterGuid ?: JSONObject.NULL)
-            .put("wowClass", entry.wowClass?.name ?: JSONObject.NULL)
-            .put("totalGrossSoldCopper", entry.totalGrossSoldCopper)
-            .put("totalUnitsSold", entry.totalUnitsSold)
-            .put("totalSpentCopper", entry.totalSpentCopper)
-            .put("totalUnitsBought", entry.totalUnitsBought)
-            .put("distinctTrackedItems", entry.distinctTrackedItems)
-            .put("realmBuckets", bucketsArr)
-            .put("biggestSingleSale", entry.biggestSingleSale?.let(::encodeJournalatorMilestoneJson) ?: JSONObject.NULL)
-            .put("topVolumeStaple", entry.topVolumeStaple?.let(::encodeJournalatorMilestoneJson) ?: JSONObject.NULL)
-            .put("cleanSheetHighlight", entry.cleanSheetHighlight?.let(::encodeJournalatorMilestoneJson) ?: JSONObject.NULL)
-    }
-
-    private fun decodeJournalatorCharacterStatsJson(obj: JSONObject?): JournalatorCharacterStats? {
-        if (obj == null) return null
-        val characterName = obj.optString("characterName").trim()
-            .takeIf { it.isNotEmpty() && it != "null" } ?: return null
-        val characterKey = obj.optString("characterKey").trim()
-            .takeIf { it.isNotEmpty() && it != "null" } ?: characterName
-        val realm = obj.optString("realm").trim().takeIf { it.isNotEmpty() && it != "null" }
-        val characterGuid = obj.optString("characterGuid").trim().takeIf { it.isNotEmpty() && it != "null" }
-        val wowClass = obj.optString("wowClass").trim()
-            .takeIf { it.isNotEmpty() && it != "null" }
-            ?.let { rawClass -> WowClass.entries.firstOrNull { it.name.equals(rawClass, ignoreCase = true) } }
-        val buckets = buildList {
-            obj.optJSONArray("realmBuckets")?.let { arr ->
-                for (i in 0 until arr.length()) {
-                    val b = arr.optString(i).trim()
-                    if (b.isNotEmpty() && b != "null") add(b)
-                }
-            }
-        }.distinct()
-        return JournalatorCharacterStats(
-            characterKey = characterKey,
-            characterName = characterName,
-            realm = realm,
-            characterGuid = characterGuid,
-            wowClass = wowClass,
-            totalGrossSoldCopper = obj.optLong("totalGrossSoldCopper", 0L).coerceAtLeast(0L),
-            totalUnitsSold = obj.optLong("totalUnitsSold", 0L).coerceAtLeast(0L),
-            totalSpentCopper = obj.optLong("totalSpentCopper", 0L).coerceAtLeast(0L),
-            totalUnitsBought = obj.optLong("totalUnitsBought", 0L).coerceAtLeast(0L),
-            distinctTrackedItems = obj.optInt("distinctTrackedItems", 0).coerceAtLeast(0),
-            realmBuckets = buckets,
-            biggestSingleSale = decodeJournalatorMilestoneJson(obj.optJSONObject("biggestSingleSale")),
-            topVolumeStaple = decodeJournalatorMilestoneJson(obj.optJSONObject("topVolumeStaple")),
-            cleanSheetHighlight = decodeJournalatorMilestoneJson(obj.optJSONObject("cleanSheetHighlight"))
-        )
-    }
-
-    private fun encodeJournalatorStatsSnapshotJson(snapshot: JournalatorStatsSnapshot): String {
-        val bucketsArr = JSONArray()
-        snapshot.realmBuckets.filter { it.isNotBlank() }.distinct().forEach { bucketsArr.put(it) }
-        val charsArr = JSONArray()
-        snapshot.characterStats.forEach { entry ->
-            charsArr.put(encodeJournalatorCharacterStatsJson(entry))
-        }
-        return JSONObject()
-            .put("totalGrossSoldCopper", snapshot.totalGrossSoldCopper)
-            .put("totalUnitsSold", snapshot.totalUnitsSold)
-            .put("totalSpentCopper", snapshot.totalSpentCopper)
-            .put("totalUnitsBought", snapshot.totalUnitsBought)
-            .put("distinctTrackedItems", snapshot.distinctTrackedItems)
-            .put("realmBuckets", bucketsArr)
-            .put("biggestSingleSale", snapshot.biggestSingleSale?.let(::encodeJournalatorMilestoneJson) ?: JSONObject.NULL)
-            .put("topVolumeStaple", snapshot.topVolumeStaple?.let(::encodeJournalatorMilestoneJson) ?: JSONObject.NULL)
-            .put("cleanSheetHighlight", snapshot.cleanSheetHighlight?.let(::encodeJournalatorMilestoneJson) ?: JSONObject.NULL)
-            .put("syncedAtMs", snapshot.syncedAtMs)
-            .put("characterStats", charsArr)
-            .put("unattributedItemCount", snapshot.unattributedItemCount)
-            .toString()
-    }
-
-    private fun decodeJournalatorStatsSnapshotJson(raw: String?): JournalatorStatsSnapshot? {
-        if (raw.isNullOrBlank()) return null
-        return runCatching {
-            val obj = JSONObject(raw)
-            val buckets = buildList {
-                obj.optJSONArray("realmBuckets")?.let { arr ->
-                    for (i in 0 until arr.length()) {
-                        val b = arr.optString(i).trim()
-                        if (b.isNotEmpty() && b != "null") add(b)
-                    }
-                }
-            }.distinct()
-            val characterStats = buildList {
-                obj.optJSONArray("characterStats")?.let { arr ->
-                    for (i in 0 until arr.length()) {
-                        decodeJournalatorCharacterStatsJson(arr.optJSONObject(i))?.let { add(it) }
-                    }
-                }
-            }
-            JournalatorStatsSnapshot(
-                totalGrossSoldCopper = obj.optLong("totalGrossSoldCopper", 0L).coerceAtLeast(0L),
-                totalUnitsSold = obj.optLong("totalUnitsSold", 0L).coerceAtLeast(0L),
-                totalSpentCopper = obj.optLong("totalSpentCopper", 0L).coerceAtLeast(0L),
-                totalUnitsBought = obj.optLong("totalUnitsBought", 0L).coerceAtLeast(0L),
-                distinctTrackedItems = obj.optInt("distinctTrackedItems", 0).coerceAtLeast(0),
-                realmBuckets = buckets,
-                biggestSingleSale = decodeJournalatorMilestoneJson(obj.optJSONObject("biggestSingleSale")),
-                topVolumeStaple = decodeJournalatorMilestoneJson(obj.optJSONObject("topVolumeStaple")),
-                cleanSheetHighlight = decodeJournalatorMilestoneJson(obj.optJSONObject("cleanSheetHighlight")),
-                syncedAtMs = obj.optLong("syncedAtMs", 0L).coerceAtLeast(0L),
-                characterStats = characterStats,
-                unattributedItemCount = obj.optInt("unattributedItemCount", 0).coerceAtLeast(0)
-            )
-        }.getOrNull()
-    }
-
     private fun encodeMarketRadarPreferences(prefsModel: MarketRadarPreferences): String {
         val pinnedArr = JSONArray()
         prefsModel.pinnedItemIds.filter { it > 0 }.sorted().forEach { pinnedArr.put(it) }
@@ -2726,6 +2557,7 @@ class SharedPreferencesPersonalStore(
         private const val KEY_SAVED_ARMORY_PROFILE = "saved_armory_profile_json"
         private const val KEY_CLOUD_BACKUP_META = "cloud_backup_metadata_json"
         private const val KEY_LINKED_LUA_FILES = "linked_lua_files_json"
+    private const val KEY_LUA_RELINK_HINTS = "linked_lua_relink_hints_v1_json"
         private const val KEY_SYNDICATOR_SNAPSHOTS = "syndicator_snapshots_json"
         private const val KEY_JOURNALATOR_STATS_SNAPSHOT = "journalator_stats_snapshot_json"
         private const val KEY_ATTUNE_SNAPSHOT = "attune_snapshot_v1_json"
@@ -2877,7 +2709,8 @@ internal fun upsertLinkedLuaFilesList(
  */
 internal fun mergePersonalStateIdempotent(
     current: PersonalLocalState,
-    incoming: PersonalLocalState
+    incoming: PersonalLocalState,
+    presence: TransferPersonalPresence = TransferPersonalPresence()
 ): PersonalLocalState {
     // Roster order: incoming order takes precedence when present, preserving any extra local IDs after it
     val mergedOrder = (incoming.characterOrder + current.characterOrder)
@@ -2972,8 +2805,16 @@ internal fun mergePersonalStateIdempotent(
         if (cur == null) {
             mergedProfs[charId] = inc
         } else {
-            val profMap = (cur.professions + inc.professions).associateBy { it.name.lowercase() }.values.toList()
-            val mergedOwned = cur.ownedMaterials + inc.ownedMaterials
+            // Skill levels only ever go up: never let an older backup lower a trained skill.
+            val profMap = (cur.professions + inc.professions)
+                .groupBy { it.name.lowercase() }
+                .values
+                .map { group -> group.maxByOrNull { it.skillLevel }!! }
+            // Exact quantities: whichever side observed the bank/inventory more recently wins conflicts;
+            // ids known to only one side are always kept. Ties keep the local value (idempotent).
+            val incomingNewer = transferBankObservedAt(incoming, charId) > transferBankObservedAt(current, charId)
+            val mergedOwned = if (incomingNewer) cur.ownedMaterials + inc.ownedMaterials
+            else inc.ownedMaterials + cur.ownedMaterials
             mergedProfs[charId] = CharacterProfessionProfile(
                 characterId = charId,
                 professions = profMap,
@@ -3041,7 +2882,11 @@ internal fun mergePersonalStateIdempotent(
         }
         .filterValues { it > 0L }
     val mergedRadar = MarketRadarPreferences(
-        sensitivity = incoming.marketRadar.sensitivity,
+        sensitivity = if (presence.marketRadarSensitivity) {
+            incoming.marketRadar.sensitivity
+        } else {
+            current.marketRadar.sensitivity
+        },
         pinnedItemIds = mergedWatched.map { it.itemId }.toSet(),
         snoozedUntilByItemId = mergedSnoozes
     )
@@ -3064,11 +2909,27 @@ internal fun mergePersonalStateIdempotent(
         }
     }
 
+    // Addon snapshots restored from a transfer: keep whichever side is newer; ties keep local.
+    val mergedSyndicator = current.syndicatorSnapshots.toMutableMap()
+    incoming.syndicatorSnapshots.forEach { (key, inc) ->
+        val cur = mergedSyndicator[key]
+        if (cur == null || inc.syncedAtMs > cur.syncedAtMs) mergedSyndicator[key] = inc
+    }
+    val mergedJournalator = newerBy(current.journalatorStatsSnapshot, incoming.journalatorStatsSnapshot) { it.syncedAtMs }
+    val mergedAttuneSnapshot = newerBy(current.attuneSnapshot, incoming.attuneSnapshot) { it.syncedAtMs }
+    val mergedAttunePackage = newerBy(current.attunePackage, incoming.attunePackage) { it.importedAtMs }
+    val mergedPoisePackage = newerBy(current.poisePackage, incoming.poisePackage) { it.importedAtMs }
+    val mergedRelinkHints = (current.linkedLuaRelinkHints + incoming.linkedLuaRelinkHints)
+        .groupBy { it.displayName.lowercase() }
+        .values
+        .map { group -> group.maxByOrNull { it.lastSyncedAtMs ?: 0L }!! }
+        .sortedBy { it.displayName.lowercase() }
+
     // Guild planning notes: keep newer update per member key
     val mergedGuildNotes = current.guildMemberPlanningNotes.toMutableMap()
     incoming.guildMemberPlanningNotes.forEach { (key, inc) ->
         val cur = mergedGuildNotes[key]
-        if (cur == null || inc.updatedAtEpochMs >= cur.updatedAtEpochMs) {
+        if (cur == null || inc.updatedAtEpochMs > cur.updatedAtEpochMs) {
             mergedGuildNotes[key] = inc
         }
     }
@@ -3077,7 +2938,7 @@ internal fun mergePersonalStateIdempotent(
     val mergedGuildPairings = current.guildPairings.toMutableMap()
     incoming.guildPairings.forEach { (key, inc) ->
         val cur = mergedGuildPairings[key]
-        if (cur == null || inc.updatedAtEpochMs >= cur.updatedAtEpochMs) {
+        if (cur == null || inc.updatedAtEpochMs > cur.updatedAtEpochMs) {
             mergedGuildPairings[key] = inc
         }
     }
@@ -3095,6 +2956,7 @@ internal fun mergePersonalStateIdempotent(
         if (cur == null) {
             mergedBaselines[key] = inc
         } else {
+            val incomingBankNewer = (inc.lastBankObservedEpochMs ?: 0L) > (cur.lastBankObservedEpochMs ?: 0L)
             mergedBaselines[key] = cur.copy(
                 firstSeenEpochMs = minOf(cur.firstSeenEpochMs, inc.firstSeenEpochMs),
                 firstSeenLevel = minOf(cur.firstSeenLevel, inc.firstSeenLevel),
@@ -3103,7 +2965,11 @@ internal fun mergePersonalStateIdempotent(
                 lastObservedProfessionSkills = (cur.lastObservedProfessionSkills.keys + inc.lastObservedProfessionSkills.keys).associateWith { p ->
                     maxOf(cur.lastObservedProfessionSkills[p] ?: 0, inc.lastObservedProfessionSkills[p] ?: 0)
                 },
-                lastBankImportHash = inc.lastBankImportHash ?: cur.lastBankImportHash,
+                lastBankImportHash = if (incomingBankNewer || cur.lastBankImportHash == null) {
+                    inc.lastBankImportHash ?: cur.lastBankImportHash
+                } else {
+                    cur.lastBankImportHash
+                },
                 lastBankObservedEpochMs = maxOfNotNull(cur.lastBankObservedEpochMs, inc.lastBankObservedEpochMs)
             )
         }
@@ -3115,10 +2981,22 @@ internal fun mergePersonalStateIdempotent(
     val mergedVisitDays = (current.hearthVisitDays + incoming.hearthVisitDays).sorted().takeLast(60).toSet()
     val mergedGreetingHistory = mergeMaruGreetingMemory(current.maruGreetingHistory, incoming.maruGreetingHistory)
 
+    val mergedAppearance = AppearanceSettings(
+        useClassColor = if (presence.appearanceUseClassColor) incoming.appearance.useClassColor else current.appearance.useClassColor,
+        matchMaruClassLook = if (presence.appearanceMatchMaruClassLook) incoming.appearance.matchMaruClassLook else current.appearance.matchMaruClassLook,
+        darkTheme = if (presence.appearanceDarkTheme) incoming.appearance.darkTheme else current.appearance.darkTheme,
+        showResetTimers = if (presence.appearanceShowResetTimers) incoming.appearance.showResetTimers else current.appearance.showResetTimers,
+        fontChoice = if (presence.appearanceFontChoice) incoming.appearance.fontChoice else current.appearance.fontChoice
+    )
+
     return current.copy(
-        enchantReminders = incoming.enchantReminders,
-        ignoreRareTrinketsRingsRelicsForUpgradePrompts = incoming.ignoreRareTrinketsRingsRelicsForUpgradePrompts,
-        appearance = incoming.appearance,
+        enchantReminders = if (presence.enchantReminders) incoming.enchantReminders else current.enchantReminders,
+        ignoreRareTrinketsRingsRelicsForUpgradePrompts = if (presence.ignoreRareTrinketsRingsRelics) {
+            incoming.ignoreRareTrinketsRingsRelicsForUpgradePrompts
+        } else {
+            current.ignoreRareTrinketsRingsRelicsForUpgradePrompts
+        },
+        appearance = mergedAppearance,
         mainCharacterId = mergedMain,
         characterOrder = mergedOrder,
         playIntents = mergedPlayIntents,
@@ -3135,7 +3013,7 @@ internal fun mergePersonalStateIdempotent(
         sketchbookMemories = mergedSketchbook,
         hearthKeepsakes = mergedKeepsakes,
         acknowledgedArrivalKeys = mergedAcks,
-        lastSeenGuildEventKey = incoming.lastSeenGuildEventKey ?: current.lastSeenGuildEventKey,
+        lastSeenGuildEventKey = newerGuildEventKey(current.lastSeenGuildEventKey, incoming.lastSeenGuildEventKey),
         lastAppOpenEpochMs = mergedLastOpen,
         hearthVisitDays = mergedVisitDays,
         maruGreetingHistory = mergedGreetingHistory,
@@ -3150,7 +3028,189 @@ internal fun mergePersonalStateIdempotent(
         farmRunLogs = mergedLogs,
         levelingSelections = mergedLeveling,
         marketRadar = mergedRadar,
-        watchedItems = mergedWatched
+        watchedItems = mergedWatched,
+        syndicatorSnapshots = mergedSyndicator,
+        journalatorStatsSnapshot = mergedJournalator,
+        attuneSnapshot = mergedAttuneSnapshot,
+        attunePackage = mergedAttunePackage,
+        poisePackage = mergedPoisePackage,
+        poiseSelectionsByCharId = incoming.poiseSelectionsByCharId + current.poiseSelectionsByCharId,
+        linkedLuaRelinkHints = mergedRelinkHints
+    )
+}
+
+/** Most recent bank/inventory observation recorded for [characterId] across its Hearth baselines. */
+internal fun transferBankObservedAt(state: PersonalLocalState, characterId: String): Long =
+    state.characterHearthBaselines
+        .filter { (key, base) -> key == characterId || key.startsWith("$characterId|") || base.characterKey.startsWith("$characterId|") }
+        .values
+        .maxOfOrNull { it.lastBankObservedEpochMs ?: 0L }
+        ?: 0L
+
+/**
+ * Guild event keys look like `guildKey|newestObservedAtMs|signature`. The key with the newer
+ * timestamp is the later acknowledgement; restoring an older key must never make an already
+ * acknowledged event look new again. Unparseable keys keep the local value.
+ */
+internal fun newerGuildEventKey(current: String?, incoming: String?): String? {
+    if (incoming.isNullOrBlank()) return current
+    if (current.isNullOrBlank()) return incoming
+    if (current == incoming) return current
+    val curTs = guildEventKeyTimestamp(current)
+    val incTs = guildEventKeyTimestamp(incoming)
+    return if (curTs != null && incTs != null && incTs > curTs) incoming else current
+}
+
+private fun guildEventKeyTimestamp(key: String): Long? {
+    val parts = key.split('|')
+    // GuildLedger.latestGuildEventKey produces "${guildKey}|$newestObservedAt|$signature" where
+    // guildKey itself may contain '|' (e.g. "eu|slug"). Timestamp is always the second-to-last part.
+    parts.getOrNull(parts.size - 2)?.toLongOrNull()?.takeIf { it > 0L }?.let { return it }
+    return parts.firstNotNullOfOrNull { seg -> seg.toLongOrNull()?.takeIf { it >= 1_000_000_000_000L } }
+}
+
+private fun <T> newerBy(current: T?, incoming: T?, stamp: (T) -> Long): T? = when {
+    incoming == null -> current
+    current == null -> incoming
+    stamp(incoming) > stamp(current) -> incoming
+    else -> current
+}
+
+/**
+ * Rewrites character ID references across [state] when an incoming transfer matched an existing
+ * local character by natural key (region, ruleset, faction, name) under a different canonical ID.
+ * Prevents personal history, professions, baselines, and addon snapshots from being orphaned.
+ */
+internal fun remapPersonalStateCharacterIds(
+    state: PersonalLocalState,
+    idMap: Map<String, String>
+): PersonalLocalState {
+    val active = idMap.filter { (from, to) -> from.isNotBlank() && to.isNotBlank() && from != to }
+    if (active.isEmpty()) return state
+
+    fun remapId(id: String): String = active[id] ?: id
+    fun remapChar(c: ForeverCharacter): ForeverCharacter {
+        val nextId = remapId(c.id)
+        return if (nextId == c.id) c else c.copy(id = nextId)
+    }
+    fun remapPipeKey(key: String): String {
+        val parts = key.split('|')
+        if (parts.isEmpty()) return key
+        var changed = false
+        val remapped = parts.map { seg ->
+            val hit = active[seg]
+            if (hit != null) {
+                changed = true
+                hit
+            } else {
+                seg
+            }
+        }
+        return if (changed) remapped.joinToString("|") else key
+    }
+
+    val remappedIgnores = linkedMapOf<String, Set<Int>>()
+    state.ignoredFindItemIds.forEach { (id, set) ->
+        val k = remapId(id)
+        remappedIgnores[k] = remappedIgnores[k].orEmpty() + set
+    }
+    val remappedSkipped = linkedMapOf<String, Set<String>>()
+    state.skippedAttuneChainIds.forEach { (id, set) ->
+        val k = remapId(id)
+        remappedSkipped[k] = remappedSkipped[k].orEmpty() + set
+    }
+    val remappedLeveling = linkedMapOf<String, Set<String>>()
+    state.levelingSelections.forEach { (id, set) ->
+        val k = remapId(id)
+        remappedLeveling[k] = remappedLeveling[k].orEmpty() + set
+    }
+    val remappedPairings = linkedMapOf<String, GuildCharacterPairing>()
+    state.guildPairings.values.forEach { pairing ->
+        val nextId = remapId(pairing.activeCharacterId)
+        val updated = if (nextId == pairing.activeCharacterId) pairing else pairing.copy(activeCharacterId = nextId)
+        remappedPairings[GuildPlanning.pairingKey(updated.guildKey, updated.activeCharacterId)] = updated
+    }
+    val remappedCampfire = linkedMapOf<String, CampfireMemory>()
+    state.campfire.forEach { (key, mem) ->
+        remappedCampfire[remapPipeKey(key)] = mem.copy(
+            latest = remapChar(mem.latest),
+            previous = mem.previous?.let(::remapChar)
+        )
+    }
+    val remappedSyncs = linkedMapOf<String, CampfireSync>()
+    state.syncs.forEach { (key, sync) ->
+        remappedSyncs[remapPipeKey(key)] = sync.copy(
+            gear = sync.gear?.let(::remapChar),
+            previousGear = sync.previousGear?.let(::remapChar)
+        )
+    }
+    val remappedArmory = linkedMapOf<String, SavedArmoryProfileRecord>()
+    state.savedArmoryProfiles.forEach { (key, rec) ->
+        val nextRec = rec.copy(
+            characterId = rec.characterId?.let(::remapId),
+            cachedCharacter = rec.cachedCharacter?.let(::remapChar)
+        )
+        remappedArmory[remapId(key)] = nextRec
+    }
+    val remappedProfs = linkedMapOf<String, CharacterProfessionProfile>()
+    state.professionProfiles.forEach { (key, prof) ->
+        val nextId = remapId(prof.characterId.ifBlank { key })
+        remappedProfs[nextId] = prof.copy(characterId = nextId)
+    }
+    val remappedBaselines = linkedMapOf<String, CharacterHearthBaseline>()
+    state.characterHearthBaselines.forEach { (key, base) ->
+        val nextKey = remapPipeKey(base.characterKey.ifBlank { key })
+        remappedBaselines[nextKey] = base.copy(
+            characterKey = nextKey,
+            characterId = remapId(base.characterId)
+        )
+    }
+    val remappedKeepsakes = linkedMapOf<String, HearthKeepsakeRecord>()
+    state.hearthKeepsakes.forEach { (key, ks) ->
+        val nextId = remapPipeKey(ks.id.ifBlank { key })
+        remappedKeepsakes[nextId] = ks.copy(
+            id = nextId,
+            characterId = remapId(ks.characterId)
+        )
+    }
+    val remappedSyndicator = linkedMapOf<String, SyndicatorCharacterSnapshot>()
+    state.syndicatorSnapshots.forEach { (key, snap) ->
+        val nextId = remapId(snap.characterId.ifBlank { key })
+        remappedSyndicator[nextId] = snap.copy(characterId = nextId)
+    }
+
+    return state.copy(
+        mainCharacterId = state.mainCharacterId?.let(::remapId),
+        characterOrder = state.characterOrder.map(::remapId).distinct(),
+        playIntents = state.playIntents.mapKeys { (id, _) -> remapId(id) },
+        ignoredFindItemIds = remappedIgnores,
+        skippedAttuneChainIds = remappedSkipped,
+        levelingSelections = remappedLeveling,
+        guildPairings = remappedPairings,
+        campfire = remappedCampfire,
+        syncs = remappedSyncs,
+        savedArmoryProfiles = remappedArmory,
+        savedArmoryProfile = state.savedArmoryProfile?.let { rec ->
+            rec.copy(
+                characterId = rec.characterId?.let(::remapId),
+                cachedCharacter = rec.cachedCharacter?.let(::remapChar)
+            )
+        },
+        professionProfiles = remappedProfs,
+        pinnedPlans = state.pinnedPlans.map { plan -> plan.copy(characterId = plan.characterId?.let(::remapId)) },
+        farmRunLogs = state.farmRunLogs.map { log -> log.copy(characterId = remapId(log.characterId)) },
+        materialVerdictMemory = state.materialVerdictMemory.mapKeys { (key, _) -> remapPipeKey(key) },
+        characterHearthBaselines = remappedBaselines,
+        sketchbookMemories = state.sketchbookMemories.map { mem ->
+            mem.copy(
+                characterId = remapId(mem.characterId),
+                characterKey = remapPipeKey(mem.characterKey)
+            )
+        },
+        hearthKeepsakes = remappedKeepsakes,
+        acknowledgedArrivalKeys = state.acknowledgedArrivalKeys.mapTo(linkedSetOf(), ::remapPipeKey),
+        syndicatorSnapshots = remappedSyndicator,
+        poiseSelectionsByCharId = state.poiseSelectionsByCharId.mapKeys { (id, _) -> remapId(id) }
     )
 }
 
@@ -3354,7 +3414,7 @@ internal fun mergeMaterialVerdictObservations(
     return next
 }
 
-private fun encodeMaterialVerdictMemory(map: Map<String, MaterialVerdictObservation>): String {
+internal fun encodeMaterialVerdictMemory(map: Map<String, MaterialVerdictObservation>): String {
     val root = JSONObject()
     map.forEach { (key, obs) ->
         root.put(
@@ -3373,7 +3433,7 @@ private fun encodeMaterialVerdictMemory(map: Map<String, MaterialVerdictObservat
     return root.toString()
 }
 
-private fun decodeMaterialVerdictMemory(raw: String?): Map<String, MaterialVerdictObservation> {
+internal fun decodeMaterialVerdictMemory(raw: String?): Map<String, MaterialVerdictObservation> {
     if (raw.isNullOrBlank()) return emptyMap()
     return runCatching {
         val root = JSONObject(raw)

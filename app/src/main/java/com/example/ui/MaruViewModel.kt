@@ -267,7 +267,10 @@ class MaruViewModel(
         clockMillis = clockMillis,
         localState = localState,
         localActiveCharOverride = localActiveCharOverride,
-        uiStateProvider = { uiState.value }
+        uiStateProvider = { uiState.value },
+        onMarketHistoryImported = { region, ruleset, faction ->
+            goldController.refreshMarketHistoryWindow(region, ruleset, faction)
+        }
     )
 
     private fun observeHeroProfessionsAndBankInternal(
@@ -656,6 +659,7 @@ class MaruViewModel(
             phoneTransferStatus = backupUi.transferStatus,
             phoneTransferError = backupUi.transferError,
             linkedLuaFiles = personal.linkedLuaFiles,
+            unresolvedLuaRelinkHints = personal.unresolvedLuaRelinkHints(),
             activeSyndicatorSnapshot = activeChar?.id?.let { personal.syndicatorSnapshots[it] },
             journalatorStatsSnapshot = personal.journalatorStatsSnapshot,
             attuneSnapshot = personal.attuneSnapshot,
@@ -828,6 +832,7 @@ class MaruViewModel(
                 signedInGoogleUid = initialSignedInUid?.takeIf { it.isNotBlank() },
                 cloudBackupMetadata = personalStore.state.value.cloudBackup,
                 linkedLuaFiles = personalStore.state.value.linkedLuaFiles,
+                unresolvedLuaRelinkHints = personalStore.state.value.unresolvedLuaRelinkHints(),
                 journalatorStatsSnapshot = personalStore.state.value.journalatorStatsSnapshot,
                 attuneSnapshot = personalStore.state.value.attuneSnapshot,
                 attunePackage = personalStore.state.value.attunePackage,

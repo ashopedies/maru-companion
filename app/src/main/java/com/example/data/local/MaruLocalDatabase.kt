@@ -229,6 +229,45 @@ interface MaruLocalDao {
     @Query("SELECT COUNT(*) FROM market_latest_quotes")
     suspend fun countAllLatestQuotes(): Int
 
+    @Query(
+        "SELECT * FROM market_price_observations " +
+            "WHERE rowId > :afterRowId ORDER BY rowId ASC LIMIT :limit"
+    )
+    suspend fun getMarketObservationsPage(afterRowId: Long, limit: Int): List<MarketPriceObservationEntity>
+
+    @Query("SELECT * FROM market_latest_quotes ORDER BY marketKey ASC, priceMeasure ASC, itemId ASC")
+    suspend fun getAllLatestMarketQuotes(): List<MarketLatestQuoteEntity>
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertMarketObservationsReturningIds(entities: List<MarketPriceObservationEntity>): List<Long>
+
+    @Transaction
+    suspend fun mergeTransferredMarketHistoryTransaction(
+        observations: List<MarketPriceObservationEntity>,
+        latestQuotes: List<MarketLatestQuoteEntity>
+    ): Pair<Int, Int> {
+        var addedObs = 0
+        observations.chunked(500).forEach { chunk ->
+            val rowIds = insertMarketObservationsReturningIds(chunk)
+            addedObs += rowIds.count { it != -1L }
+        }
+        var upsertedLatest = 0
+        latestQuotes.forEach { incoming ->
+            val existing = getLatestMarketQuote(
+                marketKey = incoming.marketKey,
+                itemId = incoming.itemId,
+                priceMeasure = incoming.priceMeasure
+            )
+            // Only replace an existing latest quote when the incoming quote is strictly newer so
+            // repeated imports of the same backup produce 0 changes and newer local quotes survive.
+            if (existing == null || incoming.observedAtEpochMs > existing.observedAtEpochMs) {
+                upsertLatestMarketQuote(incoming)
+                upsertedLatest += 1
+            }
+        }
+        return addedObs to upsertedLatest
+    }
+
     @Transaction
     suspend fun recordMarketSnapshotTransaction(
         observations: List<MarketPriceObservationEntity>,

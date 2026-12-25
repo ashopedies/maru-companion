@@ -154,6 +154,7 @@ fun SettingsBottomSheet(
     guildSearchHasRun: Boolean = false,
     syncingGuildKey: String? = null,
     linkedLuaFiles: List<LinkedLuaFile> = emptyList(),
+    unresolvedLuaRelinkHints: List<com.example.data.LinkedLuaRelinkHint> = emptyList(),
     isSyncingLinkedLuaFiles: Boolean = false,
     linkedLuaSyncSummary: String? = null,
     onPickLinkedLuaFiles: (() -> Unit)? = null,
@@ -1775,7 +1776,7 @@ fun SettingsBottomSheet(
             HorizontalDivider(color = MaterialTheme.maruColors.cardBorder)
 
             // --- LUA SYNC FILES (MULTI-FILE SAVEDVARIABLES) ---
-            if (onPickLinkedLuaFiles != null || linkedLuaFiles.isNotEmpty()) {
+            if (onPickLinkedLuaFiles != null || linkedLuaFiles.isNotEmpty() || unresolvedLuaRelinkHints.isNotEmpty()) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -1798,7 +1799,8 @@ fun SettingsBottomSheet(
                     onLinkFiles = { onPickLinkedLuaFiles?.invoke() },
                     onSyncAllNow = { onSyncAllLinkedLuaFiles?.invoke() },
                     onRemoveFile = { uri -> onRemoveLinkedLuaFile?.invoke(uri) },
-                    testTagPrefix = "settings_linked_lua"
+                    testTagPrefix = "settings_linked_lua",
+                    relinkHints = unresolvedLuaRelinkHints
                 )
                 HorizontalDivider(color = MaterialTheme.maruColors.cardBorder)
             }
@@ -1833,7 +1835,7 @@ fun SettingsBottomSheet(
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Text(
-                        text = "Move your full workspace to another phone without signing in. Includes roster order, roles, ignored finds, followed guilds, and history.",
+                        text = "Move your full workspace to another phone without signing in. Includes characters, Maru's memories, guilds, addon snapshots (Attune, Poise, Syndicator, Journalator), price history, and settings.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

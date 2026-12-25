@@ -149,6 +149,7 @@ data class MaruUiState(
     val phoneTransferStatus: String? = null,
     val phoneTransferError: String? = null,
     val linkedLuaFiles: List<LinkedLuaFile> = emptyList(),
+    val unresolvedLuaRelinkHints: List<com.example.data.LinkedLuaRelinkHint> = emptyList(),
     val isSyncingLinkedLuaFiles: Boolean = false,
     val linkedLuaSyncSummary: String? = null,
     val activeSyndicatorSnapshot: SyndicatorCharacterSnapshot? = null,

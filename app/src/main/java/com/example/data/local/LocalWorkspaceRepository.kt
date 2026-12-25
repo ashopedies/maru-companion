@@ -4,6 +4,9 @@ import com.example.data.CloudMergeReport
 import com.example.data.CloudUserSnapshot
 import com.example.data.MaruRepository
 import com.example.data.MaruTransferBundle
+import com.example.data.TransferMarketHistory
+import com.example.data.TransferMarketLatestQuote
+import com.example.data.TransferMarketObservation
 import com.example.data.TransferWorkspaceMergeResult
 import com.example.domain.CharacterSourceType
 import com.example.domain.CharacterStats
@@ -222,9 +225,58 @@ class LocalWorkspaceRepository(
     }
 
     /**
+     * Exports all Room-persisted auction price observations and latest quotes for phone transfer,
+     * preserving original observation timestamps and market separation.
+     */
+    suspend fun exportMarketHistory(): TransferMarketHistory {
+        val observations = mutableListOf<TransferMarketObservation>()
+        var afterRowId = 0L
+        while (true) {
+            val page = dao.getMarketObservationsPage(afterRowId = afterRowId, limit = 2_000)
+            if (page.isEmpty()) break
+            page.forEach { row ->
+                if (row.itemId > 0 && row.observedAtEpochMs > 0L && row.unitPriceCopper > 0L && row.snapshotKey.isNotBlank()) {
+                    observations += TransferMarketObservation(
+                        marketKey = row.marketKey,
+                        itemId = row.itemId,
+                        priceMeasure = row.priceMeasure,
+                        observedAtEpochMs = row.observedAtEpochMs,
+                        snapshotKey = row.snapshotKey,
+                        unitPriceCopper = row.unitPriceCopper,
+                        listedQuantity = row.listedQuantity
+                    )
+                }
+            }
+            afterRowId = page.last().rowId
+            if (page.size < 2_000) break
+        }
+        val latestQuotes = dao.getAllLatestMarketQuotes()
+            .filter { it.itemId > 0 && it.observedAtEpochMs > 0L && it.unitPriceCopper > 0L && it.snapshotKey.isNotBlank() }
+            .map { q ->
+                TransferMarketLatestQuote(
+                    marketKey = q.marketKey,
+                    itemId = q.itemId,
+                    priceMeasure = q.priceMeasure,
+                    marketLabel = q.marketLabel,
+                    observedAtEpochMs = q.observedAtEpochMs,
+                    snapshotKey = q.snapshotKey,
+                    unitPriceCopper = q.unitPriceCopper,
+                    listedQuantity = q.listedQuantity
+                )
+            }
+        return TransferMarketHistory(
+            observations = observations,
+            latestQuotes = latestQuotes
+        )
+    }
+
+    /**
      * Strictly idempotent merge for account-free phone transfer bundles.
-     * - Deduplicates characters by canonical ID and by (region, ruleset, faction, lowercase name).
-     * - Preserves original timestamps so importing the exact same file twice changes zero rows.
+     * - Deduplicates characters by canonical ID or by (region, ruleset, faction, class, lowercase name),
+     *   never merging characters solely because they share a name.
+     * - Returns any incomingId -> localId remappings so personal state stays attached to the same hero.
+     * - Preserves original timestamps (characters, sim profiles, and market price history) so
+     *   importing the exact same file twice changes zero rows and never makes old prices look fresh.
      */
     suspend fun mergeTransferBundleIntoLocal(bundle: MaruTransferBundle): TransferWorkspaceMergeResult {
         var addedCharacters = 0
@@ -232,38 +284,14 @@ class LocalWorkspaceRepository(
         var addedSimProfiles = 0
         var updatedSimProfiles = 0
         var adoptedPreferences = false
+        val remappedCharacterIds = linkedMapOf<String, String>()
 
-        // 1. Preferences
-        bundle.preferences?.let { incPrefs ->
-            val incTs = incPrefs.updatedAtEpochMs.coerceAtLeast(1L)
-            val localPrefs = dao.getPreferences()
-            val shouldAdopt = localPrefs == null ||
-                localPrefs.updatedAtEpochMs == 0L ||
-                incTs > localPrefs.updatedAtEpochMs
-            if (shouldAdopt) {
-                val targetEntity = LocalPreferencesEntity(
-                    id = LocalPreferencesEntity.SINGLETON_ID,
-                    defaultRegion = WowRegion.fromCode(incPrefs.defaultRegion).code,
-                    defaultRuleset = WowRuleset.fromApiName(incPrefs.defaultRuleset).apiName,
-                    defaultFaction = WowFaction.fromRaw(incPrefs.defaultFaction).name,
-                    activeCharacterId = incPrefs.activeCharacterId ?: localPrefs?.activeCharacterId,
-                    updatedAtEpochMs = incTs
-                )
-                if (localPrefs != targetEntity) {
-                    dao.upsertPreferences(targetEntity)
-                    adoptedPreferences = true
-                }
-            } else if (localPrefs.activeCharacterId == null && !incPrefs.activeCharacterId.isNullOrBlank()) {
-                dao.upsertPreferences(localPrefs.copy(activeCharacterId = incPrefs.activeCharacterId))
-                adoptedPreferences = true
-            }
-        }
-
-        // 2. Characters: deduplicate by ID or (region, ruleset, faction, lowercase name)
+        // 1. Characters first so we know any incomingId -> resolvedLocalId remappings
         val existingChars = dao.getAllCharacters().toMutableList()
         bundle.characters.forEach { incChar ->
+            val rawIncomingId = incChar.id.trim()
             val safeId = sanitizeDocId(
-                incChar.id.ifBlank {
+                rawIncomingId.ifBlank {
                     "char_${incChar.region.code.lowercase()}_${incChar.name.lowercase()}"
                 }
             )
@@ -273,9 +301,16 @@ class LocalWorkspaceRepository(
                 local.region.equals(incChar.region.code, ignoreCase = true) &&
                     local.ruleset.equals(incChar.ruleset.apiName, ignoreCase = true) &&
                     local.faction.equals(incChar.faction.name, ignoreCase = true) &&
+                    local.wowClass.equals(incChar.wowClass.name, ignoreCase = true) &&
                     local.name.trim().equals(incChar.name.trim(), ignoreCase = true)
             }
             val resolvedId = byNaturalKey?.id ?: safeId
+            if (rawIncomingId.isNotBlank() && rawIncomingId != resolvedId) {
+                remappedCharacterIds[rawIncomingId] = resolvedId
+            }
+            if (safeId != resolvedId) {
+                remappedCharacterIds[safeId] = resolvedId
+            }
             val normalizedEntity = incChar.copy(
                 id = resolvedId,
                 name = incChar.name.trim().take(40).ifBlank { "Hero" },
@@ -297,14 +332,44 @@ class LocalWorkspaceRepository(
             }
         }
 
-        // 3. Sim profiles: deduplicate by canonical ID
+        // 2. Preferences (remapping activeCharacterId if its hero matched an existing local ID)
+        bundle.preferences?.let { incPrefs ->
+            val incTs = incPrefs.updatedAtEpochMs.coerceAtLeast(1L)
+            val mappedActiveId = incPrefs.activeCharacterId?.let { remappedCharacterIds[it] ?: it }
+            val localPrefs = dao.getPreferences()
+            val shouldAdopt = localPrefs == null ||
+                localPrefs.updatedAtEpochMs == 0L ||
+                incTs > localPrefs.updatedAtEpochMs
+            if (shouldAdopt) {
+                val targetEntity = LocalPreferencesEntity(
+                    id = LocalPreferencesEntity.SINGLETON_ID,
+                    defaultRegion = WowRegion.fromCode(incPrefs.defaultRegion).code,
+                    defaultRuleset = WowRuleset.fromApiName(incPrefs.defaultRuleset).apiName,
+                    defaultFaction = WowFaction.fromRaw(incPrefs.defaultFaction).name,
+                    activeCharacterId = mappedActiveId ?: localPrefs?.activeCharacterId,
+                    updatedAtEpochMs = incTs
+                )
+                if (localPrefs != targetEntity) {
+                    dao.upsertPreferences(targetEntity)
+                    adoptedPreferences = true
+                }
+            } else if (localPrefs.activeCharacterId == null && !mappedActiveId.isNullOrBlank()) {
+                dao.upsertPreferences(localPrefs.copy(activeCharacterId = mappedActiveId))
+                adoptedPreferences = true
+            }
+        }
+
+        // 3. Sim profiles: deduplicate by canonical ID, remapping characterId if needed
         bundle.simProfiles.forEach { incSim ->
             val safeId = sanitizeDocId(incSim.id.ifBlank { return@forEach })
             val incTs = (incSim.updatedAt?.toDate()?.time ?: 1L).coerceAtLeast(1L)
             val local = dao.getSimProfileById(safeId)
+            val mappedCharId = remappedCharacterIds[incSim.characterId]
+                ?: remappedCharacterIds[sanitizeDocId(incSim.characterId)]
+                ?: sanitizeDocId(incSim.characterId)
             val entity = LocalSimProfileEntity(
                 id = safeId,
-                characterId = sanitizeDocId(incSim.characterId),
+                characterId = mappedCharId,
                 label = incSim.label.trim().take(60).ifBlank { "Saved Sim" },
                 fightStyle = FightStyle.fromRaw(incSim.fightStyle).name,
                 fightDurationSec = incSim.fightDurationSec.toInt().coerceIn(30, 900),
@@ -323,12 +388,67 @@ class LocalWorkspaceRepository(
             }
         }
 
+        // 4. Market price history: atomic, idempotent, preserves original timestamps & market isolation
+        var addedMarketObservations = 0
+        var upsertedMarketLatestQuotes = 0
+        if (!bundle.marketHistory.isEmpty) {
+            val maxAllowedTs = maxOf(clockMillis(), bundle.exportedAtEpochMs) + 5L * 60L * 1000L
+            val obsEntities = bundle.marketHistory.observations.mapNotNull { obs ->
+                if (obs.itemId <= 0 || obs.unitPriceCopper <= 0L || obs.observedAtEpochMs <= 0L ||
+                    obs.observedAtEpochMs > maxAllowedTs ||
+                    obs.marketKey.isBlank() || obs.priceMeasure.isBlank() || obs.snapshotKey.isBlank()
+                ) {
+                    null
+                } else {
+                    MarketPriceObservationEntity(
+                        marketKey = obs.marketKey,
+                        itemId = obs.itemId,
+                        priceMeasure = obs.priceMeasure,
+                        observedAtEpochMs = obs.observedAtEpochMs,
+                        snapshotKey = obs.snapshotKey,
+                        unitPriceCopper = obs.unitPriceCopper,
+                        listedQuantity = obs.listedQuantity
+                    )
+                }
+            }
+            val latestEntities = bundle.marketHistory.latestQuotes.mapNotNull { q ->
+                if (q.itemId <= 0 || q.unitPriceCopper <= 0L || q.observedAtEpochMs <= 0L ||
+                    q.observedAtEpochMs > maxAllowedTs ||
+                    q.marketKey.isBlank() || q.priceMeasure.isBlank() || q.snapshotKey.isBlank()
+                ) {
+                    null
+                } else {
+                    MarketLatestQuoteEntity(
+                        marketKey = q.marketKey,
+                        itemId = q.itemId,
+                        priceMeasure = q.priceMeasure,
+                        marketLabel = q.marketLabel.ifBlank { q.marketKey },
+                        observedAtEpochMs = q.observedAtEpochMs,
+                        snapshotKey = q.snapshotKey,
+                        unitPriceCopper = q.unitPriceCopper,
+                        listedQuantity = q.listedQuantity
+                    )
+                }
+            }
+            if (obsEntities.isNotEmpty() || latestEntities.isNotEmpty()) {
+                val (addedObs, upsertedLatest) = dao.mergeTransferredMarketHistoryTransaction(
+                    observations = obsEntities,
+                    latestQuotes = latestEntities
+                )
+                addedMarketObservations = addedObs
+                upsertedMarketLatestQuotes = upsertedLatest
+            }
+        }
+
         return TransferWorkspaceMergeResult(
             addedCharacters = addedCharacters,
             updatedCharacters = updatedCharacters,
             addedSimProfiles = addedSimProfiles,
             updatedSimProfiles = updatedSimProfiles,
-            adoptedPreferences = adoptedPreferences
+            adoptedPreferences = adoptedPreferences,
+            addedMarketObservations = addedMarketObservations,
+            upsertedMarketLatestQuotes = upsertedMarketLatestQuotes,
+            remappedCharacterIds = remappedCharacterIds
         )
     }
 

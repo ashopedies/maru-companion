@@ -38,13 +38,52 @@ data class TransferPreferences(
     val updatedAtEpochMs: Long
 )
 
+data class TransferMarketObservation(
+    val marketKey: String,
+    val itemId: Int,
+    val priceMeasure: String,
+    val observedAtEpochMs: Long,
+    val snapshotKey: String,
+    val unitPriceCopper: Long,
+    val listedQuantity: Int? = null
+)
+
+data class TransferMarketLatestQuote(
+    val marketKey: String,
+    val itemId: Int,
+    val priceMeasure: String,
+    val marketLabel: String,
+    val observedAtEpochMs: Long,
+    val snapshotKey: String,
+    val unitPriceCopper: Long,
+    val listedQuantity: Int? = null
+)
+
+data class TransferMarketHistory(
+    val observations: List<TransferMarketObservation> = emptyList(),
+    val latestQuotes: List<TransferMarketLatestQuote> = emptyList()
+) {
+    val isEmpty: Boolean
+        get() = observations.isEmpty() && latestQuotes.isEmpty()
+
+    /** Distinct UTC calendar days covered by historical observations, for transfer feedback. */
+    fun distinctDayCount(): Int = observations
+        .asSequence()
+        .filter { it.observedAtEpochMs > 0L }
+        .map { it.observedAtEpochMs / 86_400_000L }
+        .distinct()
+        .count()
+}
+
 data class MaruTransferBundle(
     val schemaVersion: Int = PhoneTransferCodec.CURRENT_SCHEMA_VERSION,
     val exportedAtEpochMs: Long,
     val preferences: TransferPreferences?,
     val characters: List<ForeverCharacter>,
     val simProfiles: List<SimProfileDoc>,
-    val personalState: PersonalLocalState
+    val personalState: PersonalLocalState,
+    val marketHistory: TransferMarketHistory = TransferMarketHistory(),
+    val personalPresence: TransferPersonalPresence = TransferPersonalPresence()
 )
 
 data class TransferWorkspaceMergeResult(
@@ -52,25 +91,34 @@ data class TransferWorkspaceMergeResult(
     val updatedCharacters: Int = 0,
     val addedSimProfiles: Int = 0,
     val updatedSimProfiles: Int = 0,
-    val adoptedPreferences: Boolean = false
+    val adoptedPreferences: Boolean = false,
+    val addedMarketObservations: Int = 0,
+    val upsertedMarketLatestQuotes: Int = 0,
+    val remappedCharacterIds: Map<String, String> = emptyMap()
 ) {
     val totalChanged: Int
         get() = addedCharacters + updatedCharacters + addedSimProfiles + updatedSimProfiles +
-            if (adoptedPreferences) 1 else 0
+            (if (adoptedPreferences) 1 else 0) + addedMarketObservations + upsertedMarketLatestQuotes
 }
 
 /**
  * Account-free, offline-safe JSON codec for moving a full Maru workspace between phones
  * via Android's system file picker (SAF).
  *
- * Includes roster order, main selection, per-character roles, per-character ignores,
- * followed guilds (with baselines & history), Campfire history & sync records,
- * saved Armory profiles, professions, pins, sim profiles, and appearance settings.
+ * Schema history (strictly backward-compatible on decode):
+ * - v1: Core workspace, characters, sim profiles, guilds, Campfire/Hearth history, professions, appearance.
+ * - v2: Unified watched items, Market Radar preferences, Hearth keepsakes, Sketchbook memories, greeting history.
+ * - v3: Complete addon snapshot/package transfer (Attune snapshot + parsed definition package,
+ *       Poise package + per-character selections, Syndicator, Journalator), material verdict history,
+ *       device-free SavedVariables relink hints (never URIs), and compact Room auction price history.
+ *
+ * Never exports credentials, Google/Firebase UIDs, Android SAF URIs, filesystem paths, raw Lua,
+ * raw addon ZIPs, or regenerable network/item caches.
  */
 object PhoneTransferCodec {
     const val FORMAT_ID = "maru_phone_transfer"
-    const val CURRENT_SCHEMA_VERSION = 2
-    const val MAX_IMPORT_BYTES = 10 * 1024 * 1024 // 10 MB safety cap
+    const val CURRENT_SCHEMA_VERSION = 3
+    const val MAX_IMPORT_BYTES = 32 * 1024 * 1024 // 32 MB safety cap
 
     fun suggestedFileName(nowEpochMs: Long = System.currentTimeMillis()): String {
         val fmt = SimpleDateFormat("yyyyMMdd-HHmm", Locale.US).apply {
@@ -88,13 +136,23 @@ object PhoneTransferCodec {
             .put("characters", JSONArray().apply { bundle.characters.forEach { put(encodeCharacter(it)) } })
             .put("simProfiles", JSONArray().apply { bundle.simProfiles.forEach { put(encodeSimProfile(it)) } })
             .put("personalState", encodePersonalState(bundle.personalState))
-        return root.toString(2)
+        if (!bundle.marketHistory.isEmpty) {
+            root.put("marketHistory", encodeMarketHistory(bundle.marketHistory))
+        }
+        val encoded = root.toString()
+        val byteCount = encoded.toByteArray(Charsets.UTF_8).size
+        require(byteCount <= MAX_IMPORT_BYTES) {
+            "Transfer backup is too large (${byteCount / (1024 * 1024)} MB, limit ${MAX_IMPORT_BYTES / (1024 * 1024)} MB)."
+        }
+        return encoded
     }
 
     fun decodeBundle(rawJson: String): Result<MaruTransferBundle> = runCatching {
         val trimmed = rawJson.trim()
         require(trimmed.isNotBlank()) { "Transfer file is empty." }
-        require(trimmed.length <= MAX_IMPORT_BYTES) { "Transfer file is too large to import safely." }
+        require(trimmed.toByteArray(Charsets.UTF_8).size <= MAX_IMPORT_BYTES) {
+            "Transfer file is too large to import safely."
+        }
 
         val root = try {
             JSONObject(trimmed)
@@ -111,7 +169,7 @@ object PhoneTransferCodec {
             "Unsupported Maru transfer version ($schemaVersion). Update Maru before restoring."
         }
 
-        val exportedAt = root.optLong("exportedAtEpochMs", 0L)
+        val exportedAt = root.optLong("exportedAtEpochMs", 0L).coerceAtLeast(0L)
         val prefs = root.optJSONObject("preferences")?.let(::decodePreferences)
 
         val characters = mutableListOf<ForeverCharacter>()
@@ -129,7 +187,22 @@ object PhoneTransferCodec {
         }
 
         // Legacy "watchlist" arrays in older v1/v2 backup payloads are intentionally ignored.
-        val personal = root.optJSONObject("personalState")?.let(::decodePersonalState) ?: PersonalLocalState()
+        val personalObj = root.optJSONObject("personalState")
+        val (personal, presence) = if (personalObj != null) {
+            decodePersonalStateWithPresence(personalObj)
+        } else {
+            PersonalLocalState() to TransferPersonalPresence(
+                enchantReminders = false,
+                ignoreRareTrinketsRingsRelics = false,
+                appearanceUseClassColor = false,
+                appearanceMatchMaruClassLook = false,
+                appearanceDarkTheme = false,
+                appearanceShowResetTimers = false,
+                appearanceFontChoice = false,
+                marketRadarSensitivity = false
+            )
+        }
+        val marketHistory = decodeMarketHistory(root.optJSONObject("marketHistory"))
 
         MaruTransferBundle(
             schemaVersion = schemaVersion,
@@ -137,7 +210,9 @@ object PhoneTransferCodec {
             preferences = prefs,
             characters = characters,
             simProfiles = simProfiles,
-            personalState = personal
+            personalState = personal,
+            marketHistory = marketHistory,
+            personalPresence = presence
         )
     }
 
@@ -356,6 +431,8 @@ object PhoneTransferCodec {
             .put("pinnedItemIds", JSONArray(state.marketRadar.pinnedItemIds.sorted()))
             .put("snoozedUntilByItemId", snoozesObj)
 
+        val relinkHints = state.luaRelinkHintsForExport()
+
         return JSONObject()
             .put("enchantReminders", state.enchantReminders)
             .put(
@@ -389,9 +466,35 @@ object PhoneTransferCodec {
             .put("lastAppOpenEpochMs", state.lastAppOpenEpochMs ?: JSONObject.NULL)
             .put("hearthVisitDays", JSONArray(state.hearthVisitDays.sorted()))
             .put("maruGreetingHistory", encodeMaruGreetingMemoryJson(state.maruGreetingHistory))
+            .apply {
+                if (state.materialVerdictMemory.isNotEmpty()) {
+                    put("materialVerdictMemory", JSONObject(encodeMaterialVerdictMemory(state.materialVerdictMemory)))
+                }
+                if (state.syndicatorSnapshots.isNotEmpty()) {
+                    put("syndicatorSnapshots", JSONObject(encodeSyndicatorSnapshotsJson(state.syndicatorSnapshots)))
+                }
+                state.journalatorStatsSnapshot?.let {
+                    put("journalatorStatsSnapshot", JSONObject(encodeJournalatorStatsSnapshotJson(it)))
+                }
+                state.attuneSnapshot?.let {
+                    put("attuneSnapshot", JSONObject(encodeAttuneSnapshotJson(it)))
+                }
+                state.attunePackage?.let {
+                    put("attunePackage", JSONObject(encodeAttunePackageJson(it)))
+                }
+                state.poisePackage?.let {
+                    put("poisePackage", JSONObject(encodePoisePackageJson(it)))
+                }
+                if (state.poiseSelectionsByCharId.isNotEmpty()) {
+                    put("poiseSelectionsByCharId", JSONObject(encodePoiseSelectionsJson(state.poiseSelectionsByCharId)))
+                }
+                if (relinkHints.isNotEmpty()) {
+                    put("linkedLuaRelinkHints", JSONArray(encodeLuaRelinkHintsJson(relinkHints)))
+                }
+            }
     }
 
-    private fun decodePersonalState(obj: JSONObject): PersonalLocalState {
+    private fun decodePersonalStateWithPresence(obj: JSONObject): Pair<PersonalLocalState, TransferPersonalPresence> {
         val appObj = obj.optJSONObject("appearance")
         val appearance = AppearanceSettings(
             useClassColor = appObj?.optBoolean("useClassColor", false) ?: false,
@@ -399,6 +502,18 @@ object PhoneTransferCodec {
             darkTheme = appObj?.optBoolean("darkTheme", true) ?: true,
             showResetTimers = appObj?.optBoolean("showResetTimers", true) ?: true,
             fontChoice = com.example.domain.MaruFontChoice.fromStorageKey(appObj?.let { optNullableString(it, "fontChoice") })
+        )
+        val radarObj = obj.optJSONObject("marketRadar")
+        val presence = TransferPersonalPresence(
+            enchantReminders = obj.has("enchantReminders") && !obj.isNull("enchantReminders"),
+            ignoreRareTrinketsRingsRelics = obj.has("ignoreRareTrinketsRingsRelicsForUpgradePrompts") &&
+                !obj.isNull("ignoreRareTrinketsRingsRelicsForUpgradePrompts"),
+            appearanceUseClassColor = appObj != null && appObj.has("useClassColor") && !appObj.isNull("useClassColor"),
+            appearanceMatchMaruClassLook = appObj != null && appObj.has("matchMaruClassLook") && !appObj.isNull("matchMaruClassLook"),
+            appearanceDarkTheme = appObj != null && appObj.has("darkTheme") && !appObj.isNull("darkTheme"),
+            appearanceShowResetTimers = appObj != null && appObj.has("showResetTimers") && !appObj.isNull("showResetTimers"),
+            appearanceFontChoice = appObj != null && appObj.has("fontChoice") && !appObj.isNull("fontChoice"),
+            marketRadarSensitivity = radarObj != null && radarObj.has("sensitivity") && !radarObj.isNull("sensitivity")
         )
 
         val order = mutableListOf<String>()
@@ -691,7 +806,26 @@ object PhoneTransferCodec {
         }
         val resolvedRadar = decodedRadar.copy(pinnedItemIds = resolvedWatched.map { it.itemId }.toSet())
 
-        return PersonalLocalState(
+        val materialVerdictMemory = obj.optJSONObject("materialVerdictMemory")
+            ?.let { decodeMaterialVerdictMemory(it.toString()) }
+            .orEmpty()
+        val syndicatorSnapshots = obj.optJSONObject("syndicatorSnapshots")
+            ?.let { decodeSyndicatorSnapshotsJson(it.toString()) }
+            .orEmpty()
+        val journalatorStatsSnapshot = obj.optJSONObject("journalatorStatsSnapshot")
+            ?.let { decodeJournalatorStatsSnapshotJson(it.toString()) }
+        val attuneSnapshot = obj.optJSONObject("attuneSnapshot")
+            ?.let { decodeAttuneSnapshotJson(it.toString()) }
+        val attunePackage = obj.optJSONObject("attunePackage")
+            ?.let { decodeAttunePackageJson(it.toString()) }
+        val poisePackage = obj.optJSONObject("poisePackage")
+            ?.let { decodePoisePackageJson(it.toString()) }
+        val poiseSelections = obj.optJSONObject("poiseSelectionsByCharId")
+            ?.let { decodePoiseSelectionsJson(it.toString()) }
+            .orEmpty()
+        val relinkHints = decodeLuaRelinkHintsArray(obj.optJSONArray("linkedLuaRelinkHints"))
+
+        val state = PersonalLocalState(
             enchantReminders = obj.optBoolean("enchantReminders", true),
             ignoreRareTrinketsRingsRelicsForUpgradePrompts = obj.optBoolean(
                 "ignoreRareTrinketsRingsRelicsForUpgradePrompts",
@@ -708,6 +842,7 @@ object PhoneTransferCodec {
             guildMemberPlanningNotes = guildNotes,
             guildPairings = guildPairings,
             cachedGuildMemberProfiles = cachedGuildProfiles,
+            materialVerdictMemory = materialVerdictMemory,
             characterHearthBaselines = baselines,
             sketchbookMemories = sketchbook,
             hearthKeepsakes = keepsakes,
@@ -724,7 +859,187 @@ object PhoneTransferCodec {
             pinnedPlans = pins,
             farmRunLogs = logs,
             marketRadar = resolvedRadar,
-            watchedItems = resolvedWatched
+            watchedItems = resolvedWatched,
+            syndicatorSnapshots = syndicatorSnapshots,
+            journalatorStatsSnapshot = journalatorStatsSnapshot,
+            attuneSnapshot = attuneSnapshot,
+            attunePackage = attunePackage,
+            poisePackage = poisePackage,
+            poiseSelectionsByCharId = poiseSelections,
+            linkedLuaRelinkHints = relinkHints
+        )
+        return state to presence
+    }
+
+    private fun encodeMarketHistory(history: TransferMarketHistory): JSONObject {
+        val seriesArr = JSONArray()
+        history.observations
+            .groupBy { it.marketKey to it.priceMeasure }
+            .forEach { (groupKey, rows) ->
+                val (marketKey, priceMeasure) = groupKey
+                if (marketKey.isBlank() || priceMeasure.isBlank()) return@forEach
+                val snapIndex = LinkedHashMap<String, Int>()
+                val snapsArr = JSONArray()
+                val byItem = JSONObject()
+                rows.groupBy { it.itemId }
+                    .toSortedMap()
+                    .forEach { (itemId, itemRows) ->
+                        if (itemId <= 0) return@forEach
+                        val itemArr = JSONArray()
+                        itemRows.sortedBy { it.observedAtEpochMs }.forEach { row ->
+                            if (row.observedAtEpochMs <= 0L || row.unitPriceCopper <= 0L || row.snapshotKey.isBlank()) {
+                                return@forEach
+                            }
+                            val sIdx = snapIndex.getOrPut(row.snapshotKey) {
+                                snapsArr.put(row.snapshotKey)
+                                snapIndex.size
+                            }
+                            itemArr.put(
+                                JSONArray()
+                                    .put(row.observedAtEpochMs)
+                                    .put(sIdx)
+                                    .put(row.unitPriceCopper)
+                                    .put(row.listedQuantity ?: -1)
+                            )
+                        }
+                        if (itemArr.length() > 0) {
+                            byItem.put(itemId.toString(), itemArr)
+                        }
+                    }
+                if (byItem.length() > 0) {
+                    seriesArr.put(
+                        JSONObject()
+                            .put("m", marketKey)
+                            .put("p", priceMeasure)
+                            .put("s", snapsArr)
+                            .put("o", byItem)
+                    )
+                }
+            }
+
+        val latestArr = JSONArray()
+        history.latestQuotes
+            .groupBy { Triple(it.marketKey, it.priceMeasure, it.marketLabel) }
+            .forEach { (groupKey, quotes) ->
+                val (marketKey, priceMeasure, marketLabel) = groupKey
+                if (marketKey.isBlank() || priceMeasure.isBlank()) return@forEach
+                val snapIndex = LinkedHashMap<String, Int>()
+                val snapsArr = JSONArray()
+                val quotesArr = JSONArray()
+                quotes.sortedBy { it.itemId }.forEach { q ->
+                    if (q.itemId <= 0 || q.observedAtEpochMs <= 0L || q.unitPriceCopper <= 0L || q.snapshotKey.isBlank()) {
+                        return@forEach
+                    }
+                    val sIdx = snapIndex.getOrPut(q.snapshotKey) {
+                        snapsArr.put(q.snapshotKey)
+                        snapIndex.size
+                    }
+                    quotesArr.put(
+                        JSONArray()
+                            .put(q.itemId)
+                            .put(q.observedAtEpochMs)
+                            .put(sIdx)
+                            .put(q.unitPriceCopper)
+                            .put(q.listedQuantity ?: -1)
+                    )
+                }
+                if (quotesArr.length() > 0) {
+                    latestArr.put(
+                        JSONObject()
+                            .put("m", marketKey)
+                            .put("l", marketLabel)
+                            .put("p", priceMeasure)
+                            .put("s", snapsArr)
+                            .put("q", quotesArr)
+                    )
+                }
+            }
+
+        return JSONObject()
+            .put("series", seriesArr)
+            .put("latest", latestArr)
+    }
+
+    private fun decodeMarketHistory(obj: JSONObject?): TransferMarketHistory {
+        if (obj == null) return TransferMarketHistory()
+        val observations = mutableListOf<TransferMarketObservation>()
+        obj.optJSONArray("series")?.let { seriesArr ->
+            for (i in 0 until seriesArr.length()) {
+                val sObj = seriesArr.optJSONObject(i) ?: continue
+                val marketKey = sObj.optString("m").trim().takeIf { it.isNotEmpty() } ?: continue
+                val priceMeasure = sObj.optString("p").trim().takeIf { it.isNotEmpty() } ?: continue
+                val snapsArr = sObj.optJSONArray("s") ?: continue
+                val snaps = ArrayList<String>(snapsArr.length())
+                for (j in 0 until snapsArr.length()) {
+                    snaps += snapsArr.optString(j).trim()
+                }
+                val byItem = sObj.optJSONObject("o") ?: continue
+                byItem.keys().forEach { itemKey ->
+                    val itemId = itemKey.toIntOrNull()?.takeIf { it > 0 } ?: return@forEach
+                    val points = byItem.optJSONArray(itemKey) ?: return@forEach
+                    for (k in 0 until points.length()) {
+                        val pt = points.optJSONArray(k) ?: continue
+                        if (pt.length() < 3) continue
+                        val observedAt = pt.optLong(0, 0L)
+                        val snapIdx = pt.optInt(1, -1)
+                        val price = pt.optLong(2, 0L)
+                        val qtyRaw = if (pt.length() >= 4 && !pt.isNull(3)) pt.optInt(3, -1) else -1
+                        val snapKey = snaps.getOrNull(snapIdx)?.takeIf { it.isNotEmpty() } ?: continue
+                        if (observedAt <= 0L || price <= 0L) continue
+                        observations += TransferMarketObservation(
+                            marketKey = marketKey,
+                            itemId = itemId,
+                            priceMeasure = priceMeasure,
+                            observedAtEpochMs = observedAt,
+                            snapshotKey = snapKey,
+                            unitPriceCopper = price,
+                            listedQuantity = qtyRaw.takeIf { it >= 0 }
+                        )
+                    }
+                }
+            }
+        }
+
+        val latestQuotes = mutableListOf<TransferMarketLatestQuote>()
+        obj.optJSONArray("latest")?.let { latestArr ->
+            for (i in 0 until latestArr.length()) {
+                val lObj = latestArr.optJSONObject(i) ?: continue
+                val marketKey = lObj.optString("m").trim().takeIf { it.isNotEmpty() } ?: continue
+                val marketLabel = lObj.optString("l").trim().ifEmpty { marketKey }
+                val priceMeasure = lObj.optString("p").trim().takeIf { it.isNotEmpty() } ?: continue
+                val snapsArr = lObj.optJSONArray("s") ?: continue
+                val snaps = ArrayList<String>(snapsArr.length())
+                for (j in 0 until snapsArr.length()) {
+                    snaps += snapsArr.optString(j).trim()
+                }
+                val quotesArr = lObj.optJSONArray("q") ?: continue
+                for (k in 0 until quotesArr.length()) {
+                    val q = quotesArr.optJSONArray(k) ?: continue
+                    if (q.length() < 4) continue
+                    val itemId = q.optInt(0, 0)
+                    val observedAt = q.optLong(1, 0L)
+                    val snapIdx = q.optInt(2, -1)
+                    val price = q.optLong(3, 0L)
+                    val qtyRaw = if (q.length() >= 5 && !q.isNull(4)) q.optInt(4, -1) else -1
+                    val snapKey = snaps.getOrNull(snapIdx)?.takeIf { it.isNotEmpty() } ?: continue
+                    if (itemId <= 0 || observedAt <= 0L || price <= 0L) continue
+                    latestQuotes += TransferMarketLatestQuote(
+                        marketKey = marketKey,
+                        itemId = itemId,
+                        priceMeasure = priceMeasure,
+                        marketLabel = marketLabel,
+                        observedAtEpochMs = observedAt,
+                        snapshotKey = snapKey,
+                        unitPriceCopper = price,
+                        listedQuantity = qtyRaw.takeIf { it >= 0 }
+                    )
+                }
+            }
+        }
+
+        return TransferMarketHistory(
+            observations = observations,
+            latestQuotes = latestQuotes
         )
     }
 

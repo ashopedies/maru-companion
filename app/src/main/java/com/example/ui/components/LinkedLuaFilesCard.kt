@@ -54,7 +54,8 @@ fun LinkedLuaFilesCard(
     onRemoveFile: (String) -> Unit,
     modifier: Modifier = Modifier,
     nowMs: Long = System.currentTimeMillis(),
-    testTagPrefix: String = "linked_lua"
+    testTagPrefix: String = "linked_lua",
+    relinkHints: List<com.example.data.LinkedLuaRelinkHint> = emptyList()
 ) {
     Surface(
         shape = RoundedCornerShape(14.dp),
@@ -76,6 +77,18 @@ fun LinkedLuaFilesCard(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.testTag("${testTagPrefix}_helper_note")
             )
+
+            if (relinkHints.isNotEmpty()) {
+                val names = relinkHints.map { it.displayName }.distinct().take(4)
+                val extra = (relinkHints.size - names.size).coerceAtLeast(0)
+                val listText = names.joinToString(", ") + if (extra > 0) " (+$extra more)" else ""
+                Text(
+                    text = "Imported snapshots were restored, but ${relinkHints.size} source file${if (relinkHints.size == 1) "" else "s"} need${if (relinkHints.size == 1) "s" else ""} reconnecting on this phone: $listText. Your restored data stays intact.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.maruColors.volatilityAmber,
+                    modifier = Modifier.testTag("${testTagPrefix}_relink_banner")
+                )
+            }
 
             Row(
                 modifier = Modifier.fillMaxWidth(),

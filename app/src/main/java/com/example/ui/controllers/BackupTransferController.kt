@@ -8,6 +8,7 @@ import com.example.data.PhoneTransferCodec
 import com.example.data.TransferPreferences
 import com.example.data.TransferWorkspaceMergeResult
 import com.example.data.local.LocalWorkspaceRepository
+import com.example.data.remapPersonalStateCharacterIds
 import com.example.domain.WowFaction
 import com.example.domain.WowRegion
 import com.example.domain.WowRuleset
@@ -26,7 +27,8 @@ internal class BackupTransferController(
     private val clockMillis: () -> Long,
     private val localState: MutableStateFlow<LocalWorkspaceState>,
     private val localActiveCharOverride: MutableStateFlow<String?>,
-    private val uiStateProvider: () -> MaruUiState
+    private val uiStateProvider: () -> MaruUiState,
+    private val onMarketHistoryImported: (suspend (WowRegion, WowRuleset, WowFaction) -> Unit)? = null
 ) {
     val cloudBackupUiFlow = MutableStateFlow(
         CloudBackupUiState(signedInGoogleUid = initialSignedInUid?.takeIf { it.isNotBlank() })
@@ -148,6 +150,7 @@ internal class BackupTransferController(
         val personal = personalStore.state.value
         val bundle = if (repository is LocalWorkspaceRepository) {
             val snap = repository.exportLocalSnapshot()
+            val marketHistory = repository.exportMarketHistory()
             val tPrefs = snap.preferences?.let {
                 TransferPreferences(
                     defaultRegion = it.defaultRegion,
@@ -163,7 +166,8 @@ internal class BackupTransferController(
                 preferences = tPrefs,
                 characters = snap.characters,
                 simProfiles = snap.simProfiles,
-                personalState = personal
+                personalState = personal,
+                marketHistory = marketHistory
             )
         } else {
             val current = uiStateProvider()
@@ -274,29 +278,78 @@ internal class BackupTransferController(
                 )
             }
 
-            // Strictly idempotent personal state merge — never triggers CampfireMemory.observe()
+            // Strictly idempotent personal state merge — remap character IDs if a hero matched an
+            // existing local record under a different ID, and never trigger CampfireMemory.observe()
             // or GuildLedger.recordSync(), so zero false accomplishments or milestones are created.
-            personalStore.mergeTransferPersonalState(bundle.personalState)
+            val remappedPersonal = remapPersonalStateCharacterIds(
+                bundle.personalState,
+                workspaceResult.remappedCharacterIds
+            )
+            personalStore.mergeTransferPersonalState(remappedPersonal, bundle.personalPresence)
             val afterPersonal = personalStore.state.value
 
-            val preferredActive = bundle.preferences?.activeCharacterId?.takeIf { it.isNotBlank() }
-                ?: bundle.personalState.mainCharacterId?.takeIf { it.isNotBlank() }
+            val preferredActiveRaw = bundle.preferences?.activeCharacterId?.takeIf { it.isNotBlank() }
+                ?: remappedPersonal.mainCharacterId?.takeIf { it.isNotBlank() }
                 ?: bundle.characters.firstOrNull()?.id
+            val preferredActive = preferredActiveRaw?.let { workspaceResult.remappedCharacterIds[it] ?: it }
             if (hadNoCharacters && preferredActive != null) {
                 localActiveCharOverride.value = preferredActive
             }
 
+            if (workspaceResult.addedMarketObservations > 0 || workspaceResult.upsertedMarketLatestQuotes > 0) {
+                val targetRegion = bundle.preferences?.let { WowRegion.fromCode(it.defaultRegion) } ?: currentState.region
+                val targetRuleset = bundle.preferences?.let { WowRuleset.fromApiName(it.defaultRuleset) } ?: currentState.ruleset
+                val targetFaction = bundle.preferences?.let { WowFaction.fromRaw(it.defaultFaction) } ?: currentState.faction
+                runCatching { onMarketHistoryImported?.invoke(targetRegion, targetRuleset, targetFaction) }
+            }
+
             val personalChanged = beforePersonal != afterPersonal
+            val unresolvedRelinkCount = afterPersonal.unresolvedLuaRelinkHints().size
             val msg = if (workspaceResult.totalChanged == 0 && !personalChanged) {
-                "Already up to date — 0 duplicates added."
+                if (unresolvedRelinkCount > 0) {
+                    "Already up to date — 0 duplicates added.\n" +
+                        "$unresolvedRelinkCount linked addon file${if (unresolvedRelinkCount == 1) "" else "s"} need${if (unresolvedRelinkCount == 1) "s" else ""} reconnecting."
+                } else {
+                    "Already up to date — 0 duplicates added."
+                }
             } else {
-                val parts = mutableListOf<String>()
+                val headerParts = mutableListOf<String>()
                 val charCount = workspaceResult.addedCharacters + workspaceResult.updatedCharacters
-                if (charCount > 0) parts += "$charCount hero${if (charCount == 1) "" else "es"}"
+                if (charCount > 0) headerParts += "$charCount hero${if (charCount == 1) "" else "es"}"
                 val newGuilds = (afterPersonal.followedGuilds.keys - beforePersonal.followedGuilds.keys).size
-                if (newGuilds > 0) parts += "$newGuilds guild${if (newGuilds == 1) "" else "s"}"
-                if (parts.isEmpty()) "Restored settings and history from transfer file."
-                else "Restored ${parts.joinToString(", ")} from transfer file."
+                if (newGuilds > 0) headerParts += "$newGuilds guild${if (newGuilds == 1) "" else "s"}"
+                val headline = if (headerParts.isEmpty()) {
+                    "Restored settings and history from transfer file."
+                } else {
+                    "Restored ${headerParts.joinToString(", ")} from transfer file."
+                }
+
+                val details = mutableListOf<String>()
+                val addedMemories = (afterPersonal.sketchbookMemories.size - beforePersonal.sketchbookMemories.size).coerceAtLeast(0)
+                if (addedMemories > 0) {
+                    details += "$addedMemories Sketchbook ${if (addedMemories == 1) "memory" else "memories"}"
+                }
+                val addedKeepsakes = (afterPersonal.hearthKeepsakes.size - beforePersonal.hearthKeepsakes.size).coerceAtLeast(0)
+                if (addedKeepsakes > 0) {
+                    details += "$addedKeepsakes Hearth keepsake${if (addedKeepsakes == 1) "" else "s"}"
+                }
+                val attuneChains = afterPersonal.attunePackage?.chainCount ?: 0
+                if (attuneChains > 0 && afterPersonal.attunePackage != beforePersonal.attunePackage) {
+                    details += "$attuneChains Attune chain${if (attuneChains == 1) "" else "s"}"
+                }
+                if (workspaceResult.addedMarketObservations > 0) {
+                    val days = bundle.marketHistory.distinctDayCount()
+                    details += if (days > 0) {
+                        "$days day${if (days == 1) "" else "s"} of price history"
+                    } else {
+                        "${workspaceResult.addedMarketObservations} price observation${if (workspaceResult.addedMarketObservations == 1) "" else "s"}"
+                    }
+                }
+                if (unresolvedRelinkCount > 0) {
+                    details += "$unresolvedRelinkCount linked addon file${if (unresolvedRelinkCount == 1) "" else "s"} need${if (unresolvedRelinkCount == 1) "s" else ""} reconnecting"
+                }
+
+                if (details.isEmpty()) headline else "$headline\n${details.joinToString(" • ")}"
             }
 
             cloudBackupUiFlow.update {

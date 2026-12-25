@@ -949,6 +949,7 @@ internal fun MaruCompanionShell(viewModel: MaruViewModel) {
                     guildSearchHasRun = uiState.guildSearchHasRun,
                     syncingGuildKey = uiState.syncingGuildKey,
                     linkedLuaFiles = uiState.linkedLuaFiles,
+                    unresolvedLuaRelinkHints = uiState.unresolvedLuaRelinkHints,
                     isSyncingLinkedLuaFiles = uiState.isSyncingLinkedLuaFiles,
                     linkedLuaSyncSummary = uiState.linkedLuaSyncSummary,
                     onPickLinkedLuaFiles = { linkedLuaFilesLauncher.launch(arrayOf("*/*")) },
