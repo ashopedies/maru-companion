@@ -4111,6 +4111,8 @@ private fun encodeAttuneChainJson(chain: AttuneChainDefinition): JSONObject {
         .put("chainName", chain.chainName)
         .put("minLevel", chain.minLevel)
         .put("maxLevel", chain.maxLevel ?: JSONObject.NULL)
+        .put("recommendedMinLevel", chain.recommendedMinLevel ?: JSONObject.NULL)
+        .put("recommendedMaxLevel", chain.recommendedMaxLevel ?: JSONObject.NULL)
         .put("groupName", chain.groupName ?: JSONObject.NULL)
         .put("factionGate", chain.factionGate?.name ?: JSONObject.NULL)
         .put("classGate", chain.classGate?.name ?: JSONObject.NULL)
@@ -4195,6 +4197,10 @@ private fun decodeAttuneChainJson(chainObj: JSONObject, addonVersion: String): A
     }
     if (steps.isEmpty()) return null
     val chainMaxLevel = if (chainObj.isNull("maxLevel")) null else chainObj.optInt("maxLevel").takeIf { it > 0 }
+    val recommendedMinLevel = if (!chainObj.has("recommendedMinLevel") || chainObj.isNull("recommendedMinLevel")) null
+    else chainObj.optInt("recommendedMinLevel").takeIf { it > 0 }
+    val recommendedMaxLevel = if (!chainObj.has("recommendedMaxLevel") || chainObj.isNull("recommendedMaxLevel")) null
+    else chainObj.optInt("recommendedMaxLevel").takeIf { it > 0 }
     val chainGroupName = if (chainObj.isNull("groupName")) null
     else chainObj.optString("groupName").trim().takeIf { it.isNotEmpty() && it != "null" }
     return AttuneChainDefinition(
@@ -4207,7 +4213,9 @@ private fun decodeAttuneChainJson(chainObj: JSONObject, addonVersion: String): A
         classGate = chainClass,
         allowedClasses = chainAllowedClasses,
         maxLevel = chainMaxLevel,
-        groupName = chainGroupName
+        groupName = chainGroupName,
+        recommendedMinLevel = recommendedMinLevel,
+        recommendedMaxLevel = recommendedMaxLevel
     )
 }
 

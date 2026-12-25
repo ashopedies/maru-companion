@@ -197,6 +197,9 @@ data class AttunePackageDiff(
                         if (chainStepDiffs.isNotEmpty() ||
                             oldChain.chainName != newChain.chainName ||
                             oldChain.minLevel != newChain.minLevel ||
+                            oldChain.maxLevel != newChain.maxLevel ||
+                            oldChain.recommendedMinLevel != newChain.recommendedMinLevel ||
+                            oldChain.recommendedMaxLevel != newChain.recommendedMaxLevel ||
                             oldChain.factionGate != newChain.factionGate ||
                             oldChain.classGate != newChain.classGate ||
                             oldChain.allowedClasses != newChain.allowedClasses
@@ -551,6 +554,9 @@ object AttuneZipImporter {
                 append(chain.chainId).append('|')
                     .append(chain.chainName).append('|')
                     .append(chain.minLevel).append('|')
+                    .append(chain.maxLevel).append('|')
+                    .append(chain.recommendedMinLevel).append('|')
+                    .append(chain.recommendedMaxLevel).append('|')
                     .append(chain.factionGate?.name).append('|')
                     .append(chain.classGate?.name).append('|')
                     .append(chain.allowedClasses.map { it.name }.sorted().joinToString(",")).append('\n')
@@ -2014,12 +2020,18 @@ object AttuneZipImporter {
 
         val rawLevelSpec = chainEntry.stringCI("LEVELS", "LEVEL", "LVL", "LEVEL_RANGE")
             ?.let { stripWowColorCodes(resolveLocaleKeyIfPresent(it, localeStrings)) }
-        val parsedRange = parseLevelRange(rawLevelSpec)
+        val explicitRange = parseExplicitLevelRange(rawLevelSpec)
+        val parsedRange = explicitRange ?: parseLevelRange(rawLevelSpec)
+        val explicitRecommendedMin = explicitRange?.first?.takeIf { it in 1..80 }
+        val explicitRecommendedMax = listOfNotNull(
+            chainEntry.intCI("MAX_LEVEL", "LEVEL_MAX", "MAX_LVL"),
+            chainEntry.intCI("RECOMMENDED_LEVEL", "REC_LEVEL", "SUGGESTED_LEVEL"),
+            explicitRange?.second
+        ).filter { it in 1..80 }.maxOrNull()
         val explicitMinLevel = chainEntry.intCI("MIN_LEVEL", "REQ_LEVEL", "LEVEL_MIN", "MIN_LVL", "REQ_LVL")
             ?: parsedRange?.first
         val explicitMaxLevel = listOfNotNull(
-            chainEntry.intCI("MAX_LEVEL", "LEVEL_MAX", "MAX_LVL"),
-            chainEntry.intCI("RECOMMENDED_LEVEL", "REC_LEVEL", "SUGGESTED_LEVEL"),
+            explicitRecommendedMax,
             parsedRange?.second
         ).filter { it in 1..80 }.maxOrNull()
         val fallbackLevel = chainEntry.intCI("LEVEL", "LVL", "LEVELS")?.takeIf { it in 1..80 }
@@ -2094,21 +2106,28 @@ object AttuneZipImporter {
                 classGate = chainClass.singleClass,
                 allowedClasses = chainClass.allowedClasses,
                 maxLevel = chainMaxLevel,
-                groupName = groupName
+                groupName = groupName,
+                recommendedMinLevel = explicitRecommendedMin,
+                recommendedMaxLevel = explicitRecommendedMax
             )
         )
     }
 
-    private fun parseLevelRange(raw: String?): Pair<Int, Int>? {
+    private fun parseExplicitLevelRange(raw: String?): Pair<Int, Int>? {
         val text = raw?.trim()?.takeIf { it.isNotEmpty() } ?: return null
-        val rangeMatch = Regex("""(\d{1,2})\s*[-–—]\s*(\d{1,2})""").find(text)
-        if (rangeMatch != null) {
-            val lo = rangeMatch.groupValues[1].toIntOrNull()
-            val hi = rangeMatch.groupValues[2].toIntOrNull()
-            if (lo != null && hi != null && lo in 1..80 && hi in 1..80) {
-                return minOf(lo, hi) to maxOf(lo, hi)
-            }
+        val rangeMatch = Regex("""(\d{1,2})\s*[-–—]\s*(\d{1,2})""").find(text) ?: return null
+        val lo = rangeMatch.groupValues[1].toIntOrNull()
+        val hi = rangeMatch.groupValues[2].toIntOrNull()
+        return if (lo != null && hi != null && lo in 1..80 && hi in 1..80) {
+            minOf(lo, hi) to maxOf(lo, hi)
+        } else {
+            null
         }
+    }
+
+    private fun parseLevelRange(raw: String?): Pair<Int, Int>? {
+        parseExplicitLevelRange(raw)?.let { return it }
+        val text = raw?.trim()?.takeIf { it.isNotEmpty() } ?: return null
         val singleMatch = Regex("""^(?:(?:lv|lvl|level)\.?\s*)?(\d{1,2})\+?$""", RegexOption.IGNORE_CASE)
             .matchEntire(text)
         val single = singleMatch?.groupValues?.get(1)?.toIntOrNull()

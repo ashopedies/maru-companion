@@ -47,7 +47,9 @@ data class AttuneChainDefinition(
     val classGate: WowClass? = null,
     val allowedClasses: Set<WowClass> = emptySet(),
     val maxLevel: Int? = null,
-    val groupName: String? = null
+    val groupName: String? = null,
+    val recommendedMinLevel: Int? = null,
+    val recommendedMaxLevel: Int? = null
 ) {
     fun matchesClass(wowClass: WowClass): Boolean =
         (classGate == null || classGate == wowClass) &&
@@ -1032,12 +1034,22 @@ object AttuneCampfirePlanner {
         "retreat"
     )
 
+    internal enum class ChainMaxLevelSource {
+        EXPLICIT_RECOMMENDED,
+        FALLBACK_DUNGEON_BRACKET,
+        MANDATORY_MIN,
+        LEGACY_CHAIN_MAX,
+        STEP_LEVEL,
+        NONE
+    }
+
     internal data class ChainLevelClassification(
         val effectiveMinLevel: Int,
         val effectiveMaxLevel: Int,
         val hasExplicitLevelMetadata: Boolean,
         val isKnownClassicLevelingDungeon: Boolean,
-        val isDungeonChain: Boolean
+        val isDungeonChain: Boolean,
+        val maxLevelSource: ChainMaxLevelSource = ChainMaxLevelSource.NONE
     ) {
         /** Backwards-compatible alias for the chain's resolved level ceiling used in grey-XP checks. */
         val effectiveLevel: Int
@@ -1070,8 +1082,8 @@ object AttuneCampfirePlanner {
         effectiveMaxLevel: Int,
         knownDungeonRange: IntRange?
     ): Boolean {
-        if (knownDungeonRange != null) return true
         if (effectiveMaxLevel >= DEFAULT_ENDGAME_MIN_LEVEL) return false
+        if (knownDungeonRange != null) return true
         val normGroup = chainDefinition.groupName?.let(::normalizeDungeonLookupText).orEmpty()
         if (normGroup.isNotEmpty() &&
             !normGroup.contains("raid") &&
@@ -1088,18 +1100,22 @@ object AttuneCampfirePlanner {
 
     /**
      * Resolves a chain's effective level floor (`effectiveMinLevel`) and ceiling (`effectiveMaxLevel`)
-     * for under-level and grey-XP filtering:
-     * - Uses explicit `chainDefinition.minLevel` (`> 1`), `chainDefinition.maxLevel` (`> 1`), and
-     *   step levels from `AttuneData.lua`.
-     * - Anchors known pre-endgame Classic & Forever leveling dungeons by `chainName` ONLY (never by
-     *   incidental quest step `zoneName`, so endgame chains like Lower Blackrock Spire or Scepter of
-     *   the Shifting Sands that visit The Temple of Atal'Hakkar are never misclassified).
-     * - Never lowers an explicitly verified mandatory minimum level via a fallback dungeon bracket,
-     *   and ignores any pre-endgame fallback bracket when `explicitMinLevel` already exceeds it.
-     * - **No-level-metadata policy:** chains with no explicit numeric level (`<= 1` on chain and all
-     *   steps) and no known Classic dungeon match are classified as `1..1`
-     *   (`hasExplicitLevelMetadata = false`), which is strictly excluded (`OutLeveled`) for
-     *   characters Lv 6+ rather than silently kept.
+     * for under-level and grey-XP filtering using strict metadata origin priority:
+     * 1. Mandatory character level (`chainDefinition.minLevel > 1` or root `LEVEL` gate) sets the
+     *    floor and is never lowered by a fallback dungeon bracket.
+     * 2. Explicit verified recommended range metadata (`recommendedMinLevel` / `recommendedMaxLevel`
+     *    from addon `LEVELS="min-max"`, `MAX_LEVEL`, or `RECOMMENDED_LEVEL`) takes priority over
+     *    hardcoded fallback dungeon brackets AND is never inflated by late individual quest steps.
+     * 3. Hardcoded Classic/Forever leveling dungeon brackets match by `chainName` ONLY (never by
+     *    incidental quest step `zoneName`), apply only when explicit recommended range metadata is
+     *    absent and `mandatoryMinLevel <= range.last`, and prevent late quest steps (e.g. a Lv 50
+     *    finale step in an un-leveled dungeon chain) from overriding the fallback bracket.
+     * 4. Individual step levels / legacy combined `maxLevel` apply only when neither explicit
+     *    recommended range metadata nor an eligible fallback dungeon bracket applies.
+     * 5. **No-level-metadata policy:** chains with no explicit numeric level (`<= 1` on chain and all
+     *    steps) and no known Classic dungeon match are classified as `1..1`
+     *    (`hasExplicitLevelMetadata = false`), which is strictly excluded (`OutLeveled`) for
+     *    characters Lv 6+ rather than silently kept.
      */
     internal fun resolveChainLevelInfo(
         chainDefinition: AttuneChainDefinition,
@@ -1115,44 +1131,68 @@ object AttuneCampfirePlanner {
             chainDefinition.minLevel.takeIf { it > 1 },
             rootLevelGate
         ).maxOrNull()
-        val explicitMinLevel = mandatoryMinLevel ?: explicitStepLevels.minOrNull()
-        val explicitMaxLevel = listOfNotNull(
+        val explicitRecommendedMin = chainDefinition.recommendedMinLevel?.takeIf { it > 1 }
+        val explicitRecommendedMax = chainDefinition.recommendedMaxLevel?.takeIf { it > 1 }
+        val explicitMinLevel = mandatoryMinLevel ?: explicitRecommendedMin ?: explicitStepLevels.minOrNull()
+        val legacyOrStepMaxLevel = listOfNotNull(
             chainDefinition.maxLevel?.takeIf { it > 1 },
             explicitStepLevels.maxOrNull(),
             explicitMinLevel
         ).maxOrNull()
 
         val matchedKnownDungeonRange = matchKnownClassicLevelingDungeonRange(chainDefinition.chainName)
-        // A fallback pre-endgame dungeon classification must never lower or invert a chain whose
-        // explicit mandatory minimum level (chain metadata or root LEVEL gate) is already above
-        // that leveling bracket. A downstream quest step level alone (e.g. a Lv 50 finale step in
-        // an otherwise un-leveled "The Temple" chain) must NOT override the dungeon's XP bracket.
-        val knownDungeonRange = matchedKnownDungeonRange?.takeIf { range ->
+        // A known dungeon name match remains relevant for pre-endgame dungeon identification as
+        // long as no mandatory minimum level exceeds the classic leveling bracket ceiling.
+        val eligibleKnownDungeonRange = matchedKnownDungeonRange?.takeIf { range ->
             mandatoryMinLevel == null || mandatoryMinLevel <= range.last
+        }
+        // Only apply the hardcoded fallback bracket when explicit verified recommended range
+        // metadata is unavailable. Legacy combined `maxLevel` alone does not suppress the fallback
+        // because older packages mixed late quest step levels into `maxLevel`.
+        val fallbackDungeonRange = eligibleKnownDungeonRange?.takeIf {
+            explicitRecommendedMax == null
         }
 
         val effectiveMinLevel = when {
             mandatoryMinLevel != null -> mandatoryMinLevel
-            knownDungeonRange != null -> knownDungeonRange.first
+            explicitRecommendedMin != null -> explicitRecommendedMin
+            fallbackDungeonRange != null -> fallbackDungeonRange.first
             explicitMinLevel != null -> explicitMinLevel
             else -> 1
         }
-        val effectiveMaxLevel = when {
-            knownDungeonRange != null -> knownDungeonRange.last
-            explicitMaxLevel != null -> maxOf(explicitMaxLevel, effectiveMinLevel)
-            else -> 1
+        val (effectiveMaxLevel, maxLevelSource) = when {
+            explicitRecommendedMax != null ->
+                maxOf(explicitRecommendedMax, effectiveMinLevel) to ChainMaxLevelSource.EXPLICIT_RECOMMENDED
+            fallbackDungeonRange != null ->
+                fallbackDungeonRange.last to ChainMaxLevelSource.FALLBACK_DUNGEON_BRACKET
+            legacyOrStepMaxLevel != null -> {
+                val resolvedMax = maxOf(legacyOrStepMaxLevel, effectiveMinLevel)
+                val source = when {
+                    mandatoryMinLevel != null && resolvedMax == mandatoryMinLevel ->
+                        ChainMaxLevelSource.MANDATORY_MIN
+                    chainDefinition.maxLevel?.takeIf { it > 1 } != null ->
+                        ChainMaxLevelSource.LEGACY_CHAIN_MAX
+                    else -> ChainMaxLevelSource.STEP_LEVEL
+                }
+                resolvedMax to source
+            }
+            else -> 1 to ChainMaxLevelSource.NONE
         }
         val isDungeonChain = isPreEndgameDungeonByMetadata(
             chainDefinition = chainDefinition,
             effectiveMaxLevel = effectiveMaxLevel,
-            knownDungeonRange = knownDungeonRange
+            knownDungeonRange = eligibleKnownDungeonRange
         )
         return ChainLevelClassification(
             effectiveMinLevel = effectiveMinLevel,
             effectiveMaxLevel = effectiveMaxLevel,
-            hasExplicitLevelMetadata = explicitMinLevel != null || chainDefinition.maxLevel?.let { it > 1 } == true,
-            isKnownClassicLevelingDungeon = knownDungeonRange != null,
-            isDungeonChain = isDungeonChain
+            hasExplicitLevelMetadata = explicitMinLevel != null ||
+                explicitRecommendedMin != null ||
+                explicitRecommendedMax != null ||
+                chainDefinition.maxLevel?.let { it > 1 } == true,
+            isKnownClassicLevelingDungeon = fallbackDungeonRange != null,
+            isDungeonChain = isDungeonChain,
+            maxLevelSource = maxLevelSource
         )
     }
 

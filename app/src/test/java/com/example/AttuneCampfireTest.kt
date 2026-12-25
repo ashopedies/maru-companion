@@ -22,6 +22,7 @@ import com.example.data.AttuneChainDefinition
 import com.example.data.AttuneDefinitionPackage
 import com.example.data.AttuneForeverCatalog
 import com.example.data.AttuneLuaParser
+import com.example.data.AttunePackageDiff
 import com.example.data.AttuneSnapshot
 import com.example.data.AttuneStepDefinition
 import com.example.data.AttuneStepKind
@@ -41,6 +42,8 @@ import com.example.data.SavedVariablesImportResult
 import com.example.data.SavedVariablesImportRouter
 import com.example.data.SavedVariablesReadResult
 import com.example.data.SharedPreferencesPersonalStore
+import com.example.data.decodeAttunePackageJson
+import com.example.data.encodeAttunePackageJson
 import com.example.data.sha256Hex
 import com.example.domain.AppearanceSettings
 import com.example.domain.CharacterSourceType
@@ -71,6 +74,7 @@ import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -2616,7 +2620,9 @@ class AttuneCampfireTest {
         // 2. Scepter of the Shifting Sands (chain 100) has an explicit Reach level 60 step, a
         //    parallel Rep step (Brood of Nozdormu), and an incidental Green Scepter Shard step in
         //    "The Temple of Atal'Hakkar" (no LEVELS field on the chain entry).
-        // 3. The Temple of Atal'Hakkar itself remains a genuine 45..47 leveling dungeon.
+        // 3. The Temple of Atal'Hakkar explicitly declares LEVELS = "45-50" and must honor that
+        //    verified ceiling instead of clamping to the hardcoded 47 fallback.
+        //    A separate no-LEVELS Temple chain verifies the 45..47 fallback remains active.
         val toc = """
             ## Interface: 16001
             ## Title: Attune
@@ -2721,15 +2727,38 @@ class AttuneCampfireTest {
         assertFalse(scepterInfo.isKnownClassicLevelingDungeon)
         assertFalse(scepterInfo.isDungeonChain)
 
-        // Genuine Temple of Atal'Hakkar chain stays classified as 45..47 pre-endgame dungeon
+        // Explicit LEVELS = "45-50" on Temple of Atal'Hakkar takes priority over hardcoded 45..47 fallback
         val templeInfo = AttuneCampfirePlanner.resolveChainLevelInfo(
             templeChain,
             templeChain.steps.filter { it.stepKind != AttuneStepKind.END }
         )
         assertEquals(45, templeInfo.effectiveMinLevel)
-        assertEquals(47, templeInfo.effectiveMaxLevel)
-        assertTrue(templeInfo.isKnownClassicLevelingDungeon)
-        assertTrue(templeInfo.isDungeonChain)
+        assertEquals(50, templeInfo.effectiveMaxLevel)
+        assertEquals(AttuneCampfirePlanner.ChainMaxLevelSource.EXPLICIT_RECOMMENDED, templeInfo.maxLevelSource)
+        assertFalse(templeInfo.isKnownClassicLevelingDungeon)
+        assertFalse(templeInfo.isDungeonChain)
+
+        // When LEVELS is absent (even with a late Lv 50 quest step), the 45..47 fallback bracket still applies
+        val templeWithoutLevels = AttuneChainDefinition(
+            chainId = "46",
+            chainName = "The Temple of Atal'Hakkar",
+            minLevel = 45,
+            verifiedSource = "Test",
+            steps = listOf(
+                AttuneStepDefinition("46-10", "Into the Depths", "Into the Depths", 45, stepKind = AttuneStepKind.QUEST),
+                AttuneStepDefinition("46-20", "Jammal'an the Prophet", "Defeat Jammal'an", 50, prerequisiteStepKeys = listOf("46-10"), stepKind = AttuneStepKind.KILL),
+                AttuneStepDefinition("46-90", "Done", "Chain complete", 50, prerequisiteStepKeys = listOf("46-20"), stepKind = AttuneStepKind.END)
+            )
+        )
+        val templeFallbackInfo = AttuneCampfirePlanner.resolveChainLevelInfo(
+            templeWithoutLevels,
+            templeWithoutLevels.steps.filter { it.stepKind != AttuneStepKind.END }
+        )
+        assertEquals(45, templeFallbackInfo.effectiveMinLevel)
+        assertEquals(47, templeFallbackInfo.effectiveMaxLevel)
+        assertEquals(AttuneCampfirePlanner.ChainMaxLevelSource.FALLBACK_DUNGEON_BRACKET, templeFallbackInfo.maxLevelSource)
+        assertTrue(templeFallbackInfo.isKnownClassicLevelingDungeon)
+        assertTrue(templeFallbackInfo.isDungeonChain)
 
         // Fallback dungeon range must NEVER lower an explicit mandatory minimum level even if a
         // chain name itself matches a classic dungeon token alongside a mandatory Lv 60 requirement.
@@ -2856,22 +2885,273 @@ class AttuneCampfireTest {
                     assertTrue("Expected Scepter in eligible selector at Lv 60 ($modeLabel), got $eligibleIds", "100" in eligibleIds)
                 }
 
-                // Genuine Temple of Atal'Hakkar (45..47): eligible at 45, 55, 56; grey-XP excluded at 57..60
+                // Temple of Atal'Hakkar with explicit LEVELS="45-50": eligible at 45..60 (50 > grey cutoff 47)
+                assertTrue(
+                    "Expected Temple of Atal'Hakkar (explicit LEVELS=\"45-50\") eligible at Lv $level ($modeLabel), got $templeEval",
+                    templeEval is AttuneCampfireEvaluation.VerifiedStepAvailable
+                )
+                assertTrue("Expected Temple in eligible selector at Lv $level ($modeLabel), got $eligibleIds", "45" in eligibleIds)
+
+                // Temple of Atal'Hakkar WITHOUT explicit LEVELS: fallback 45..47 applies (grey-XP excluded at 57..60)
+                val templeFallbackEval = AttuneCampfirePlanner.evaluateAll(
+                    snapshot = snapshot,
+                    character = hero,
+                    chains = listOf(templeWithoutLevels),
+                    nowMs = nowMs
+                )
                 if (level <= 56) {
                     assertTrue(
-                        "Expected Temple of Atal'Hakkar eligible at Lv $level ($modeLabel), got $templeEval",
-                        templeEval is AttuneCampfireEvaluation.VerifiedStepAvailable
+                        "Expected fallback Temple eligible at Lv $level ($modeLabel), got $templeFallbackEval",
+                        templeFallbackEval is AttuneCampfireEvaluation.VerifiedStepAvailable
                     )
-                    assertTrue("Expected Temple in eligible selector at Lv $level ($modeLabel), got $eligibleIds", "45" in eligibleIds)
                 } else {
                     assertTrue(
-                        "Expected Temple of Atal'Hakkar OutLeveled at Lv $level ($modeLabel), got $templeEval",
-                        templeEval is AttuneCampfireEvaluation.OutLeveled
+                        "Expected fallback Temple OutLeveled at Lv $level ($modeLabel), got $templeFallbackEval",
+                        templeFallbackEval is AttuneCampfireEvaluation.OutLeveled
                     )
-                    assertFalse("Temple must be excluded at Lv $level ($modeLabel), got $eligibleIds", "45" in eligibleIds)
                 }
             }
         }
+    }
+
+    @Test
+    fun explicitForeverDungeonLevels_takePriorityOverFallbackBrackets_whilePreservingFallbackSafetyAndLegacyCompat() {
+        fun zipEntries(entries: Map<String, String>): ByteArray {
+            val out = ByteArrayOutputStream()
+            ZipOutputStream(out).use { zos ->
+                entries.forEach { (path, content) ->
+                    zos.putNextEntry(ZipEntry(path))
+                    zos.write(content.toByteArray(Charsets.UTF_8))
+                    zos.closeEntry()
+                }
+            }
+            return out.toByteArray()
+        }
+
+        val toc = """
+            ## Interface: 16001
+            ## Title: Attune
+            ## Version: 16001-52
+            ## SavedVariables: Attune_DB
+            Locales\enUS.lua
+            AttuneData.lua
+        """.trimIndent()
+        val enUs = "AttuneLang = {}"
+        val dataLua = """
+            Attune_Data = {
+                attunes = {
+                    { ID = 10, NAME = "The Deadmines", GROUP = "Dungeons", LEVELS = "17-26", FACTION = "Both", STEPS = {
+                        { ID = "10-10", ACTION = "Quest", ID_WOWHEAD = 166, NAME = "The Defias Brotherhood", LOCATION = "The Deadmines", FOLLOWS = 0 },
+                        { ID = "10-90", ACTION = "End", ID_WOWHEAD = 0, FOLLOWS = "10" },
+                    }},
+                    { ID = 20, NAME = "Shadowfang Keep", GROUP = "Dungeons", LEVELS = "20-30", FACTION = "Both", STEPS = {
+                        { ID = "20-10", ACTION = "Kill", ID_WOWHEAD = 4275, NAME = "Archmage Arugal", LOCATION = "Shadowfang Keep", FOLLOWS = 0 },
+                        { ID = "20-90", ACTION = "End", ID_WOWHEAD = 0, FOLLOWS = "10" },
+                    }},
+                    { ID = 30, NAME = "Blackfathom Deeps", GROUP = "Dungeons", LEVELS = "24-32", FACTION = "Both", STEPS = {
+                        { ID = "30-10", ACTION = "Kill", ID_WOWHEAD = 4829, NAME = "Aku'mai", LOCATION = "Blackfathom Deeps", FOLLOWS = 0 },
+                        { ID = "30-90", ACTION = "End", ID_WOWHEAD = 0, FOLLOWS = "10" },
+                    }},
+                    { ID = 40, NAME = "Razorfen Kraul", GROUP = "Dungeons", LEVELS = "29-38", FACTION = "Both", STEPS = {
+                        { ID = "40-10", ACTION = "Kill", ID_WOWHEAD = 4421, NAME = "Charlga Razorflank", LOCATION = "Razorfen Kraul", FOLLOWS = 0 },
+                        { ID = "40-90", ACTION = "End", ID_WOWHEAD = 0, FOLLOWS = "10" },
+                    }},
+                    { ID = 50, NAME = "Gnomeregan", GROUP = "Dungeons", LEVELS = "29-38", FACTION = "Both", STEPS = {
+                        { ID = "50-10", ACTION = "Kill", ID_WOWHEAD = 7800, NAME = "Mekgineer Thermaplugg", LOCATION = "Gnomeregan", FOLLOWS = 0 },
+                        { ID = "50-90", ACTION = "End", ID_WOWHEAD = 0, FOLLOWS = "10" },
+                    }},
+                    { ID = 60, NAME = "Scarlet Monastery", GROUP = "Dungeons", LEVELS = "30-44", FACTION = "Both", STEPS = {
+                        { ID = "60-10", ACTION = "Item", ID_WOWHEAD = 7146, NAME = "The Scarlet Key", LOCATION = "Scarlet Monastery", FOLLOWS = 0 },
+                        { ID = "60-90", ACTION = "End", ID_WOWHEAD = 0, FOLLOWS = "10" },
+                    }},
+                    { ID = 70, NAME = "Razorfen Downs", GROUP = "Dungeons", LEVELS = "37-46", FACTION = "Both", STEPS = {
+                        { ID = "70-10", ACTION = "Kill", ID_WOWHEAD = 7358, NAME = "Amnennar the Coldbringer", LOCATION = "Razorfen Downs", FOLLOWS = 0 },
+                        { ID = "70-90", ACTION = "End", ID_WOWHEAD = 0, FOLLOWS = "10" },
+                    }},
+                    { ID = 80, NAME = "Uldaman", GROUP = "Dungeons", LEVELS = "41-51", FACTION = "Both", STEPS = {
+                        { ID = "80-10", ACTION = "Kill", ID_WOWHEAD = 2748, NAME = "Archaedas", LOCATION = "Uldaman", FOLLOWS = 0 },
+                        { ID = "80-90", ACTION = "End", ID_WOWHEAD = 0, FOLLOWS = "10" },
+                    }},
+                    { ID = 90, NAME = "Zul'Farrak", GROUP = "Dungeons", LEVELS = "44-54", FACTION = "Both", STEPS = {
+                        { ID = "90-10", ACTION = "Kill", ID_WOWHEAD = 7267, NAME = "Chief Ukorz Sandscalp", LOCATION = "Zul'Farrak", FOLLOWS = 0 },
+                        { ID = "90-90", ACTION = "End", ID_WOWHEAD = 0, FOLLOWS = "10" },
+                    }},
+                    -- Maraudon with LEVELS="46-55" AND an unusually high Lv 60 downstream quest step
+                    { ID = 100, NAME = "Maraudon", GROUP = "Dungeons", LEVELS = "46-55", FACTION = "Both", STEPS = {
+                        { ID = "100-10", ACTION = "Quest", ID_WOWHEAD = 7044, NAME = "Legends of Maraudon", LOCATION = "Maraudon", FOLLOWS = 0 },
+                        { ID = "100-20", ACTION = "Quest", ID_WOWHEAD = 7046, NAME = "The Scepter of Celebras", LOCATION = "Maraudon", LEVEL = 60, FOLLOWS = "10" },
+                        { ID = "100-90", ACTION = "End", ID_WOWHEAD = 0, FOLLOWS = "20" },
+                    }},
+                    -- Gnomeregan missing LEVELS completely -> uses fallback 24..33
+                    { ID = 110, NAME = "Gnomeregan", GROUP = "Dungeons", FACTION = "Both", STEPS = {
+                        { ID = "110-10", ACTION = "Kill", ID_WOWHEAD = 7800, NAME = "Mekgineer Thermaplugg", LOCATION = "Gnomeregan", FOLLOWS = 0 },
+                        { ID = "110-90", ACTION = "End", ID_WOWHEAD = 0, FOLLOWS = "10" },
+                    }},
+                    -- Blackfathom Deeps with ONLY a single root mandatory level (LEVEL = 24, no range)
+                    -- -> must NOT collapse max to 24; uses fallback 24..28
+                    { ID = 120, NAME = "Blackfathom Deeps", GROUP = "Dungeons", LEVEL = 24, FACTION = "Both", STEPS = {
+                        { ID = "120-10", ACTION = "Level", ID_WOWHEAD = 24, FOLLOWS = 0 },
+                        { ID = "120-20", ACTION = "Kill", ID_WOWHEAD = 4829, NAME = "Aku'mai", LOCATION = "Blackfathom Deeps", FOLLOWS = "10" },
+                        { ID = "120-90", ACTION = "End", ID_WOWHEAD = 0, FOLLOWS = "20" },
+                    }},
+                    -- The Temple with NO LEVELS and a late Lv 50 quest step -> fallback 45..47 protects XP bracket
+                    { ID = 130, NAME = "The Temple of Atal'Hakkar", GROUP = "Dungeons", FACTION = "Both", STEPS = {
+                        { ID = "130-10", ACTION = "Quest", ID_WOWHEAD = 3446, NAME = "Into the Depths", LOCATION = "Swamp of Sorrows", FOLLOWS = 0 },
+                        { ID = "130-20", ACTION = "Quest", ID_WOWHEAD = 3447, NAME = "Secret of the Circle", LOCATION = "The Temple of Atal'Hakkar", LEVEL = 50, FOLLOWS = "10" },
+                        { ID = "130-90", ACTION = "End", ID_WOWHEAD = 0, FOLLOWS = "20" },
+                    }},
+                    -- Endgame chain with incidental Maraudon/Temple step -> never reclassified
+                    { ID = 140, NAME = "Blackwing Lair", GROUP = "Raids", LEVELS = "55-60", FACTION = "Both", STEPS = {
+                        { ID = "140-10", ACTION = "Quest", ID_WOWHEAD = 7761, NAME = "Blackhand's Command", LOCATION = "Maraudon", FOLLOWS = 0 },
+                        { ID = "140-20", ACTION = "Quest", ID_WOWHEAD = 7762, NAME = "Orb of Command", LOCATION = "The Temple of Atal'Hakkar", FOLLOWS = "10" },
+                        { ID = "140-90", ACTION = "End", ID_WOWHEAD = 0, FOLLOWS = "20" },
+                    }},
+                },
+            }
+        """.trimIndent()
+
+        val result = AttuneZipImporter.importFromBytes(
+            zipBytes = zipEntries(
+                linkedMapOf(
+                    "Attune/Attune.toc" to toc,
+                    "Attune/Locales/enUS.lua" to enUs,
+                    "Attune/AttuneData.lua" to dataLua
+                )
+            ),
+            sourceFileName = "Attune-Forever-16001-52.zip"
+        )
+        assertTrue("Expected clean import, got $result", result is AttuneZipImportResult.Success)
+        val pkg = (result as AttuneZipImportResult.Success).pkg
+        val byId = pkg.allChains.associateBy { it.chainId }
+
+        // All 10 audited dungeons honor their explicit Forever LEVELS ranges
+        val expectedRanges = listOf(
+            Triple("10", 17..26, true),   // The Deadmines
+            Triple("20", 20..30, true),   // Shadowfang Keep
+            Triple("30", 24..32, true),   // Blackfathom Deeps
+            Triple("40", 29..38, true),   // Razorfen Kraul
+            Triple("50", 29..38, true),   // Gnomeregan
+            Triple("60", 30..44, true),   // Scarlet Monastery
+            Triple("70", 37..46, true),   // Razorfen Downs
+            Triple("80", 41..51, false),  // Uldaman
+            Triple("90", 44..54, false),  // Zul'Farrak
+            Triple("100", 46..55, false)  // Maraudon (late Lv 60 quest step must NOT inflate 55 -> 60!)
+        )
+        for ((id, range, expectPreEndgameDungeon) in expectedRanges) {
+            val chain = byId.getValue(id)
+            assertEquals("recommendedMinLevel for ${chain.chainName}", range.first, chain.recommendedMinLevel)
+            assertEquals("recommendedMaxLevel for ${chain.chainName}", range.last, chain.recommendedMaxLevel)
+            val info = AttuneCampfirePlanner.resolveChainLevelInfo(
+                chain,
+                chain.steps.filter { it.stepKind != AttuneStepKind.END }
+            )
+            assertEquals("effectiveMinLevel for ${chain.chainName}", range.first, info.effectiveMinLevel)
+            assertEquals("effectiveMaxLevel for ${chain.chainName}", range.last, info.effectiveMaxLevel)
+            assertEquals(
+                "maxLevelSource for ${chain.chainName}",
+                AttuneCampfirePlanner.ChainMaxLevelSource.EXPLICIT_RECOMMENDED,
+                info.maxLevelSource
+            )
+            assertFalse("Fallback must not override explicit LEVELS for ${chain.chainName}", info.isKnownClassicLevelingDungeon)
+            assertEquals("isDungeonChain for ${chain.chainName}", expectPreEndgameDungeon, info.isDungeonChain)
+        }
+
+        // Verify Gnomeregan with missing LEVELS still falls back to 24..33
+        val gnomerMissing = byId.getValue("110")
+        assertNull(gnomerMissing.recommendedMinLevel)
+        assertNull(gnomerMissing.recommendedMaxLevel)
+        val gnomerMissingInfo = AttuneCampfirePlanner.resolveChainLevelInfo(
+            gnomerMissing,
+            gnomerMissing.steps.filter { it.stepKind != AttuneStepKind.END }
+        )
+        assertEquals(24, gnomerMissingInfo.effectiveMinLevel)
+        assertEquals(33, gnomerMissingInfo.effectiveMaxLevel)
+        assertEquals(AttuneCampfirePlanner.ChainMaxLevelSource.FALLBACK_DUNGEON_BRACKET, gnomerMissingInfo.maxLevelSource)
+        assertTrue(gnomerMissingInfo.isKnownClassicLevelingDungeon)
+        assertTrue(gnomerMissingInfo.isDungeonChain)
+
+        // Verify BFD with only a single mandatory level (LEVEL=24) uses fallback ceiling 28 (not 24)
+        val bfdSingleLevel = byId.getValue("120")
+        assertNull(bfdSingleLevel.recommendedMinLevel)
+        assertNull(bfdSingleLevel.recommendedMaxLevel)
+        val bfdSingleInfo = AttuneCampfirePlanner.resolveChainLevelInfo(
+            bfdSingleLevel,
+            bfdSingleLevel.steps.filter { it.stepKind != AttuneStepKind.END }
+        )
+        assertEquals(24, bfdSingleInfo.effectiveMinLevel)
+        assertEquals(28, bfdSingleInfo.effectiveMaxLevel)
+        assertEquals(AttuneCampfirePlanner.ChainMaxLevelSource.FALLBACK_DUNGEON_BRACKET, bfdSingleInfo.maxLevelSource)
+        assertTrue(bfdSingleInfo.isDungeonChain)
+
+        // Verify Temple with missing LEVELS and late Lv 50 quest step stays on fallback 45..47
+        val templeLateStep = byId.getValue("130")
+        assertNull(templeLateStep.recommendedMaxLevel)
+        val templeLateInfo = AttuneCampfirePlanner.resolveChainLevelInfo(
+            templeLateStep,
+            templeLateStep.steps.filter { it.stepKind != AttuneStepKind.END }
+        )
+        assertEquals(45, templeLateInfo.effectiveMinLevel)
+        assertEquals(47, templeLateInfo.effectiveMaxLevel)
+        assertEquals(AttuneCampfirePlanner.ChainMaxLevelSource.FALLBACK_DUNGEON_BRACKET, templeLateInfo.maxLevelSource)
+        assertTrue(templeLateInfo.isDungeonChain)
+
+        // Verify incidental Maraudon/Temple step never reclassifies Blackwing Lair
+        val bwl = byId.getValue("140")
+        val bwlInfo = AttuneCampfirePlanner.resolveChainLevelInfo(
+            bwl,
+            bwl.steps.filter { it.stepKind != AttuneStepKind.END }
+        )
+        assertEquals(55, bwlInfo.effectiveMinLevel)
+        assertEquals(60, bwlInfo.effectiveMaxLevel)
+        assertEquals(AttuneCampfirePlanner.ChainMaxLevelSource.EXPLICIT_RECOMMENDED, bwlInfo.maxLevelSource)
+        assertFalse(bwlInfo.isDungeonChain)
+
+        // Verify grey-XP relevance uses the explicit Forever ranges:
+        // Gnomeregan (29-38) stays eligible at Lv 45 (grey cutoff 35) and excluded at Lv 49 (cutoff 39);
+        // Maraudon (46-55) stays eligible at Lv 57 (cutoff 47) while Razorfen Downs (37-46) is grey at Lv 57.
+        val nowMs = 1_700_000_000_000L
+        val lv45Diag = AttuneCampfirePlanner.diagnoseAll(null, talanHero(level = 45), listOf(byId.getValue("50")), nowMs).single()
+        assertTrue("Expected Gnomeregan (29-38) eligible at Lv 45, got $lv45Diag", lv45Diag.included)
+        val lv49Diag = AttuneCampfirePlanner.diagnoseAll(null, talanHero(level = 49), listOf(byId.getValue("50")), nowMs).single()
+        assertFalse("Expected Gnomeregan (29-38) grey-XP at Lv 49, got $lv49Diag", lv49Diag.included)
+        val lv57MaraDiag = AttuneCampfirePlanner.diagnoseAll(null, talanHero(level = 57), listOf(byId.getValue("100")), nowMs).single()
+        assertTrue("Expected Maraudon (46-55) eligible at Lv 57, got $lv57MaraDiag", lv57MaraDiag.included)
+        val lv57RfdDiag = AttuneCampfirePlanner.diagnoseAll(null, talanHero(level = 57), listOf(byId.getValue("70")), nowMs).single()
+        assertFalse("Expected Razorfen Downs (37-46) grey-XP at Lv 57, got $lv57RfdDiag", lv57RfdDiag.included)
+
+        // Verify persistence round-trip preserves recommendedMinLevel and recommendedMaxLevel
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val prefsName = "test_attune_levels_${System.nanoTime()}"
+        val store = SharedPreferencesPersonalStore(context, prefsName)
+        store.saveAttunePackage(pkg)
+        val reloaded = SharedPreferencesPersonalStore(context, prefsName).state.value.attunePackage
+        assertNotNull(reloaded)
+        val reloadedMara = reloaded!!.allChains.first { it.chainId == "100" }
+        assertEquals(46, reloadedMara.recommendedMinLevel)
+        assertEquals(55, reloadedMara.recommendedMaxLevel)
+
+        // Verify backwards compatibility when loading an older persisted package lacking recommended* keys
+        val legacyJson = JSONObject(encodeAttunePackageJson(pkg)).apply {
+            optJSONObject("chain")?.apply {
+                remove("recommendedMinLevel")
+                remove("recommendedMaxLevel")
+            }
+            val chainsArr = getJSONArray("chains")
+            for (i in 0 until chainsArr.length()) {
+                chainsArr.getJSONObject(i).remove("recommendedMinLevel")
+                chainsArr.getJSONObject(i).remove("recommendedMaxLevel")
+            }
+        }.toString()
+        val legacyPkg = decodeAttunePackageJson(legacyJson)
+        assertNotNull(legacyPkg)
+        val legacyMara = legacyPkg!!.allChains.first { it.chainId == "100" }
+        assertNull(legacyMara.recommendedMinLevel)
+        assertNull(legacyMara.recommendedMaxLevel)
+        assertEquals(46, legacyMara.minLevel)
+        // Re-importing the exact same 16001-52 ZIP over a legacy package surfaces the new range metadata
+        val diff = AttunePackageDiff.compute(legacyPkg, pkg)
+        assertTrue("Expected re-import of same ZIP to detect newly separated recommended range metadata", diff.hasDefinitionChanges)
+        assertTrue(diff.updatedChainCount >= 10)
     }
 }
 
