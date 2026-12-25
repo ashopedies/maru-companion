@@ -20,6 +20,7 @@ import com.example.data.MaruRepository
 import com.example.data.SaddlebagAndNewsClient
 import com.example.data.SavedArmoryProfileRecord
 import com.example.data.SharedPreferencesPersonalStore
+import com.example.data.decodeArmoryPathSegmentUtf8
 import com.example.data.parseOfficialForeverArmoryUrl
 import com.example.domain.CharacterSourceType
 import com.example.domain.FightStyle
@@ -58,6 +59,11 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import java.io.IOException
@@ -140,6 +146,91 @@ class ArmoryAndAuctionsTest {
         assertNull(parseOfficialForeverArmoryUrl("https://worldofwarcraft.blizzard.com:8443/de-de/forever/eu/armory/character/drug-freeyth"))
         assertNull(parseOfficialForeverArmoryUrl("https://worldofwarcraft.blizzard.com/en-us/character/eu/ravencrest/retailhero"))
         assertNull(parseOfficialForeverArmoryUrl("javascript:alert(1)"))
+    }
+
+    @Test
+    fun armoryUrlSupportsPercentEncodedAndRawUnicodeSlugsWithoutDoubleEncoding() = runTest {
+        val expectedCanonical =
+            "https://worldofwarcraft.blizzard.com/de-de/forever/eu/armory/character/debbie-m%C3%B6tteli"
+        val expectedEnCanonical =
+            "https://worldofwarcraft.blizzard.com/en-us/forever/eu/armory/character/debbie-m%C3%B6tteli"
+        val encodedUpper = expectedCanonical
+        val encodedLower =
+            "https://worldofwarcraft.blizzard.com/de-de/forever/eu/armory/character/debbie-m%c3%b6tteli"
+        val rawUnicode =
+            "https://worldofwarcraft.blizzard.com/de-de/forever/eu/armory/character/debbie-mötteli"
+        val mixedCaseUnicode =
+            "https://worldofwarcraft.blizzard.com/de-de/forever/eu/armory/character/Debbie-MÖtteli"
+        val nfdEncoded =
+            "https://worldofwarcraft.blizzard.com/de-de/forever/eu/armory/character/debbie-mo%CC%88tteli"
+
+        for (candidate in listOf(encodedUpper, encodedLower, rawUnicode, mixedCaseUnicode, nfdEncoded)) {
+            val parsed = parseOfficialForeverArmoryUrl(candidate)
+            assertNotNull("Expected valid Armory URL for $candidate", parsed)
+            assertEquals("de-de", parsed!!.locale)
+            assertEquals(WowRegion.EU, parsed.region)
+            assertEquals("debbie-mötteli", parsed.characterSlug)
+            assertEquals(expectedCanonical, parsed.canonicalUrl)
+            assertFalse("Must not double-encode: ${parsed.canonicalUrl}", parsed.canonicalUrl.contains("%25"))
+
+            // Idempotent re-parse of canonicalUrl
+            val reparsed = parseOfficialForeverArmoryUrl(parsed.canonicalUrl)
+            assertEquals(parsed, reparsed)
+        }
+
+        // Strict path-segment decoding must not turn literal '+' into spaces
+        assertEquals("debbie+mötteli", decodeArmoryPathSegmentUtf8("debbie+m%C3%B6tteli"))
+
+        // Reject double-encoded, malformed, invalid UTF-8, '+', and encoded path-traversal slugs
+        assertNull(parseOfficialForeverArmoryUrl("https://worldofwarcraft.blizzard.com/de-de/forever/eu/armory/character/debbie-m%25C3%25B6tteli"))
+        assertNull(parseOfficialForeverArmoryUrl("https://worldofwarcraft.blizzard.com/de-de/forever/eu/armory/character/debbie-m%ZZtteli"))
+        assertNull(parseOfficialForeverArmoryUrl("https://worldofwarcraft.blizzard.com/de-de/forever/eu/armory/character/debbie-m%C3"))
+        assertNull(parseOfficialForeverArmoryUrl("https://worldofwarcraft.blizzard.com/de-de/forever/eu/armory/character/debbie-m%FFtteli"))
+        assertNull(parseOfficialForeverArmoryUrl("https://worldofwarcraft.blizzard.com/de-de/forever/eu/armory/character/debbie+mötteli"))
+        assertNull(parseOfficialForeverArmoryUrl("https://worldofwarcraft.blizzard.com/de-de/forever/eu/armory/character/debbie%2Bmötteli"))
+        assertNull(parseOfficialForeverArmoryUrl("https://worldofwarcraft.blizzard.com/de-de/forever/eu/armory/character/%2e%2e"))
+        assertNull(parseOfficialForeverArmoryUrl("https://worldofwarcraft.blizzard.com/de-de/forever/eu/armory/character/debbie%2Fmötteli"))
+
+        // Confirm HTTP requests (primary + secondary /en-us/) preserve single UTF-8 percent-encoding
+        val requestedUrls = mutableListOf<String>()
+        val fixtureHtml = buildArmoryHtmlFixture(name = "Debbie", surname = "Mötteli", level = 51)
+        val okHttp = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                val req = chain.request()
+                requestedUrls += req.url.toString()
+                Response.Builder()
+                    .request(req)
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body(fixtureHtml.toResponseBody("text/html; charset=utf-8".toMediaType()))
+                    .build()
+            }
+            .build()
+        val client = ForeverArmoryLinkClient(
+            httpClient = okHttp,
+            clockMillis = { 1_796_555_000_000L }
+        )
+
+        val resEncoded = client.fetchCharacterPreview(encodedUpper)
+        assertTrue("Expected success for encoded URL, got $resEncoded", resEncoded is ArmoryFetchResult.Success)
+        val previewEncoded = (resEncoded as ArmoryFetchResult.Success).preview
+        assertEquals(expectedCanonical, previewEncoded.armoryUrl)
+        assertEquals("Debbie Mötteli", previewEncoded.character.name)
+        assertEquals("armory_eu_debbie-mötteli", previewEncoded.character.id)
+
+        val resRaw = client.fetchCharacterPreview(rawUnicode)
+        assertTrue("Expected success for raw Unicode URL, got $resRaw", resRaw is ArmoryFetchResult.Success)
+        val previewRaw = (resRaw as ArmoryFetchResult.Success).preview
+        assertEquals(expectedCanonical, previewRaw.armoryUrl)
+        assertEquals("Debbie Mötteli", previewRaw.character.name)
+        assertEquals("armory_eu_debbie-mötteli", previewRaw.character.id)
+
+        assertEquals(
+            listOf(expectedCanonical, expectedEnCanonical, expectedCanonical, expectedEnCanonical),
+            requestedUrls
+        )
+        assertTrue(requestedUrls.none { it.contains("%25") })
     }
 
     @Test

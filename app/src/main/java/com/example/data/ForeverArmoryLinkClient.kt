@@ -22,6 +22,10 @@ import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.net.URI
+import java.nio.ByteBuffer
+import java.nio.charset.CodingErrorAction
+import java.text.Normalizer
+import java.util.Locale
 import java.util.concurrent.TimeUnit
 
 data class ParsedArmoryUrl(
@@ -146,11 +150,73 @@ sealed class ArmoryFetchResult {
     ) : ArmoryFetchResult()
 }
 
+private const val ARMORY_HEX_DIGITS = "0123456789ABCDEF"
+
+private val ARMORY_CHARACTER_PATH_REGEX = Regex(
+    """^/(?:([a-z]{2}-[a-z]{2})/)?forever/(eu|us)/armory/character/([^/?#]+)(?:/[a-z0-9-]*)?/?$""",
+    RegexOption.IGNORE_CASE
+)
+
+private val DECODED_ARMORY_SLUG_REGEX = Regex("""^[\p{L}0-9-]+$""")
+
+/**
+ * Decodes a single URI path segment as strict UTF-8 without converting `+` to spaces.
+ * Returns null on malformed percent escapes or invalid UTF-8 byte sequences.
+ */
+internal fun decodeArmoryPathSegmentUtf8(rawSegment: String): String? {
+    if (rawSegment.isEmpty()) return null
+    val out = ByteArrayOutputStream(rawSegment.length)
+    var i = 0
+    while (i < rawSegment.length) {
+        val ch = rawSegment[i]
+        if (ch == '%') {
+            if (i + 2 >= rawSegment.length) return null
+            val hi = rawSegment[i + 1].digitToIntOrNull(16) ?: return null
+            val lo = rawSegment[i + 2].digitToIntOrNull(16) ?: return null
+            out.write((hi shl 4) or lo)
+            i += 3
+        } else {
+            val end = rawSegment.indexOf('%', startIndex = i).takeIf { it >= 0 } ?: rawSegment.length
+            out.write(rawSegment.substring(i, end).toByteArray(Charsets.UTF_8))
+            i = end
+        }
+    }
+    val decoder = Charsets.UTF_8.newDecoder()
+        .onMalformedInput(CodingErrorAction.REPORT)
+        .onUnmappableCharacter(CodingErrorAction.REPORT)
+    return runCatching { decoder.decode(ByteBuffer.wrap(out.toByteArray())).toString() }.getOrNull()
+}
+
+/**
+ * Percent-encodes a decoded character slug using RFC 3986 path-segment rules (uppercase hex UTF-8).
+ */
+internal fun encodeArmoryPathSegmentUtf8(decodedSegment: String): String {
+    val bytes = decodedSegment.toByteArray(Charsets.UTF_8)
+    val sb = StringBuilder(bytes.size)
+    for (b in bytes) {
+        val v = b.toInt() and 0xFF
+        val isUnreserved = (v in 'a'.code..'z'.code) ||
+            (v in 'A'.code..'Z'.code) ||
+            (v in '0'.code..'9'.code) ||
+            v == '-'.code || v == '_'.code || v == '.'.code || v == '~'.code
+        if (isUnreserved) {
+            sb.append(v.toChar())
+        } else {
+            sb.append('%')
+            sb.append(ARMORY_HEX_DIGITS[v ushr 4])
+            sb.append(ARMORY_HEX_DIGITS[v and 0x0F])
+        }
+    }
+    return sb.toString()
+}
+
 /**
  * Strictly validates an official World of Warcraft: Forever Armory character URL.
  * Allowlists only HTTPS on `worldofwarcraft.blizzard.com` with `/forever/<region>/armory/character/<slug>`
  * (with optional locale segment such as `/de-de/` or `/en-us/`).
- * Rejects non-HTTPS schemes, credentials in URL, custom ports, path traversal, and non-Blizzard hosts.
+ * Accepts both percent-encoded UTF-8 slugs and raw Unicode slugs; decodes [ParsedArmoryUrl.characterSlug]
+ * to normalized lowercase NFC while preserving proper UTF-8 percent-encoding in [ParsedArmoryUrl.canonicalUrl].
+ * Rejects non-HTTPS schemes, credentials in URL, custom ports, path traversal, malformed escapes, and non-Blizzard hosts.
  */
 fun parseOfficialForeverArmoryUrl(rawInput: String): ParsedArmoryUrl? {
     val trimmed = rawInput.trim()
@@ -163,15 +229,17 @@ fun parseOfficialForeverArmoryUrl(rawInput: String): ParsedArmoryUrl? {
     val path = uri.rawPath ?: return null
     if (path.contains("..") || path.contains("//")) return null
 
-    val pattern = Regex(
-        """^/(?:([a-z]{2}-[a-z]{2})/)?forever/(eu|us)/armory/character/([a-z0-9-]+)(?:/[a-z0-9-]*)?/?$""",
-        RegexOption.IGNORE_CASE
-    )
-    val match = pattern.matchEntire(path) ?: return null
-    val locale = match.groupValues[1].lowercase().ifBlank { "en-us" }
-    val region = WowRegion.fromCode(match.groupValues[2].uppercase())
-    val slug = match.groupValues[3].lowercase()
-    val canonical = "https://worldofwarcraft.blizzard.com/$locale/forever/${region.code.lowercase()}/armory/character/$slug"
+    val match = ARMORY_CHARACTER_PATH_REGEX.matchEntire(path) ?: return null
+    val locale = match.groupValues[1].lowercase(Locale.ROOT).ifBlank { "en-us" }
+    val region = WowRegion.fromCode(match.groupValues[2].uppercase(Locale.ROOT))
+    val decodedRaw = decodeArmoryPathSegmentUtf8(match.groupValues[3]) ?: return null
+    val slug = Normalizer.normalize(decodedRaw, Normalizer.Form.NFC)
+        .lowercase(Locale.ROOT)
+    if (slug.isBlank() || slug.contains("..") || !DECODED_ARMORY_SLUG_REGEX.matches(slug)) {
+        return null
+    }
+    val encodedSlug = encodeArmoryPathSegmentUtf8(slug)
+    val canonical = "https://worldofwarcraft.blizzard.com/$locale/forever/${region.code.lowercase(Locale.ROOT)}/armory/character/$encodedSlug"
     return ParsedArmoryUrl(
         canonicalUrl = canonical,
         locale = locale,
@@ -264,7 +332,7 @@ class ForeverArmoryLinkClient(
         ) {
             val enUrl = parsedUrl.copy(
                 locale = "en-us",
-                canonicalUrl = "https://worldofwarcraft.blizzard.com/en-us/forever/${parsedUrl.region.code.lowercase()}/armory/character/${parsedUrl.characterSlug}"
+                canonicalUrl = "https://worldofwarcraft.blizzard.com/en-us/forever/${parsedUrl.region.code.lowercase(Locale.ROOT)}/armory/character/${encodeArmoryPathSegmentUtf8(parsedUrl.characterSlug)}"
             )
             val enResp = fetchPublicPageHttp(enUrl).getOrNull()
             if (enResp != null && enResp.statusCode in 200..299) {
@@ -332,7 +400,7 @@ class ForeverArmoryLinkClient(
                     ) {
                         throw IOException("Blocked redirect outside worldofwarcraft.blizzard.com")
                     }
-                    currentUrl = resolved.toString()
+                    currentUrl = resolved.toASCIIString()
                     redirects++
                 } else {
                     val bodyStream = resp.body?.byteStream()
@@ -413,7 +481,7 @@ class ForeverArmoryLinkClient(
 
         val rawFaction = ch.optJSONObject("faction")?.optString("enum")?.takeIf { it.isNotBlank() }
             ?: ch.optJSONObject("faction")?.optString("slug")?.takeIf { it.isNotBlank() }
-        val prior = previous?.takeIf { it.id == "armory_${parsedUrl.region.code.lowercase()}_${parsedUrl.characterSlug}" }
+        val prior = previous?.takeIf { it.id == "armory_${parsedUrl.region.code.lowercase(Locale.ROOT)}_${parsedUrl.characterSlug}" }
         val faction = WowFaction.entries.firstOrNull { it.name.equals(rawFaction, true) } ?: prior?.faction ?: confirmed?.second
 
         val regionCode = ch.optString("region").takeIf { it.isNotBlank() } ?: parsedUrl.region.code
@@ -464,7 +532,7 @@ class ForeverArmoryLinkClient(
             talentsSummary = talentsSummary
         )
 
-        val characterId = "armory_${region.code.lowercase()}_${parsedUrl.characterSlug}"
+        val characterId = "armory_${region.code.lowercase(Locale.ROOT)}_${parsedUrl.characterSlug}"
         val character = ForeverCharacter(
             id = characterId,
             name = fullName,
