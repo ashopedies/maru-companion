@@ -56,7 +56,7 @@ import java.util.zip.ZipOutputStream
  * general branching graphs), without embedding addon source code.
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [33])
+@Config(sdk = [34], qualifiers = "w411dp-h891dp-xxhdpi")
 class AttuneAlternativePrereqsTest {
 
     @get:Rule
