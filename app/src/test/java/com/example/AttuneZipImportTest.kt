@@ -2103,7 +2103,7 @@ class AttuneZipImportTest {
             chains = pkg.allChains.map { if (it.chainId == "80") brokenOldAqual else it }
         )
         val reimportDiff = AttunePackageDiff.compute(oldBrokenPkg, pkg)
-        assertTrue("Re-importing same 16001-52 ZIP should surface corrected Rep definition diff", reimportDiff.hasChanges)
+        assertTrue("Re-importing same 16001-52 ZIP should surface corrected Rep definition diff", reimportDiff.hasDefinitionChanges)
         assertTrue(reimportDiff.stepChanges.any { it.stepKey == "80-80" && it.summary.contains("9000 → 749") })
 
         // Planner evaluation: pending vs. completed Rep step using verified Attune.lua progress
