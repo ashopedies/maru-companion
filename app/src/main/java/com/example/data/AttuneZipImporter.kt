@@ -1842,13 +1842,25 @@ object AttuneZipImporter {
                     "Step $stepKey declares an unsupported class gate ('${stepTbl.stringCI("CLASS", "CLASSES", "CLASS_GATE") ?: "table"}')."
                 )
 
-            val zoneName = resolveZoneName(stepTbl, lookups, localeStrings)
+            val zoneName = if (stepKind == AttuneStepKind.REP) {
+                resolveNonNumericZoneOnly(stepTbl, lookups, localeStrings)
+            } else {
+                resolveZoneName(stepTbl, lookups, localeStrings)
+            }
             val explicitText = stepTbl.stringCI("ACTION_TEXT", "DISPLAY_ACTION", "TEXT", "DESC", "SUMMARY")
                 ?.let { stripWowColorCodes(resolveLocaleKeyIfPresent(it, localeStrings)) }
             val explicitTitle = stepTbl.stringCI("TITLE", "QUEST_TITLE", "NAME", "LABEL")
                 ?.let { stripWowColorCodes(resolveLocaleKeyIfPresent(it, localeStrings)) }
+            val explicitStepText = if (stepKind == AttuneStepKind.REP) {
+                stepTbl.stringCI("STEP")
+                    ?.let { stripWowColorCodes(resolveLocaleKeyIfPresent(it, localeStrings)) }
+                    ?.takeIf { it.isNotBlank() }
+            } else {
+                null
+            }
             val hasReadableFallback = !explicitTitle.isNullOrBlank() ||
                 !explicitText.isNullOrBlank() ||
+                !explicitStepText.isNullOrBlank() ||
                 !zoneName.isNullOrBlank()
 
             val refOutcome = resolveReference(stepKind, stepTbl, stepKey, hasReadableFallback)
@@ -1859,6 +1871,7 @@ object AttuneZipImporter {
 
             val giverHint = stepTbl.stringCI("GIVER_HINT", "GIVER")
                 ?.let { stripWowColorCodes(resolveLocaleKeyIfPresent(it, localeStrings)) }
+                ?.takeUnless { stepKind == AttuneStepKind.REP && it.trim().toIntOrNull() != null }
                 ?: (if (refType == AttuneStepRefType.QUEST && refId != null) questGiverHints[refId] else null)
                 ?: zoneName
 
@@ -1869,6 +1882,7 @@ object AttuneZipImporter {
                 zoneName = zoneName,
                 explicitTitle = explicitTitle,
                 explicitText = explicitText,
+                explicitStepText = explicitStepText,
                 lookups = lookups,
                 localeStrings = localeStrings
             )
@@ -2421,8 +2435,11 @@ object AttuneZipImporter {
                 ParseOutcome.Ok(ResolvedRef(AttuneStepRefType.REFERENCE, ref?.takeIf { it > 0 }, explicitMinLevel))
             }
             AttuneStepKind.REP -> {
+                // In Attune Forever AttuneData.lua, TYPE="Rep" stores the faction ID in LOCATION
+                // and the reputation point threshold (e.g. "0", "3000", "9000", "21000", "42000")
+                // in ID_WOWHEAD. Never interpret ID_WOWHEAD as a faction ID on Rep steps.
                 val factionId = stepTbl.intCI(
-                    "FACTION_ID", "REP_ID", "REPUTATION_ID", "ID_WOWHEAD",
+                    "LOCATION", "FACTION_ID", "REP_ID", "REPUTATION_ID",
                     "TARGET", "REF", "REF_ID", "ID_REF", "DATA"
                 )
                 if (factionId != null && factionId < 0) {
@@ -2439,6 +2456,23 @@ object AttuneZipImporter {
             AttuneStepKind.END -> {
                 ParseOutcome.Ok(ResolvedRef(AttuneStepRefType.TERMINAL, null, explicitMinLevel))
             }
+        }
+    }
+
+    private fun resolveNonNumericZoneOnly(
+        stepTbl: LuaDataVal.Table,
+        lookups: LookupTables,
+        localeStrings: Map<String, String>
+    ): String? {
+        val zoneVal = stepTbl.getCI("ZONE", "SUBZONE") ?: return null
+        return when (zoneVal) {
+            is LuaDataVal.Str -> {
+                val trimmed = zoneVal.value.trim()
+                if (trimmed.isEmpty() || trimmed.toIntOrNull() != null) return null
+                stripWowColorCodes(resolveLocaleKeyIfPresent(trimmed, localeStrings))
+                    .takeIf { it.isNotBlank() && it.toIntOrNull() == null }
+            }
+            else -> null
         }
     }
 
@@ -2474,6 +2508,7 @@ object AttuneZipImporter {
         zoneName: String?,
         explicitTitle: String?,
         explicitText: String?,
+        explicitStepText: String? = null,
         lookups: LookupTables,
         localeStrings: Map<String, String>
     ): Pair<String, String> {
@@ -2568,6 +2603,7 @@ object AttuneZipImporter {
                 refId = refId,
                 explicitTitle = explicitTitle,
                 explicitText = explicitText,
+                explicitStepText = explicitStepText,
                 lookups = lookups,
                 localeStrings = localeStrings
             )
@@ -2584,22 +2620,42 @@ object AttuneZipImporter {
         refId: Int?,
         explicitTitle: String?,
         explicitText: String?,
+        explicitStepText: String?,
         lookups: LookupTables,
         localeStrings: Map<String, String>
     ): Pair<String, String> {
-        val fieldStanding = resolveReputationStanding(stepTbl, localeStrings)
+        val explicitStanding = resolveExplicitReputationStanding(stepTbl, localeStrings)
+        val thresholdStanding = parseReputationPointThreshold(stepTbl.getCI("ID_WOWHEAD"), localeStrings)
         val (titleStanding, titleFaction) = explicitTitle?.let(::extractStandingAndFactionFromText) ?: (null to null)
+        val (stepStanding, stepFaction) = explicitStepText?.let(::extractStandingAndFactionFromText) ?: (null to null)
         val (textStanding, textFaction) = explicitText?.let(::extractStandingAndFactionFromText) ?: (null to null)
+        val legacyStanding = resolveLegacyReputationStanding(stepTbl, localeStrings)
 
-        val standing = fieldStanding ?: titleStanding ?: textStanding
+        // Prefer verified addon standing/threshold fields (never OFFSET), then localized STEP text,
+        // then explicit title/text, then legacy fallback aliases.
+        val standing = explicitStanding
+            ?: thresholdStanding
+            ?: stepStanding
+            ?: titleStanding
+            ?: textStanding
+            ?: legacyStanding
+
         val explicitFactionField = stepTbl.stringCI("FACTION_NAME", "REP_FACTION", "REP_NAME", "REPUTATION_NAME")
             ?.let { stripWowColorCodes(resolveLocaleKeyIfPresent(it, localeStrings)).trim() }
-            ?.takeIf { it.isNotEmpty() }
+            ?.takeIf(::isReadableFactionName)
+        val cleanTitleFaction = titleFaction?.takeIf(::isReadableFactionName)
+        val cleanStepFaction = stepFaction?.takeIf(::isReadableFactionName)
+        val cleanTextFaction = textFaction?.takeIf(::isReadableFactionName)
+        val lookedUpFaction = refId?.let { lookupFactionName(it, lookups, localeStrings) }
+            ?.takeIf(::isReadableFactionName)
+
+        // Prefer verified addon-provided faction names over fallback tables, and never invent a
+        // synthetic "Faction #<id>" label from numeric thresholds or unresolved IDs.
         val resolvedFaction = explicitFactionField
-            ?: titleFaction
-            ?: refId?.let { lookupFactionName(it, lookups, localeStrings) }
-            ?: textFaction
-            ?: refId?.let { "Faction #$it" }
+            ?: cleanStepFaction
+            ?: cleanTitleFaction
+            ?: lookedUpFaction
+            ?: cleanTextFaction
 
         val formatted = when {
             standing != null && !resolvedFaction.isNullOrBlank() -> "Reach $standing with $resolvedFaction"
@@ -2613,33 +2669,102 @@ object AttuneZipImporter {
                     "Build reputation with $resolvedFaction"
                 }
             }
-            !explicitTitle.isNullOrBlank() -> explicitTitle
-            !explicitText.isNullOrBlank() -> explicitText
+            !explicitStepText.isNullOrBlank() && explicitStepText.trim().toIntOrNull() == null ->
+                explicitStepText.trim()
+            !explicitTitle.isNullOrBlank() && explicitTitle.trim().toIntOrNull() == null ->
+                explicitTitle.trim()
+            !explicitText.isNullOrBlank() && explicitText.trim().toIntOrNull() == null ->
+                explicitText.trim()
             else -> "Reach required reputation"
         }
 
-        val action = explicitText?.takeIf { it.isNotBlank() && it.length > formatted.length } ?: formatted
+        val action = explicitText
+            ?.takeIf { it.isNotBlank() && it.trim().toIntOrNull() == null && it.length > formatted.length }
+            ?: formatted
         return formatted to action
     }
 
-    private fun resolveReputationStanding(
+    private fun isReadableFactionName(candidate: String): Boolean {
+        val trimmed = candidate.trim()
+        if (trimmed.isEmpty()) return false
+        if (trimmed.toIntOrNull() != null) return false
+        if (trimmed.startsWith("faction #", ignoreCase = true)) return false
+        if (canonicalStandingWordOrNull(trimmed) != null) return false
+        return true
+    }
+
+    private fun resolveExplicitReputationStanding(
         stepTbl: LuaDataVal.Table,
         localeStrings: Map<String, String>
     ): String? {
-        val candidateKeys = listOf(
+        val explicitKeys = listOf(
             "STANDING", "FACTION_STANDING", "REP_STANDING", "STANDING_ID",
-            "MIN_STANDING", "STANDING_MIN", "ID_WOWHEAD_EXT",
-            "EXT", "QTY", "QUANTITY", "REP_LEVEL", "TIER", "RANK",
-            "SUBTYPE", "AMOUNT", "COUNT", "MIN", "EXTRA",
-            "GOAL", "PARAM", "THRESHOLD",
+            "MIN_STANDING", "STANDING_MIN",
             "REQ_REP", "TARGET_REP", "FACTION_REP",
-            "VALUE", "VAL", "REP", "REPUTATION", "LEVEL", "LVL"
+            "REP_LEVEL", "TIER", "RANK"
         )
-        for (key in candidateKeys) {
+        for (key in explicitKeys) {
             val parsed = parseReputationStandingLabel(stepTbl.getCI(key), localeStrings)
             if (parsed != null) return parsed
         }
         return null
+    }
+
+    private fun resolveLegacyReputationStanding(
+        stepTbl: LuaDataVal.Table,
+        localeStrings: Map<String, String>
+    ): String? {
+        // Note: OFFSET is intentionally excluded — in Attune Forever it is a baseline/display
+        // offset (e.g. 42000 for Brood of Nozdormu or 3000 for Timbermaw Hold), NOT the required
+        // target standing.
+        val legacyKeys = listOf(
+            "ID_WOWHEAD_EXT", "EXT", "QTY", "QUANTITY",
+            "SUBTYPE", "AMOUNT", "COUNT", "MIN", "EXTRA",
+            "GOAL", "PARAM", "THRESHOLD",
+            "VALUE", "VAL", "REP", "REPUTATION", "LEVEL", "LVL"
+        )
+        for (key in legacyKeys) {
+            val parsed = parseReputationStandingLabel(stepTbl.getCI(key), localeStrings)
+            if (parsed != null) return parsed
+        }
+        return null
+    }
+
+    /**
+     * Parses WoW Classic / Attune Forever reputation point thresholds as used in `ID_WOWHEAD`
+     * on `TYPE="Rep"` records (`"0"` = Neutral, `"3000"` = Friendly, `"9000"` = Honored,
+     * `"21000"` = Revered, `"42000"` = Exalted). Intentionally does NOT treat small integers
+     * `1..8` as standing enum values to avoid misinterpreting unknown thresholds.
+     */
+    private fun parseReputationPointThreshold(
+        rawVal: LuaDataVal?,
+        localeStrings: Map<String, String>
+    ): String? {
+        if (rawVal == null || rawVal is LuaDataVal.Nil) return null
+        fun fromThreshold(points: Int): String? = when (points) {
+            -42000 -> "Hated"
+            -6000 -> "Hostile"
+            -3000 -> "Unfriendly"
+            0 -> "Neutral"
+            3000 -> "Friendly"
+            9000 -> "Honored"
+            21000 -> "Revered"
+            42000 -> "Exalted"
+            else -> null
+        }
+        return when (rawVal) {
+            is LuaDataVal.Num -> if (rawVal.value.isFinite() && rawVal.value % 1.0 == 0.0) {
+                fromThreshold(rawVal.value.toInt())
+            } else {
+                null
+            }
+            is LuaDataVal.Str -> {
+                val resolved = stripWowColorCodes(resolveLocaleKeyIfPresent(rawVal.value, localeStrings)).trim()
+                if (resolved.isEmpty()) return null
+                resolved.toIntOrNull()?.let(::fromThreshold) ?: canonicalStandingWordOrNull(resolved)
+            }
+            else -> null
+        }
     }
 
     private fun parseReputationStandingLabel(
@@ -2648,6 +2773,10 @@ object AttuneZipImporter {
     ): String? {
         if (rawVal == null || rawVal is LuaDataVal.Nil) return null
         fun fromNumber(num: Int): String? = when (num) {
+            -42000 -> "Hated"
+            -6000 -> "Hostile"
+            -3000 -> "Unfriendly"
+            0 -> "Neutral"
             1 -> "Hated"
             2 -> "Hostile"
             3 -> "Unfriendly"

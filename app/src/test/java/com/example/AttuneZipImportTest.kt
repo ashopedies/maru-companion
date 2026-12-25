@@ -1804,8 +1804,8 @@ class AttuneZipImportTest {
                         FACTION = "Both",
                         MIN_LEVEL = 60,
                         STEPS = {
-                            { ID = "900-10", ACTION = "Rep", ID_WOWHEAD = 529, NAME = "Argent Dawn Honored", FOLLOWS = 0 },
-                            { ID = "900-90", ACTION = "End", ID_WOWHEAD = 0, FOLLOWS = "10" },
+                            { ID_ATTUNE = "900", ID = "10", TYPE = "Rep", STEP = AttuneLang["Honored with"].." "..AttuneLang["Argent Dawn"], LOCATION = "529", ID_WOWHEAD = "9000", FOLLOWS = "0", STAGE = "60" },
+                            { ID_ATTUNE = "900", ID = "90", TYPE = "End", ID_WOWHEAD = "0", FOLLOWS = "10" },
                         },
                     },
                 },
@@ -1880,77 +1880,107 @@ class AttuneZipImportTest {
     }
 
     @Test
-    fun importer_supportsRepStepsAcrossAllForeverRepChains_zeroSkipped_andEvaluatesProgress() {
+    fun importer_parsesActualForeverRepRecords_ignoresOffset_neverEmitsFaction9000_andSupportsSameZipReimport() {
         val toc = """
             ## Interface: 16001
             ## Title: Attune
-            ## Version: 16001-53
+            ## Version: 16001-52
             ## SavedVariables: Attune_DB
             Locales\enUS.lua
             AttuneData.lua
         """.trimIndent()
         val enUs = """
             AttuneLang = {}
-            AttuneLang["C_901"] = "Naxxramas"
-            AttuneLang["C_902"] = "Aqual Quintessence"
-            AttuneLang["C_903"] = "Scepter of the Shifting Sands"
+            AttuneLang["C_80"] = "Aqual Quintessence"
+            AttuneLang["C_100"] = "Scepter of the Shifting Sands"
+            AttuneLang["C_405"] = "Timbermaw Hold (North)"
+            AttuneLang["C_406"] = "Timbermaw Hold (South)"
             AttuneLang["C_904"] = "Blackmaw Hold"
-            AttuneLang["C_905"] = "Timbermaw Hold"
+            AttuneLang["C_906"] = "Unknown Faction Rep"
+            AttuneLang["C_907"] = "Unresolved Rep"
+            AttuneLang["Honored with"] = "Honored with"
+            AttuneLang["Neutral with"] = "Neutral with"
+            AttuneLang["Hydraxian Waterlords"] = "Hydraxian Waterlords"
+            AttuneLang["Brood of Nozdormu"] = "Brood of Nozdormu"
+            AttuneLang["Timbermaw Hold"] = "Timbermaw Hold"
             AttuneLang["F_1520"] = "Blackmaw Clan"
         """.trimIndent()
         val dataLua = """
             Attune_Data = {
                 attunes = {
                     {
-                        ID = 901,
-                        NAME = AttuneLang["C_901"],
+                        ID = 80,
+                        NAME = AttuneLang["C_80"],
                         FACTION = "Both",
-                        MIN_LEVEL = 60,
+                        LEVELS = "55-60",
                         STEPS = {
-                            { ID = "901-10", ACTION = "Rep", ID_WOWHEAD = 529, EXT = 6, LOCATION = "Eastern Plaguelands", FOLLOWS = 0 },
-                            { ID = "901-15", ACTION = "Interact", ID_WOWHEAD = 16112, NAME = "Archmage Angela Dosantos", LOCATION = "Eastern Plaguelands", FOLLOWS = 0 },
-                            { ID = "901-20", ACTION = "Quest", ID_WOWHEAD = 9121, NAME = "The Dread Citadel - Naxxramas", LOCATION = "Eastern Plaguelands", FOLLOWS = "10" },
-                            { ID = "901-90", ACTION = "End", ID_WOWHEAD = 0, FOLLOWS = "15&20" },
+                            { ID_ATTUNE = "80", ID = "80", TYPE = "Rep", STEP = AttuneLang["Honored with"].." "..AttuneLang["Hydraxian Waterlords"], LOCATION = "749", ID_WOWHEAD = "9000", FOLLOWS = "0", STAGE = "60" },
+                            { ID_ATTUNE = "80", ID = "85", TYPE = "Interact", ID_WOWHEAD = 13278, NAME = "Duke Hydraxis", LOCATION = "Azshara", FOLLOWS = "0" },
+                            { ID_ATTUNE = "80", ID = "90", TYPE = "Quest", ID_WOWHEAD = 6804, NAME = "Poisoned Water", LOCATION = "Azshara", FOLLOWS = "80" },
+                            { ID_ATTUNE = "80", ID = "99", TYPE = "End", ID_WOWHEAD = "0", FOLLOWS = "85&90" },
                         },
                     },
                     {
-                        ID = 902,
-                        NAME = AttuneLang["C_902"],
+                        ID = 100,
+                        NAME = AttuneLang["C_100"],
                         FACTION = "Both",
-                        MIN_LEVEL = 55,
                         STEPS = {
-                            { ID = "902-10", ACTION = "Rep", ID_WOWHEAD = 749, STANDING = "Revered", FOLLOWS = 0 },
-                            { ID = "902-90", ACTION = "End", ID_WOWHEAD = 0, FOLLOWS = "10" },
+                            { ID_ATTUNE = "100", ID = "10", TYPE = "Level", ID_WOWHEAD = "60", FOLLOWS = "0" },
+                            { ID_ATTUNE = "100", ID = "80", TYPE = "Rep", STEP = AttuneLang["Neutral with"].." "..AttuneLang["Brood of Nozdormu"], LOCATION = "910", ID_WOWHEAD = "0", OFFSET = 42000, FOLLOWS = "0" },
+                            { ID_ATTUNE = "100", ID = "99", TYPE = "End", ID_WOWHEAD = "0", FOLLOWS = "10&80" },
                         },
                     },
                     {
-                        ID = 903,
-                        NAME = AttuneLang["C_903"],
+                        ID = 405,
+                        NAME = AttuneLang["C_405"],
                         FACTION = "Both",
-                        MIN_LEVEL = 60,
+                        LEVELS = "50-60",
                         STEPS = {
-                            { ID = "903-10", ACTION = "Rep", ID_WOWHEAD = 910, QTY = 4, FOLLOWS = 0 },
-                            { ID = "903-90", ACTION = "End", ID_WOWHEAD = 0, FOLLOWS = "10" },
+                            { ID_ATTUNE = "405", ID = "780", TYPE = "Rep", STEP = AttuneLang["Neutral with"].." "..AttuneLang["Timbermaw Hold"], LOCATION = "576", ID_WOWHEAD = "0", OFFSET = 3000, FOLLOWS = "0" },
+                            { ID_ATTUNE = "405", ID = "999", TYPE = "End", ID_WOWHEAD = "0", FOLLOWS = "780" },
                         },
                     },
+                    {
+                        ID = 406,
+                        NAME = AttuneLang["C_406"],
+                        FACTION = "Both",
+                        LEVELS = "50-60",
+                        STEPS = {
+                            { ID_ATTUNE = "406", ID = "825", TYPE = "Rep", STEP = AttuneLang["Neutral with"].." "..AttuneLang["Timbermaw Hold"], LOCATION = "576", ID_WOWHEAD = "0", OFFSET = 3000, FOLLOWS = "0" },
+                            { ID_ATTUNE = "406", ID = "999", TYPE = "End", ID_WOWHEAD = "0", FOLLOWS = "825" },
+                        },
+                    },
+                    -- Legacy/explicit fallback compatibility (explicit FACTION_ID + LEVEL = 6 standing)
                     {
                         ID = 904,
                         NAME = AttuneLang["C_904"],
                         FACTION = "Both",
                         MIN_LEVEL = 58,
                         STEPS = {
-                            { ID = "904-10", ACTION = "Rep", ID_WOWHEAD = 1520, LEVEL = 6, FOLLOWS = 0 },
+                            { ID = "904-10", ACTION = "Rep", FACTION_ID = 1520, LEVEL = 6, FOLLOWS = 0 },
                             { ID = "904-90", ACTION = "End", ID_WOWHEAD = 0, FOLLOWS = "10" },
                         },
                     },
+                    -- Unknown faction with valid threshold must stay honest (no synthetic "Faction #...")
                     {
-                        ID = 905,
-                        NAME = AttuneLang["C_905"],
+                        ID = 906,
+                        NAME = AttuneLang["C_906"],
                         FACTION = "Both",
-                        MIN_LEVEL = 50,
+                        MIN_LEVEL = 60,
                         STEPS = {
-                            { ID = "905-10", ACTION = "Rep", ID_WOWHEAD = 576, NAME = "Timbermaw Hold - Friendly", FOLLOWS = 0 },
-                            { ID = "905-90", ACTION = "End", ID_WOWHEAD = 0, FOLLOWS = "10" },
+                            { ID_ATTUNE = "906", ID = "10", TYPE = "Rep", LOCATION = "1999", ID_WOWHEAD = "9000", FOLLOWS = "0" },
+                            { ID_ATTUNE = "906", ID = "90", TYPE = "End", ID_WOWHEAD = "0", FOLLOWS = "10" },
+                        },
+                    },
+                    -- Unresolved faction and non-threshold numeric ID_WOWHEAD must use honest generic fallback
+                    {
+                        ID = 907,
+                        NAME = AttuneLang["C_907"],
+                        FACTION = "Both",
+                        MIN_LEVEL = 60,
+                        STEPS = {
+                            { ID_ATTUNE = "907", ID = "10", TYPE = "Rep", LOCATION = "1999", ID_WOWHEAD = "12345", FOLLOWS = "0" },
+                            { ID_ATTUNE = "907", ID = "90", TYPE = "End", ID_WOWHEAD = "0", FOLLOWS = "10" },
                         },
                     },
                 },
@@ -1964,64 +1994,119 @@ class AttuneZipImportTest {
                 "Attune/AttuneData.lua" to dataLua
             )
         )
-        val result = AttuneZipImporter.importFromBytes(zipBytes, sourceFileName = "Attune-Forever-v16001-53.zip")
+        val result = AttuneZipImporter.importFromBytes(zipBytes, sourceFileName = "Attune-Forever-16001-52.zip")
         assertTrue("Expected import success, got $result", result is AttuneZipImportResult.Success)
         val pkg = (result as AttuneZipImportResult.Success).pkg
 
-        // All 5 'Rep' chains import with 0 skipped and 0 warnings
-        assertEquals(5, pkg.chainCount)
+        assertEquals(7, pkg.chainCount)
         assertEquals(0, pkg.totalSkippedChainCount)
         assertTrue(pkg.skippedChainBreakdown.isEmpty())
         assertTrue(pkg.warnings.isEmpty())
 
         val byId = pkg.allChains.associateBy { it.chainId }
 
-        val naxxRep = byId.getValue("901").steps.first { it.stepKey == "901-10" }
-        assertEquals(AttuneStepKind.REP, naxxRep.stepKind)
-        assertEquals(AttuneStepRefType.REPUTATION, naxxRep.refType)
-        assertEquals(529, naxxRep.refId)
-        assertEquals("Reach Honored with Argent Dawn", naxxRep.questTitle)
-        assertEquals("Reach Honored with Argent Dawn", naxxRep.actionSummary)
+        // 1. Chain 80, step 80: LOCATION="749", ID_WOWHEAD="9000" -> Reach Honored with Hydraxian Waterlords
+        val aqual80 = byId.getValue("80").steps.first { it.stepKey == "80-80" }
+        assertEquals(AttuneStepKind.REP, aqual80.stepKind)
+        assertEquals(AttuneStepRefType.REPUTATION, aqual80.refType)
+        assertEquals(749, aqual80.refId)
+        assertNull("Numeric faction LOCATION must not leak into zoneName", aqual80.zoneName)
+        assertNull("Numeric faction LOCATION must not leak into giverHint", aqual80.giverHint)
+        assertEquals("Reach Honored with Hydraxian Waterlords", aqual80.questTitle)
+        assertEquals("Reach Honored with Hydraxian Waterlords", aqual80.actionSummary)
+        assertFalse("Must never interpret threshold 9000 as Faction #9000", aqual80.actionSummary.contains("Faction #9000"))
+        assertFalse("Must never show raw threshold 9000 in title", aqual80.questTitle.contains("9000"))
 
-        val aqualRep = byId.getValue("902").steps.first { it.stepKey == "902-10" }
-        assertEquals(AttuneStepKind.REP, aqualRep.stepKind)
-        assertEquals("Reach Revered with Hydraxian Waterlords", aqualRep.actionSummary)
+        // 2. Chain 100, step 80: LOCATION="910", ID_WOWHEAD="0", OFFSET=42000 -> Reach Neutral with Brood of Nozdormu
+        val scepter80 = byId.getValue("100").steps.first { it.stepKey == "100-80" }
+        assertEquals(AttuneStepKind.REP, scepter80.stepKind)
+        assertEquals(AttuneStepRefType.REPUTATION, scepter80.refType)
+        assertEquals(910, scepter80.refId)
+        assertNull(scepter80.zoneName)
+        assertNull(scepter80.giverHint)
+        assertEquals("Reach Neutral with Brood of Nozdormu", scepter80.actionSummary)
+        assertFalse("OFFSET=42000 must not be confused with Exalted", scepter80.actionSummary.contains("Exalted", ignoreCase = true))
 
-        val scepterRep = byId.getValue("903").steps.first { it.stepKey == "903-10" }
-        assertEquals(AttuneStepKind.REP, scepterRep.stepKind)
-        assertEquals("Reach Neutral with Brood of Nozdormu", scepterRep.actionSummary)
+        // 3. Chain 405, step 780: LOCATION="576", ID_WOWHEAD="0", OFFSET=3000 -> Reach Neutral with Timbermaw Hold
+        val timbermaw780 = byId.getValue("405").steps.first { it.stepKey == "405-780" }
+        assertEquals(AttuneStepKind.REP, timbermaw780.stepKind)
+        assertEquals(AttuneStepRefType.REPUTATION, timbermaw780.refType)
+        assertEquals(576, timbermaw780.refId)
+        assertNull(timbermaw780.zoneName)
+        assertNull(timbermaw780.giverHint)
+        assertEquals("Reach Neutral with Timbermaw Hold", timbermaw780.actionSummary)
+        assertFalse("OFFSET=3000 must not be confused with Friendly", timbermaw780.actionSummary.contains("Friendly", ignoreCase = true))
 
-        // Blackmaw Hold uses LEVEL = 6 for standing; verify it resolves faction from enUS ("F_1520")
-        // and does NOT misread standing 6 as a character level ceiling.
+        // 4. Chain 406, step 825: LOCATION="576", ID_WOWHEAD="0", OFFSET=3000 -> Reach Neutral with Timbermaw Hold
+        val timbermaw825 = byId.getValue("406").steps.first { it.stepKey == "406-825" }
+        assertEquals(AttuneStepKind.REP, timbermaw825.stepKind)
+        assertEquals(AttuneStepRefType.REPUTATION, timbermaw825.refType)
+        assertEquals(576, timbermaw825.refId)
+        assertNull(timbermaw825.zoneName)
+        assertNull(timbermaw825.giverHint)
+        assertEquals("Reach Neutral with Timbermaw Hold", timbermaw825.actionSummary)
+
+        // Legacy explicit FACTION_ID + LEVEL=6 continues to work without poisoning chain maxLevel
         val blackmawChain = byId.getValue("904")
         val blackmawRep = blackmawChain.steps.first { it.stepKey == "904-10" }
-        assertEquals(AttuneStepKind.REP, blackmawRep.stepKind)
+        assertEquals(1520, blackmawRep.refId)
         assertEquals("Reach Honored with Blackmaw Clan", blackmawRep.actionSummary)
         assertEquals(58, blackmawChain.minLevel)
-        assertTrue(
-            "Expected Blackmaw Hold maxLevel to remain null or >= 58, got ${blackmawChain.maxLevel}",
-            blackmawChain.maxLevel == null || blackmawChain.maxLevel!! >= 58
-        )
+        assertTrue(blackmawChain.maxLevel == null || blackmawChain.maxLevel!! >= 58)
 
-        val timbermawRep = byId.getValue("905").steps.first { it.stepKey == "905-10" }
-        assertEquals(AttuneStepKind.REP, timbermawRep.stepKind)
-        assertEquals("Reach Friendly with Timbermaw Hold", timbermawRep.actionSummary)
+        // Honest fallbacks: never emit "Faction #9000" or numeric IDs when faction/standing cannot be resolved
+        val unknownFactionRep = byId.getValue("906").steps.first { it.stepKey == "906-10" }
+        assertEquals("Reach Honored reputation", unknownFactionRep.actionSummary)
+        assertFalse(unknownFactionRep.actionSummary.contains("Faction #"))
+        assertFalse(unknownFactionRep.actionSummary.contains("9000"))
 
-        // Verify persistence round-trip preserves REP stepKind, REPUTATION refType, faction refId, and summary
+        val unresolvedRep = byId.getValue("907").steps.first { it.stepKey == "907-10" }
+        assertEquals("Reach required reputation", unresolvedRep.actionSummary)
+        assertFalse(unresolvedRep.actionSummary.contains("12345"))
+        assertFalse(unresolvedRep.actionSummary.contains("1999"))
+
+        // Persistence round-trip preserves corrected REP metadata
         val context = ApplicationProvider.getApplicationContext<Context>()
         val prefsName = "test_attune_rep_${System.nanoTime()}"
         val store = SharedPreferencesPersonalStore(context, prefsName)
         store.saveAttunePackage(pkg)
         val reloaded = SharedPreferencesPersonalStore(context, prefsName).state.value.attunePackage
         assertNotNull(reloaded)
-        val reloadedNaxxRep = reloaded!!.allChains.first { it.chainId == "901" }.steps.first { it.stepKey == "901-10" }
-        assertEquals(AttuneStepKind.REP, reloadedNaxxRep.stepKind)
-        assertEquals(AttuneStepRefType.REPUTATION, reloadedNaxxRep.refType)
-        assertEquals(529, reloadedNaxxRep.refId)
-        assertEquals("Reach Honored with Argent Dawn", reloadedNaxxRep.questTitle)
-        assertEquals("Reach Honored with Argent Dawn", reloadedNaxxRep.actionSummary)
+        val reloadedAqual80 = reloaded!!.allChains.first { it.chainId == "80" }.steps.first { it.stepKey == "80-80" }
+        assertEquals(AttuneStepKind.REP, reloadedAqual80.stepKind)
+        assertEquals(AttuneStepRefType.REPUTATION, reloadedAqual80.refType)
+        assertEquals(749, reloadedAqual80.refId)
+        assertNull(reloadedAqual80.zoneName)
+        assertNull(reloadedAqual80.giverHint)
+        assertEquals("Reach Honored with Hydraxian Waterlords", reloadedAqual80.actionSummary)
 
-        // Planner evaluation: incomplete 'Rep' step is READY_NEXT (does not crash or block parallel step)
+        // Re-importing the exact same 16001-52 ZIP over a previously broken package detects the
+        // corrected refId & summary and preserves synced progress, skipped chains, and linked files.
+        val brokenOldAqual = pkg.allChains.first { it.chainId == "80" }.let { chain ->
+            chain.copy(
+                steps = chain.steps.map { step ->
+                    if (step.stepKey == "80-80") {
+                        step.copy(
+                            refId = 9000,
+                            questTitle = "Reach Honored with Faction #9000",
+                            actionSummary = "Reach Honored with Faction #9000",
+                            zoneName = "749",
+                            giverHint = "749"
+                        )
+                    } else {
+                        step
+                    }
+                }
+            )
+        }
+        val oldBrokenPkg = pkg.copy(
+            chains = pkg.allChains.map { if (it.chainId == "80") brokenOldAqual else it }
+        )
+        val reimportDiff = AttunePackageDiff.compute(oldBrokenPkg, pkg)
+        assertTrue("Re-importing same 16001-52 ZIP should surface corrected Rep definition diff", reimportDiff.hasChanges)
+        assertTrue(reimportDiff.stepChanges.any { it.stepKey == "80-80" && it.summary.contains("9000 → 749") })
+
+        // Planner evaluation: pending vs. completed Rep step using verified Attune.lua progress
         val surveySec = 1_700_000_000L
         val nowMs = (surveySec + 1_800L) * 1000L
         val hero60 = sampleShaman(level = 60)
@@ -2029,7 +2114,7 @@ class AttuneZipImportTest {
             briefAttuneSavedVariablesLua(
                 surveyEpochSec = surveySec,
                 doneEntries = emptyList(),
-                nextEntries = listOf("901-10", "901-15"),
+                nextEntries = listOf("80-80", "80-85"),
                 attunedPct = 0
             )
         ).toSnapshot(syncedAtMs = nowMs)
@@ -2037,23 +2122,22 @@ class AttuneZipImportTest {
         val pendingEval = AttuneCampfirePlanner.evaluate(
             snapshot = pendingSnapshot,
             character = hero60,
-            chainDefinition = byId.getValue("901"),
+            chainDefinition = byId.getValue("80"),
             nowMs = nowMs
         )
         assertTrue("Expected VerifiedStepAvailable when Rep step is pending, got $pendingEval", pendingEval is AttuneCampfireEvaluation.VerifiedStepAvailable)
         val pendingAvail = pendingEval as AttuneCampfireEvaluation.VerifiedStepAvailable
-        assertEquals("901-10", pendingAvail.nextStep.stepKey)
-        assertEquals("Reach Honored with Argent Dawn", pendingAvail.nextStep.actionSummary)
-        assertEquals(AttuneStepState.READY_NEXT, pendingAvail.steps.first { it.step.stepKey == "901-10" }.state)
-        assertEquals(AttuneStepState.READY_NEXT, pendingAvail.steps.first { it.step.stepKey == "901-15" }.state)
-        assertEquals(AttuneStepState.LOCKED_PREREQ, pendingAvail.steps.first { it.step.stepKey == "901-20" }.state)
+        assertEquals("80-80", pendingAvail.nextStep.stepKey)
+        assertEquals("Reach Honored with Hydraxian Waterlords", pendingAvail.nextStep.actionSummary)
+        assertEquals(AttuneStepState.READY_NEXT, pendingAvail.steps.first { it.step.stepKey == "80-80" }.state)
+        assertEquals(AttuneStepState.READY_NEXT, pendingAvail.steps.first { it.step.stepKey == "80-85" }.state)
+        assertEquals(AttuneStepState.LOCKED_PREREQ, pendingAvail.steps.first { it.step.stepKey == "80-90" }.state)
 
-        // Planner evaluation: once 'Rep' step is marked complete in Attune.lua, it becomes DONE and unlocks downstream quest
         val repDoneSnapshot = AttuneLuaParser.parse(
             briefAttuneSavedVariablesLua(
                 surveyEpochSec = surveySec,
-                doneEntries = listOf("901-10"),
-                nextEntries = listOf("901-15", "901-20"),
+                doneEntries = listOf("80-80"),
+                nextEntries = listOf("80-85", "80-90"),
                 attunedPct = 33
             )
         ).toSnapshot(syncedAtMs = nowMs)
@@ -2061,13 +2145,13 @@ class AttuneZipImportTest {
         val repDoneEval = AttuneCampfirePlanner.evaluate(
             snapshot = repDoneSnapshot,
             character = hero60,
-            chainDefinition = byId.getValue("901"),
+            chainDefinition = byId.getValue("80"),
             nowMs = nowMs
         )
         assertTrue("Expected VerifiedStepAvailable after Rep step is done, got $repDoneEval", repDoneEval is AttuneCampfireEvaluation.VerifiedStepAvailable)
         val repDoneAvail = repDoneEval as AttuneCampfireEvaluation.VerifiedStepAvailable
-        assertEquals(AttuneStepState.DONE, repDoneAvail.steps.first { it.step.stepKey == "901-10" }.state)
-        assertEquals(AttuneStepState.READY_NEXT, repDoneAvail.steps.first { it.step.stepKey == "901-20" }.state)
+        assertEquals(AttuneStepState.DONE, repDoneAvail.steps.first { it.step.stepKey == "80-80" }.state)
+        assertEquals(AttuneStepState.READY_NEXT, repDoneAvail.steps.first { it.step.stepKey == "80-90" }.state)
     }
 }
 

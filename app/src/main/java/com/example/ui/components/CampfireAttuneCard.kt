@@ -1210,7 +1210,9 @@ private fun AttuneStepBreakdownRow(
                 }
                 val hintParts = buildList {
                     if (step.minLevel > 1) add("Lv ${step.minLevel}+")
-                    step.giverHint?.takeIf { it.isNotBlank() }?.let { add(it) }
+                    step.giverHint
+                        ?.takeIf { it.isNotBlank() && !(step.stepKind == AttuneStepKind.REP && it.trim().toIntOrNull() != null) }
+                        ?.let { add(it) }
                 }
                 if (hintParts.isNotEmpty()) {
                     Text(
