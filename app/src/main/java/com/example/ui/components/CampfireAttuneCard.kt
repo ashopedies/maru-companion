@@ -54,6 +54,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.AttuneCampfireEvaluation
 import com.example.data.AttuneCampfirePlanner
+import com.example.data.AttunePrerequisiteMode
 import com.example.data.AttuneStepDefinition
 import com.example.data.AttuneStepKind
 import com.example.data.AttuneStepState
