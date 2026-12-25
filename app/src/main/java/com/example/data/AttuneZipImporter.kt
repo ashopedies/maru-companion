@@ -24,6 +24,7 @@ enum class AttuneStepKind(val displayName: String) {
     TRAVEL("Travel"),
     ATTUNE("Attune"),
     OBJECTIVE("Objective"),
+    REP("Reputation"),
     END("End");
 
     val isTerminal: Boolean
@@ -51,6 +52,7 @@ enum class AttuneStepKind(val displayName: String) {
                 "event", "escort", "summon", "spell", "cast", "learn", "train", "riding", "mount",
                 "gold", "money", "pay", "cost", "currency", "start", "begin", "note", "info",
                 "misc", "objective", "trigger" -> OBJECTIVE
+                "rep", "reputation", "standing", "faction rep", "faction standing" -> REP
                 "end", "terminal" -> END
                 else -> null
             }
@@ -66,6 +68,7 @@ enum class AttuneStepRefType(val label: String) {
     NPC("NPC"),
     QUEST("quest"),
     ITEM("item"),
+    REPUTATION("reputation"),
     REFERENCE("reference"),
     TERMINAL("terminal")
 }
@@ -322,6 +325,50 @@ object AttuneZipImporter {
         "item_req", "item_count", "requires_item",
         "prereq_mode", "requires_any", "or_prereq", "any_of", "any_prereq",
         "custom_check", "condition", "eval", "eval_func", "script", "lua_func"
+    )
+
+    private val REP_STEP_ALLOWED_GATING_KEYS = setOf(
+        "reputation", "rep", "standing", "faction_rep"
+    )
+
+    private val KNOWN_WOW_FACTION_NAMES: Map<Int, String> = mapOf(
+        21 to "Booty Bay",
+        47 to "Ironforge",
+        54 to "Gnomeregan Exiles",
+        59 to "Thorium Brotherhood",
+        68 to "Undercity",
+        69 to "Darnassus",
+        72 to "Stormwind",
+        76 to "Orgrimmar",
+        81 to "Thunder Bluff",
+        87 to "Bloodsail Buccaneers",
+        92 to "Gelkis Clan Centaur",
+        93 to "Magram Clan Centaur",
+        270 to "Zandalar Tribe",
+        349 to "Ravenholdt",
+        369 to "Gadgetzan",
+        470 to "Ratchet",
+        509 to "The League of Arathor",
+        510 to "The Defilers",
+        529 to "Argent Dawn",
+        530 to "Darkspear Trolls",
+        576 to "Timbermaw Hold",
+        577 to "Everlook",
+        589 to "Wintersaber Trainers",
+        609 to "Cenarion Circle",
+        729 to "Frostwolf Clan",
+        730 to "Stormpike Guard",
+        749 to "Hydraxian Waterlords",
+        809 to "Shen'dralar",
+        889 to "Warsong Outriders",
+        890 to "Silverwing Sentinels",
+        909 to "Darkmoon Faire",
+        910 to "Brood of Nozdormu"
+    )
+
+    private val STANDING_WORD_REGEX = Regex(
+        """\b(hated|hostile|unfriendly|neutral|friendly|honoured|honored|revered|exalted)\b""",
+        RegexOption.IGNORE_CASE
     )
 
     fun importFromBytes(
@@ -1386,7 +1433,8 @@ object AttuneZipImporter {
         val npcs: MutableMap<Int, String> = linkedMapOf(),
         val objects: MutableMap<Int, String> = linkedMapOf(),
         val items: MutableMap<Int, String> = linkedMapOf(),
-        val zones: MutableMap<Int, String> = linkedMapOf()
+        val zones: MutableMap<Int, String> = linkedMapOf(),
+        val factions: MutableMap<Int, String> = linkedMapOf()
     )
 
     private data class ParsedChainsBundle(
@@ -1447,7 +1495,7 @@ object AttuneZipImporter {
                 tokens[i + 4].kind == TokKind.LBRACE
             ) {
                 val field = tokens[i + 2].text.lowercase(Locale.ROOT)
-                if (field in setOf("attunes", "chains", "steps", "quests", "npcs", "objects", "clicks", "items", "zones")) {
+                if (field in setOf("attunes", "chains", "steps", "quests", "npcs", "objects", "clicks", "items", "zones", "factions", "reputations", "reps")) {
                     val p = LuaSubsetParser(tokens, localeStrings, stringConsts, numberConsts)
                     p.index = i + 4
                     when (val res = p.parseValue()) {
@@ -1468,6 +1516,7 @@ object AttuneZipImporter {
                                     "objects", "clicks" -> collectIdNameMap(tbl, lookups.objects)
                                     "items" -> collectIdNameMap(tbl, lookups.items)
                                     "zones" -> collectIdNameMap(tbl, lookups.zones)
+                                    "factions", "reputations", "reps" -> collectIdNameMap(tbl, lookups.factions)
                                 }
                             }
                             i = p.index
@@ -1483,7 +1532,7 @@ object AttuneZipImporter {
                 tokens[i + 5].kind == TokKind.LBRACE
             ) {
                 val field = tokens[i + 2].text.lowercase(Locale.ROOT)
-                if (field in setOf("attunes", "chains", "steps", "quests", "npcs", "objects", "clicks", "items", "zones")) {
+                if (field in setOf("attunes", "chains", "steps", "quests", "npcs", "objects", "clicks", "items", "zones", "factions", "reputations", "reps")) {
                     val p = LuaSubsetParser(tokens, localeStrings, stringConsts, numberConsts)
                     p.index = i + 5
                     when (val res = p.parseValue()) {
@@ -1504,6 +1553,7 @@ object AttuneZipImporter {
                                     "objects", "clicks" -> collectIdNameMap(tbl, lookups.objects)
                                     "items" -> collectIdNameMap(tbl, lookups.items)
                                     "zones" -> collectIdNameMap(tbl, lookups.zones)
+                                    "factions", "reputations", "reps" -> collectIdNameMap(tbl, lookups.factions)
                                 }
                             }
                             i = p.index
@@ -1538,6 +1588,9 @@ object AttuneZipImporter {
                                     (tbl.getCI("objects", "clicks") as? LuaDataVal.Table)?.let { collectIdNameMap(it, lookups.objects) }
                                     (tbl.getCI("items") as? LuaDataVal.Table)?.let { collectIdNameMap(it, lookups.items) }
                                     (tbl.getCI("zones") as? LuaDataVal.Table)?.let { collectIdNameMap(it, lookups.zones) }
+                                    (tbl.getCI("factions", "reputations", "reps") as? LuaDataVal.Table)?.let {
+                                        collectIdNameMap(it, lookups.factions)
+                                    }
                                 }
                             }
                         }
@@ -1746,7 +1799,12 @@ object AttuneZipImporter {
                 continue
             }
 
-            validateNoUnsupportedGatingFields(stepTbl, "step ${explicitKey ?: "?"}")?.let { err ->
+            val preliminaryKind = AttuneStepKind.parseOrNull(rawKind)
+            validateNoUnsupportedGatingFields(
+                tbl = stepTbl,
+                context = "step ${explicitKey ?: "?"}",
+                allowedKeys = if (preliminaryKind == AttuneStepKind.REP) REP_STEP_ALLOWED_GATING_KEYS else emptySet()
+            )?.let { err ->
                 return ParseOutcome.Failure(err)
             }
 
@@ -1762,7 +1820,7 @@ object AttuneZipImporter {
             if (rawKind == null) {
                 return ParseOutcome.Failure("Step $stepKey is missing its step kind (ACTION / TYPE).")
             }
-            val stepKind = AttuneStepKind.parseOrNull(rawKind)
+            val stepKind = preliminaryKind
                 ?: return ParseOutcome.Failure(
                     "Unsupported step kind '$rawKind' on step $stepKey. Maru cannot evaluate this update safely and kept your working definitions."
                 )
@@ -1806,6 +1864,7 @@ object AttuneZipImporter {
 
             val (questTitle, actionSummary) = buildStepDisplay(
                 stepKind = stepKind,
+                stepTbl = stepTbl,
                 refId = refId,
                 zoneName = zoneName,
                 explicitTitle = explicitTitle,
@@ -1817,7 +1876,11 @@ object AttuneZipImporter {
             val stepCeilingLevel = listOfNotNull(
                 explicitStepLevel,
                 stepTbl.intCI("MAX_LEVEL", "LEVEL_MAX", "MAX_LVL", "RECOMMENDED_LEVEL", "REC_LEVEL"),
-                if (stepKind != AttuneStepKind.LEVEL) stepTbl.intCI("LEVEL", "LVL") else null
+                if (stepKind != AttuneStepKind.LEVEL && stepKind != AttuneStepKind.REP) {
+                    stepTbl.intCI("LEVEL", "LVL")
+                } else {
+                    null
+                }
             ).filter { it in 1..80 }.maxOrNull()
 
             val questId = if (refType == AttuneStepRefType.QUEST) refId else null
@@ -2092,10 +2155,14 @@ object AttuneZipImporter {
         }
     }
 
-    private fun validateNoUnsupportedGatingFields(tbl: LuaDataVal.Table, context: String): String? {
+    private fun validateNoUnsupportedGatingFields(
+        tbl: LuaDataVal.Table,
+        context: String,
+        allowedKeys: Set<String> = emptySet()
+    ): String? {
         for ((key, value) in tbl.mapEntries) {
             val lower = key.lowercase(Locale.ROOT)
-            if (lower in UNSUPPORTED_GATING_KEYS) {
+            if (lower in UNSUPPORTED_GATING_KEYS && lower !in allowedKeys) {
                 val active = when (value) {
                     LuaDataVal.Nil -> false
                     is LuaDataVal.Bool -> value.value
@@ -2350,6 +2417,22 @@ object AttuneZipImporter {
                 }
                 ParseOutcome.Ok(ResolvedRef(AttuneStepRefType.REFERENCE, ref?.takeIf { it > 0 }, explicitMinLevel))
             }
+            AttuneStepKind.REP -> {
+                val factionId = stepTbl.intCI(
+                    "FACTION_ID", "REP_ID", "REPUTATION_ID", "ID_WOWHEAD",
+                    "TARGET", "REF", "REF_ID", "ID_REF", "DATA"
+                )
+                if (factionId != null && factionId < 0) {
+                    return ParseOutcome.Failure("Reputation step $stepKey has invalid faction ID '$factionId'.")
+                }
+                ParseOutcome.Ok(
+                    ResolvedRef(
+                        refType = AttuneStepRefType.REPUTATION,
+                        refId = factionId?.takeIf { it > 0 },
+                        explicitStepLevel = explicitMinLevel
+                    )
+                )
+            }
             AttuneStepKind.END -> {
                 ParseOutcome.Ok(ResolvedRef(AttuneStepRefType.TERMINAL, null, explicitMinLevel))
             }
@@ -2383,6 +2466,7 @@ object AttuneZipImporter {
 
     private fun buildStepDisplay(
         stepKind: AttuneStepKind,
+        stepTbl: LuaDataVal.Table,
         refId: Int?,
         zoneName: String?,
         explicitTitle: String?,
@@ -2476,6 +2560,14 @@ object AttuneZipImporter {
                 }
                 label to action
             }
+            AttuneStepKind.REP -> buildReputationStepDisplay(
+                stepTbl = stepTbl,
+                refId = refId,
+                explicitTitle = explicitTitle,
+                explicitText = explicitText,
+                lookups = lookups,
+                localeStrings = localeStrings
+            )
             AttuneStepKind.END -> {
                 val action = explicitText ?: "Chain complete"
                 val title = explicitTitle ?: action
@@ -2483,6 +2575,150 @@ object AttuneZipImporter {
             }
         }
     }
+
+    private fun buildReputationStepDisplay(
+        stepTbl: LuaDataVal.Table,
+        refId: Int?,
+        explicitTitle: String?,
+        explicitText: String?,
+        lookups: LookupTables,
+        localeStrings: Map<String, String>
+    ): Pair<String, String> {
+        val fieldStanding = resolveReputationStanding(stepTbl, localeStrings)
+        val (titleStanding, titleFaction) = explicitTitle?.let(::extractStandingAndFactionFromText) ?: (null to null)
+        val (textStanding, textFaction) = explicitText?.let(::extractStandingAndFactionFromText) ?: (null to null)
+
+        val standing = fieldStanding ?: titleStanding ?: textStanding
+        val explicitFactionField = stepTbl.stringCI("FACTION_NAME", "REP_FACTION", "REP_NAME", "REPUTATION_NAME")
+            ?.let { stripWowColorCodes(resolveLocaleKeyIfPresent(it, localeStrings)).trim() }
+            ?.takeIf { it.isNotEmpty() }
+        val resolvedFaction = explicitFactionField
+            ?: titleFaction
+            ?: refId?.let { lookupFactionName(it, lookups, localeStrings) }
+            ?: textFaction
+            ?: refId?.let { "Faction #$it" }
+
+        val formatted = when {
+            standing != null && !resolvedFaction.isNullOrBlank() -> "Reach $standing with $resolvedFaction"
+            standing != null -> "Reach $standing reputation"
+            !resolvedFaction.isNullOrBlank() -> {
+                if (resolvedFaction.contains("reputation", ignoreCase = true) ||
+                    resolvedFaction.startsWith("reach ", ignoreCase = true)
+                ) {
+                    resolvedFaction
+                } else {
+                    "Build reputation with $resolvedFaction"
+                }
+            }
+            !explicitTitle.isNullOrBlank() -> explicitTitle
+            !explicitText.isNullOrBlank() -> explicitText
+            else -> "Reach required reputation"
+        }
+
+        val action = explicitText?.takeIf { it.isNotBlank() && it.length > formatted.length } ?: formatted
+        return formatted to action
+    }
+
+    private fun resolveReputationStanding(
+        stepTbl: LuaDataVal.Table,
+        localeStrings: Map<String, String>
+    ): String? {
+        val candidateKeys = listOf(
+            "STANDING", "FACTION_STANDING", "REP_STANDING", "STANDING_ID",
+            "MIN_STANDING", "STANDING_MIN", "ID_WOWHEAD_EXT",
+            "EXT", "QTY", "QUANTITY", "REP_LEVEL", "TIER", "RANK",
+            "SUBTYPE", "AMOUNT", "COUNT", "MIN", "EXTRA",
+            "GOAL", "PARAM", "THRESHOLD",
+            "REQ_REP", "TARGET_REP", "FACTION_REP",
+            "VALUE", "VAL", "REP", "REPUTATION", "LEVEL", "LVL"
+        )
+        for (key in candidateKeys) {
+            val parsed = parseReputationStandingLabel(stepTbl.getCI(key), localeStrings)
+            if (parsed != null) return parsed
+        }
+        return null
+    }
+
+    private fun parseReputationStandingLabel(
+        rawVal: LuaDataVal?,
+        localeStrings: Map<String, String>
+    ): String? {
+        if (rawVal == null || rawVal is LuaDataVal.Nil) return null
+        fun fromNumber(num: Int): String? = when (num) {
+            1 -> "Hated"
+            2 -> "Hostile"
+            3 -> "Unfriendly"
+            4 -> "Neutral"
+            5 -> "Friendly"
+            6 -> "Honored"
+            7 -> "Revered"
+            8 -> "Exalted"
+            3000 -> "Friendly"
+            9000 -> "Honored"
+            21000 -> "Revered"
+            42000 -> "Exalted"
+            else -> null
+        }
+        return when (rawVal) {
+            is LuaDataVal.Num -> fromNumber(rawVal.value.toInt())
+            is LuaDataVal.Str -> {
+                val resolved = stripWowColorCodes(resolveLocaleKeyIfPresent(rawVal.value, localeStrings)).trim()
+                if (resolved.isEmpty()) return null
+                resolved.toIntOrNull()?.let { return fromNumber(it) }
+                val labelIndex = Regex("""^(?:FACTION_STANDING_LABEL|STANDING_)([1-8])$""", RegexOption.IGNORE_CASE)
+                    .matchEntire(resolved)
+                    ?.groupValues
+                    ?.getOrNull(1)
+                    ?.toIntOrNull()
+                if (labelIndex != null) return fromNumber(labelIndex)
+                canonicalStandingWordOrNull(resolved)
+            }
+            else -> null
+        }
+    }
+
+    private fun canonicalStandingWordOrNull(raw: String): String? =
+        when (raw.trim().lowercase(Locale.ROOT)) {
+            "hated" -> "Hated"
+            "hostile" -> "Hostile"
+            "unfriendly" -> "Unfriendly"
+            "neutral" -> "Neutral"
+            "friendly" -> "Friendly"
+            "honored", "honoured" -> "Honored"
+            "revered" -> "Revered"
+            "exalted" -> "Exalted"
+            else -> null
+        }
+
+    private fun extractStandingAndFactionFromText(text: String): Pair<String?, String?> {
+        val cleaned = text.trim()
+        if (cleaned.isEmpty()) return null to null
+        val match = STANDING_WORD_REGEX.find(cleaned) ?: return null to cleaned
+        val standing = canonicalStandingWordOrNull(match.value)
+        var remainder = (cleaned.substring(0, match.range.first) + " " + cleaned.substring(match.range.last + 1))
+            .replace(Regex("""\(\s*\)"""), " ")
+            .replace(Regex("""\[\s*]"""), " ")
+            .replace(Regex("""\s+"""), " ")
+            .trim()
+        val leadingNoise = Regex("""^(?:(?:reach|get|attain|earn|gain|build|reputation|rep|standing|with|to)\b|[-:–—·,()\[\]])+\s*""", RegexOption.IGNORE_CASE)
+        val trailingNoise = Regex("""\s*(?:(?:reputation|rep|standing|with)\b|[-:–—·,()\[\]])+$""", RegexOption.IGNORE_CASE)
+        var prev: String
+        do {
+            prev = remainder
+            remainder = remainder.replace(leadingNoise, "").replace(trailingNoise, "").trim()
+        } while (remainder != prev)
+        return standing to remainder.takeIf { it.isNotBlank() }
+    }
+
+    private fun lookupFactionName(id: Int, lookups: LookupTables, locale: Map<String, String>): String? =
+        lookups.factions[id]
+            ?: locale["F1_$id"]
+            ?: locale["F_$id"]
+            ?: locale["R1_$id"]
+            ?: locale["R_$id"]
+            ?: locale["REP_$id"]
+            ?: locale["FACTION_$id"]
+            ?: KNOWN_WOW_FACTION_NAMES[id]
 
     private fun lookupQuestName(id: Int, lookups: LookupTables, locale: Map<String, String>): String? =
         lookups.quests[id]
@@ -2528,7 +2764,7 @@ object AttuneZipImporter {
         }
         table.arrayItems.forEach { item ->
             val tbl = item as? LuaDataVal.Table ?: return@forEach
-            val id = tbl.intCI("ID", "QUEST_ID", "NPC_ID", "ZONE_ID", "ITEM_ID") ?: return@forEach
+            val id = tbl.intCI("ID", "QUEST_ID", "NPC_ID", "ZONE_ID", "ITEM_ID", "FACTION_ID", "REP_ID") ?: return@forEach
             val name = tbl.stringCI("NAME", "TITLE", "LABEL") ?: return@forEach
             out[id] = stripWowColorCodes(name)
         }

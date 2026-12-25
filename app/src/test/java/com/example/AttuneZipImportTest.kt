@@ -1043,7 +1043,7 @@ class AttuneZipImportTest {
 
             // 4. Reject unsupported step kind
             vm.previewAttuneZipImport(
-                syntheticForeverAttuneZip(version = "16001-54", step12020KindOverride = "Reputation"),
+                syntheticForeverAttuneZip(version = "16001-54", step12020KindOverride = "Achievement"),
                 "Attune-unsupported-kind.zip"
             )
             advanceUntilIdle()
@@ -1753,7 +1753,7 @@ class AttuneZipImportTest {
     }
 
     @Test
-    fun importer_ignoresSpacerSteps_relinksPrerequisites_andPreservesRepWarningOnlyForRepChains() {
+    fun importer_ignoresSpacerSteps_relinksPrerequisites_andImportsRepChainsCleanly() {
         val toc = """
             ## Interface: 16001
             ## Title: Attune
@@ -1802,6 +1802,7 @@ class AttuneZipImportTest {
                         ID = 900,
                         NAME = AttuneLang["C_900"],
                         FACTION = "Both",
+                        MIN_LEVEL = 60,
                         STEPS = {
                             { ID = "900-10", ACTION = "Rep", ID_WOWHEAD = 529, NAME = "Argent Dawn Honored", FOLLOWS = 0 },
                             { ID = "900-90", ACTION = "End", ID_WOWHEAD = 0, FOLLOWS = "10" },
@@ -1822,13 +1823,20 @@ class AttuneZipImportTest {
         assertTrue("Expected import success, got $result", result is AttuneZipImportResult.Success)
         val pkg = (result as AttuneZipImportResult.Success).pkg
 
-        // Both Spacer-bearing dungeon chains import cleanly; only Naxxramas ('Rep') is skipped.
-        assertEquals(2, pkg.chainCount)
-        assertEquals(listOf("10", "20"), pkg.allChains.map { it.chainId })
-        assertEquals(1, pkg.totalSkippedChainCount)
-        assertEquals(1, pkg.skippedChainBreakdown.size)
-        assertEquals("Unsupported step kind 'Rep'", pkg.skippedChainBreakdown.single().reasonLabel)
-        assertEquals(listOf("Naxxramas"), pkg.skippedChainBreakdown.single().sampleChains)
+        // All 3 chains (both Spacer-bearing dungeon chains + Naxxramas with 'Rep') import with 0 skipped.
+        assertEquals(3, pkg.chainCount)
+        assertEquals(listOf("10", "20", "900"), pkg.allChains.map { it.chainId })
+        assertEquals(0, pkg.totalSkippedChainCount)
+        assertTrue(pkg.skippedChainBreakdown.isEmpty())
+
+        // Naxxramas 'Rep' step parses cleanly and formats as "Reach <standing> with <faction>"
+        val naxx = pkg.allChains.first { it.chainId == "900" }
+        val repStep = naxx.steps.first { it.stepKey == "900-10" }
+        assertEquals(AttuneStepKind.REP, repStep.stepKind)
+        assertEquals(AttuneStepRefType.REPUTATION, repStep.refType)
+        assertEquals(529, repStep.refId)
+        assertEquals("Reach Honored with Argent Dawn", repStep.questTitle)
+        assertEquals("Reach Honored with Argent Dawn", repStep.actionSummary)
 
         // Ragefire Chasm: all 5 Spacer entries omitted, real steps kept in order, prereqs relinked across spacers
         val rfc = pkg.allChains.first { it.chainId == "10" }
@@ -1869,6 +1877,194 @@ class AttuneZipImportTest {
         val available = eval as AttuneCampfireEvaluation.VerifiedStepAvailable
         assertEquals("20", available.chain.chainId)
         assertEquals("20-20", available.nextStep.stepKey)
+    }
+
+    @Test
+    fun importer_supportsRepStepsAcrossAllForeverRepChains_zeroSkipped_andEvaluatesProgress() {
+        val toc = """
+            ## Interface: 16001
+            ## Title: Attune
+            ## Version: 16001-53
+            ## SavedVariables: Attune_DB
+            Locales\enUS.lua
+            AttuneData.lua
+        """.trimIndent()
+        val enUs = """
+            AttuneLang = {}
+            AttuneLang["C_901"] = "Naxxramas"
+            AttuneLang["C_902"] = "Aqual Quintessence"
+            AttuneLang["C_903"] = "Scepter of the Shifting Sands"
+            AttuneLang["C_904"] = "Blackmaw Hold"
+            AttuneLang["C_905"] = "Timbermaw Hold"
+            AttuneLang["F_1520"] = "Blackmaw Clan"
+        """.trimIndent()
+        val dataLua = """
+            Attune_Data = {
+                attunes = {
+                    {
+                        ID = 901,
+                        NAME = AttuneLang["C_901"],
+                        FACTION = "Both",
+                        MIN_LEVEL = 60,
+                        STEPS = {
+                            { ID = "901-10", ACTION = "Rep", ID_WOWHEAD = 529, EXT = 6, LOCATION = "Eastern Plaguelands", FOLLOWS = 0 },
+                            { ID = "901-15", ACTION = "Interact", ID_WOWHEAD = 16112, NAME = "Archmage Angela Dosantos", LOCATION = "Eastern Plaguelands", FOLLOWS = 0 },
+                            { ID = "901-20", ACTION = "Quest", ID_WOWHEAD = 9121, NAME = "The Dread Citadel - Naxxramas", LOCATION = "Eastern Plaguelands", FOLLOWS = "10" },
+                            { ID = "901-90", ACTION = "End", ID_WOWHEAD = 0, FOLLOWS = "15&20" },
+                        },
+                    },
+                    {
+                        ID = 902,
+                        NAME = AttuneLang["C_902"],
+                        FACTION = "Both",
+                        MIN_LEVEL = 55,
+                        STEPS = {
+                            { ID = "902-10", ACTION = "Rep", ID_WOWHEAD = 749, STANDING = "Revered", FOLLOWS = 0 },
+                            { ID = "902-90", ACTION = "End", ID_WOWHEAD = 0, FOLLOWS = "10" },
+                        },
+                    },
+                    {
+                        ID = 903,
+                        NAME = AttuneLang["C_903"],
+                        FACTION = "Both",
+                        MIN_LEVEL = 60,
+                        STEPS = {
+                            { ID = "903-10", ACTION = "Rep", ID_WOWHEAD = 910, QTY = 4, FOLLOWS = 0 },
+                            { ID = "903-90", ACTION = "End", ID_WOWHEAD = 0, FOLLOWS = "10" },
+                        },
+                    },
+                    {
+                        ID = 904,
+                        NAME = AttuneLang["C_904"],
+                        FACTION = "Both",
+                        MIN_LEVEL = 58,
+                        STEPS = {
+                            { ID = "904-10", ACTION = "Rep", ID_WOWHEAD = 1520, LEVEL = 6, FOLLOWS = 0 },
+                            { ID = "904-90", ACTION = "End", ID_WOWHEAD = 0, FOLLOWS = "10" },
+                        },
+                    },
+                    {
+                        ID = 905,
+                        NAME = AttuneLang["C_905"],
+                        FACTION = "Both",
+                        MIN_LEVEL = 50,
+                        STEPS = {
+                            { ID = "905-10", ACTION = "Rep", ID_WOWHEAD = 576, NAME = "Timbermaw Hold - Friendly", FOLLOWS = 0 },
+                            { ID = "905-90", ACTION = "End", ID_WOWHEAD = 0, FOLLOWS = "10" },
+                        },
+                    },
+                },
+            }
+        """.trimIndent()
+
+        val zipBytes = buildZipBytes(
+            linkedMapOf(
+                "Attune/Attune.toc" to toc,
+                "Attune/Locales/enUS.lua" to enUs,
+                "Attune/AttuneData.lua" to dataLua
+            )
+        )
+        val result = AttuneZipImporter.importFromBytes(zipBytes, sourceFileName = "Attune-Forever-v16001-53.zip")
+        assertTrue("Expected import success, got $result", result is AttuneZipImportResult.Success)
+        val pkg = (result as AttuneZipImportResult.Success).pkg
+
+        // All 5 'Rep' chains import with 0 skipped and 0 warnings
+        assertEquals(5, pkg.chainCount)
+        assertEquals(0, pkg.totalSkippedChainCount)
+        assertTrue(pkg.skippedChainBreakdown.isEmpty())
+        assertTrue(pkg.warnings.isEmpty())
+
+        val byId = pkg.allChains.associateBy { it.chainId }
+
+        val naxxRep = byId.getValue("901").steps.first { it.stepKey == "901-10" }
+        assertEquals(AttuneStepKind.REP, naxxRep.stepKind)
+        assertEquals(AttuneStepRefType.REPUTATION, naxxRep.refType)
+        assertEquals(529, naxxRep.refId)
+        assertEquals("Reach Honored with Argent Dawn", naxxRep.questTitle)
+        assertEquals("Reach Honored with Argent Dawn", naxxRep.actionSummary)
+
+        val aqualRep = byId.getValue("902").steps.first { it.stepKey == "902-10" }
+        assertEquals(AttuneStepKind.REP, aqualRep.stepKind)
+        assertEquals("Reach Revered with Hydraxian Waterlords", aqualRep.actionSummary)
+
+        val scepterRep = byId.getValue("903").steps.first { it.stepKey == "903-10" }
+        assertEquals(AttuneStepKind.REP, scepterRep.stepKind)
+        assertEquals("Reach Neutral with Brood of Nozdormu", scepterRep.actionSummary)
+
+        // Blackmaw Hold uses LEVEL = 6 for standing; verify it resolves faction from enUS ("F_1520")
+        // and does NOT misread standing 6 as a character level ceiling.
+        val blackmawChain = byId.getValue("904")
+        val blackmawRep = blackmawChain.steps.first { it.stepKey == "904-10" }
+        assertEquals(AttuneStepKind.REP, blackmawRep.stepKind)
+        assertEquals("Reach Honored with Blackmaw Clan", blackmawRep.actionSummary)
+        assertEquals(58, blackmawChain.minLevel)
+        assertTrue(
+            "Expected Blackmaw Hold maxLevel to remain null or >= 58, got ${blackmawChain.maxLevel}",
+            blackmawChain.maxLevel == null || blackmawChain.maxLevel!! >= 58
+        )
+
+        val timbermawRep = byId.getValue("905").steps.first { it.stepKey == "905-10" }
+        assertEquals(AttuneStepKind.REP, timbermawRep.stepKind)
+        assertEquals("Reach Friendly with Timbermaw Hold", timbermawRep.actionSummary)
+
+        // Verify persistence round-trip preserves REP stepKind and REPUTATION refType
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val store = SharedPreferencesPersonalStore(context, "test_attune_rep_${System.nanoTime()}")
+        store.saveAttuneDefinitionPackage(pkg)
+        val reloaded = store.loadAttuneDefinitionPackage()
+        assertNotNull(reloaded)
+        val reloadedNaxxRep = reloaded!!.allChains.first { it.chainId == "901" }.steps.first { it.stepKey == "901-10" }
+        assertEquals(AttuneStepKind.REP, reloadedNaxxRep.stepKind)
+        assertEquals(AttuneStepRefType.REPUTATION, reloadedNaxxRep.refType)
+        assertEquals("Reach Honored with Argent Dawn", reloadedNaxxRep.actionSummary)
+
+        // Planner evaluation: incomplete 'Rep' step is READY_NEXT (does not crash or block parallel step)
+        val surveySec = 1_700_000_000L
+        val nowMs = (surveySec + 1_800L) * 1000L
+        val hero60 = sampleShaman(level = 60)
+        val pendingSnapshot = AttuneLuaParser.parse(
+            briefAttuneSavedVariablesLua(
+                surveyEpochSec = surveySec,
+                doneEntries = emptyList(),
+                nextEntries = listOf("901-10", "901-15"),
+                attunedPct = 0
+            )
+        ).toSnapshot(syncedAtMs = nowMs)
+
+        val pendingEval = AttuneCampfirePlanner.evaluate(
+            snapshot = pendingSnapshot,
+            character = hero60,
+            chainDefinition = byId.getValue("901"),
+            nowMs = nowMs
+        )
+        assertTrue("Expected VerifiedStepAvailable when Rep step is pending, got $pendingEval", pendingEval is AttuneCampfireEvaluation.VerifiedStepAvailable)
+        val pendingAvail = pendingEval as AttuneCampfireEvaluation.VerifiedStepAvailable
+        assertEquals("901-10", pendingAvail.nextStep.stepKey)
+        assertEquals("Reach Honored with Argent Dawn", pendingAvail.nextStep.actionSummary)
+        assertEquals(AttuneStepState.READY_NEXT, pendingAvail.steps.first { it.step.stepKey == "901-10" }.state)
+        assertEquals(AttuneStepState.READY_NEXT, pendingAvail.steps.first { it.step.stepKey == "901-15" }.state)
+        assertEquals(AttuneStepState.LOCKED_PREREQ, pendingAvail.steps.first { it.step.stepKey == "901-20" }.state)
+
+        // Planner evaluation: once 'Rep' step is marked complete in Attune.lua, it becomes DONE and unlocks downstream quest
+        val repDoneSnapshot = AttuneLuaParser.parse(
+            briefAttuneSavedVariablesLua(
+                surveyEpochSec = surveySec,
+                doneEntries = listOf("901-10"),
+                nextEntries = listOf("901-15", "901-20"),
+                attunedPct = 33
+            )
+        ).toSnapshot(syncedAtMs = nowMs)
+
+        val repDoneEval = AttuneCampfirePlanner.evaluate(
+            snapshot = repDoneSnapshot,
+            character = hero60,
+            chainDefinition = byId.getValue("901"),
+            nowMs = nowMs
+        )
+        assertTrue("Expected VerifiedStepAvailable after Rep step is done, got $repDoneEval", repDoneEval is AttuneCampfireEvaluation.VerifiedStepAvailable)
+        val repDoneAvail = repDoneEval as AttuneCampfireEvaluation.VerifiedStepAvailable
+        assertEquals(AttuneStepState.DONE, repDoneAvail.steps.first { it.step.stepKey == "901-10" }.state)
+        assertEquals(AttuneStepState.READY_NEXT, repDoneAvail.steps.first { it.step.stepKey == "901-20" }.state)
     }
 }
 

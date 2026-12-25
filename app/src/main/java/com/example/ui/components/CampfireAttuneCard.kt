@@ -1086,6 +1086,7 @@ internal fun buildConciseAttuneStepDescription(step: AttuneStepDefinition): Stri
             AttuneStepKind.TRAVEL -> "Travel$zoneSuffix"
             AttuneStepKind.ATTUNE -> "Complete prerequisite attunement"
             AttuneStepKind.OBJECTIVE -> "Complete objective$zoneSuffix"
+            AttuneStepKind.REP -> "Reach required reputation$zoneSuffix"
             AttuneStepKind.LEVEL -> "Reach level ${step.minLevel}"
             AttuneStepKind.END, null -> step.zoneName?.takeIf { it.isNotBlank() }?.let { "Objective in $it" }
         }
