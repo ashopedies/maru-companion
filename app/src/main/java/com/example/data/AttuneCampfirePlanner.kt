@@ -26,7 +26,8 @@ data class AttuneStepDefinition(
     val refId: Int? = null,
     val zoneName: String? = null,
     val classGate: WowClass? = null,
-    val allowedClasses: Set<WowClass> = emptySet()
+    val allowedClasses: Set<WowClass> = emptySet(),
+    val directions: String? = null
 ) {
     fun matchesClass(wowClass: WowClass): Boolean =
         (classGate == null || classGate == wowClass) &&

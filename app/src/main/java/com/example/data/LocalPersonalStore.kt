@@ -4103,6 +4103,7 @@ private fun encodeAttuneChainJson(chain: AttuneChainDefinition): JSONObject {
                 .put("refType", step.refType?.name ?: JSONObject.NULL)
                 .put("refId", step.refId ?: JSONObject.NULL)
                 .put("zoneName", step.zoneName ?: JSONObject.NULL)
+                .put("directions", step.directions ?: JSONObject.NULL)
         )
     }
     return JSONObject()
@@ -4169,6 +4170,8 @@ private fun decodeAttuneChainJson(chainObj: JSONObject, addonVersion: String): A
             else sObj.optString("giverHint").trim().takeIf { it.isNotEmpty() && it != "null" }
             val zoneName = if (sObj.isNull("zoneName")) null
             else sObj.optString("zoneName").trim().takeIf { it.isNotEmpty() && it != "null" }
+            val directions = if (sObj.isNull("directions")) null
+            else sObj.optString("directions").trim().takeIf { it.isNotEmpty() && it != "null" }
             add(
                 AttuneStepDefinition(
                     stepKey = stepKey,
@@ -4184,7 +4187,8 @@ private fun decodeAttuneChainJson(chainObj: JSONObject, addonVersion: String): A
                     refId = refId,
                     zoneName = zoneName,
                     classGate = stepClass,
-                    allowedClasses = stepAllowedClasses
+                    allowedClasses = stepAllowedClasses,
+                    directions = directions
                 )
             )
         }

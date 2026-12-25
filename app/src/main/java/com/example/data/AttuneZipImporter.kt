@@ -267,8 +267,14 @@ data class AttunePackageDiff(
                         if (oldStep.questId != newStep.questId || oldStep.refId != newStep.refId) {
                             details += "ref ${oldStep.refId ?: oldStep.questId ?: "—"} → ${newStep.refId ?: newStep.questId ?: "—"}"
                         }
+                        if (oldStep.questTitle != newStep.questTitle) {
+                            details += "title \"${oldStep.questTitle}\" → \"${newStep.questTitle}\""
+                        }
                         if (oldStep.actionSummary != newStep.actionSummary) {
                             details += "\"${newStep.actionSummary}\""
+                        }
+                        if (oldStep.directions != newStep.directions) {
+                            details += "directions updated"
                         }
                         if (details.isNotEmpty()) {
                             stepChanges += AttuneStepDiff(
@@ -1851,13 +1857,12 @@ object AttuneZipImporter {
                 ?.let { stripWowColorCodes(resolveLocaleKeyIfPresent(it, localeStrings)) }
             val explicitTitle = stepTbl.stringCI("TITLE", "QUEST_TITLE", "NAME", "LABEL")
                 ?.let { stripWowColorCodes(resolveLocaleKeyIfPresent(it, localeStrings)) }
-            val explicitStepText = if (stepKind == AttuneStepKind.REP) {
-                stepTbl.stringCI("STEP")
-                    ?.let { stripWowColorCodes(resolveLocaleKeyIfPresent(it, localeStrings)) }
-                    ?.takeIf { it.isNotBlank() }
-            } else {
-                null
-            }
+            val explicitStepText = stepTbl.stringCI("STEP")
+                ?.let { stripWowColorCodes(resolveLocaleKeyIfPresent(it, localeStrings)) }
+                ?.takeIf { it.isNotBlank() }
+            val explicitDirections = stepTbl.stringCI("NOTE", "DIRECTIONS", "INSTRUCTIONS", "HINT")
+                ?.let { stripWowColorCodes(resolveLocaleKeyIfPresent(it, localeStrings)) }
+                ?.takeIf { it.isNotBlank() }
             val hasReadableFallback = !explicitTitle.isNullOrBlank() ||
                 !explicitText.isNullOrBlank() ||
                 !explicitStepText.isNullOrBlank() ||
@@ -1875,7 +1880,7 @@ object AttuneZipImporter {
                 ?: (if (refType == AttuneStepRefType.QUEST && refId != null) questGiverHints[refId] else null)
                 ?: zoneName
 
-            val (questTitle, actionSummary) = buildStepDisplay(
+            val display = buildStepDisplay(
                 stepKind = stepKind,
                 stepTbl = stepTbl,
                 refId = refId,
@@ -1883,6 +1888,7 @@ object AttuneZipImporter {
                 explicitTitle = explicitTitle,
                 explicitText = explicitText,
                 explicitStepText = explicitStepText,
+                explicitDirections = explicitDirections,
                 lookups = lookups,
                 localeStrings = localeStrings
             )
@@ -1910,10 +1916,11 @@ object AttuneZipImporter {
                 factionGate = stepFaction.faction,
                 classGate = stepClass.singleClass,
                 allowedClasses = stepClass.allowedClasses,
-                questTitle = questTitle,
-                actionSummary = actionSummary,
+                questTitle = display.questTitle,
+                actionSummary = display.actionSummary,
                 zoneName = zoneName,
-                giverHint = giverHint
+                giverHint = giverHint,
+                directions = display.directions
             )
         }
 
@@ -2071,7 +2078,8 @@ object AttuneZipImporter {
                 refId = raw.refId,
                 zoneName = raw.zoneName,
                 classGate = raw.classGate,
-                allowedClasses = raw.allowedClasses
+                allowedClasses = raw.allowedClasses,
+                directions = raw.directions
             )
         }
 
@@ -2501,6 +2509,39 @@ object AttuneZipImporter {
         }
     }
 
+    private data class StepDisplay(
+        val questTitle: String,
+        val actionSummary: String,
+        val directions: String? = null
+    )
+
+    private fun isInstructionalOrDirectionText(text: String): Boolean {
+        val trimmed = text.trim()
+        if (trimmed.isEmpty()) return false
+        val directionPattern = Regex(
+            """\b(?:is located (?:at|in|near|on|behind|inside)|starts from|at the end of|corridor that starts|can be found|found at|found in|inside the|upper level of|lower level of|head to|travel to|speak with|talk to|interact with|click on|turn in to|loot the|defeat the|walk to|run to)\b""",
+            RegexOption.IGNORE_CASE
+        )
+        if (directionPattern.containsMatchIn(trimmed)) return true
+        if (trimmed.endsWith(".") && trimmed.contains(" ") && Regex("""\b(?:is|are|was|were|starts|leads|contains)\b""", RegexOption.IGNORE_CASE).containsMatchIn(trimmed)) {
+            return true
+        }
+        return false
+    }
+
+    private fun cleanActionPrefix(candidate: String, vararg prefixes: String): Pair<String, String?> {
+        val trimmed = candidate.trim()
+        for (prefix in prefixes) {
+            if (trimmed.startsWith(prefix, ignoreCase = true)) {
+                val remainder = trimmed.substring(prefix.length).trim()
+                if (remainder.isNotEmpty()) {
+                    return remainder to trimmed
+                }
+            }
+        }
+        return trimmed to null
+    }
+
     private fun buildStepDisplay(
         stepKind: AttuneStepKind,
         stepTbl: LuaDataVal.Table,
@@ -2509,108 +2550,177 @@ object AttuneZipImporter {
         explicitTitle: String?,
         explicitText: String?,
         explicitStepText: String? = null,
+        explicitDirections: String? = null,
         lookups: LookupTables,
         localeStrings: Map<String, String>
-    ): Pair<String, String> {
-        val inZone = zoneName?.takeIf { it.isNotBlank() }?.let { " in $it" }.orEmpty()
+    ): StepDisplay {
         return when (stepKind) {
             AttuneStepKind.LEVEL -> {
                 val action = explicitText ?: "Reach level ${refId ?: 1}"
                 val title = explicitTitle ?: action
-                title to action
+                StepDisplay(title, action, explicitDirections)
             }
             AttuneStepKind.INTERACT -> {
-                val npcName = explicitTitle
-                    ?: refId?.let { lookupNpcName(it, lookups, localeStrings) }
+                val rawNpc = explicitStepText?.takeUnless(::isInstructionalOrDirectionText)
+                    ?: explicitTitle?.takeUnless(::isInstructionalOrDirectionText)
+                    ?: refId?.let { lookupNpcName(it, lookups, localeStrings) }?.takeUnless(::isInstructionalOrDirectionText)
                     ?: "NPC #${refId ?: 0}"
-                val action = explicitText ?: "Talk to $npcName$inZone"
-                npcName to action
+                val (cleanNpc, customAction) = cleanActionPrefix(rawNpc, "Talk to ", "Speak with ", "Interact with ")
+                val action = explicitText?.takeUnless(::isInstructionalOrDirectionText)
+                    ?: customAction
+                    ?: "Talk to $cleanNpc"
+                val directions = explicitDirections
+                    ?: explicitText?.takeIf(::isInstructionalOrDirectionText)
+                StepDisplay(cleanNpc, action, directions)
             }
             AttuneStepKind.QUEST -> {
-                val qTitle = explicitTitle
-                    ?: refId?.let { lookupQuestName(it, lookups, localeStrings) }
+                val rawTitle = explicitStepText?.takeUnless(::isInstructionalOrDirectionText)
+                    ?: explicitTitle?.takeUnless(::isInstructionalOrDirectionText)
+                    ?: refId?.let { lookupQuestName(it, lookups, localeStrings) }?.takeUnless(::isInstructionalOrDirectionText)
                     ?: "Quest #${refId ?: 0}"
-                val idSuffix = if (refId != null) " (quest $refId)" else ""
-                val action = explicitText ?: "Complete $qTitle$idSuffix$inZone"
-                qTitle to action
+                val (cleanTitle, customAction) = cleanActionPrefix(rawTitle, "Complete ")
+                val action = explicitText?.takeUnless(::isInstructionalOrDirectionText)
+                    ?: customAction
+                    ?: "Complete $cleanTitle"
+                val directions = explicitDirections
+                    ?: explicitText?.takeIf(::isInstructionalOrDirectionText)
+                StepDisplay(cleanTitle, action, directions)
             }
             AttuneStepKind.PICK_UP -> {
-                val qTitle = explicitTitle
-                    ?: refId?.let { lookupQuestName(it, lookups, localeStrings) }
+                val rawTitle = explicitStepText?.takeUnless(::isInstructionalOrDirectionText)
+                    ?: explicitTitle?.takeUnless(::isInstructionalOrDirectionText)
+                    ?: refId?.let { lookupQuestName(it, lookups, localeStrings) }?.takeUnless(::isInstructionalOrDirectionText)
                     ?: "Quest #${refId ?: 0}"
-                val idSuffix = if (refId != null) " (quest $refId)" else ""
-                val action = explicitText ?: "Pick up $qTitle$idSuffix$inZone"
-                qTitle to action
+                val (cleanTitle, customAction) = cleanActionPrefix(rawTitle, "Pick up ", "Accept ")
+                val action = explicitText?.takeUnless(::isInstructionalOrDirectionText)
+                    ?: customAction
+                    ?: "Pick up $cleanTitle"
+                val directions = explicitDirections
+                    ?: explicitText?.takeIf(::isInstructionalOrDirectionText)
+                StepDisplay(cleanTitle, action, directions)
             }
             AttuneStepKind.KILL -> {
-                val npcName = explicitTitle
-                    ?: refId?.let { lookupNpcName(it, lookups, localeStrings) }
+                val rawNpc = explicitStepText?.takeUnless(::isInstructionalOrDirectionText)
+                    ?: explicitTitle?.takeUnless(::isInstructionalOrDirectionText)
+                    ?: refId?.let { lookupNpcName(it, lookups, localeStrings) }?.takeUnless(::isInstructionalOrDirectionText)
                     ?: "NPC #${refId ?: 0}"
-                val action = explicitText ?: "Defeat $npcName$inZone"
-                npcName to action
+                val (cleanNpc, customAction) = cleanActionPrefix(rawNpc, "Defeat ", "Slay ", "Kill ")
+                val action = explicitText?.takeUnless(::isInstructionalOrDirectionText)
+                    ?: customAction
+                    ?: "Defeat $cleanNpc"
+                val directions = explicitDirections
+                    ?: explicitText?.takeIf(::isInstructionalOrDirectionText)
+                StepDisplay(cleanNpc, action, directions)
             }
             AttuneStepKind.CLICK -> {
-                val objName = explicitTitle
-                    ?: refId?.let { lookupObjectName(it, lookups, localeStrings) }
+                val lookupRaw = refId?.let { id ->
+                    lookups.objects[id]
+                        ?: localeStrings["O1_$id"]
+                        ?: localeStrings["O_$id"]
+                        ?: localeStrings["S1_$id"]
+                        ?: localeStrings["S_$id"]
+                        ?: localeStrings["C1_$id"]
+                        ?: localeStrings["C_$id"]
+                        ?: localeStrings["CLICK_$id"]
+                }
+                val isLookupDirections = lookupRaw != null && isInstructionalOrDirectionText(lookupRaw)
+                val candidateObjName = explicitStepText?.takeUnless(::isInstructionalOrDirectionText)
+                    ?: explicitTitle?.takeUnless(::isInstructionalOrDirectionText)
+                    ?: lookupRaw?.takeUnless(::isInstructionalOrDirectionText)
                     ?: "Shrine object"
-                val prefixed = if (objName.startsWith("the ", ignoreCase = true)) objName else "the $objName"
-                val action = explicitText ?: "Interact with $prefixed$inZone"
-                objName to action
+                val candidateDirections = explicitDirections
+                    ?: (if (isLookupDirections) lookupRaw else null)
+                    ?: explicitText?.takeIf(::isInstructionalOrDirectionText)
+                    ?: explicitStepText?.takeIf(::isInstructionalOrDirectionText)
+                    ?: explicitTitle?.takeIf(::isInstructionalOrDirectionText)
+                val (cleanObj, customAction) = cleanActionPrefix(
+                    candidateObjName,
+                    "Interact with the ", "Interact with ", "Click on the ", "Click on ", "Touch the ", "Use the "
+                )
+                val prefixed = if (cleanObj.startsWith("the ", ignoreCase = true)) cleanObj else "the $cleanObj"
+                val action = explicitText?.takeUnless(::isInstructionalOrDirectionText)
+                    ?: customAction
+                    ?: "Interact with $prefixed"
+                StepDisplay(cleanObj, action, candidateDirections)
             }
             AttuneStepKind.TURN_IN -> {
-                val qTitle = explicitTitle
-                    ?: refId?.let { lookupQuestName(it, lookups, localeStrings) }
+                val rawTitle = explicitStepText?.takeUnless(::isInstructionalOrDirectionText)
+                    ?: explicitTitle?.takeUnless(::isInstructionalOrDirectionText)
+                    ?: refId?.let { lookupQuestName(it, lookups, localeStrings) }?.takeUnless(::isInstructionalOrDirectionText)
                     ?: "Quest #${refId ?: 0}"
-                val action = explicitText ?: "Turn in $qTitle$inZone"
-                qTitle to action
+                val (cleanTitle, customAction) = cleanActionPrefix(rawTitle, "Turn in ")
+                val action = explicitText?.takeUnless(::isInstructionalOrDirectionText)
+                    ?: customAction
+                    ?: "Turn in $cleanTitle"
+                val directions = explicitDirections
+                    ?: explicitText?.takeIf(::isInstructionalOrDirectionText)
+                StepDisplay(cleanTitle, action, directions)
             }
             AttuneStepKind.ITEM -> {
-                val itemName = explicitTitle
-                    ?: refId?.let { lookupItemName(it, lookups, localeStrings) }
+                val rawItem = explicitStepText?.takeUnless(::isInstructionalOrDirectionText)
+                    ?: explicitTitle?.takeUnless(::isInstructionalOrDirectionText)
+                    ?: refId?.let { lookupItemName(it, lookups, localeStrings) }?.takeUnless(::isInstructionalOrDirectionText)
                     ?: "Item #${refId ?: 0}"
-                val action = explicitText ?: "Obtain $itemName$inZone"
-                itemName to action
+                val (cleanItem, customAction) = cleanActionPrefix(rawItem, "Obtain ", "Loot ", "Collect ", "Get ")
+                val action = explicitText?.takeUnless(::isInstructionalOrDirectionText)
+                    ?: customAction
+                    ?: "Obtain $cleanItem"
+                val directions = explicitDirections
+                    ?: explicitText?.takeIf(::isInstructionalOrDirectionText)
+                StepDisplay(cleanItem, action, directions)
             }
             AttuneStepKind.TRAVEL -> {
-                val destination = explicitTitle
+                val rawDest = explicitStepText?.takeUnless(::isInstructionalOrDirectionText)
+                    ?: explicitTitle?.takeUnless(::isInstructionalOrDirectionText)
                     ?: zoneName?.takeIf { it.isNotBlank() }
                     ?: refId?.let { lookups.zones[it] ?: localeStrings["Z_$it"] }
                     ?: "Destination"
-                val action = explicitText ?: "Travel to $destination"
-                destination to action
+                val (cleanDest, customAction) = cleanActionPrefix(rawDest, "Travel to ", "Go to ")
+                val action = explicitText?.takeUnless(::isInstructionalOrDirectionText)
+                    ?: customAction
+                    ?: "Travel to $cleanDest"
+                val directions = explicitDirections
+                    ?: explicitText?.takeIf(::isInstructionalOrDirectionText)
+                StepDisplay(cleanDest, action, directions)
             }
             AttuneStepKind.ATTUNE -> {
-                val targetChain = explicitTitle
+                val rawChain = explicitStepText?.takeUnless(::isInstructionalOrDirectionText)
+                    ?: explicitTitle?.takeUnless(::isInstructionalOrDirectionText)
                     ?: refId?.let { localeStrings["C_$it"] }
                     ?: "Prerequisite attunement"
-                val action = explicitText ?: "Complete $targetChain"
-                targetChain to action
+                val (cleanChain, customAction) = cleanActionPrefix(rawChain, "Attune to ", "Complete ")
+                val action = explicitText?.takeUnless(::isInstructionalOrDirectionText)
+                    ?: customAction
+                    ?: "Complete $cleanChain"
+                StepDisplay(cleanChain, action, explicitDirections)
             }
             AttuneStepKind.OBJECTIVE -> {
-                val label = explicitTitle
-                    ?: explicitText
+                val rawLabel = explicitStepText?.takeUnless(::isInstructionalOrDirectionText)
+                    ?: explicitTitle?.takeUnless(::isInstructionalOrDirectionText)
+                    ?: explicitText?.takeUnless(::isInstructionalOrDirectionText)
                     ?: zoneName?.takeIf { it.isNotBlank() }?.let { "Objective in $it" }
                     ?: "Complete objective"
-                val action = explicitText ?: if (inZone.isNotEmpty() && !label.contains(zoneName.orEmpty(), ignoreCase = true)) {
-                    "$label$inZone"
-                } else {
-                    label
-                }
-                label to action
+                val action = explicitText?.takeUnless(::isInstructionalOrDirectionText) ?: rawLabel
+                val directions = explicitDirections
+                    ?: explicitText?.takeIf(::isInstructionalOrDirectionText)
+                StepDisplay(rawLabel, action, directions)
             }
-            AttuneStepKind.REP -> buildReputationStepDisplay(
-                stepTbl = stepTbl,
-                refId = refId,
-                explicitTitle = explicitTitle,
-                explicitText = explicitText,
-                explicitStepText = explicitStepText,
-                lookups = lookups,
-                localeStrings = localeStrings
-            )
+            AttuneStepKind.REP -> {
+                val (repTitle, repAction) = buildReputationStepDisplay(
+                    stepTbl = stepTbl,
+                    refId = refId,
+                    explicitTitle = explicitTitle,
+                    explicitText = explicitText,
+                    explicitStepText = explicitStepText,
+                    lookups = lookups,
+                    localeStrings = localeStrings
+                )
+                StepDisplay(repTitle, repAction, explicitDirections)
+            }
             AttuneStepKind.END -> {
                 val action = explicitText ?: "Chain complete"
-                val title = explicitTitle ?: action
-                title to action
+                val title = explicitTitle ?: "Done"
+                StepDisplay(title, action, null)
             }
         }
     }
@@ -2917,6 +3027,7 @@ object AttuneZipImporter {
         val questTitle: String,
         val actionSummary: String,
         val zoneName: String?,
-        val giverHint: String?
+        val giverHint: String?,
+        val directions: String? = null
     )
 }

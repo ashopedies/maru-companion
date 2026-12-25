@@ -1073,6 +1073,8 @@ internal fun buildConciseAttuneStepDescription(step: AttuneStepDefinition): Stri
     val summary = step.actionSummary.trim()
     if (summary.isEmpty()) return null
     if (summary.equals(title, ignoreCase = true)) return null
+    // Fallback: If title is unusually long (>= 45 chars) and summary contains title, condense to actionable verb
+    // while keeping legitimate quest titles intact.
     if (title.length >= 45 && summary.contains(title, ignoreCase = true)) {
         val zoneSuffix = step.zoneName?.takeIf { it.isNotBlank() }?.let { " in $it" }.orEmpty()
         return when (step.stepKind) {
@@ -1080,9 +1082,7 @@ internal fun buildConciseAttuneStepDescription(step: AttuneStepDefinition): Stri
             AttuneStepKind.INTERACT -> "Talk to NPC$zoneSuffix"
             AttuneStepKind.KILL -> "Defeat target$zoneSuffix"
             AttuneStepKind.ITEM -> "Obtain item$zoneSuffix"
-            AttuneStepKind.QUEST -> "Complete quest$zoneSuffix"
-            AttuneStepKind.PICK_UP -> "Pick up quest$zoneSuffix"
-            AttuneStepKind.TURN_IN -> "Turn in quest$zoneSuffix"
+            AttuneStepKind.QUEST, AttuneStepKind.PICK_UP, AttuneStepKind.TURN_IN -> summary
             AttuneStepKind.TRAVEL -> "Travel$zoneSuffix"
             AttuneStepKind.ATTUNE -> "Complete prerequisite attunement"
             AttuneStepKind.OBJECTIVE -> "Complete objective$zoneSuffix"
@@ -1091,7 +1091,14 @@ internal fun buildConciseAttuneStepDescription(step: AttuneStepDefinition): Stri
             AttuneStepKind.END, null -> step.zoneName?.takeIf { it.isNotBlank() }?.let { "Objective in $it" }
         }
     }
-    return summary
+    // Clean redundant trailing location if it repeats the step's zoneName
+    val cleanSummary = if (!step.zoneName.isNullOrBlank() && summary.endsWith(" in ${step.zoneName}", ignoreCase = true)) {
+        summary.substring(0, summary.length - " in ${step.zoneName}".length).trim()
+    } else {
+        summary
+    }
+    if (cleanSummary.equals(title, ignoreCase = true)) return null
+    return cleanSummary
 }
 
 @Composable
@@ -1206,6 +1213,19 @@ private fun AttuneStepBreakdownRow(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.testTag("campfire_attune_step_desc_${step.stepKey}")
+                    )
+                }
+                val directionsText = step.directions?.trim()?.takeIf {
+                    it.isNotEmpty() &&
+                        !it.equals(conciseDescription, ignoreCase = true) &&
+                        !it.equals(step.questTitle, ignoreCase = true)
+                }
+                if (!directionsText.isNullOrBlank()) {
+                    Text(
+                        text = directionsText,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.testTag("campfire_attune_step_directions_${step.stepKey}")
                     )
                 }
                 val hintParts = buildList {

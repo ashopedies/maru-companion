@@ -333,7 +333,7 @@ class AttuneZipImportTest {
         assertEquals("Blackrock Depths Key", xmlStylePkg.chain.chainName)
         assertEquals(8, xmlStylePkg.chain.steps.size)
         assertEquals(
-            "Talk to Franclorn Forgewright in Blackrock Mountain",
+            "Talk to Franclorn Forgewright",
             xmlStylePkg.chain.steps.first { it.stepKey == "120-20" }.actionSummary
         )
         assertTrue(
@@ -651,20 +651,20 @@ class AttuneZipImportTest {
             assertEquals(listOf("120-10"), s20.prerequisiteStepKeys)
             assertEquals(48, s20.minLevel)
             assertEquals("Blackrock Mountain", s20.zoneName)
-            assertEquals("Talk to Franclorn Forgewright in Blackrock Mountain", s20.actionSummary)
+            assertEquals("Talk to Franclorn Forgewright", s20.actionSummary)
 
             // 120-30 / 120-40 / 120-65: distinct quest IDs 3801 and 3802
             val s30 = byKey.getValue("120-30")
             assertEquals(AttuneStepKind.QUEST, s30.stepKind)
             assertEquals(3801, s30.questId)
             assertEquals(listOf("120-20"), s30.prerequisiteStepKeys)
-            assertEquals("Complete Dark Iron Legacy (quest 3801) in Blackrock Mountain", s30.actionSummary)
+            assertEquals("Complete Dark Iron Legacy", s30.actionSummary)
 
             val s40 = byKey.getValue("120-40")
             assertEquals(AttuneStepKind.PICK_UP, s40.stepKind)
             assertEquals(3802, s40.questId)
             assertEquals(listOf("120-30"), s40.prerequisiteStepKeys)
-            assertEquals("Pick up Dark Iron Legacy (quest 3802) in Blackrock Mountain", s40.actionSummary)
+            assertEquals("Pick up Dark Iron Legacy", s40.actionSummary)
 
             // 120-50: Kill NPC 9056
             val s50 = byKey.getValue("120-50")
@@ -672,7 +672,7 @@ class AttuneZipImportTest {
             assertEquals(AttuneStepRefType.NPC, s50.refType)
             assertEquals(9056, s50.refId)
             assertEquals(listOf("120-40"), s50.prerequisiteStepKeys)
-            assertEquals("Defeat Fineous Darkvire in Blackrock Depths", s50.actionSummary)
+            assertEquals("Defeat Fineous Darkvire", s50.actionSummary)
 
             // 120-60: Click reference 3 with resolved AttuneLang label "Shrine of Thaurissan"
             val s60 = byKey.getValue("120-60")
@@ -682,7 +682,7 @@ class AttuneZipImportTest {
             assertEquals(listOf("120-50"), s60.prerequisiteStepKeys)
             assertEquals("Blackrock Depths", s60.zoneName)
             assertEquals("Shrine of Thaurissan", s60.questTitle)
-            assertEquals("Interact with the Shrine of Thaurissan in Blackrock Depths", s60.actionSummary)
+            assertEquals("Interact with the Shrine of Thaurissan", s60.actionSummary)
 
             // 120-65 & 120-70
             val s65 = byKey.getValue("120-65")
@@ -792,26 +792,26 @@ class AttuneZipImportTest {
         assertEquals(AttuneStepKind.INTERACT, stepByKey.getValue("120-20").stepKind)
         assertEquals(AttuneStepRefType.NPC, stepByKey.getValue("120-20").refType)
         assertEquals(8888, stepByKey.getValue("120-20").refId)
-        assertEquals("Talk to Franclorn Forgewright in Blackrock Mountain", stepByKey.getValue("120-20").actionSummary)
+        assertEquals("Talk to Franclorn Forgewright", stepByKey.getValue("120-20").actionSummary)
         assertEquals(listOf("120-10"), stepByKey.getValue("120-20").prerequisiteStepKeys)
 
         // Distinct quest IDs 3801 and 3802 preserved despite identical English title "Dark Iron Legacy"
         assertEquals(AttuneStepKind.QUEST, stepByKey.getValue("120-30").stepKind)
         assertEquals(3801, stepByKey.getValue("120-30").questId)
-        assertEquals("Complete Dark Iron Legacy (quest 3801) in Blackrock Mountain", stepByKey.getValue("120-30").actionSummary)
+        assertEquals("Complete Dark Iron Legacy", stepByKey.getValue("120-30").actionSummary)
 
         assertEquals(AttuneStepKind.PICK_UP, stepByKey.getValue("120-40").stepKind)
         assertEquals(3802, stepByKey.getValue("120-40").questId)
-        assertEquals("Pick up Dark Iron Legacy (quest 3802) in Blackrock Mountain", stepByKey.getValue("120-40").actionSummary)
+        assertEquals("Pick up Dark Iron Legacy", stepByKey.getValue("120-40").actionSummary)
 
         assertEquals(AttuneStepKind.KILL, stepByKey.getValue("120-50").stepKind)
         assertEquals(9056, stepByKey.getValue("120-50").refId)
-        assertEquals("Defeat Fineous Darkvire in Blackrock Depths", stepByKey.getValue("120-50").actionSummary)
+        assertEquals("Defeat Fineous Darkvire", stepByKey.getValue("120-50").actionSummary)
 
         assertEquals(AttuneStepKind.CLICK, stepByKey.getValue("120-60").stepKind)
         assertEquals(AttuneStepRefType.REFERENCE, stepByKey.getValue("120-60").refType)
         assertEquals(3, stepByKey.getValue("120-60").refId)
-        assertEquals("Interact with the Shrine of Thaurissan in Blackrock Depths", stepByKey.getValue("120-60").actionSummary)
+        assertEquals("Interact with the Shrine of Thaurissan", stepByKey.getValue("120-60").actionSummary)
 
         assertEquals(AttuneStepKind.TURN_IN, stepByKey.getValue("120-65").stepKind)
         assertEquals(3802, stepByKey.getValue("120-65").questId)
@@ -842,7 +842,7 @@ class AttuneZipImportTest {
         val available = eval as AttuneCampfireEvaluation.VerifiedStepAvailable
         assertFalse(available.isStale)
         assertEquals("120-20", available.nextStep.stepKey)
-        assertEquals("Talk to Franclorn Forgewright in Blackrock Mountain", available.nextStep.actionSummary)
+        assertEquals("Talk to Franclorn Forgewright", available.nextStep.actionSummary)
         assertEquals(1, available.completedCount)
         assertEquals(7, available.totalCount)
         assertEquals(
@@ -1345,7 +1345,7 @@ class AttuneZipImportTest {
             .assertTextContains("Blackrock Depths Key")
         composeRule.onNodeWithTag("campfire_attune_next_action")
             .assertIsDisplayed()
-            .assertTextContains("Next: Talk to Franclorn Forgewright in Blackrock Mountain")
+            .assertTextContains("Next: Talk to Franclorn Forgewright")
         composeRule.onNodeWithTag("campfire_attune_survey_age")
             .assertTextContains("Surveyed 2h ago")
 
@@ -2152,6 +2152,212 @@ class AttuneZipImportTest {
         val repDoneAvail = repDoneEval as AttuneCampfireEvaluation.VerifiedStepAvailable
         assertEquals(AttuneStepState.DONE, repDoneAvail.steps.first { it.step.stepKey == "80-80" }.state)
         assertEquals(AttuneStepState.READY_NEXT, repDoneAvail.steps.first { it.step.stepKey == "80-90" }.state)
+    }
+
+    @Test
+    fun importer_resolvesConciseEntityTitlesAndDirections_forAuthenticBrdAndGeneralAddonStructures() {
+        // 1. Authentic BRD chain 120, step 60 from official Attune Forever 16001-52 addon
+        //    {ID_ATTUNE="120",ID="60",TYPE="Click",STEP=AttuneLang["Shrine of Thaurissan"],
+        //     LOCATION=AttuneLang["Blackrock Depths"],ID_WOWHEAD="3",FOLLOWS="50",STAGE="60",MARKER="dungeon"}
+        //    Locales/enUS.lua has O1_3 = "The shrine is located at the end of a corridor that starts from the upper level of the Ring of Law."
+        val toc = """
+            ## Interface: 11403
+            ## Title: Attune
+            ## Version: 16001-52
+            ## Author: Celess
+            ## SavedVariables: Attune_Data
+            Locales/enUS.lua
+            AttuneData.lua
+        """.trimIndent()
+
+        val enUs = """
+            AttuneLang = {}
+            AttuneLang["Shrine of Thaurissan"] = "Shrine of Thaurissan"
+            AttuneLang["Blackrock Depths"] = "Blackrock Depths"
+            AttuneLang["Blackrock Mountain"] = "Blackrock Mountain"
+            AttuneLang["O1_3"] = "The shrine is located at the end of a corridor that starts from the upper level of the Ring of Law."
+            AttuneLang["Q1_7622"] = "Dark Iron Legacy"
+            AttuneLang["N1_13278"] = "Overmaster Pyron"
+            AttuneLang["The True Masters"] = "The True Masters: The Search for Highlord Bolvar Fordragon"
+            AttuneLang["Honored with"] = "Honored with"
+            AttuneLang["Hydraxian Waterlords"] = "Hydraxian Waterlords"
+        """.trimIndent()
+
+        val dataLua = """
+            Attune_Data = {}
+            Attune_Data.attunes = {
+                {
+                    ID = "120",
+                    NAME = "Blackrock Depths Key",
+                    LEVELS = "48-60",
+                    FACTION = "Both"
+                },
+                {
+                    ID = "150",
+                    NAME = "Onyxia's Lair Pre-Quest",
+                    LEVELS = "54-60",
+                    FACTION = "Alliance"
+                },
+                {
+                    ID = "80",
+                    NAME = "Aqual Quintessence",
+                    LEVELS = "55-60",
+                    FACTION = "Both"
+                }
+            }
+            Attune_Data.steps = {
+                -- 1. BRD 120-60 authentic addon structure
+                { ID_ATTUNE = "120", ID = "10", TYPE = "Level", ID_WOWHEAD = "48", FOLLOWS = "0" },
+                { ID_ATTUNE = "120", ID = "50", TYPE = "Kill", STEP = AttuneLang["N1_13278"], ID_WOWHEAD = "13278", LOCATION = AttuneLang["Blackrock Depths"], FOLLOWS = "10" },
+                { ID_ATTUNE = "120", ID = "60", TYPE = "Click", STEP = AttuneLang["Shrine of Thaurissan"], LOCATION = AttuneLang["Blackrock Depths"], ID_WOWHEAD = "3", FOLLOWS = "50", STAGE = "60", MARKER = "dungeon" },
+                { ID_ATTUNE = "120", ID = "70", TYPE = "End", FOLLOWS = "60" },
+
+                -- 2. Empty/omitted STEP resolves entity via quest/NPC lookup
+                { ID_ATTUNE = "150", ID = "10", TYPE = "Quest", ID_WOWHEAD = "7622", FOLLOWS = "0" },
+                -- 3. Legitimate long quest name (>= 45 chars) is not truncated
+                { ID_ATTUNE = "150", ID = "20", TYPE = "Quest", STEP = AttuneLang["The True Masters"], ID_WOWHEAD = "7623", FOLLOWS = "10" },
+                -- 4. Action verb deduplication: raw text starting with action verbs
+                { ID_ATTUNE = "150", ID = "30", TYPE = "Interact", STEP = "Talk to Marshal Windsor", ID_WOWHEAD = "9016", LOCATION = AttuneLang["Blackrock Depths"], FOLLOWS = "20" },
+                { ID_ATTUNE = "150", ID = "40", TYPE = "End", FOLLOWS = "30" },
+
+                -- 5. Localized requirements: Level and Reputation
+                { ID_ATTUNE = "80", ID = "10", TYPE = "Level", ID_WOWHEAD = "60", FOLLOWS = "0" },
+                { ID_ATTUNE = "80", ID = "80", TYPE = "Rep", STEP = AttuneLang["Honored with"] .. " " .. AttuneLang["Hydraxian Waterlords"], LOCATION = "749", ID_WOWHEAD = "9000", FOLLOWS = "10", STAGE = "60" },
+                -- 6. Missing localization key fallback
+                { ID_ATTUNE = "80", ID = "85", TYPE = "Click", STEP = AttuneLang["UNLOCALIZED_OBJECT_KEY"], ID_WOWHEAD = "999", FOLLOWS = "80" },
+                { ID_ATTUNE = "80", ID = "90", TYPE = "End", FOLLOWS = "85" }
+            }
+        """.trimIndent()
+
+        val zipBytes = buildZipBytes(
+            linkedMapOf(
+                "Attune/Attune.toc" to toc,
+                "Attune/Locales/enUS.lua" to enUs,
+                "Attune/AttuneData.lua" to dataLua
+            )
+        )
+
+        val result = AttuneZipImporter.importFromBytes(zipBytes, "Attune-Forever-v16001-52.zip")
+        assertTrue("Expected authentic structure to import cleanly, got $result", result is AttuneZipImportResult.Success)
+        val pkg = (result as AttuneZipImportResult.Success).pkg
+        val byId = pkg.allChains.associateBy { it.chainId }
+
+        // 1. BRD 120-60: Title is concise entity name, not direction string; directions preserved; no redundant zone
+        val brd = byId.getValue("120")
+        val brdStep60 = brd.steps.first { it.stepKey == "120-60" }
+        assertEquals("Shrine of Thaurissan", brdStep60.questTitle)
+        assertEquals("Interact with the Shrine of Thaurissan", brdStep60.actionSummary)
+        assertEquals("Blackrock Depths", brdStep60.zoneName)
+        assertEquals(
+            "The shrine is located at the end of a corridor that starts from the upper level of the Ring of Law.",
+            brdStep60.directions
+        )
+        assertFalse(
+            "Action summary must not repeat location",
+            brdStep60.actionSummary.contains("Blackrock Depths")
+        )
+        assertFalse(
+            "Quest title must not be overwritten by direction text",
+            brdStep60.questTitle.contains("corridor", ignoreCase = true)
+        )
+
+        // 2. Empty/omitted STEP resolves concise title via lookup
+        val ony = byId.getValue("150")
+        val onyStep10 = ony.steps.first { it.stepKey == "150-10" }
+        assertEquals("Dark Iron Legacy", onyStep10.questTitle)
+        assertEquals("Complete Dark Iron Legacy", onyStep10.actionSummary)
+        assertFalse(
+            "Must not append raw database IDs like (quest 7622)",
+            onyStep10.actionSummary.contains("(quest")
+        )
+
+        // 3. Legitimate long quest name (>= 45 chars) is not truncated or clobbered
+        val onyStep20 = ony.steps.first { it.stepKey == "150-20" }
+        assertEquals(
+            "The True Masters: The Search for Highlord Bolvar Fordragon",
+            onyStep20.questTitle
+        )
+        assertEquals(
+            "Complete The True Masters: The Search for Highlord Bolvar Fordragon",
+            onyStep20.actionSummary
+        )
+
+        // 4. Action verb deduplication: "Talk to Marshal Windsor" must not become "Talk to Talk to..."
+        val onyStep30 = ony.steps.first { it.stepKey == "150-30" }
+        assertEquals("Marshal Windsor", onyStep30.questTitle)
+        assertEquals("Talk to Marshal Windsor", onyStep30.actionSummary)
+        assertFalse(
+            "Must never duplicate action prefix",
+            onyStep30.actionSummary.contains("Talk to Talk to", ignoreCase = true) ||
+                onyStep30.actionSummary.contains("Talk to Speak with", ignoreCase = true)
+        )
+
+        // 5. Localized requirements: Level and Reputation
+        val aqual = byId.getValue("80")
+        val aqualStep10 = aqual.steps.first { it.stepKey == "80-10" }
+        assertEquals("Reach level 60", aqualStep10.questTitle)
+        assertEquals("Reach level 60", aqualStep10.actionSummary)
+
+        val aqualStep80 = aqual.steps.first { it.stepKey == "80-80" }
+        assertEquals("Reach Honored with Hydraxian Waterlords", aqualStep80.questTitle)
+        assertEquals("Reach Honored with Hydraxian Waterlords", aqualStep80.actionSummary)
+        assertEquals(749, aqualStep80.refId)
+        assertEquals(AttuneStepRefType.REPUTATION, aqualStep80.refType)
+
+        // 6. Missing localization key falls back safely without raw Lua expression or crash
+        val aqualStep85 = aqual.steps.first { it.stepKey == "80-85" }
+        assertEquals("UNLOCALIZED_OBJECT_KEY", aqualStep85.questTitle)
+        assertEquals("Interact with the UNLOCALIZED_OBJECT_KEY", aqualStep85.actionSummary)
+        assertFalse(
+            "Must not expose raw Lua syntax",
+            aqualStep85.questTitle.contains("AttuneLang") || aqualStep85.actionSummary.contains("AttuneLang")
+        )
+
+        // 7. Persistence round-trip preserves directions and concise titles
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val prefsName = "test_attune_titles_${System.nanoTime()}"
+        val store = SharedPreferencesPersonalStore(context, prefsName)
+        store.saveAttunePackage(pkg)
+
+        val reloaded = SharedPreferencesPersonalStore(context, prefsName).state.value.attunePackage
+        assertNotNull(reloaded)
+        val reloadedStep60 = reloaded!!.allChains.first { it.chainId == "120" }.steps.first { it.stepKey == "120-60" }
+        assertEquals("Shrine of Thaurissan", reloadedStep60.questTitle)
+        assertEquals("Interact with the Shrine of Thaurissan", reloadedStep60.actionSummary)
+        assertEquals(
+            "The shrine is located at the end of a corridor that starts from the upper level of the Ring of Law.",
+            reloadedStep60.directions
+        )
+
+        // 8. Re-import diff over broken old package detects corrected title, action, and directions
+        val brokenOldBrd = brd.copy(
+            steps = brd.steps.map { step ->
+                if (step.stepKey == "120-60") {
+                    step.copy(
+                        questTitle = "The shrine is located at the end of a corridor that starts from the upper level of the Ring of Law.",
+                        actionSummary = "Interact with The shrine is located at the end of a corridor that starts from the upper level of the Ring of Law. in Blackrock Depths",
+                        directions = null
+                    )
+                } else {
+                    step
+                }
+            }
+        )
+        val oldBrokenPkg = pkg.copy(
+            chains = pkg.allChains.map { if (it.chainId == "120") brokenOldBrd else it }
+        )
+        val reimportDiff = AttunePackageDiff.compute(oldBrokenPkg, pkg)
+        assertTrue("Re-importing should detect title and direction updates", reimportDiff.hasDefinitionChanges)
+        val step60Diff = reimportDiff.stepChanges.firstOrNull { it.stepKey == "120-60" }
+        assertNotNull(step60Diff)
+        assertTrue(
+            "Diff must mention corrected title",
+            step60Diff!!.summary.contains("title") && step60Diff.summary.contains("Shrine of Thaurissan")
+        )
+        assertTrue(
+            "Diff must mention directions updated",
+            step60Diff.summary.contains("directions updated")
+        )
     }
 }
 
