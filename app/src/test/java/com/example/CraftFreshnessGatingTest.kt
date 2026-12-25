@@ -1,15 +1,24 @@
 package com.example
 
 import com.example.data.CampfireDestinationKind
+import com.example.data.CampfireMemory
+import com.example.data.CampfireSync
+import com.example.data.HearthCompanion
+import com.example.data.HearthKeepsakeEvalContext
+import com.example.data.HearthKeepsakeKind
+import com.example.data.HearthKeepsakeRecord
 import com.example.data.InMemoryPersonalStore
 import com.example.data.MarketFetchBundle
 import com.example.data.MarketRefreshDiagnostics
 import com.example.data.MarketRefreshOutcome
 import com.example.data.MaruRepository
+import com.example.data.MaterialVerdictObservation
+import com.example.data.PersonalLocalState
 import com.example.data.SaddlebagAndNewsClient
 import com.example.data.SketchbookMemoryKind
 import com.example.data.comparisonKey
 import com.example.data.local.InMemoryMarketHistoryStore
+import com.example.data.mergePersonalStateIdempotent
 import com.example.domain.CharacterProfessionEntry
 import com.example.domain.CharacterProfessionProfile
 import com.example.domain.CharacterSourceType
@@ -531,6 +540,456 @@ class CraftFreshnessGatingTest {
                 "Unprompted craft margin flips must NOT promote VIEW_CRAFT onto Campfire",
                 syncWithFreshFlip.destinationKind == CampfireDestinationKind.VIEW_CRAFT
             )
+
+            collector.cancel()
+            store.clear()
+            advanceUntilIdle()
+        } finally {
+            Dispatchers.resetMain()
+        }
+    }
+
+    @Test
+    fun craftKeepsakeEligibility_enforcesFreshnessKnowledgePositiveMarginAndProgressAgreement() {
+        val hero = testShaman()
+        val knownProfile = CharacterProfessionProfile(
+            characterId = hero.id,
+            professions = listOf(CharacterProfessionEntry("Alchemy", 300)),
+            knownRecipeIds = setOf(13452)
+        )
+        val unknownProfile = knownProfile.copy(knownRecipeIds = emptySet())
+
+        fun evalMongoose(
+            profile: CharacterProfessionProfile,
+            market: Map<Int, MarketItemSnapshot>
+        ) = MakeGoldEngine.evaluateCrafts(
+            character = hero,
+            profile = profile,
+            marketMap = market,
+            region = hero.region,
+            ruleset = hero.ruleset,
+            specs = listOf(mongooseSpec),
+            nowMs = baseNowMs
+        )
+
+        fun assertVerdictAndProgress(
+            opps: List<com.example.domain.CraftGoldOpportunity>,
+            expectedEligible: Boolean,
+            label: String,
+            evalHero: ForeverCharacter = hero,
+            activeCharacterId: String? = hero.id,
+            marketRegion: WowRegion = hero.region,
+            marketRuleset: WowRuleset = hero.ruleset,
+            marketFaction: WowFaction = hero.faction
+        ) {
+            val eligible = HearthCompanion.hasEligibleProfitableCraftVerdict(
+                hero = evalHero,
+                activeCharacterId = activeCharacterId,
+                opportunities = opps,
+                marketRegion = marketRegion,
+                marketRuleset = marketRuleset,
+                marketFaction = marketFaction
+            )
+            assertEquals(label, expectedEligible, eligible)
+            val context = HearthKeepsakeEvalContext(hasProfitableCraftVerdict = eligible)
+            val earned = HearthCompanion.evaluateCharacterKeepsakes(
+                hero = evalHero,
+                existingKeepsakes = emptyMap(),
+                nowMs = baseNowMs,
+                context = context
+            )
+            assertEquals(
+                "$label: awarded keepsake must match eligibility",
+                expectedEligible,
+                earned.any { it.kind == HearthKeepsakeKind.CRAFT_TRACKER_FIRST }
+            )
+            val progress = HearthCompanion.resolveKeepsakeProgress(
+                kind = HearthKeepsakeKind.CRAFT_TRACKER_FIRST,
+                hero = evalHero,
+                context = context,
+                nowMs = baseNowMs
+            )
+            assertEquals(
+                "$label: displayed progress count must match eligibility",
+                if (expectedEligible) 1 else 0,
+                progress.current
+            )
+            assertEquals(
+                "$label: displayed progress label must match eligibility",
+                if (expectedEligible) "1 / 1 recorded" else "0 / 1 verdict",
+                progress.label
+            )
+        }
+
+        // 1. Fresh profitable known recipe qualifies
+        val freshProfitable = evalMongoose(
+            knownProfile,
+            mapOf(
+                13452 to freshSnap(13452, "Elixir of the Mongoose", 70_000L),
+                13465 to freshSnap(13465, "Mountain Silversage", 10_000L),
+                13466 to freshSnap(13466, "Plaguebloom", 10_000L)
+            )
+        )
+        assertVerdictAndProgress(freshProfitable, expectedEligible = true, label = "fresh profitable known recipe")
+
+        // 2. Cached reagent price does not qualify
+        val cachedReagent = evalMongoose(
+            knownProfile,
+            mapOf(
+                13452 to freshSnap(13452, "Elixir of the Mongoose", 70_000L),
+                13465 to freshSnap(13465, "Mountain Silversage", 10_000L),
+                13466 to cachedSnap(13466, "Plaguebloom", 10_000L)
+            )
+        )
+        assertTrue((cachedReagent.single().estimatedEconomicMarginCopper ?: 0L) > 0L)
+        assertVerdictAndProgress(cachedReagent, expectedEligible = false, label = "cached reagent price")
+
+        // 3. Cached finished item price does not qualify
+        val cachedFinished = evalMongoose(
+            knownProfile,
+            mapOf(
+                13452 to cachedSnap(13452, "Elixir of the Mongoose", 70_000L),
+                13465 to freshSnap(13465, "Mountain Silversage", 10_000L),
+                13466 to freshSnap(13466, "Plaguebloom", 10_000L)
+            )
+        )
+        assertTrue((cachedFinished.single().estimatedEconomicMarginCopper ?: 0L) > 0L)
+        assertVerdictAndProgress(cachedFinished, expectedEligible = false, label = "cached finished item price")
+
+        // 4. Stale market info (>7d old / non-fallback stale) does not qualify
+        val tenDaysMs = 10L * 24L * 60L * 60L * 1000L
+        val staleFinished = evalMongoose(
+            knownProfile,
+            mapOf(
+                13452 to cachedSnap(
+                    13452,
+                    "Elixir of the Mongoose",
+                    70_000L,
+                    observedAtMs = baseNowMs - tenDaysMs,
+                    isStale = true,
+                    isCarriedForward = false,
+                    sourceLabel = "AHledger · EU Normal · Horde"
+                ),
+                13465 to freshSnap(13465, "Mountain Silversage", 10_000L),
+                13466 to freshSnap(13466, "Plaguebloom", 10_000L)
+            )
+        )
+        assertTrue(staleFinished.single().isStale)
+        assertVerdictAndProgress(staleFinished, expectedEligible = false, label = "stale market quote")
+
+        // 5. Unknown recipe does not qualify
+        val unknownRecipe = evalMongoose(
+            unknownProfile,
+            mapOf(
+                13452 to freshSnap(13452, "Elixir of the Mongoose", 70_000L),
+                13465 to freshSnap(13465, "Mountain Silversage", 10_000L),
+                13466 to freshSnap(13466, "Plaguebloom", 10_000L)
+            )
+        )
+        assertVerdictAndProgress(unknownRecipe, expectedEligible = false, label = "unknown recipe")
+
+        // 6. Negative and zero economic margins do not qualify
+        // Cost: 2*10,000 + 2*10,000 + 500 = 40,500c; 95% net proceeds at 40,000c = 38,000c (< 0 margin)
+        val negativeMargin = evalMongoose(
+            knownProfile,
+            mapOf(
+                13452 to freshSnap(13452, "Elixir of the Mongoose", 40_000L),
+                13465 to freshSnap(13465, "Mountain Silversage", 10_000L),
+                13466 to freshSnap(13466, "Plaguebloom", 10_000L)
+            )
+        )
+        assertTrue((negativeMargin.single().estimatedEconomicMarginCopper ?: 0L) < 0L)
+        assertVerdictAndProgress(negativeMargin, expectedEligible = false, label = "negative margin")
+
+        // Force exact 0 margin (e.g. cost = 19,000c: 2*4,500 + 2*4,750 + 500 = 19,000c; finished = 20,000c -> 95% = 19,000c)
+        val zeroMargin = evalMongoose(
+            knownProfile,
+            mapOf(
+                13452 to freshSnap(13452, "Elixir of the Mongoose", 20_000L),
+                13465 to freshSnap(13465, "Mountain Silversage", 4_500L),
+                13466 to freshSnap(13466, "Plaguebloom", 4_750L)
+            )
+        )
+        assertEquals(0L, zeroMargin.single().estimatedEconomicMarginCopper)
+        assertVerdictAndProgress(zeroMargin, expectedEligible = false, label = "zero margin")
+
+        // 7. Switching characters or mismatched market pool does not transfer eligibility
+        val altPriest = hero.copy(id = "priest_alt", name = "Aurelia", wowClass = WowClass.PRIEST)
+        assertVerdictAndProgress(
+            freshProfitable,
+            expectedEligible = false,
+            label = "different active character",
+            evalHero = altPriest,
+            activeCharacterId = hero.id
+        )
+        assertVerdictAndProgress(
+            freshProfitable,
+            expectedEligible = false,
+            label = "mismatched market region",
+            marketRegion = WowRegion.US
+        )
+        assertVerdictAndProgress(
+            freshProfitable,
+            expectedEligible = false,
+            label = "mismatched market ruleset",
+            marketRuleset = WowRuleset.Hardcore
+        )
+        assertVerdictAndProgress(
+            freshProfitable,
+            expectedEligible = false,
+            label = "mismatched market faction",
+            marketFaction = WowFaction.ALLIANCE
+        )
+        val mismatchedOppRegion = freshProfitable.map { it.copy(region = WowRegion.US) }
+        assertVerdictAndProgress(
+            mismatchedOppRegion,
+            expectedEligible = false,
+            label = "opportunity from different region"
+        )
+    }
+
+    @Test
+    fun craftKeepsake_preservesEarned_deduplicatesOnResync_andBlocksBackupHistoricalAwards() {
+        val hero = testShaman()
+        val charKey = CampfireMemory.key(hero)
+        val keepsakeId = HearthCompanion.keepsakeId(HearthKeepsakeKind.CRAFT_TRACKER_FIRST, charKey)
+
+        // 8. Repeated evaluation / sync does not duplicate keepsake and preserves original timestamp
+        val store = InMemoryPersonalStore()
+        val firstEarned = HearthCompanion.evaluateCharacterKeepsakes(
+            hero = hero,
+            existingKeepsakes = store.state.value.hearthKeepsakes,
+            nowMs = baseNowMs,
+            context = HearthKeepsakeEvalContext(hasProfitableCraftVerdict = true)
+        ).filter { it.kind == HearthKeepsakeKind.CRAFT_TRACKER_FIRST }
+        assertEquals(1, firstEarned.size)
+        store.recordHearthKeepsakes(firstEarned)
+
+        val repeatEarned = HearthCompanion.evaluateCharacterKeepsakes(
+            hero = hero,
+            existingKeepsakes = store.state.value.hearthKeepsakes,
+            nowMs = baseNowMs + 60_000L,
+            context = HearthKeepsakeEvalContext(hasProfitableCraftVerdict = true)
+        ).filter { it.kind == HearthKeepsakeKind.CRAFT_TRACKER_FIRST }
+        assertTrue("Repeated sync must not re-emit already-earned keepsake", repeatEarned.isEmpty())
+        assertEquals(1, store.state.value.hearthKeepsakes.values.count { it.kind == HearthKeepsakeKind.CRAFT_TRACKER_FIRST })
+        assertEquals(baseNowMs, store.state.value.hearthKeepsakes.getValue(keepsakeId).earnedAtEpochMs)
+
+        // 9. Previously earned keepsake stays intact and shows Unlocked even without current eligible opportunity
+        val unlockedRecord = store.state.value.hearthKeepsakes.getValue(keepsakeId)
+        val stillEarnedAfterDrySync = HearthCompanion.evaluateCharacterKeepsakes(
+            hero = hero,
+            existingKeepsakes = store.state.value.hearthKeepsakes,
+            nowMs = baseNowMs + threeDaysMs,
+            context = HearthKeepsakeEvalContext(hasProfitableCraftVerdict = false)
+        )
+        assertTrue(stillEarnedAfterDrySync.none { it.kind == HearthKeepsakeKind.CRAFT_TRACKER_FIRST })
+        val progressWhenUnlocked = HearthCompanion.resolveKeepsakeProgress(
+            kind = HearthKeepsakeKind.CRAFT_TRACKER_FIRST,
+            hero = hero,
+            context = HearthKeepsakeEvalContext(hasProfitableCraftVerdict = false),
+            unlockedRecord = unlockedRecord,
+            nowMs = baseNowMs + threeDaysMs
+        )
+        assertEquals("Unlocked", progressWhenUnlocked.label)
+        assertEquals(1, progressWhenUnlocked.current)
+
+        // 10. Restoring a backup with unverified historical verdict memory or legacy destinationRecipeGain
+        // must NOT create a new CRAFT_TRACKER_FIRST keepsake, while preserving legitimately earned keepsakes.
+        val unverifiedKey = MaterialVerdictObservation.key(
+            characterId = hero.id,
+            region = hero.region,
+            ruleset = hero.ruleset,
+            faction = hero.faction,
+            itemId = 13466
+        )
+        val incomingBackupWithoutKeepsake = PersonalLocalState(
+            materialVerdictMemory = mapOf(
+                unverifiedKey to MaterialVerdictObservation(
+                    verdictName = "KEEP",
+                    bestRecipeId = 13452,
+                    bestRecipeName = "Elixir of the Mongoose",
+                    markedGainCopper = 22_000L,
+                    observedAtEpochMs = baseNowMs - threeDaysMs
+                )
+            ),
+            syncs = mapOf(
+                charKey to CampfireSync(
+                    gear = hero,
+                    checked = baseNowMs - threeDaysMs,
+                    destinationKind = CampfireDestinationKind.VIEW_CRAFT,
+                    destinationRecipeId = 13452,
+                    destinationRecipeName = "Elixir of the Mongoose",
+                    destinationRecipeGain = 22_000L
+                )
+            )
+        )
+        val restored = mergePersonalStateIdempotent(PersonalLocalState(), incomingBackupWithoutKeepsake)
+        assertFalse(keepsakeId in restored.hearthKeepsakes)
+
+        val eligibleAfterRestore = HearthCompanion.hasEligibleProfitableCraftVerdict(
+            hero = hero,
+            activeCharacterId = hero.id,
+            opportunities = emptyList(),
+            marketRegion = hero.region,
+            marketRuleset = hero.ruleset,
+            marketFaction = hero.faction
+        )
+        assertFalse("Restored unverified historical estimates must not unlock CRAFT_TRACKER_FIRST", eligibleAfterRestore)
+        val awardedAfterRestore = HearthCompanion.evaluateCharacterKeepsakes(
+            hero = hero,
+            existingKeepsakes = restored.hearthKeepsakes,
+            nowMs = baseNowMs,
+            context = HearthKeepsakeEvalContext(hasProfitableCraftVerdict = eligibleAfterRestore)
+        )
+        assertFalse(awardedAfterRestore.any { it.kind == HearthKeepsakeKind.CRAFT_TRACKER_FIRST })
+
+        // Restoring a backup that already contains a earned keepsake preserves it.
+        val incomingWithEarned = incomingBackupWithoutKeepsake.copy(
+            hearthKeepsakes = mapOf(
+                keepsakeId to HearthKeepsakeRecord(
+                    id = keepsakeId,
+                    kind = HearthKeepsakeKind.CRAFT_TRACKER_FIRST,
+                    title = HearthKeepsakeKind.CRAFT_TRACKER_FIRST.defaultTitle,
+                    story = "Previously earned craft verdict.",
+                    characterId = hero.id,
+                    characterName = hero.name,
+                    earnedAtEpochMs = baseNowMs - threeDaysMs
+                )
+            )
+        )
+        val restoredWithEarned = mergePersonalStateIdempotent(PersonalLocalState(), incomingWithEarned)
+        assertEquals(baseNowMs - threeDaysMs, restoredWithEarned.hearthKeepsakes.getValue(keepsakeId).earnedAtEpochMs)
+    }
+
+    @Test
+    fun campfireController_syncDoesNotAwardCraftKeepsakeFromCachedOrHistoricalVerdicts_andDeduplicatesFreshAward() = runTest {
+        val dispatcher = UnconfinedTestDispatcher(testScheduler)
+        Dispatchers.setMain(dispatcher)
+        try {
+            var nowMs = baseNowMs
+            val hero = testShaman()
+            val syncKey = CampfireMemory.key(hero)
+            val keepsakeId = HearthCompanion.keepsakeId(HearthKeepsakeKind.CRAFT_TRACKER_FIRST, syncKey)
+            val repo = FakeRepository(hero)
+            val personal = InMemoryPersonalStore()
+
+            // Seed unverified historical material verdict + legacy destinationRecipeGain
+            val verdictKey = MaterialVerdictObservation.key(
+                characterId = hero.id,
+                region = hero.region,
+                ruleset = hero.ruleset,
+                faction = hero.faction,
+                itemId = 13466
+            )
+            personal.recordMaterialVerdictObservations(
+                mapOf(
+                    verdictKey to MaterialVerdictObservation(
+                        verdictName = "KEEP",
+                        bestRecipeId = 13452,
+                        bestRecipeName = "Elixir of the Mongoose",
+                        markedGainCopper = 25_000L,
+                        observedAtEpochMs = nowMs - threeDaysMs
+                    )
+                )
+            )
+            personal.saveCampfireSync(
+                syncKey,
+                CampfireSync(
+                    gear = hero,
+                    checked = nowMs - threeDaysMs,
+                    destinationKind = CampfireDestinationKind.VIEW_CRAFT,
+                    destinationRecipeId = 13452,
+                    destinationRecipeName = "Elixir of the Mongoose",
+                    destinationRecipeGain = 25_000L
+                )
+            )
+
+            var marketItems: Map<Int, MarketItemSnapshot> = mapOf(
+                13452 to freshSnap(13452, "Elixir of the Mongoose", 70_000L, nowMs - 60_000L),
+                13465 to freshSnap(13465, "Mountain Silversage", 10_000L, nowMs - 60_000L),
+                13466 to cachedSnap(13466, "Plaguebloom", 10_000L, nowMs - threeDaysMs)
+            )
+
+            val vm = MaruViewModel(
+                repository = repo,
+                marketClient = SaddlebagAndNewsClient(),
+                personalStore = personal,
+                clockMillis = { nowMs },
+                tickIntervalMs = 0L,
+                autoFetchOnInit = false,
+                marketHistoryStore = InMemoryMarketHistoryStore(),
+                marketLoader = { region, ruleset, faction, _ ->
+                    MarketFetchBundle(
+                        region = region,
+                        ruleset = ruleset,
+                        items = marketItems,
+                        sourceSummary = "AHledger · EU Normal · Horde",
+                        lastSyncedEpochMs = nowMs,
+                        isLiveApi = true,
+                        refreshFailed = false,
+                        diagnostics = MarketRefreshDiagnostics(
+                            outcome = MarketRefreshOutcome.VERIFIED_QUOTES,
+                            region = region,
+                            ruleset = ruleset,
+                            playerSummary = "OK",
+                            technicalDetails = "OK",
+                            endpointLabel = "AHledger",
+                            httpStatus = 200,
+                            responseFormatSummary = "AHL1",
+                            usableQuoteCount = marketItems.size,
+                            attemptedAtEpochMs = nowMs
+                        ),
+                        faction = faction,
+                        isFreshFeedObservation = true
+                    )
+                }
+            )
+            val store = androidx.lifecycle.ViewModelStore()
+            store.put("vm", vm)
+            val collector = backgroundScope.launch { vm.uiState.collect {} }
+            advanceUntilIdle()
+
+            vm.saveCharacterProfessions(
+                characterId = hero.id,
+                professions = listOf(CharacterProfessionEntry("Alchemy", 300)),
+                knownRecipeIds = setOf(13452),
+                ownedMaterials = mapOf(13465 to 2)
+            )
+            advanceUntilIdle()
+
+            // Cached quote + historical material verdict + legacy destinationRecipeGain must NOT unlock keepsake
+            vm.syncAndCompare()
+            advanceUntilIdle()
+            assertFalse(
+                "Cached reagent quote and unverified historical verdicts must not award CRAFT_TRACKER_FIRST",
+                keepsakeId in personal.state.value.hearthKeepsakes
+            )
+
+            // Refresh with all-fresh verified quotes -> sync updates uiState and awards keepsake once
+            nowMs += 60_000L
+            marketItems = mapOf(
+                13452 to freshSnap(13452, "Elixir of the Mongoose", 70_000L, nowMs - 10_000L),
+                13465 to freshSnap(13465, "Mountain Silversage", 10_000L, nowMs - 10_000L),
+                13466 to freshSnap(13466, "Plaguebloom", 10_000L, nowMs - 10_000L)
+            )
+            vm.syncAndCompare()
+            advanceUntilIdle()
+            // Second sync evaluates against the refreshed uiState opportunities and stays idempotent
+            val firstSyncAwardTime = personal.state.value.hearthKeepsakes[keepsakeId]?.earnedAtEpochMs
+            nowMs += 60_000L
+            vm.syncAndCompare()
+            advanceUntilIdle()
+
+            val finalRecord = personal.state.value.hearthKeepsakes[keepsakeId]
+            assertNotNull("Fresh profitable known recipe should award CRAFT_TRACKER_FIRST", finalRecord)
+            assertEquals(
+                1,
+                personal.state.value.hearthKeepsakes.values.count { it.kind == HearthKeepsakeKind.CRAFT_TRACKER_FIRST }
+            )
+            if (firstSyncAwardTime != null) {
+                assertEquals(firstSyncAwardTime, finalRecord!!.earnedAtEpochMs)
+            }
 
             collector.cancel()
             store.clear()

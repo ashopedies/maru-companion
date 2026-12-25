@@ -192,16 +192,14 @@ internal class CampfireController(
             )
         } ?: 0
         val syncRecord = personal.syncs[charKey]
-        val hasProfitableCraftVerdict = (
-            ui.activeCharacter?.id == hero.id && ui.craftGoldOpportunities.any { opp ->
-                opp.isEligibleForPersonalSuggestion ||
-                    (opp.isRecipeConfirmedKnown && (opp.estimatedEconomicMarginCopper ?: 0L) > 0L)
-            }
-            ) || personal.materialVerdictMemory.entries.any { (k, obs) ->
-            k.startsWith("${hero.id}|") &&
-                obs.verdictName.equals("KEEP", ignoreCase = true) &&
-                (obs.markedGainCopper ?: 0L) > 0L
-        } || (syncRecord?.destinationRecipeGain ?: 0L) > 0L
+        val hasProfitableCraftVerdict = HearthCompanion.hasEligibleProfitableCraftVerdict(
+            hero = hero,
+            activeCharacterId = ui.activeCharacter?.id,
+            opportunities = ui.craftGoldOpportunities,
+            marketRegion = ui.region,
+            marketRuleset = ui.ruleset,
+            marketFaction = ui.faction
+        )
 
         val verifiedAhDealCount = if (ui.activeCharacter?.id == hero.id) {
             ui.campfireGearFinds.size

@@ -2,6 +2,7 @@ package com.example.data
 
 import com.example.domain.CharacterPlayIntent
 import com.example.domain.CharacterProfessionEntry
+import com.example.domain.CraftGoldOpportunity
 import com.example.domain.EquippedSlotItem
 import com.example.domain.ForeverCharacter
 import com.example.domain.GearSlot
@@ -13,6 +14,9 @@ import com.example.domain.MarketAlertSummary
 import com.example.domain.MarketItemSnapshot
 import com.example.domain.SimConfig
 import com.example.domain.WowClass
+import com.example.domain.WowFaction
+import com.example.domain.WowRegion
+import com.example.domain.WowRuleset
 import com.example.domain.formatGoldCompact
 import org.json.JSONArray
 import org.json.JSONObject
@@ -811,6 +815,38 @@ object HearthCompanion {
             }
         }
         return best
+    }
+
+    /**
+     * Single source of truth for whether a character currently qualifies for a fresh profitable
+     * crafting opportunity verdict (`CRAFT_TRACKER_FIRST`).
+     *
+     * Newly evaluated eligibility requires an opportunity belonging to the active [hero] and
+     * matching market pool ([marketRegion], [marketRuleset], [marketFaction]) that satisfies
+     * [CraftGoldOpportunity.isEligibleForPersonalSuggestion] (confirmed known recipe, fresh
+     * non-stale quotes, no cached fallback price or age label, and positive full economic margin).
+     *
+     * Historical or unverified estimates (`materialVerdictMemory` marked-gain observations and
+     * legacy `CampfireSync.destinationRecipeGain` values) must not award a new keepsake.
+     * Previously earned keepsakes remain preserved in `hearthKeepsakes`.
+     */
+    fun hasEligibleProfitableCraftVerdict(
+        hero: ForeverCharacter?,
+        activeCharacterId: String?,
+        opportunities: List<CraftGoldOpportunity>,
+        marketRegion: WowRegion,
+        marketRuleset: WowRuleset,
+        marketFaction: WowFaction
+    ): Boolean {
+        if (hero == null || activeCharacterId != hero.id) return false
+        if (hero.region != marketRegion || hero.ruleset != marketRuleset || hero.faction != marketFaction) {
+            return false
+        }
+        return opportunities.any { opp ->
+            opp.region == hero.region &&
+                opp.ruleset == hero.ruleset &&
+                opp.isEligibleForPersonalSuggestion
+        }
     }
 
     /**

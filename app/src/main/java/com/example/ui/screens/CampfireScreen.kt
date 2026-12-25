@@ -731,10 +731,15 @@ fun CampfireScreen(
     }
     val sketchbookKeepsakeEvalContext = remember(
         activeHero?.id,
+        activeHero?.region,
+        activeHero?.ruleset,
+        activeHero?.faction,
+        uiState.activeCharacter?.id,
+        uiState.region,
+        uiState.ruleset,
+        uiState.faction,
         uiState.activeProfessionProfile,
         uiState.craftGoldOpportunities,
-        uiState.materialVerdictMemory,
-        summary?.destinationRecipeGain,
         uiState.campfireGearFinds.size,
         uiState.activeSyndicatorSnapshot,
         uiState.journalatorStatsSnapshot,
@@ -752,17 +757,14 @@ fun CampfireScreen(
                 profile.scannedRecipes.values.sumOf { it.learnedCount }
             )
         } ?: 0
-        val heroIdPrefix = activeHero?.id?.let { "$it|" }
-        val hasProfitableCraftVerdict = uiState.craftGoldOpportunities.any { opp ->
-            opp.isEligibleForPersonalSuggestion ||
-                (opp.isRecipeConfirmedKnown && (opp.estimatedEconomicMarginCopper ?: 0L) > 0L)
-        } || (
-            heroIdPrefix != null && uiState.materialVerdictMemory.entries.any { (k, obs) ->
-                k.startsWith(heroIdPrefix) &&
-                    obs.verdictName.equals("KEEP", ignoreCase = true) &&
-                    (obs.markedGainCopper ?: 0L) > 0L
-            }
-            ) || (summary?.destinationRecipeGain ?: 0L) > 0L
+        val hasProfitableCraftVerdict = HearthCompanion.hasEligibleProfitableCraftVerdict(
+            hero = activeHero,
+            activeCharacterId = uiState.activeCharacter?.id,
+            opportunities = uiState.craftGoldOpportunities,
+            marketRegion = uiState.region,
+            marketRuleset = uiState.ruleset,
+            marketFaction = uiState.faction
+        )
         val hasSuccessfulLuaImport = uiState.linkedLuaFiles.any {
             it.lastSyncedAtMs != null && it.lastError.isNullOrBlank()
         } || uiState.activeSyndicatorSnapshot != null ||
