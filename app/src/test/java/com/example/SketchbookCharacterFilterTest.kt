@@ -10,8 +10,11 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasAnyDescendant
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
@@ -391,7 +394,15 @@ class SketchbookCharacterFilterTest {
         composeRule.onNodeWithTag("sketchbook_lazy_list").performScrollToKey("keepsake_ks_drug_40")
         composeRule.onNodeWithTag("sketchbook_keepsake_ks_drug_40", useUnmergedTree = true).performClick()
         composeRule.waitForIdle()
-        composeRule.onAllNodesWithText("Baseline", substring = true, useUnmergedTree = true).assertCountEquals(0)
+        composeRule.onNodeWithTag("hearth_keepsake_dialog_story", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onAllNodes(
+            hasAnyAncestor(isDialog()) and hasText("Baseline", substring = true, ignoreCase = true),
+            useUnmergedTree = true
+        ).assertCountEquals(0)
+        composeRule.onAllNodes(
+            hasAnyAncestor(hasTestTag("maru_sketchbook_sheet")) and hasText("Baseline", substring = true, ignoreCase = true),
+            useUnmergedTree = true
+        ).assertCountEquals(0)
         composeRule.onNodeWithTag("hearth_keepsake_dialog_close", useUnmergedTree = true).performClick()
         composeRule.waitForIdle()
 

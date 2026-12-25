@@ -221,10 +221,13 @@ private fun diffAttuneStepFields(
     if (previous.stepKind != incoming.stepKind) {
         details += "kind ${previous.stepKind?.displayName ?: "?"} → ${incoming.stepKind?.displayName ?: "?"}"
     }
-    if (previous.refType != incoming.refType || previous.refId != incoming.refId) {
+    if (previous.refType != incoming.refType) {
         val oldRef = "${previous.refType?.label ?: "none"}${previous.refId?.let { " #$it" } ?: ""}"
         val newRef = "${incoming.refType?.label ?: "none"}${incoming.refId?.let { " #$it" } ?: ""}"
         details += "target $oldRef → $newRef"
+    } else if (previous.refId != incoming.refId) {
+        val label = incoming.refType?.label ?: "target"
+        details += "$label ref ${previous.refId ?: "none"} → ${incoming.refId ?: "none"}"
     }
     if (previous.questId != incoming.questId) {
         details += "quest ID ${previous.questId ?: "none"} → ${incoming.questId ?: "none"}"
