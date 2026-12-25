@@ -5,7 +5,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performScrollTo
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.AttuneCampfireEvaluation
 import com.example.data.AttuneCampfirePlanner
@@ -623,14 +623,21 @@ class AttuneAlternativePrereqsTest {
         }
         composeTestRule.onNodeWithTag("campfire_attune_sheet_meta")
             .assertIsDisplayed()
-            .assertTextContains("Choose 1 of 3 paths")
+            .assertTextContains("Choose 1 of 3 paths", substring = true)
+            .assertTextContains("Surveyed 10d ago", substring = true)
         composeTestRule.onNodeWithTag("campfire_attune_sheet_stale_banner")
             .assertIsDisplayed()
-        composeTestRule.onNodeWithText("The Dread Citadel - Naxxramas (Honored)", substring = true)
+        composeTestRule.onNodeWithTag("campfire_attune_step_title_60-40")
+            .performScrollTo()
             .assertIsDisplayed()
-        composeTestRule.onNodeWithText("The Dread Citadel - Naxxramas (Revered)", substring = true)
+            .assertTextContains("The Dread Citadel - Naxxramas (Honored)", substring = true)
+        composeTestRule.onNodeWithTag("campfire_attune_step_title_60-50")
+            .performScrollTo()
             .assertIsDisplayed()
-        composeTestRule.onNodeWithText("The Dread Citadel - Naxxramas (Exalted)", substring = true)
+            .assertTextContains("The Dread Citadel - Naxxramas (Revered)", substring = true)
+        composeTestRule.onNodeWithTag("campfire_attune_step_title_60-60")
+            .performScrollTo()
             .assertIsDisplayed()
+            .assertTextContains("The Dread Citadel - Naxxramas (Exalted)", substring = true)
     }
 }
