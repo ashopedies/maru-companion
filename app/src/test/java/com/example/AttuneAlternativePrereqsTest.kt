@@ -501,21 +501,24 @@ class AttuneAlternativePrereqsTest {
 
         val diffMode = AttunePackageDiff.compute(previous = pkgOr, incoming = pkgAnd)
         assertTrue(diffMode.hasDefinitionChanges)
-        val allStepDiffs = diffMode.stepChanges + diffMode.chainChanges.flatMap { it.stepChanges }
         assertTrue(
-            "Expected prereq mode OR → AND diff, got $allStepDiffs",
-            allStepDiffs.any { it.stepKey == "60-90" && it.summary.contains("OR → AND") }
+            "Expected prereq mode OR → AND diff, got ${diffMode.stepChanges}",
+            diffMode.stepChanges.any { it.stepKey == "60-90" && it.summary.contains("OR → AND") }
         )
 
         val diffStage = AttunePackageDiff.compute(previous = pkgOr, incoming = pkgStageChanged)
         assertTrue(diffStage.hasDefinitionChanges)
-        val stageDiffs = diffStage.stepChanges + diffStage.chainChanges.flatMap { it.stepChanges }
-        assertTrue(stageDiffs.any { it.stepKey == "60-10" && it.summary.contains("stage 10 → 15") })
+        assertTrue(
+            "Expected stage 10 → 15 diff, got ${diffStage.stepChanges}",
+            diffStage.stepChanges.any { it.stepKey == "60-10" && it.summary.contains("stage 10 → 15") }
+        )
 
         val diffChoice = AttunePackageDiff.compute(previous = pkgOr, incoming = pkgChoiceChanged)
         assertTrue(diffChoice.hasDefinitionChanges)
-        val choiceDiffs = diffChoice.stepChanges + diffChoice.chainChanges.flatMap { it.stepChanges }
-        assertTrue(choiceDiffs.any { it.stepKey == "60-10" && it.summary.contains("choice flag true → false") })
+        assertTrue(
+            "Expected choice flag true → false diff, got ${diffChoice.stepChanges}",
+            diffChoice.stepChanges.any { it.stepKey == "60-10" && it.summary.contains("choice flag true → false") }
+        )
 
         val diffSame = AttunePackageDiff.compute(previous = pkgOr, incoming = pkgOr)
         assertFalse(diffSame.hasDefinitionChanges)
