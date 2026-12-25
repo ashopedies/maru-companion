@@ -2161,11 +2161,12 @@ class AttuneZipImportTest {
         //     LOCATION=AttuneLang["Blackrock Depths"],ID_WOWHEAD="3",FOLLOWS="50",STAGE="60",MARKER="dungeon"}
         //    Locales/enUS.lua has O1_3 = "The shrine is located at the end of a corridor that starts from the upper level of the Ring of Law."
         val toc = """
-            ## Interface: 11403
+            ## Interface: 16001, 11403
             ## Title: Attune
+            ## Notes: Attunement and progression tracking
             ## Version: 16001-52
             ## Author: Celess
-            ## SavedVariables: Attune_Data
+            ## SavedVariables: Attune_DB
             Locales/enUS.lua
             AttuneData.lua
         """.trimIndent()

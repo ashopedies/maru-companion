@@ -2519,11 +2519,11 @@ object AttuneZipImporter {
         val trimmed = text.trim()
         if (trimmed.isEmpty()) return false
         val directionPattern = Regex(
-            """\b(?:is located (?:at|in|near|on|behind|inside)|starts from|at the end of|corridor that starts|can be found|found at|found in|inside the|upper level of|lower level of|head to|travel to|speak with|talk to|interact with|click on|turn in to|loot the|defeat the|walk to|run to)\b""",
+            """\b(?:is located (?:at|in|near|on|behind|inside)|starts from|at the end of|corridor that starts|can be found|found at|found in|inside the|upper level of|lower level of)\b""",
             RegexOption.IGNORE_CASE
         )
         if (directionPattern.containsMatchIn(trimmed)) return true
-        if (trimmed.endsWith(".") && trimmed.contains(" ") && Regex("""\b(?:is|are|was|were|starts|leads|contains)\b""", RegexOption.IGNORE_CASE).containsMatchIn(trimmed)) {
+        if (trimmed.endsWith(".") && trimmed.length > 30 && Regex("""\b(?:is|are|was|were|starts|leads|contains|corridor)\b""", RegexOption.IGNORE_CASE).containsMatchIn(trimmed)) {
             return true
         }
         return false
