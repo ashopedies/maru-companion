@@ -401,6 +401,14 @@ object GuildChronicle {
         }
 
         if (inLatestRoster) return true
+        if (explicitGuildMatches &&
+            chronicleMember != null &&
+            chronicleMember.isCurrentlyInRoster &&
+            (chronicleMember.lastJoinedEpochMs > latestObservedAt ||
+                chronicleMember.lastObservedEpochMs > latestObservedAt)
+        ) {
+            return true
+        }
         if (latestIsComplete) return false
         if (chronicleMember != null && chronicleMember.isCurrentlyInRoster) return true
         return explicitGuildMatches && chronicleMember == null

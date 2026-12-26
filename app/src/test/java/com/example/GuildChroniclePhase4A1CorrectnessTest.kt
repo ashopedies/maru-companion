@@ -581,7 +581,8 @@ class GuildChroniclePhase4A1CorrectnessTest {
                 armoryLinkClient = fakeArmoryClient,
                 autoFetchOnInit = false,
                 clockMillis = { now },
-                tickIntervalMs = 0L
+                tickIntervalMs = 0L,
+                guildFetcher = { _, _, _ -> GuildFetchResult.Success(sT1) }
             )
             val job = backgroundScope.launch { vm.uiState.collect() }
             runCurrent()
