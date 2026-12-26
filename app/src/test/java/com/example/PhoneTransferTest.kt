@@ -16,6 +16,8 @@ import com.example.data.GuildRosterMemberSnapshot
 import com.example.data.GuildSnapshot
 import com.example.data.HearthArrivalKind
 import com.example.data.HearthCompanion
+import com.example.data.MaruTransferBundle
+import com.example.data.PersonalLocalState
 import com.example.data.PhoneTransferCodec
 import com.example.data.decodeFollowedGuildRecordJson
 import com.example.data.encodeFollowedGuildRecord
@@ -23,6 +25,7 @@ import com.example.data.SaddlebagAndNewsClient
 import com.example.data.SavedArmoryProfileRecord
 import com.example.data.SharedPreferencesPersonalStore
 import com.example.data.SketchbookMemoryKind
+import com.example.data.local.LocalCharacterEntity
 import com.example.data.local.LocalWorkspaceRepository
 import com.example.data.local.MaruLocalDatabase
 import com.example.domain.CharacterPlayIntent
@@ -57,6 +60,7 @@ import kotlinx.coroutines.test.setMain
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -676,5 +680,195 @@ class PhoneTransferTest {
         assertEquals(1, decoded.characters.size)
         assertEquals("Drug Freeyth", decoded.characters.single().name)
         assertTrue(decoded.simProfiles.isEmpty())
+    }
+
+    @Test
+    fun defensiveStatsAndWeaponSpeed_roundTripInRepoAndTransferCodec_andLegacyDataLoads() = runBlocking {
+        val t0 = 1_775_100_000_000L
+        val tank = ForeverCharacter(
+            id = "char_eu_tank",
+            name = "Bulwark",
+            region = WowRegion.EU,
+            ruleset = WowRuleset.Normal,
+            faction = WowFaction.ALLIANCE,
+            wowClass = WowClass.WARRIOR,
+            spec = "Protection",
+            level = 60,
+            averageItemLevel = 66,
+            sourceType = CharacterSourceType.BLIZZARD_ARMORY,
+            equippedItems = listOf(
+                EquippedSlotItem(
+                    slot = GearSlot.MAIN_HAND,
+                    itemId = 19019,
+                    name = "Thunderfury, Blessed Blade of the Windseeker",
+                    itemLevel = 80,
+                    rarity = ItemRarity.LEGENDARY,
+                    stats = CharacterStats(
+                        agility = 5.0,
+                        stamina = 8.0,
+                        weaponDps = 53.9,
+                        defense = 7.0,
+                        dodgePct = 1.5,
+                        parryPct = 2.0
+                    ),
+                    weaponSpeedSec = 1.9
+                ),
+                EquippedSlotItem(
+                    slot = GearSlot.OFF_HAND,
+                    itemId = 19349,
+                    name = "Elementium Reinforced Bulwark",
+                    itemLevel = 77,
+                    rarity = ItemRarity.EPIC,
+                    stats = CharacterStats(
+                        stamina = 22.0,
+                        armor = 2893.0,
+                        defense = 7.0,
+                        blockPct = 2.0,
+                        blockValue = 45.0
+                    ),
+                    weaponSpeedSec = null
+                )
+            ),
+            baseStats = CharacterStats(
+                strength = 140.0,
+                stamina = 260.0,
+                armor = 6400.0,
+                defense = 395.0,
+                dodgePct = 11.2,
+                parryPct = 12.4,
+                blockPct = 15.8,
+                blockValue = 138.0
+            ),
+            updatedAtEpochMs = t0
+        )
+
+        val db = Room.inMemoryDatabaseBuilder(context, MaruLocalDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        try {
+            val repo = LocalWorkspaceRepository(db.maruLocalDao(), clockMillis = { t0 })
+            repo.saveCharacter(tank).getOrThrow()
+
+            val fromRepo = repo.exportLocalSnapshot().characters.single { it.id == tank.id }
+            assertEquals(395.0, fromRepo.baseStats.defense, 1e-6)
+            assertEquals(11.2, fromRepo.baseStats.dodgePct, 1e-6)
+            assertEquals(12.4, fromRepo.baseStats.parryPct, 1e-6)
+            assertEquals(15.8, fromRepo.baseStats.blockPct, 1e-6)
+            assertEquals(138.0, fromRepo.baseStats.blockValue, 1e-6)
+
+            val repoMh = fromRepo.equippedItems.first { it.slot == GearSlot.MAIN_HAND }
+            assertEquals(1.9, repoMh.weaponSpeedSec ?: 0.0, 1e-6)
+            assertEquals(7.0, repoMh.stats.defense, 1e-6)
+            assertEquals(1.5, repoMh.stats.dodgePct, 1e-6)
+            assertEquals(2.0, repoMh.stats.parryPct, 1e-6)
+
+            val repoOh = fromRepo.equippedItems.first { it.slot == GearSlot.OFF_HAND }
+            assertNull(repoOh.weaponSpeedSec)
+            assertEquals(7.0, repoOh.stats.defense, 1e-6)
+            assertEquals(2.0, repoOh.stats.blockPct, 1e-6)
+            assertEquals(45.0, repoOh.stats.blockValue, 1e-6)
+
+            val bundleJson = PhoneTransferCodec.encodeBundle(
+                MaruTransferBundle(
+                    exportedAtEpochMs = t0,
+                    preferences = null,
+                    characters = listOf(fromRepo),
+                    simProfiles = emptyList(),
+                    personalState = PersonalLocalState()
+                )
+            )
+            val fromTransfer = PhoneTransferCodec.decodeBundle(bundleJson).getOrThrow().characters.single()
+            assertEquals(395.0, fromTransfer.baseStats.defense, 1e-6)
+            assertEquals(11.2, fromTransfer.baseStats.dodgePct, 1e-6)
+            assertEquals(12.4, fromTransfer.baseStats.parryPct, 1e-6)
+            assertEquals(15.8, fromTransfer.baseStats.blockPct, 1e-6)
+            assertEquals(138.0, fromTransfer.baseStats.blockValue, 1e-6)
+
+            val transferMh = fromTransfer.equippedItems.first { it.slot == GearSlot.MAIN_HAND }
+            assertEquals(1.9, transferMh.weaponSpeedSec ?: 0.0, 1e-6)
+            assertEquals(7.0, transferMh.stats.defense, 1e-6)
+            assertEquals(1.5, transferMh.stats.dodgePct, 1e-6)
+            assertEquals(2.0, transferMh.stats.parryPct, 1e-6)
+
+            val transferOh = fromTransfer.equippedItems.first { it.slot == GearSlot.OFF_HAND }
+            assertNull(transferOh.weaponSpeedSec)
+            assertEquals(2.0, transferOh.stats.blockPct, 1e-6)
+            assertEquals(45.0, transferOh.stats.blockValue, 1e-6)
+
+            // Legacy saved Room row without the new keys still loads cleanly
+            db.maruLocalDao().upsertCharacter(
+                LocalCharacterEntity(
+                    id = "char_legacy_room",
+                    name = "OldGuard",
+                    region = "EU",
+                    ruleset = "Normal",
+                    faction = "HORDE",
+                    wowClass = "WARRIOR",
+                    spec = "Protection",
+                    level = 60,
+                    averageItemLevel = 60,
+                    sourceType = "WOWSIMS_IMPORT",
+                    renderUrl = null,
+                    talentsSummary = null,
+                    equippedSlotsJson = """[{"slot":"MAIN_HAND","itemId":13006,"name":"Mass of McGowan","itemLevel":58,"rarity":"RARE","stats":{"strength":10.0,"weaponDps":36.2}}]""",
+                    baseStatsJson = """{"strength":120.0,"stamina":180.0,"armor":4200.0}""",
+                    updatedAtEpochMs = t0 - 1_000L
+                )
+            )
+            val legacyRepoChar = repo.exportLocalSnapshot().characters.single { it.id == "char_legacy_room" }
+            assertEquals(120.0, legacyRepoChar.baseStats.strength, 1e-6)
+            assertEquals(0.0, legacyRepoChar.baseStats.defense, 1e-6)
+            assertEquals(0.0, legacyRepoChar.baseStats.dodgePct, 1e-6)
+            assertEquals(0.0, legacyRepoChar.baseStats.parryPct, 1e-6)
+            assertEquals(0.0, legacyRepoChar.baseStats.blockPct, 1e-6)
+            assertEquals(0.0, legacyRepoChar.baseStats.blockValue, 1e-6)
+            assertNull(legacyRepoChar.equippedItems.single().weaponSpeedSec)
+
+            // Legacy transfer JSON without the new keys still loads cleanly
+            val legacyTransferJson = """
+                {
+                  "format": "${PhoneTransferCodec.FORMAT_ID}",
+                  "schemaVersion": 4,
+                  "exportedAtEpochMs": $t0,
+                  "characters": [
+                    {
+                      "id": "char_legacy_transfer",
+                      "name": "OldShield",
+                      "region": "EU",
+                      "ruleset": "Normal",
+                      "faction": "ALLIANCE",
+                      "wowClass": "PALADIN",
+                      "spec": "Protection",
+                      "level": 60,
+                      "averageItemLevel": 58,
+                      "sourceType": "BLIZZARD_ARMORY",
+                      "equippedItems": [
+                        {
+                          "slot": "MAIN_HAND",
+                          "itemId": 13006,
+                          "name": "Mass of McGowan",
+                          "itemLevel": 58,
+                          "rarity": "RARE",
+                          "stats": { "strength": 10.0, "weaponDps": 36.2 }
+                        }
+                      ],
+                      "baseStats": { "stamina": 190.0, "armor": 5100.0 }
+                    }
+                  ],
+                  "simProfiles": [],
+                  "personalState": {}
+                }
+            """.trimIndent()
+            val legacyTransferChar = PhoneTransferCodec.decodeBundle(legacyTransferJson).getOrThrow().characters.single()
+            assertEquals(190.0, legacyTransferChar.baseStats.stamina, 1e-6)
+            assertEquals(0.0, legacyTransferChar.baseStats.defense, 1e-6)
+            assertEquals(0.0, legacyTransferChar.baseStats.dodgePct, 1e-6)
+            assertEquals(0.0, legacyTransferChar.baseStats.parryPct, 1e-6)
+            assertEquals(0.0, legacyTransferChar.baseStats.blockPct, 1e-6)
+            assertEquals(0.0, legacyTransferChar.baseStats.blockValue, 1e-6)
+            assertNull(legacyTransferChar.equippedItems.single().weaponSpeedSec)
+        } finally {
+            db.close()
+        }
     }
 }

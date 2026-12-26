@@ -1200,6 +1200,7 @@ object PhoneTransferCodec {
                         .put("rarity", item.rarity.name)
                         .put("enchantName", item.enchantName ?: JSONObject.NULL)
                         .put("stats", encodeStats(item.stats))
+                        .put("weaponSpeedSec", item.weaponSpeedSec?.takeIf { it > 0.0 } ?: JSONObject.NULL)
                         .put("iconName", item.iconName ?: JSONObject.NULL)
                 )
             }
@@ -1220,6 +1221,11 @@ object PhoneTransferCodec {
                     rarity = ItemRarity.fromRaw(g.optString("rarity")),
                     enchantName = optNullableString(g, "enchantName"),
                     stats = decodeStats(g.optJSONObject("stats")),
+                    weaponSpeedSec = if (!g.has("weaponSpeedSec") || g.isNull("weaponSpeedSec")) {
+                        null
+                    } else {
+                        g.optDouble("weaponSpeedSec", 0.0).takeIf { !it.isNaN() && it > 0.0 }
+                    },
                     iconName = com.example.domain.WowIconResolver.normalizeIconName(optNullableString(g, "iconName"))
                 )
             }
@@ -1258,6 +1264,11 @@ object PhoneTransferCodec {
         .put("mp5", s.mp5)
         .put("armor", s.armor)
         .put("weaponDps", s.weaponDps)
+        .put("defense", s.defense)
+        .put("dodgePct", s.dodgePct)
+        .put("parryPct", s.parryPct)
+        .put("blockPct", s.blockPct)
+        .put("blockValue", s.blockValue)
 
     private fun decodeStats(obj: JSONObject?): CharacterStats {
         if (obj == null) return CharacterStats()
@@ -1275,7 +1286,12 @@ object PhoneTransferCodec {
             hastePct = obj.optDouble("hastePct", 0.0),
             mp5 = obj.optDouble("mp5", 0.0),
             armor = obj.optDouble("armor", 0.0),
-            weaponDps = obj.optDouble("weaponDps", 0.0)
+            weaponDps = obj.optDouble("weaponDps", 0.0),
+            defense = obj.optDouble("defense", 0.0),
+            dodgePct = obj.optDouble("dodgePct", 0.0),
+            parryPct = obj.optDouble("parryPct", 0.0),
+            blockPct = obj.optDouble("blockPct", 0.0),
+            blockValue = obj.optDouble("blockValue", 0.0)
         )
     }
 

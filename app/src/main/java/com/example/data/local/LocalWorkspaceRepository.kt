@@ -544,6 +544,7 @@ class LocalWorkspaceRepository(
                     .put("rarity", item.rarity.name)
                     .put("enchantName", item.enchantName ?: JSONObject.NULL)
                     .put("stats", encodeCharacterStats(item.stats))
+                    .put("weaponSpeedSec", item.weaponSpeedSec?.takeIf { it > 0.0 } ?: JSONObject.NULL)
                     .put("iconName", item.iconName ?: JSONObject.NULL)
             )
         }
@@ -564,6 +565,11 @@ class LocalWorkspaceRepository(
                         rarity = ItemRarity.fromRaw(obj.optString("rarity")),
                         enchantName = if (obj.isNull("enchantName")) null else obj.optString("enchantName").takeIf { it.isNotBlank() },
                         stats = decodeCharacterStats(obj.optJSONObject("stats")?.toString()),
+                        weaponSpeedSec = if (!obj.has("weaponSpeedSec") || obj.isNull("weaponSpeedSec")) {
+                            null
+                        } else {
+                            obj.optDouble("weaponSpeedSec", 0.0).takeIf { !it.isNaN() && it > 0.0 }
+                        },
                         iconName = if (obj.isNull("iconName")) null else obj.optString("iconName").takeIf { it.isNotBlank() }
                     )
                 )
@@ -586,6 +592,11 @@ class LocalWorkspaceRepository(
         .put("mp5", s.mp5)
         .put("armor", s.armor)
         .put("weaponDps", s.weaponDps)
+        .put("defense", s.defense)
+        .put("dodgePct", s.dodgePct)
+        .put("parryPct", s.parryPct)
+        .put("blockPct", s.blockPct)
+        .put("blockValue", s.blockValue)
 
     private fun decodeCharacterStats(raw: String?): CharacterStats {
         if (raw.isNullOrBlank()) return CharacterStats()
@@ -605,7 +616,12 @@ class LocalWorkspaceRepository(
                 hastePct = obj.optDouble("hastePct", 0.0),
                 mp5 = obj.optDouble("mp5", 0.0),
                 armor = obj.optDouble("armor", 0.0),
-                weaponDps = obj.optDouble("weaponDps", 0.0)
+                weaponDps = obj.optDouble("weaponDps", 0.0),
+                defense = obj.optDouble("defense", 0.0),
+                dodgePct = obj.optDouble("dodgePct", 0.0),
+                parryPct = obj.optDouble("parryPct", 0.0),
+                blockPct = obj.optDouble("blockPct", 0.0),
+                blockValue = obj.optDouble("blockValue", 0.0)
             )
         }.getOrDefault(CharacterStats())
     }

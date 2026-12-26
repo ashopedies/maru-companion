@@ -3443,6 +3443,7 @@ fun buildUnifiedItemSheetData(
                     specs = matchingSpecs
                 ).firstOrNull()
             }
+    val watchedIds = uiState.watchedItemIds + uiState.marketRadarPrefs.pinnedItemIds
     val farmCtx = resolvedFarm?.let { farmOpp ->
         val isWatchedFarm = farmOpp.spec.primaryItemId in watchedIds
         ItemFarmContext(
@@ -3453,7 +3454,6 @@ fun buildUnifiedItemSheetData(
         )
     }
 
-    val watchedIds = uiState.watchedItemIds + uiState.marketRadarPrefs.pinnedItemIds
     val relatedRecipes = rememberOrComputeRelatedRecipes(itemId, focusCraft, uiState.craftGoldOpportunities)
     val rawRecipeCtx = recipeContextOverride ?: if (relatedRecipes.isNotEmpty()) {
         val isCraftedOutput = relatedRecipes.any { it.spec.finishedItemId == itemId }

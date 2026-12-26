@@ -57,6 +57,7 @@ import com.example.domain.MarketAlertKind
 import com.example.domain.MarketAlertSensitivity
 import com.example.domain.MarketAlertSummary
 import com.example.domain.MarketItemSnapshot
+import com.example.domain.MarketRadarPreferences
 import com.example.domain.MarketSortOrder
 import com.example.domain.ProactiveSynthesizer
 import com.example.domain.QuoteProvenance
@@ -72,6 +73,7 @@ import com.example.domain.WowRuleset
 import com.example.ui.MaruTab
 import com.example.ui.MaruUiState
 import com.example.ui.MaruViewModel
+import com.example.ui.components.buildUnifiedItemSheetData
 import com.example.ui.screens.CampfireScreen
 import com.example.ui.screens.MakeGoldScreen
 import com.example.ui.theme.MaruTheme
@@ -88,6 +90,7 @@ import kotlinx.coroutines.test.setMain
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -751,5 +754,55 @@ class GoldWatchAndCampfireConsolidationTest {
                 Dispatchers.resetMain()
             }
         }
+    }
+
+    @Test
+    fun buildUnifiedItemSheetData_wiresWatchStateAcrossFarmAndSheetRoot() {
+        val baseState = MaruUiState(
+            activeCharacter = testHero(),
+            region = WowRegion.EU,
+            ruleset = WowRuleset.Normal,
+            faction = WowFaction.HORDE,
+            marketItems = mapOf(7067 to liveQuote(7067, "Elemental Earth", 55_000L))
+        )
+
+        val unwatchedSheet = buildUnifiedItemSheetData(
+            itemId = 7067,
+            uiState = baseState,
+            nowMs = baseNowMs
+        )
+        assertNotNull(unwatchedSheet.farmContext)
+        assertFalse(unwatchedSheet.farmContext!!.isPinned)
+        assertFalse(unwatchedSheet.isWatched)
+
+        val watchedViaList = buildUnifiedItemSheetData(
+            itemId = 7067,
+            uiState = baseState.copy(
+                watchedItems = listOf(
+                    WatchedItemRecord(
+                        itemId = 7067,
+                        itemName = "Elemental Earth",
+                        baselineBuyoutCopper = 55_000L,
+                        watchedAtEpochMs = baseNowMs,
+                        sourceKind = WatchSourceKind.FARM
+                    )
+                )
+            ),
+            nowMs = baseNowMs
+        )
+        assertNotNull(watchedViaList.farmContext)
+        assertTrue(watchedViaList.farmContext!!.isPinned)
+        assertTrue(watchedViaList.isWatched)
+
+        val watchedViaPinnedRadar = buildUnifiedItemSheetData(
+            itemId = 7067,
+            uiState = baseState.copy(
+                marketRadarPrefs = MarketRadarPreferences(pinnedItemIds = setOf(7067))
+            ),
+            nowMs = baseNowMs
+        )
+        assertNotNull(watchedViaPinnedRadar.farmContext)
+        assertTrue(watchedViaPinnedRadar.farmContext!!.isPinned)
+        assertTrue(watchedViaPinnedRadar.isWatched)
     }
 }
