@@ -1207,11 +1207,11 @@ class HearthCompanionRedesignTest {
         composeRule.onNodeWithTag("sketchbook_lazy_list").performScrollToKey("keepsake_k1")
         composeRule.onNodeWithTag("sketchbook_keepsake_k1", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithTag("sketchbook_keepsake_new_k1", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNodeWithText("Reached Level 20", substring = true, useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Maru was there for level 20.", substring = true, useUnmergedTree = true).assertIsDisplayed()
 
         composeRule.onNodeWithTag("sketchbook_lazy_list").performScrollToKey("keepsake_k3")
         composeRule.onNodeWithTag("sketchbook_keepsake_k3", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNodeWithText("Reached Level 40", substring = true, useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Maru was there for level 40.", substring = true, useUnmergedTree = true).assertIsDisplayed()
 
         // Locked Level 60 keepsake is visible in the catalog with live progress
         composeRule.onNodeWithTag("sketchbook_lazy_list").performScrollToKey("keepsake_slot_level_60_crest")
@@ -1223,14 +1223,14 @@ class HearthCompanionRedesignTest {
         composeRule.onNodeWithText(HearthKeepsakeCategory.PROFESSION_MASTERY.displayTitle, useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithTag("sketchbook_lazy_list").performScrollToKey("keepsake_k2")
         composeRule.onNodeWithTag("sketchbook_keepsake_k2", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNodeWithText("Unlocked · Alchemy 300/300 mastery", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Alchemy 300/300", useUnmergedTree = true).assertIsDisplayed()
 
         // Category 3: Epic Gear
         composeRule.onNodeWithTag("sketchbook_lazy_list").performScrollToKey("keepsake_category_epic_gear")
         composeRule.onNodeWithText(HearthKeepsakeCategory.EPIC_GEAR.displayTitle, useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithTag("sketchbook_lazy_list").performScrollToKey("keepsake_k4")
         composeRule.onNodeWithTag("sketchbook_keepsake_k4", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNodeWithText("First Epic equipped", substring = true, useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("equipped first Epic relic", substring = true, useUnmergedTree = true).assertIsDisplayed()
 
         // Categories 4 & 5: Economy & Auction House + Habits & Hearth Syncs
         composeRule.onNodeWithTag("sketchbook_lazy_list").performScrollToKey("keepsake_category_economy_ah")
@@ -1974,7 +1974,7 @@ class HearthCompanionRedesignTest {
         composeRule.onNodeWithTag("sketchbook_lazy_list").performScrollToKey("keepsake_${restoredRecord.id}")
         composeRule.onNodeWithTag("sketchbook_keepsake_${restoredRecord.id}", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithText("Appraiser's Brass Loupe", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNodeWithText("Legacy suffix price matched", substring = true, useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Matched a rare random-suffix listing", substring = true, useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithTag("sketchbook_keepsake_${restoredRecord.id}", useUnmergedTree = true).performClick()
         composeRule.onNodeWithTag("hearth_keepsake_dialog_story", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithTag("hearth_keepsake_dialog_close", useUnmergedTree = true).performClick()

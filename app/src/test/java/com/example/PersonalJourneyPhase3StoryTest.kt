@@ -17,6 +17,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -967,7 +968,7 @@ class PersonalJourneyPhase3StoryTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("sketchbook_lazy_list").performScrollToKey("sketchbook_active_page")
         composeRule.onNodeWithTag("sketchbook_memory_drug_only_mem", useUnmergedTree = true)
-            .assertTextContains("Drug Freeyth", substring = true)
+            .assert(hasAnyDescendant(hasText("Drug Freeyth", substring = true)))
     }
 
     @Test

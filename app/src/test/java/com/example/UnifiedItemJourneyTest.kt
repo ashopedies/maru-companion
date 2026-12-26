@@ -325,12 +325,12 @@ class UnifiedItemJourneyTest {
             composeRule.onNodeWithTag("market_item_card_7067").performClick()
             composeRule.waitForIdle()
 
-            composeRule.onNodeWithTag("item_sheet_base_facts").performScrollTo().assertIsDisplayed()
             composeRule.onNode(
                 hasText("Elemental Earth") and hasAnyAncestor(hasTestTag("maru_offline_item_sheet")),
                 useUnmergedTree = true
             ).assertIsDisplayed()
             composeRule.onNodeWithTag("item_sheet_farm_context").performScrollTo().assertIsDisplayed()
+            composeRule.onNodeWithTag("item_sheet_base_facts").performScrollTo().assertIsDisplayed()
 
             // Close sheet and confirm list stays at exact same scroll index
             composeRule.onNodeWithTag("item_sheet_close_button").performScrollTo().performClick()
@@ -503,12 +503,12 @@ class UnifiedItemJourneyTest {
             composeRule.waitUntil(3_000L) { vm.uiState.value.inspectingMarketItemId == 7067 }
             composeRule.waitForIdle()
 
-            composeRule.onNodeWithTag("item_sheet_base_facts").performScrollTo().assertIsDisplayed()
             composeRule.onNode(
                 hasText("Elemental Earth") and hasAnyAncestor(hasTestTag("maru_offline_item_sheet")),
                 useUnmergedTree = true
             ).assertIsDisplayed()
             composeRule.onNodeWithTag("item_sheet_recipe_context").performScrollTo().assertIsDisplayed()
+            composeRule.onNodeWithTag("item_sheet_base_facts").performScrollTo().assertIsDisplayed()
         } finally {
             vmStore.clear()
         }

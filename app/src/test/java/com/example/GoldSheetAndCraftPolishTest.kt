@@ -414,6 +414,8 @@ class GoldSheetAndCraftPolishTest {
             crossProfessionNote = null
         )
 
+        var filterState by mutableStateOf(MakeGoldFilterState(segment = MakeGoldSegment.CRAFT))
+
         composeRule.setContent {
             CompositionLocalProvider(LocalDensity provides Density(density = 2f, fontScale = 1.4f)) {
                 MaruTheme(darkTheme = true) {
@@ -428,11 +430,11 @@ class GoldSheetAndCraftPolishTest {
                                     knownRecipeIds = setOf(9179, 12803),
                                     ownedMaterials = mapOf(3358 to 1, 8839 to 1, 8925 to 1)
                                 ),
-                                makeGoldFilter = MakeGoldFilterState(segment = MakeGoldSegment.CRAFT),
+                                makeGoldFilter = filterState,
                                 craftGoldOpportunities = listOf(opp, transmuteOpp)
                             ),
                             listState = LazyListState(),
-                            onUpdateFilter = {},
+                            onUpdateFilter = { transform -> filterState = transform(filterState) },
                             onRefreshMarket = {},
                             onSaveProfessions = { _, _, _, _ -> },
                             onPinFarm = {},
@@ -614,7 +616,7 @@ class GoldSheetAndCraftPolishTest {
         ).performClick()
         composeRule.waitForIdle()
         assertTrue(inspectedItems.isEmpty())
-        assertEquals(9179, filterState.expandedOpportunityId)
+        assertEquals("craft_9179", filterState.expandedOpportunityId)
         composeRule.onNodeWithTag("craft_card_9179", useUnmergedTree = true)
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Expanded"))
 
@@ -623,7 +625,7 @@ class GoldSheetAndCraftPolishTest {
             .performScrollTo()
             .performClick()
         composeRule.waitForIdle()
-        assertEquals(9179, filterState.expandedOpportunityId)
+        assertEquals("craft_9179", filterState.expandedOpportunityId)
 
         // Tapping output artwork opens the item sheet without toggling expansion
         composeRule.onNodeWithTag("craft_card_header_9179", useUnmergedTree = true).performScrollTo()
@@ -631,12 +633,12 @@ class GoldSheetAndCraftPolishTest {
         composeRule.waitForIdle()
         assertEquals(listOf(9179), inspectedItems)
         assertTrue(sheetOpen)
-        assertEquals(9179, filterState.expandedOpportunityId)
+        assertEquals("craft_9179", filterState.expandedOpportunityId)
 
         // Dismissing the simulated sheet preserves expanded state
         sheetOpen = false
         composeRule.waitForIdle()
-        assertEquals(9179, filterState.expandedOpportunityId)
+        assertEquals("craft_9179", filterState.expandedOpportunityId)
 
         // Explicit Item sheet button also navigates without collapsing the parent card
         composeRule.onNodeWithTag("craft_open_sheet_btn_9179", useUnmergedTree = true)
@@ -644,7 +646,7 @@ class GoldSheetAndCraftPolishTest {
             .performClick()
         composeRule.waitForIdle()
         assertEquals(listOf(9179, 9179), inspectedItems)
-        assertEquals(9179, filterState.expandedOpportunityId)
+        assertEquals("craft_9179", filterState.expandedOpportunityId)
 
         // Header toggles collapse and re-expand cleanly
         composeRule.onNodeWithTag("craft_card_header_9179", useUnmergedTree = true)

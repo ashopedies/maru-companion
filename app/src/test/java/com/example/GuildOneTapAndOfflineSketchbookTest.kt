@@ -15,6 +15,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -957,11 +959,22 @@ class GuildOneTapAndOfflineSketchbookTest {
 
             captureUiPng("07_sketchbook_wand_page_360dp.png", includeDialogs = true)
 
-            // 3. Turn to Page 2 (missing scoreDeltaPoints) -> must NEVER fabricate a number
+            // 3. Turn to Page 2 (missing scoreDeltaPoints) -> must NEVER fabricate a number on card;
+            //    full "Score unavailable" notice lives inside the comparison sheet.
             composeRule.onNodeWithTag("sketchbook_next_page_btn").performClick()
             composeRule.waitForIdle()
             composeRule.onNodeWithTag("sketchbook_page_indicator").assertTextContains("Page 2 of 2")
-            composeRule.onNodeWithTag("sketchbook_page_score_delta", useUnmergedTree = true).assertTextContains("unavailable", substring = true)
+            composeRule.onNodeWithTag("sketchbook_page_score_delta", useUnmergedTree = true).assertDoesNotExist()
+            composeRule.onNodeWithTag("sketchbook_inspect_gear_btn").performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("item_sheet_compare_view", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNode(
+                hasText("Score unavailable", substring = true) and hasAnyAncestor(hasTestTag("item_sheet_compare_view")),
+                useUnmergedTree = true
+            ).performScrollTo().assertIsDisplayed()
+            composeRule.onNodeWithTag("item_sheet_close_button", useUnmergedTree = true).performScrollTo().performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("sketchbook_page_indicator").assertTextContains("Page 2 of 2")
 
             // Turn back to Page 1 -> inspect wand comparison -> dismiss -> returns straight to Page 1!
             composeRule.onNodeWithTag("sketchbook_prev_page_btn").performClick()

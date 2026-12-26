@@ -1,6 +1,9 @@
 package com.example
 
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
@@ -488,37 +491,61 @@ class MakeGoldAndAppearanceTest {
         }
         composeRule.waitForIdle()
 
-        // 1) Two scanned out of three: 2 owned, 1 to buy, 50c cash outlay, no Mats ready badge, +40c full margin.
+        // 1) Two scanned out of three: 2 owned, 1 to buy, 50c cash needed, no Mats ready badge, +40c full margin.
         composeRule.onNodeWithTag("make_gold_list").performScrollToKey(99010)
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("craft_stock_summary_99010", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNodeWithText("2 owned · 1 to buy · Cash outlay 50c", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("2 owned · 1 to buy · Cash needed 50c", useUnmergedTree = true).assertIsDisplayed()
         assertTrue(composeRule.onAllNodesWithTag("craft_ready_cue_99010", useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
         composeRule.onNodeWithText("Craft for 40c more per batch", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNodeWithText("• 3x Batch Herb @ 50c · AH · 2 owned · 1 to buy", useUnmergedTree = true)
+        composeRule.onNodeWithTag("craft_reagent_tap_99011", useUnmergedTree = true)
             .performScrollTo()
             .assertIsDisplayed()
+        composeRule.onNode(
+            hasText("3× Batch Herb") and hasAnyAncestor(hasTestTag("craft_reagent_tap_99011")),
+            useUnmergedTree = true
+        ).assertIsDisplayed()
+        composeRule.onNode(
+            hasText("AH · 2 owned · 1 to buy") and hasAnyAncestor(hasTestTag("craft_reagent_tap_99011")),
+            useUnmergedTree = true
+        ).assertIsDisplayed()
+        composeRule.onNode(
+            hasText("50c") and hasAnyAncestor(hasTestTag("craft_reagent_tap_99011")),
+            useUnmergedTree = true
+        ).assertIsDisplayed()
 
-        // 2) Three or more scanned (e.g. 4): 3 owned for the batch, 0 to buy, 0c outlay, Mats ready shown, +40c full margin.
+        // 2) Three or more scanned (e.g. 4): all mats owned for the batch, 0c cash needed, Mats ready shown, +40c full margin.
         currentState = stateFor(baseProfile.copy(ownedMaterials = mapOf(99011 to 4)))
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("make_gold_list").performScrollToKey(99010)
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("3 owned · 0 to buy · Cash outlay 0c", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("All mats owned · Cash needed 0c", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithTag("craft_ready_cue_99010", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithText("Craft for 40c more per batch", useUnmergedTree = true).assertIsDisplayed()
 
-        // 3) Legacy presence-only marker: preserved clearly without zeroing out cash outlay or showing Mats ready.
+        // 3) Legacy presence-only marker: preserved clearly without zeroing out cash needed or showing Mats ready.
         currentState = stateFor(baseProfile.copy(presentMaterialIds = setOf(99011)), expandedId = "craft_99010")
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("make_gold_list").performScrollToKey(99010)
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("Present in bank (qty unknown) · 3 to buy · Cash outlay 1s 50c", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Present in bank (qty unknown) · 3 to buy · Cash needed 1s 50c", useUnmergedTree = true).assertIsDisplayed()
         assertTrue(composeRule.onAllNodesWithTag("craft_ready_cue_99010", useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
         composeRule.onNodeWithText("Craft for 40c more per batch", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNodeWithText("• 3x Batch Herb @ 50c · AH · Present (qty unknown) · 3 to buy", useUnmergedTree = true)
+        composeRule.onNodeWithTag("craft_reagent_tap_99011", useUnmergedTree = true)
             .performScrollTo()
             .assertIsDisplayed()
+        composeRule.onNode(
+            hasText("3× Batch Herb") and hasAnyAncestor(hasTestTag("craft_reagent_tap_99011")),
+            useUnmergedTree = true
+        ).assertIsDisplayed()
+        composeRule.onNode(
+            hasText("AH · Present (qty unknown) · 3 to buy") and hasAnyAncestor(hasTestTag("craft_reagent_tap_99011")),
+            useUnmergedTree = true
+        ).assertIsDisplayed()
+        composeRule.onNode(
+            hasText("50c") and hasAnyAncestor(hasTestTag("craft_reagent_tap_99011")),
+            useUnmergedTree = true
+        ).assertIsDisplayed()
     }
 
     // Acceptance 4: End-to-end sourced farm card for Elemental Earth (7067), ruleset isolation,
