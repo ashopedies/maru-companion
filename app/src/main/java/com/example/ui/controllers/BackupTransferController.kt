@@ -329,6 +329,10 @@ internal class BackupTransferController(
                 }
 
                 val details = mutableListOf<String>()
+                val addedGuildHistory = (afterPersonal.guildChronicle.totalEventCount - beforePersonal.guildChronicle.totalEventCount).coerceAtLeast(0)
+                if (addedGuildHistory > 0) {
+                    details += "$addedGuildHistory guild history ${if (addedGuildHistory == 1) "entry" else "entries"}"
+                }
                 val addedMemories = (afterPersonal.sketchbookMemories.size - beforePersonal.sketchbookMemories.size).coerceAtLeast(0)
                 if (addedMemories > 0) {
                     details += "$addedMemories Sketchbook ${if (addedMemories == 1) "memory" else "memories"}"

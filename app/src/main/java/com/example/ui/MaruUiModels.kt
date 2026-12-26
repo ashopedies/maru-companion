@@ -8,6 +8,7 @@ import com.example.data.AttunePackageDiff
 import com.example.data.CampfireSync
 import com.example.data.CloudBackupMetadata
 import com.example.data.FollowedGuildRecord
+import com.example.data.GuildChronicleState
 import com.example.data.GuildRosterMemberSnapshot
 import com.example.data.JournalatorStatsSnapshot
 import com.example.data.LinkedLuaFile
@@ -197,6 +198,7 @@ data class MaruUiState(
     val guildSearchError: String? = null,
     val guildSearchHasRun: Boolean = false,
     val followedGuilds: List<FollowedGuildRecord> = emptyList(),
+    val guildChronicle: GuildChronicleState = GuildChronicleState(),
     val savedArmoryProfiles: Map<String, SavedArmoryProfileRecord> = emptyMap(),
     val allProfessionProfiles: Map<String, CharacterProfessionProfile> = emptyMap(),
     val guildMemberPlanningNotes: Map<String, com.example.data.GuildMemberPlanningNote> = emptyMap(),

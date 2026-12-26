@@ -2,6 +2,7 @@ package com.example.ui.controllers
 
 import android.net.Uri
 import com.example.data.AhLedgerMarket
+import com.example.data.GuildChronicleObservationSource
 import com.example.data.AttuneCampfirePlanner
 import com.example.data.AttuneCharacterMatch
 import com.example.data.AttunePackageDiff
@@ -100,6 +101,7 @@ internal class GoldController(
     private val preferencesFlow: StateFlow<UserPreferences?>,
     private val uiStateProvider: () -> MaruUiState,
     private val onObserveHeroProfessionsAndBank: (ForeverCharacter, List<CharacterProfessionEntry>, Map<Int, Int>, Long) -> Unit,
+    private val onPropagateVerifiedGuildProfessions: (ForeverCharacter, List<CharacterProfessionEntry>, Long, GuildChronicleObservationSource) -> Unit = { _, _, _, _ -> },
     private val savedVariablesReader: SavedVariablesDocumentReader? = null,
     private val savedVariablesParser: (String) -> SavedVariablesImportResult = SavedVariablesImportRouter::parse,
     private val enableAutoItemIconLookup: Boolean = false,
@@ -939,7 +941,14 @@ internal class GoldController(
                     presentMaterialIds = existing?.presentMaterialIds.orEmpty()
                 )
             )
-            onObserveHeroProfessionsAndBank(hero, mergedProfs, nextMaterials, clockMillis())
+            val observedAtMs = clockMillis()
+            onObserveHeroProfessionsAndBank(hero, mergedProfs, nextMaterials, observedAtMs)
+            onPropagateVerifiedGuildProfessions(
+                hero,
+                mergedProfs,
+                observedAtMs,
+                GuildChronicleObservationSource.TRAINER_SPELLS_LUA
+            )
         }
         val activeHero = uiStateProvider().activeCharacter
         val (focusHero, focusRec) = matched.firstOrNull { it.first.id == activeHero?.id } ?: matched.first()

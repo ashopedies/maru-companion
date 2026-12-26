@@ -180,6 +180,17 @@ internal class ArmoryCharacterController(
                     )
                 )
                 onSyncRetrievedArmoryProfessions(savedId, preview)
+                val importedSlug = GuildLedger.extractCharacterSlug(
+                    rawUrl = preview.armoryUrl,
+                    fallbackName = savedChar.name,
+                    region = savedChar.region
+                )
+                onPropagateGuildMemberArmoryLevel(
+                    savedChar.region,
+                    importedSlug,
+                    preview,
+                    preview.fetchedAtEpochMs.takeIf { it > 0L } ?: nowMs
+                )
                 localState.update {
                     it.copy(
                         armoryPreview = null,

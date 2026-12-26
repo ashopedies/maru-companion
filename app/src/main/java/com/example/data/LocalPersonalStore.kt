@@ -136,6 +136,7 @@ data class PersonalLocalState(
     val campfire: Map<String, CampfireMemory> = emptyMap(),
     val ignoredFindItemIds: Map<String, Set<Int>> = emptyMap(),
     val followedGuilds: Map<String, FollowedGuildRecord> = emptyMap(),
+    val guildChronicle: GuildChronicleState = GuildChronicleState(),
     val guildMemberPlanningNotes: Map<String, GuildMemberPlanningNote> = emptyMap(),
     val guildPairings: Map<String, GuildCharacterPairing> = emptyMap(),
     val cachedGuildMemberProfiles: Map<String, CachedGuildMemberProfile> = emptyMap(),
@@ -291,6 +292,20 @@ interface PersonalStore {
     fun removeArmoryProfile(characterId: String) {}
     fun saveFollowedGuild(record: FollowedGuildRecord) {}
     fun removeFollowedGuild(guildKey: String) {}
+    fun recordGuildRosterObservation(
+        snapshot: GuildSnapshot,
+        source: GuildChronicleObservationSource = GuildChronicleObservationSource.GUILD_ROSTER
+    ) {}
+    fun recordGuildMemberObservation(
+        guild: FollowedGuildRecord,
+        characterSlug: String,
+        characterName: String,
+        wowClass: WowClass? = null,
+        verifiedLevel: Int? = null,
+        professions: List<ArmoryProfessionSnapshot> = emptyList(),
+        observedAtEpochMs: Long,
+        source: GuildChronicleObservationSource = GuildChronicleObservationSource.ARMORY_PROFILE
+    ) {}
     fun saveGuildMemberPlanningNote(note: GuildMemberPlanningNote) {}
     fun removeGuildMemberPlanningNote(memberKey: String) {}
     fun saveGuildCharacterPairing(pairing: GuildCharacterPairing) {}
@@ -593,6 +608,63 @@ class InMemoryPersonalStore(
         ) }
     }
 
+    override fun recordGuildRosterObservation(
+        snapshot: GuildSnapshot,
+        source: GuildChronicleObservationSource
+    ) {
+        if (snapshot.guildKey.isBlank()) return
+        _state.update { cur ->
+            val next = GuildChronicle.observeRosterSnapshot(cur.guildChronicle, snapshot, source)
+            if (next === cur.guildChronicle || next == cur.guildChronicle) cur
+            else cur.copy(guildChronicle = next)
+        }
+    }
+
+    override fun recordGuildMemberObservation(
+        guild: FollowedGuildRecord,
+        characterSlug: String,
+        characterName: String,
+        wowClass: WowClass?,
+        verifiedLevel: Int?,
+        professions: List<ArmoryProfessionSnapshot>,
+        observedAtEpochMs: Long,
+        source: GuildChronicleObservationSource
+    ) {
+        if (guild.guildKey.isBlank() || characterSlug.isBlank()) return
+        _state.update { cur ->
+            var chronicle = cur.guildChronicle
+            if (guild.guildKey !in chronicle.guilds) {
+                val seed = guild.baseline ?: guild.latest
+                if (seed != null) {
+                    val seededSnap = if (seed.observedAtEpochMs <= 0L && guild.followedAtEpochMs > 0L) {
+                        seed.copy(observedAtEpochMs = guild.followedAtEpochMs)
+                    } else seed
+                    chronicle = GuildChronicle.observeRosterSnapshot(
+                        chronicle,
+                        seededSnap,
+                        GuildChronicleObservationSource.LEGACY_MIGRATION
+                    )
+                }
+            }
+            val next = GuildChronicle.observeMemberProfile(
+                state = chronicle,
+                guildKey = guild.guildKey,
+                guildName = guild.name,
+                region = guild.region,
+                ruleset = guild.ruleset,
+                faction = guild.faction,
+                characterSlug = characterSlug,
+                characterName = characterName,
+                wowClass = wowClass,
+                verifiedLevel = verifiedLevel,
+                professions = professions,
+                observedAtEpochMs = observedAtEpochMs,
+                source = source
+            )
+            if (next == cur.guildChronicle) cur else cur.copy(guildChronicle = next)
+        }
+    }
+
     override fun saveGuildMemberPlanningNote(note: GuildMemberPlanningNote) {
         if (note.memberKey.isBlank()) return
         if (note.isEmpty) {
@@ -887,15 +959,18 @@ class InMemoryPersonalStore(
  */
 class SharedPreferencesPersonalStore(
     private val prefs: SharedPreferences,
-    private val sketchbookArchiveFile: File? = null
+    private val sketchbookArchiveFile: File? = null,
+    private val guildChronicleArchiveFile: File? = null
 ) : PersonalStore {
 
     constructor(context: Context, prefsName: String = DEFAULT_PREFS_NAME) : this(
         prefs = context.applicationContext.getSharedPreferences(prefsName, Context.MODE_PRIVATE),
-        sketchbookArchiveFile = sketchbookArchiveFileFor(context, prefsName)
+        sketchbookArchiveFile = sketchbookArchiveFileFor(context, prefsName),
+        guildChronicleArchiveFile = guildChronicleArchiveFileFor(context, prefsName)
     )
 
     private val sketchbookIoLock = Any()
+    private val guildChronicleIoLock = Any()
 
     private val _state = MutableStateFlow(loadFromPrefs())
     override val state: StateFlow<PersonalLocalState> = _state.asStateFlow()
@@ -1162,6 +1237,64 @@ class SharedPreferencesPersonalStore(
         prefs.edit().remove("$PREFIX_FOLLOWED_GUILD$guildKey").apply()
     }
 
+    override fun recordGuildRosterObservation(
+        snapshot: GuildSnapshot,
+        source: GuildChronicleObservationSource
+    ) {
+        if (snapshot.guildKey.isBlank()) return
+        val current = _state.value.guildChronicle
+        val next = GuildChronicle.observeRosterSnapshot(current, snapshot, source)
+        if (next == current) return
+        _state.update { cur -> cur.copy(guildChronicle = next) }
+        persistGuildChronicle(next)
+    }
+
+    override fun recordGuildMemberObservation(
+        guild: FollowedGuildRecord,
+        characterSlug: String,
+        characterName: String,
+        wowClass: WowClass?,
+        verifiedLevel: Int?,
+        professions: List<ArmoryProfessionSnapshot>,
+        observedAtEpochMs: Long,
+        source: GuildChronicleObservationSource
+    ) {
+        if (guild.guildKey.isBlank() || characterSlug.isBlank()) return
+        val current = _state.value.guildChronicle
+        var chronicle = current
+        if (guild.guildKey !in chronicle.guilds) {
+            val seed = guild.baseline ?: guild.latest
+            if (seed != null) {
+                val seededSnap = if (seed.observedAtEpochMs <= 0L && guild.followedAtEpochMs > 0L) {
+                    seed.copy(observedAtEpochMs = guild.followedAtEpochMs)
+                } else seed
+                chronicle = GuildChronicle.observeRosterSnapshot(
+                    chronicle,
+                    seededSnap,
+                    GuildChronicleObservationSource.LEGACY_MIGRATION
+                )
+            }
+        }
+        val next = GuildChronicle.observeMemberProfile(
+            state = chronicle,
+            guildKey = guild.guildKey,
+            guildName = guild.name,
+            region = guild.region,
+            ruleset = guild.ruleset,
+            faction = guild.faction,
+            characterSlug = characterSlug,
+            characterName = characterName,
+            wowClass = wowClass,
+            verifiedLevel = verifiedLevel,
+            professions = professions,
+            observedAtEpochMs = observedAtEpochMs,
+            source = source
+        )
+        if (next == current) return
+        _state.update { cur -> cur.copy(guildChronicle = next) }
+        persistGuildChronicle(next)
+    }
+
     override fun saveGuildMemberPlanningNote(note: GuildMemberPlanningNote) {
         if (note.memberKey.isBlank()) return
         if (note.isEmpty) {
@@ -1385,6 +1518,7 @@ class SharedPreferencesPersonalStore(
             editor.putString("$PREFIX_HEARTH_BASELINE$key", encodeCharacterHearthBaselineJson(base).toString())
         }
         persistSketchbookMemories(state.sketchbookMemories, editor)
+        persistGuildChronicle(state.guildChronicle, editor)
         editor.putString(KEY_HEARTH_KEEPSAKES, encodeHearthKeepsakes(state.hearthKeepsakes))
         editor.putString(KEY_ACK_ARRIVALS, JSONArray(state.acknowledgedArrivalKeys.sorted()).toString())
         if (state.lastSeenGuildEventKey.isNullOrBlank()) editor.remove(KEY_LAST_SEEN_GUILD_EVENT_KEY)
@@ -1855,6 +1989,11 @@ class SharedPreferencesPersonalStore(
                 decoded.characterKey to decoded
             }.toMap()
         val sketchbook = loadSketchbookMemoriesWithMigration()
+        val guildChronicle = loadGuildChronicleWithMigration(
+            followedGuilds = followedGuilds,
+            cachedGuildProfiles = cachedGuildProfiles,
+            savedArmoryProfiles = v2Profiles
+        )
         val keepsakes = decodeHearthKeepsakes(prefs.getString(KEY_HEARTH_KEEPSAKES, null))
         val ackArrivals = runCatching {
             val raw = prefs.getString(KEY_ACK_ARRIVALS, null)
@@ -1914,6 +2053,7 @@ class SharedPreferencesPersonalStore(
             campfire = migratedCampfire,
             ignoredFindItemIds = ignoredFinds,
             followedGuilds = followedGuilds,
+            guildChronicle = guildChronicle,
             guildMemberPlanningNotes = guildMemberNotes,
             guildPairings = guildPairings,
             cachedGuildMemberProfiles = cachedGuildProfiles,
@@ -2006,8 +2146,69 @@ class SharedPreferencesPersonalStore(
         }
     }
 
+    private fun loadGuildChronicleWithMigration(
+        followedGuilds: Map<String, FollowedGuildRecord>,
+        cachedGuildProfiles: Map<String, CachedGuildMemberProfile>,
+        savedArmoryProfiles: Map<String, SavedArmoryProfileRecord>
+    ): GuildChronicleState {
+        val fileState = guildChronicleArchiveFile?.let { file ->
+            synchronized(guildChronicleIoLock) {
+                runCatching {
+                    if (file.isFile) decodeGuildChronicleState(file.readText(Charsets.UTF_8)) else GuildChronicleState()
+                }.getOrDefault(GuildChronicleState())
+            }
+        } ?: GuildChronicleState()
+        val legacyRaw = prefs.getString(KEY_GUILD_CHRONICLE, null)
+        val legacyPrefsState = decodeGuildChronicleState(legacyRaw)
+        val mergedStored = GuildChronicle.mergeStates(fileState, legacyPrefsState)
+        val recovered = GuildChronicle.recoverFromLegacyState(
+            currentChronicle = mergedStored,
+            followedGuilds = followedGuilds,
+            cachedMemberProfiles = cachedGuildProfiles,
+            savedArmoryProfiles = savedArmoryProfiles
+        )
+        val recoveryAddedGuilds = recovered.guilds.size > mergedStored.guilds.size
+        if (guildChronicleArchiveFile != null && (!legacyRaw.isNullOrBlank() || recoveryAddedGuilds)) {
+            val wroteArchive = writeArchiveFileAtomically(
+                lock = guildChronicleIoLock,
+                target = guildChronicleArchiveFile,
+                encoded = encodeGuildChronicleState(recovered)
+            )
+            if (wroteArchive && !legacyRaw.isNullOrBlank()) {
+                prefs.edit().remove(KEY_GUILD_CHRONICLE).apply()
+            }
+        } else if (guildChronicleArchiveFile == null && recoveryAddedGuilds) {
+            prefs.edit().putString(KEY_GUILD_CHRONICLE, encodeGuildChronicleState(recovered)).apply()
+        }
+        return recovered
+    }
+
+    private fun persistGuildChronicle(
+        chronicle: GuildChronicleState,
+        editor: SharedPreferences.Editor? = null
+    ) {
+        val encoded = encodeGuildChronicleState(chronicle)
+        val archiveFile = guildChronicleArchiveFile
+        if (archiveFile != null && writeArchiveFileAtomically(guildChronicleIoLock, archiveFile, encoded)) {
+            if (editor != null) {
+                editor.remove(KEY_GUILD_CHRONICLE)
+            } else if (prefs.contains(KEY_GUILD_CHRONICLE)) {
+                prefs.edit().remove(KEY_GUILD_CHRONICLE).apply()
+            }
+            return
+        }
+        if (editor != null) {
+            editor.putString(KEY_GUILD_CHRONICLE, encoded)
+        } else {
+            prefs.edit().putString(KEY_GUILD_CHRONICLE, encoded).apply()
+        }
+    }
+
     private fun writeSketchbookArchiveAtomically(target: File, encoded: String): Boolean =
-        synchronized(sketchbookIoLock) {
+        writeArchiveFileAtomically(sketchbookIoLock, target, encoded)
+
+    private fun writeArchiveFileAtomically(lock: Any, target: File, encoded: String): Boolean =
+        synchronized(lock) {
             runCatching {
                 val parent = target.parentFile
                 if (parent != null && !parent.exists()) {
@@ -2682,6 +2883,7 @@ class SharedPreferencesPersonalStore(
         private const val PREFIX_IGNORED_FINDS = "campfire.ignored.finds."
         private const val PREFIX_SKIPPED_ATTUNE_CHAINS = "campfire.skipped.attune."
         private const val PREFIX_FOLLOWED_GUILD = "guild.followed.v1."
+        private const val KEY_GUILD_CHRONICLE = "guild_chronicle_v1_json"
         private const val PREFIX_GUILD_MEMBER_NOTE = "guild.member.note.v1."
         private const val PREFIX_GUILD_PAIRING = "guild.pairing.v1."
         private const val PREFIX_GUILD_MEMBER_PROFILE = "guild.member.profile.v1."
@@ -2927,6 +3129,17 @@ internal fun mergePersonalStateIdempotent(
         }
     }
 
+    // Permanent Guild Chronicle: recover legacy incoming guilds if absent on both sides, then idempotently merge
+    val incomingChronicle = GuildChronicle.recoverFromLegacyState(
+        currentChronicle = incoming.guildChronicle,
+        followedGuilds = incoming.followedGuilds.filterKeys {
+            it !in current.guildChronicle.guilds && it !in incoming.guildChronicle.guilds
+        },
+        cachedMemberProfiles = incoming.cachedGuildMemberProfiles,
+        savedArmoryProfiles = incoming.savedArmoryProfiles
+    )
+    val mergedGuildChronicle = GuildChronicle.mergeStates(current.guildChronicle, incomingChronicle)
+
     // Campfire memory: direct restore (never calls observe() -> zero false gear arrivals!)
     val mergedCampfire = current.campfire.toMutableMap()
     incoming.campfire.forEach { (key, inc) ->
@@ -3165,6 +3378,7 @@ internal fun mergePersonalStateIdempotent(
         ignoredFindItemIds = mergedIgnores,
         skippedAttuneChainIds = mergedSkippedAttuneChains,
         followedGuilds = mergedGuilds,
+        guildChronicle = mergedGuildChronicle,
         guildMemberPlanningNotes = mergedGuildNotes,
         guildPairings = mergedGuildPairings,
         cachedGuildMemberProfiles = mergedCachedGuildProfiles,
@@ -4034,6 +4248,12 @@ private fun sketchbookArchiveFileFor(context: Context, prefsName: String): File 
     val safeToken = prefsName.replace(Regex("[^A-Za-z0-9._-]"), "_")
         .ifBlank { SharedPreferencesPersonalStore.DEFAULT_PREFS_NAME }
     return File(context.applicationContext.filesDir, "maru_sketchbook_$safeToken.json")
+}
+
+private fun guildChronicleArchiveFileFor(context: Context, prefsName: String): File {
+    val safeToken = prefsName.replace(Regex("[^A-Za-z0-9._-]"), "_")
+        .ifBlank { SharedPreferencesPersonalStore.DEFAULT_PREFS_NAME }
+    return File(context.applicationContext.filesDir, "maru_guild_chronicle_$safeToken.json")
 }
 
 /**

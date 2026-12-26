@@ -4,10 +4,12 @@ import com.example.data.ArmoryCharacterSearchResult
 import com.example.data.ArmoryFetchFailureReason
 import com.example.data.ArmoryFetchResult
 import com.example.data.ArmoryGuildSearchResult
+import com.example.data.ArmoryProfessionSnapshot
 import com.example.data.ArmoryProfilePreview
 import com.example.data.ForeverArmoryLinkClient
 import com.example.data.ForeverArmorySearchAndGuildClient
 import com.example.data.GuildCharacterPairing
+import com.example.data.GuildChronicleObservationSource
 import com.example.data.GuildFetchResult
 import com.example.data.GuildLedger
 import com.example.data.GuildMemberOwner
@@ -16,6 +18,7 @@ import com.example.data.GuildPlanning
 import com.example.data.GuildPlanningRole
 import com.example.data.GuildRosterMemberSnapshot
 import com.example.data.PersonalStore
+import com.example.domain.CharacterProfessionEntry
 import com.example.domain.DataFreshnessPolicy
 import com.example.domain.ForeverCharacter
 import com.example.domain.FreshnessSource
@@ -201,28 +204,109 @@ internal class GuildController(
         characterSlug: String,
         preview: ArmoryProfilePreview,
         observedAtEpochMs: Long,
-        targetGuildKey: String? = null
+        targetGuildKey: String? = null,
+        source: GuildChronicleObservationSource = GuildChronicleObservationSource.ARMORY_PROFILE
     ) {
-        val verifiedLevel = preview.character.level.takeIf { it in 1..60 } ?: return
+        val verifiedLevel = preview.character.level.takeIf { it in 1..60 }
+        if (verifiedLevel == null && preview.professions.isEmpty()) return
         val slug = characterSlug.trim().lowercase(Locale.ROOT)
         if (slug.isBlank()) return
         guildLevelUpdateMutex.withLock {
-            val guilds = personalStore.state.value.followedGuilds
+            val personalNow = personalStore.state.value
+            val guilds = personalNow.followedGuilds
             guilds.values.forEach { guild ->
                 if (guild.region != region) return@forEach
                 if (targetGuildKey != null && guild.guildKey != targetGuildKey) return@forEach
-                val updated = GuildLedger.recordMemberArmoryLevelUpdate(
-                    existing = guild,
-                    characterSlug = slug,
-                    verifiedLevel = verifiedLevel,
-                    observedAtEpochMs = observedAtEpochMs,
-                    wowClass = preview.character.wowClass,
-                    memberName = preview.character.name
-                )
-                if (updated != guild) {
-                    personalStore.saveFollowedGuild(updated)
+                if (guild.ruleset != null && guild.ruleset != preview.character.ruleset) return@forEach
+                if (guild.faction != null && guild.faction != preview.character.faction) return@forEach
+                val explicitGuildMatch = !preview.guildName.isNullOrBlank() &&
+                    GuildLedger.slugify(preview.guildName) == guild.slug
+                if (targetGuildKey == null && !preview.guildName.isNullOrBlank() && !explicitGuildMatch) {
+                    return@forEach
                 }
+                val isKnownMember = guild.latest?.members?.any { it.normalizedSlug == slug } == true ||
+                    guild.baseline?.members?.any { it.normalizedSlug == slug } == true ||
+                    personalNow.guildChronicle.guild(guild.guildKey)?.members?.containsKey(slug) == true
+                if (!isKnownMember && !explicitGuildMatch) return@forEach
+
+                val updatedGuild = if (verifiedLevel != null) {
+                    GuildLedger.recordMemberArmoryLevelUpdate(
+                        existing = guild,
+                        characterSlug = slug,
+                        verifiedLevel = verifiedLevel,
+                        observedAtEpochMs = observedAtEpochMs,
+                        wowClass = preview.character.wowClass,
+                        memberName = preview.character.name
+                    ).also { updated ->
+                        if (updated != guild) {
+                            personalStore.saveFollowedGuild(updated)
+                        }
+                    }
+                } else {
+                    guild
+                }
+
+                personalStore.recordGuildMemberObservation(
+                    guild = updatedGuild,
+                    characterSlug = slug,
+                    characterName = preview.character.name,
+                    wowClass = preview.character.wowClass,
+                    verifiedLevel = verifiedLevel,
+                    professions = preview.professions,
+                    observedAtEpochMs = observedAtEpochMs,
+                    source = source
+                )
             }
+        }
+    }
+
+    fun propagateOwnCharacterProfessions(
+        hero: ForeverCharacter,
+        professions: List<CharacterProfessionEntry>,
+        observedAtEpochMs: Long,
+        source: GuildChronicleObservationSource
+    ) {
+        val snapshots = professions
+            .filter { it.name.isNotBlank() && it.skillLevel > 0 }
+            .map { entry ->
+                val canon = GuildPlanning.canonicalProfessionName(entry.name)
+                ArmoryProfessionSnapshot(
+                    name = entry.name,
+                    skillPoints = entry.skillLevel,
+                    maxSkillPoints = 0,
+                    isPrimary = !GuildPlanning.isSecondaryProfession(canon)
+                )
+            }
+        if (snapshots.isEmpty()) return
+        val personalNow = personalStore.state.value
+        val savedArmory = personalNow.armoryProfileFor(hero)
+        val slug = GuildLedger.extractCharacterSlug(
+            rawUrl = savedArmory?.armoryUrl,
+            fallbackName = hero.name,
+            region = hero.region
+        ).lowercase(Locale.ROOT)
+        if (slug.isBlank()) return
+        val savedGuildSlug = savedArmory?.guildName?.takeIf { it.isNotBlank() }?.let(GuildLedger::slugify)
+
+        personalNow.followedGuilds.values.forEach { guild ->
+            if (guild.region != hero.region) return@forEach
+            if (guild.ruleset != null && guild.ruleset != hero.ruleset) return@forEach
+            if (guild.faction != null && guild.faction != hero.faction) return@forEach
+            if (!savedGuildSlug.isNullOrBlank() && savedGuildSlug != guild.slug) return@forEach
+            val isKnownMember = guild.latest?.members?.any { it.normalizedSlug == slug } == true ||
+                guild.baseline?.members?.any { it.normalizedSlug == slug } == true ||
+                personalNow.guildChronicle.guild(guild.guildKey)?.members?.containsKey(slug) == true
+            if (!isKnownMember) return@forEach
+            personalStore.recordGuildMemberObservation(
+                guild = guild,
+                characterSlug = slug,
+                characterName = hero.name,
+                wowClass = hero.wowClass,
+                verifiedLevel = null,
+                professions = snapshots,
+                observedAtEpochMs = observedAtEpochMs,
+                source = source
+            )
         }
     }
 
@@ -301,6 +385,10 @@ internal class GuildController(
                     GuildLedger.milestoneEventKey(updatedGuild.guildKey, it) !in priorKeys
                 }
                 personalStore.saveFollowedGuild(updatedGuild)
+                personalStore.recordGuildRosterObservation(
+                    snapshot = snapshot,
+                    source = GuildChronicleObservationSource.CAMPFIRE_SYNC
+                )
                 personalStore.recordSourceFreshness(
                     PersistedSourceFreshness(
                         scopeKey = DataFreshnessPolicy.guildScopeKey(updatedGuild.guildKey),
@@ -355,6 +443,10 @@ internal class GuildController(
                     val latestExisting = personalStore.state.value.followedGuilds[key] ?: existing
                     val updated = GuildLedger.recordSync(latestExisting, snapshot)
                     personalStore.saveFollowedGuild(updated)
+                    personalStore.recordGuildRosterObservation(
+                        snapshot = snapshot,
+                        source = GuildChronicleObservationSource.GUILD_ROSTER
+                    )
                     personalStore.recordSourceFreshness(
                         PersistedSourceFreshness(
                             scopeKey = DataFreshnessPolicy.guildScopeKey(updated.guildKey),
@@ -591,6 +683,10 @@ internal class GuildController(
                         }
                         val updatedGuild = GuildLedger.recordSync(guild, snapshot)
                         personalStore.saveFollowedGuild(updatedGuild)
+                        personalStore.recordGuildRosterObservation(
+                            snapshot = snapshot,
+                            source = GuildChronicleObservationSource.GUILD_ROSTER
+                        )
                         personalStore.recordSourceFreshness(
                             PersistedSourceFreshness(
                                 scopeKey = DataFreshnessPolicy.guildScopeKey(updatedGuild.guildKey),
@@ -734,7 +830,8 @@ internal class GuildController(
                                         characterSlug = member.normalizedSlug,
                                         preview = result.preview,
                                         observedAtEpochMs = result.preview.fetchedAtEpochMs.takeIf { it > 0L } ?: observedAt,
-                                        targetGuildKey = guildKey
+                                        targetGuildKey = guildKey,
+                                        source = GuildChronicleObservationSource.GUILD_PROFILE
                                     )
                                     statsMutex.withLock {
                                         checkedCount++
@@ -895,7 +992,8 @@ internal class GuildController(
                         region = region,
                         characterSlug = member.normalizedSlug,
                         preview = result.preview,
-                        observedAtEpochMs = previewObservedAt
+                        observedAtEpochMs = previewObservedAt,
+                        source = GuildChronicleObservationSource.GUILD_PROFILE
                     )
                     val reconciledLevel = GuildPlanning.reconcileVerifiedLevel(
                         rosterLevel = member.level,

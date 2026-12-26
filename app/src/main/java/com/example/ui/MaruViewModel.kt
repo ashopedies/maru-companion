@@ -12,6 +12,7 @@ import com.example.data.CloudBackupAndMigrationManager
 import com.example.data.FollowedGuildRecord
 import com.example.data.ForeverArmoryLinkClient
 import com.example.data.ForeverArmorySearchAndGuildClient
+import com.example.data.GuildChronicleObservationSource
 import com.example.data.GuildFetchResult
 import com.example.data.GuildLedger
 import com.example.data.GuildMemberOwner
@@ -172,6 +173,22 @@ class MaruViewModel(
             .map { Triple(it.savedArmoryProfile, it.savedArmoryProfiles, it.mainCharacterId to it.characterOrder) }
             .distinctUntilChanged()
 
+    private val guildController: GuildController = GuildController(
+        scope = viewModelScope,
+        personalStore = personalStore,
+        armoryLinkClient = armoryLinkClient,
+        armorySearchAndGuildClient = armorySearchAndGuildClient,
+        characterSearcher = characterSearcher,
+        guildSearcher = guildSearcher,
+        guildFetcher = guildFetcher,
+        guildProfileFetcher = guildProfileFetcher,
+        clockMillis = clockMillis,
+        localState = localState,
+        uiStateProvider = { uiState.value },
+        onPreviewArmoryUrl = { rawUrl -> previewArmoryUrl(rawUrl) },
+        onConfirmSaveArmoryPreview = { confirmSaveArmoryPreview() }
+    )
+
     private val goldController: GoldController = GoldController(
         scope = viewModelScope,
         personalStore = personalStore,
@@ -186,6 +203,9 @@ class MaruViewModel(
         uiStateProvider = { uiState.value },
         onObserveHeroProfessionsAndBank = { hero, entries, ownedMaterials, nowMs ->
             observeHeroProfessionsAndBankInternal(hero, entries, ownedMaterials, nowMs)
+        },
+        onPropagateVerifiedGuildProfessions = { hero, entries, observedMs, source ->
+            guildController.propagateOwnCharacterProfessions(hero, entries, observedMs, source)
         },
         savedVariablesReader = savedVariablesReader,
         savedVariablesParser = savedVariablesParser,
@@ -224,22 +244,6 @@ class MaruViewModel(
         }
     )
 
-    private val guildController: GuildController = GuildController(
-        scope = viewModelScope,
-        personalStore = personalStore,
-        armoryLinkClient = armoryLinkClient,
-        armorySearchAndGuildClient = armorySearchAndGuildClient,
-        characterSearcher = characterSearcher,
-        guildSearcher = guildSearcher,
-        guildFetcher = guildFetcher,
-        guildProfileFetcher = guildProfileFetcher,
-        clockMillis = clockMillis,
-        localState = localState,
-        uiStateProvider = { uiState.value },
-        onPreviewArmoryUrl = { rawUrl -> previewArmoryUrl(rawUrl) },
-        onConfirmSaveArmoryPreview = { confirmSaveArmoryPreview() }
-    )
-
     private val campfireController: CampfireController = CampfireController(
         scope = viewModelScope,
         repository = repository,
@@ -272,7 +276,13 @@ class MaruViewModel(
             campfireController.syncRetrievedArmoryProfessions(characterId, preview)
         },
         onPropagateGuildMemberArmoryLevel = { region, slug, preview, observedMs ->
-            guildController.propagateGuildMemberArmoryLevel(region, slug, preview, observedMs)
+            guildController.propagateGuildMemberArmoryLevel(
+                region = region,
+                characterSlug = slug,
+                preview = preview,
+                observedAtEpochMs = observedMs,
+                source = GuildChronicleObservationSource.ARMORY_PROFILE
+            )
         },
         onCharacterMarketChanged = { selected ->
             goldController.onCharacterMarketChanged(selected)
@@ -739,6 +749,7 @@ class MaruViewModel(
             maruGreetingHistory = personal.maruGreetingHistory,
             followedGuilds = personal.followedGuilds.values
                 .sortedWith(compareBy<FollowedGuildRecord> { it.followedAtEpochMs }.thenBy { it.name.lowercase() }),
+            guildChronicle = personal.guildChronicle,
             savedArmoryProfiles = personal.savedArmoryProfiles.mapValues { (id, rec) ->
                 val matchedChar = workspace.characters.find { it.id == id }
                 if (matchedChar != null && rec.cachedCharacter != null && matchedChar.level > rec.cachedCharacter!!.level) {
@@ -963,6 +974,7 @@ class MaruViewModel(
                     pinnedGoldPlans = snap.pinnedPlans,
                     followedGuilds = snap.followedGuilds.values
                         .sortedWith(compareBy<FollowedGuildRecord> { it.followedAtEpochMs }.thenBy { it.name.lowercase() }),
+                    guildChronicle = snap.guildChronicle,
                     guildMemberPlanningNotes = snap.guildMemberPlanningNotes,
                     guildPairings = snap.guildPairings,
                     cachedGuildMemberProfiles = snap.cachedGuildMemberProfiles,

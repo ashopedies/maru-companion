@@ -9,6 +9,7 @@ import com.example.data.CampfireSync
 import com.example.data.CharacterHearthBaseline
 import com.example.data.ForeverArmoryLinkClient
 import com.example.data.GearChangeEvaluation
+import com.example.data.GuildChronicleObservationSource
 import com.example.data.GuildLedger
 import com.example.data.GuildPlanning
 import com.example.data.HearthCompanion
@@ -413,7 +414,8 @@ internal class CampfireController(
                                             region = fresh.region,
                                             characterSlug = syncedSlug,
                                             preview = p,
-                                            observedAtEpochMs = p.fetchedAtEpochMs.takeIf { it > 0L } ?: clockMillis()
+                                            observedAtEpochMs = p.fetchedAtEpochMs.takeIf { it > 0L } ?: clockMillis(),
+                                            source = GuildChronicleObservationSource.CAMPFIRE_SYNC
                                         )
                                         nextGear = fresh
                                         nextGearObserved = p.fetchedAtEpochMs

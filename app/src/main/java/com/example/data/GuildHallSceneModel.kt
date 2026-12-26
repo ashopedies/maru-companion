@@ -232,7 +232,9 @@ data class GuildLedgerSummary(
     val coveredPrimaryProfessionCount: Int = 0,
     val totalPrimaryProfessionCount: Int = 9,
     val nowMs: Long = 0L,
-    val recentEntries: List<GuildLedgerEntry> = emptyList()
+    val recentEntries: List<GuildLedgerEntry> = emptyList(),
+    val permanentHistoryEntries: List<GuildChronicleDisplayEntry> = emptyList(),
+    val totalPermanentHistoryCount: Int = 0
 )
 
 /**
@@ -726,7 +728,8 @@ object GuildHallSceneResolver {
         nowMs: Long,
         timeZone: TimeZone = TimeZone.getDefault(),
         activeCharacterName: String? = null,
-        acknowledgedArrivalKeys: Set<String> = emptySet()
+        acknowledgedArrivalKeys: Set<String> = emptySet(),
+        guildChronicle: GuildChronicleGuildRecord? = null
     ): GuildHallSceneState {
         val timeAmbience = resolveTimeAmbience(nowMs, timeZone)
         val lastCheckedMs = guild?.lastCheckedAtEpochMs ?: guild?.latest?.observedAtEpochMs
@@ -928,12 +931,14 @@ object GuildHallSceneResolver {
 
         // Latest confirmed guildmate level-up from stored history (works for any guildmate, even
         // one without a visible dog or detected on Campfire first).
-        val latestConfirmedLevelUp = GuildLedger.latestGuildmateLevelUp(
+        val recentConfirmedLevelUp = GuildLedger.latestGuildmateLevelUp(
             guild = guild,
             nowMs = nowMs,
             activeCharacterName = activeCharacterName,
             maxAgeMs = GuildLedger.MILESTONE_EXPIRY_MS
         )
+        val latestConfirmedLevelUp = recentConfirmedLevelUp
+            ?: guildChronicle?.let { GuildChronicle.latestConfirmedGuildmateLevelUp(it, activeCharacterName) }
         val levelUpSeenKey = latestConfirmedLevelUp?.let(::guildHallLevelUpSeenKey)
         val isFreshLevelUpForCelebration = latestConfirmedLevelUp != null &&
             latestConfirmedLevelUp.observedAtEpochMs > 0L &&
@@ -950,14 +955,16 @@ object GuildHallSceneResolver {
             totalMemberCount = totalMemberCount,
             maxLevelCount = maxLevelCount,
             latestConfirmedLevelUp = latestConfirmedLevelUp,
-            lastCheckedMs = lastCheckedMs
+            lastCheckedMs = lastCheckedMs,
+            guildChronicle = guildChronicle
         )
         val ledgerSummary = resolveLedgerSummary(
             guild = guild,
             resolvedMembers = resolvedMembers,
             totalMemberCount = totalMemberCount,
             lastCheckedMs = lastCheckedMs,
-            nowMs = nowMs
+            nowMs = nowMs,
+            guildChronicle = guildChronicle
         )
         val syncEventToken = if (guild.syncCount >= 1 || (lastCheckedMs != null && lastCheckedMs > 0L)) {
             "${guild.guildKey}|${guild.syncCount}|${lastCheckedMs ?: 0L}"
@@ -998,18 +1005,22 @@ object GuildHallSceneResolver {
         totalMemberCount: Int,
         maxLevelCount: Int,
         latestConfirmedLevelUp: GuildLevelUpEvent?,
-        lastCheckedMs: Long?
+        lastCheckedMs: Long?,
+        guildChronicle: GuildChronicleGuildRecord? = null
     ): List<GuildHallAchievement> {
         val latestObservedEpochMs = guild?.latest?.observedAtEpochMs?.takeIf { it > 0L }
             ?: lastCheckedMs?.takeIf { it > 0L }
 
         // 1. First Ledger Sync (wired to real guild sync history)
-        val hasSynced = guild != null && (guild.syncCount >= 1 || (lastCheckedMs != null && lastCheckedMs > 0L))
+        val hasSynced = guild != null && (guild.syncCount >= 1 || (lastCheckedMs != null && lastCheckedMs > 0L) || guildChronicle != null)
         val syncsLogged = if (hasSynced) maxOf(guild?.syncCount ?: 0, 1) else 0
         val firstSyncEpochMs = if (hasSynced) {
-            guild?.baseline?.observedAtEpochMs?.takeIf { it > 0L }
-                ?: guild?.followedAtEpochMs?.takeIf { it > 0L }
-                ?: lastCheckedMs?.takeIf { it > 0L }
+            listOfNotNull(
+                guildChronicle?.firstObservedEpochMs?.takeIf { it > 0L },
+                guild?.baseline?.observedAtEpochMs?.takeIf { it > 0L },
+                guild?.followedAtEpochMs?.takeIf { it > 0L },
+                lastCheckedMs?.takeIf { it > 0L }
+            ).minOrNull()
         } else {
             null
         }
@@ -1045,13 +1056,14 @@ object GuildHallSceneResolver {
             }
         )
 
-        // 3. Master Crafter (wired to any confirmed 300/300 profession across resolved members)
-        val maxedProfessions = mutableListOf<Pair<String, String>>()
+        // 3. Master Crafter (wired to confirmed 300/300 professions across resolved members and permanent chronicle)
+        val maxedByMemberAndProf = LinkedHashMap<Pair<String, String>, Pair<String, String>>()
         val maxedPrimaryNames = mutableSetOf<String>()
         var highestSkill = 0
-        var latestCrafterCheckedMs: Long? = null
+        var earliestCrafterMasteredMs: Long? = null
         resolvedMembers.forEach { resolved ->
             val memberName = resolved.member.name.trim().ifBlank { resolved.member.normalizedSlug }
+            val memberSlug = resolved.member.normalizedSlug.ifBlank { memberName.lowercase(Locale.ROOT) }
             var memberHasMaxed = false
             resolved.professions.forEach { prof ->
                 val canon = GuildPlanning.canonicalProfessionName(prof.name).ifBlank { prof.name.trim() }
@@ -1060,7 +1072,7 @@ object GuildHallSceneResolver {
                 }
                 if (prof.skillPoints >= 300 && canon.isNotBlank()) {
                     memberHasMaxed = true
-                    maxedProfessions += memberName to canon
+                    maxedByMemberAndProf[memberSlug to canon.lowercase(Locale.ROOT)] = memberName to canon
                     if (canon in CLASSIC_PRIMARY_PROFESSIONS) {
                         maxedPrimaryNames += canon
                     }
@@ -1068,12 +1080,35 @@ object GuildHallSceneResolver {
             }
             if (memberHasMaxed) {
                 val ts = resolved.profileLastCheckedAtEpochMs?.takeIf { it > 0L }
-                if (ts != null && (latestCrafterCheckedMs == null || ts > latestCrafterCheckedMs!!)) {
-                    latestCrafterCheckedMs = ts
+                if (ts != null && (earliestCrafterMasteredMs == null || ts < earliestCrafterMasteredMs!!)) {
+                    earliestCrafterMasteredMs = ts
                 }
             }
         }
-        val sortedMaxed = maxedProfessions.sortedWith(compareBy<Pair<String, String>> { it.first.lowercase(Locale.ROOT) }.thenBy { it.second })
+        val chronicleMasteries = guildChronicle?.let { GuildChronicle.masteredProfessionEvents(it) }.orEmpty()
+        chronicleMasteries.forEach { ev ->
+            val rawProf = ev.professionName?.takeIf { it.isNotBlank() } ?: return@forEach
+            val canon = GuildPlanning.canonicalProfessionName(rawProf).ifBlank { rawProf.trim() }
+            val memberName = ev.characterName?.takeIf { it.isNotBlank() }
+                ?: ev.characterSlug?.takeIf { it.isNotBlank() }
+                ?: return@forEach
+            val memberSlug = ev.characterSlug?.lowercase(Locale.ROOT)?.takeIf { it.isNotBlank() }
+                ?: memberName.lowercase(Locale.ROOT)
+            val key = memberSlug to canon.lowercase(Locale.ROOT)
+            if (key !in maxedByMemberAndProf) {
+                maxedByMemberAndProf[key] = memberName to canon
+            }
+            if (canon in CLASSIC_PRIMARY_PROFESSIONS) {
+                maxedPrimaryNames += canon
+            }
+            val ts = ev.observedAtEpochMs.takeIf { it > 0L }
+            if (ts != null && (earliestCrafterMasteredMs == null || ts < earliestCrafterMasteredMs!!)) {
+                earliestCrafterMasteredMs = ts
+            }
+        }
+        val sortedMaxed = maxedByMemberAndProf.values.sortedWith(
+            compareBy<Pair<String, String>> { it.first.lowercase(Locale.ROOT) }.thenBy { it.second }
+        )
         val hasMasterCrafter = sortedMaxed.isNotEmpty()
         val masterCrafter = GuildHallAchievement(
             id = GuildHallAchievementId.MASTER_CRAFTER,
@@ -1082,7 +1117,7 @@ object GuildHallSceneResolver {
             progressLabel = if (hasMasterCrafter) "${sortedMaxed.size} at 300/300" else "$highestSkill / 300 max",
             progressCurrent = if (hasMasterCrafter) 300 else highestSkill.coerceIn(0, 300),
             progressTarget = 300,
-            unlockedAtEpochMs = if (hasMasterCrafter) (latestCrafterCheckedMs ?: lastCheckedMs?.takeIf { it > 0L }) else null,
+            unlockedAtEpochMs = if (hasMasterCrafter) (earliestCrafterMasteredMs ?: lastCheckedMs?.takeIf { it > 0L }) else null,
             detailText = if (hasMasterCrafter) {
                 val (crafterName, profName) = sortedMaxed.first()
                 if (sortedMaxed.size == 1) {
@@ -1095,12 +1130,14 @@ object GuildHallSceneResolver {
             }
         )
 
-        // 4. First Milestone (wired to first recorded level-up milestone)
+        // 4. First Milestone (wired to first recorded non-baseline level-up milestone)
         val anyLevelUpMilestone: GuildMilestone? = guild?.lastMilestones?.firstOrNull {
             it.kind == GuildMilestoneKind.LEVEL_UP || it.kind == GuildMilestoneKind.HIT_MAX_LEVEL
         }
-        val hasFirstMilestone = latestConfirmedLevelUp != null || anyLevelUpMilestone != null
-        val firstMilestoneEpochMs = latestConfirmedLevelUp?.observedAtEpochMs?.takeIf { it > 0L }
+        val earliestChronicleLevel = guildChronicle?.let { GuildChronicle.earliestConfirmedLevelUpEvent(it) }
+        val hasFirstMilestone = latestConfirmedLevelUp != null || anyLevelUpMilestone != null || earliestChronicleLevel != null
+        val firstMilestoneEpochMs = earliestChronicleLevel?.observedAtEpochMs?.takeIf { it > 0L }
+            ?: latestConfirmedLevelUp?.observedAtEpochMs?.takeIf { it > 0L }
             ?: anyLevelUpMilestone?.effectiveDetectedAtMillis(guild?.lastMilestonesObservedAtEpochMs ?: lastCheckedMs)
         val firstMilestone = GuildHallAchievement(
             id = GuildHallAchievementId.FIRST_MILESTONE,
@@ -1108,7 +1145,9 @@ object GuildHallSceneResolver {
             statusLabel = if (hasFirstMilestone) "Unlocked" else "Locked",
             progressLabel = when {
                 latestConfirmedLevelUp != null -> latestConfirmedLevelUp.levelChangeLabel
-                anyLevelUpMilestone != null -> "Level-up logged"
+                earliestChronicleLevel?.fromLevel != null && earliestChronicleLevel.toLevel != null ->
+                    "Lv ${earliestChronicleLevel.fromLevel} → ${earliestChronicleLevel.toLevel}"
+                anyLevelUpMilestone != null || earliestChronicleLevel != null -> "Level-up logged"
                 else -> "0 / 1 level-up"
             },
             progressCurrent = if (hasFirstMilestone) 1 else 0,
@@ -1116,6 +1155,7 @@ object GuildHallSceneResolver {
             unlockedAtEpochMs = if (hasFirstMilestone) firstMilestoneEpochMs else null,
             detailText = when {
                 latestConfirmedLevelUp != null -> "Hearth candle lit for ${latestConfirmedLevelUp.memberName} (${latestConfirmedLevelUp.levelChangeLabel})."
+                earliestChronicleLevel != null -> "Hearth candle lit: ${earliestChronicleLevel.headline}."
                 anyLevelUpMilestone != null -> "Hearth candle lit: ${anyLevelUpMilestone.headline}."
                 else -> "Record your guild's first confirmed level-up between roster syncs to light the hearth candle."
             }
@@ -1182,18 +1222,25 @@ object GuildHallSceneResolver {
             }
         )
 
-        // 7. Level 60 Trailblazer (first member hits Lv 60)
+        // 7. Level 60 Trailblazer (first member hits Lv 60 — retained permanently from Guild Chronicle)
         val highestLevelMember = rosterMembers
             .filter { it.hasVerifiedLevel }
             .maxByOrNull { it.level }
         val highestMemberLevel = highestLevelMember?.level ?: 0
-        val hasTrailblazer = maxLevelCount >= 1
+        val chronicleFirst60 = guildChronicle?.let { GuildChronicle.firstRecordedLevel60Event(it) }
+        val chronicleAny60 = guildChronicle?.let { GuildChronicle.earliestAnyLevel60Event(it) }
+        val recorded60Count = guildChronicle?.events?.count {
+            it.kind == GuildChronicleEventKind.FIRST_RECORDED_LEVEL_60 ||
+                it.kind == GuildChronicleEventKind.LEVEL_60_ACHIEVED
+        } ?: 0
+        val hasTrailblazer = maxLevelCount >= 1 || chronicleFirst60 != null || chronicleAny60 != null
+        val effective60Count = maxOf(maxLevelCount, recorded60Count)
         val level60Trailblazer = GuildHallAchievement(
             id = GuildHallAchievementId.LEVEL_60_TRAILBLAZER,
             isUnlocked = hasTrailblazer,
             statusLabel = if (hasTrailblazer) "Unlocked" else "Locked",
             progressLabel = if (hasTrailblazer) {
-                "$maxLevelCount Lv 60"
+                "$effective60Count Lv 60"
             } else if (highestMemberLevel > 0) {
                 "Top Lv $highestMemberLevel / 60"
             } else {
@@ -1202,15 +1249,26 @@ object GuildHallSceneResolver {
             progressCurrent = if (hasTrailblazer) 60 else highestMemberLevel.coerceIn(0, 60),
             progressTarget = 60,
             progressDetail = when {
-                hasTrailblazer -> "$maxLevelCount guildmate${if (maxLevelCount == 1) "" else "s"} at Level 60"
+                hasTrailblazer -> "$effective60Count guildmate${if (effective60Count == 1) "" else "s"} at Level 60"
                 highestLevelMember != null -> "Closest: ${highestLevelMember.name} (Lv ${highestLevelMember.level} / 60)"
                 else -> null
             },
-            unlockedAtEpochMs = if (hasTrailblazer) latestObservedEpochMs else null,
-            detailText = if (hasTrailblazer) {
-                "First Level 60 guildmate reached max level, mounting crossed blades in the hall."
+            unlockedAtEpochMs = if (hasTrailblazer) {
+                chronicleFirst60?.observedAtEpochMs?.takeIf { it > 0L }
+                    ?: chronicleAny60?.observedAtEpochMs?.takeIf { it > 0L }
+                    ?: latestObservedEpochMs
             } else {
-                "Celebrate your guild's first Level 60 member to mount crossed blades on the archway pillar."
+                null
+            },
+            detailText = when {
+                chronicleFirst60 != null ->
+                    "${chronicleFirst60.characterName} was the first Level 60 recorded by Maru, mounting crossed blades in the hall."
+                hasTrailblazer && chronicleAny60?.evidence == GuildChronicleEvidenceKind.BASELINE_OBSERVED ->
+                    "Level 60 observed when first recorded by Maru, mounting crossed blades in the hall."
+                hasTrailblazer ->
+                    "First Level 60 guildmate reached max level, mounting crossed blades in the hall."
+                else ->
+                    "Celebrate your guild's first Level 60 member to mount crossed blades on the archway pillar."
             }
         )
 
@@ -1323,7 +1381,7 @@ object GuildHallSceneResolver {
             } else {
                 null
             },
-            unlockedAtEpochMs = if (hasArtisanGuild) (latestCrafterCheckedMs ?: latestObservedEpochMs) else null,
+            unlockedAtEpochMs = if (hasArtisanGuild) (earliestCrafterMasteredMs ?: latestObservedEpochMs) else null,
             detailText = if (hasArtisanGuild) {
                 "All ${CLASSIC_PRIMARY_PROFESSIONS.size} Classic primary professions mastered at 300/300 across the guild."
             } else {
@@ -1352,7 +1410,8 @@ object GuildHallSceneResolver {
         resolvedMembers: List<ResolvedGuildMember>,
         totalMemberCount: Int,
         lastCheckedMs: Long?,
-        nowMs: Long
+        nowMs: Long,
+        guildChronicle: GuildChronicleGuildRecord? = null
     ): GuildLedgerSummary {
         val realmMetaLine = buildList {
             add(guild.region.code)
@@ -1394,7 +1453,7 @@ object GuildHallSceneResolver {
             ?: lastCheckedMs?.takeIf { it > 0L }
             ?: guild.latest?.observedAtEpochMs?.takeIf { it > 0L }
 
-        val milestoneEntries = guild.lastMilestones
+        val milestoneEntries = guild.recentMilestones(nowMs)
             .mapIndexed { idx, milestone ->
                 val ts = milestone.effectiveDetectedAtMillis(fallbackMilestoneTs)
                 val kind = when (milestone.kind) {
@@ -1477,6 +1536,7 @@ object GuildHallSceneResolver {
             )
             .take(12)
 
+        val permanentEntries = guildChronicle?.let { GuildChronicle.buildDisplayEntries(it) }.orEmpty()
         return GuildLedgerSummary(
             guildName = guild.name,
             realmMetaLine = realmMetaLine,
@@ -1486,7 +1546,9 @@ object GuildHallSceneResolver {
             coveredPrimaryProfessionCount = maxedPrimaryNames.size,
             totalPrimaryProfessionCount = CLASSIC_PRIMARY_PROFESSIONS.size,
             nowMs = nowMs,
-            recentEntries = combinedEntries
+            recentEntries = combinedEntries,
+            permanentHistoryEntries = permanentEntries,
+            totalPermanentHistoryCount = guildChronicle?.events?.size ?: 0
         )
     }
 

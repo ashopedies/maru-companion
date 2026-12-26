@@ -111,13 +111,15 @@ data class TransferWorkspaceMergeResult(
  * - v3: Complete addon snapshot/package transfer (Attune snapshot + parsed definition package,
  *       Poise package + per-character selections, Syndicator, Journalator), material verdict history,
  *       device-free SavedVariables relink hints (never URIs), and compact Room auction price history.
+ * - v4: Permanent Guild Chronicle history (kept separate from temporary guild activity feeds and
+ *       personal Sketchbook memories).
  *
  * Never exports credentials, Google/Firebase UIDs, Android SAF URIs, filesystem paths, raw Lua,
  * raw addon ZIPs, or regenerable network/item caches.
  */
 object PhoneTransferCodec {
     const val FORMAT_ID = "maru_phone_transfer"
-    const val CURRENT_SCHEMA_VERSION = 3
+    const val CURRENT_SCHEMA_VERSION = 4
     const val MAX_IMPORT_BYTES = 32 * 1024 * 1024 // 32 MB safety cap
 
     fun suggestedFileName(nowEpochMs: Long = System.currentTimeMillis()): String {
@@ -491,6 +493,9 @@ object PhoneTransferCodec {
                 if (relinkHints.isNotEmpty()) {
                     put("linkedLuaRelinkHints", JSONArray(encodeLuaRelinkHintsJson(relinkHints)))
                 }
+                if (state.guildChronicle.guilds.isNotEmpty()) {
+                    put("guildChronicle", encodeGuildChronicleStateJson(state.guildChronicle))
+                }
             }
     }
 
@@ -824,6 +829,7 @@ object PhoneTransferCodec {
             ?.let { decodePoiseSelectionsJson(it.toString()) }
             .orEmpty()
         val relinkHints = decodeLuaRelinkHintsArray(obj.optJSONArray("linkedLuaRelinkHints"))
+        val guildChronicle = decodeGuildChronicleStateJson(obj.optJSONObject("guildChronicle"))
 
         val state = PersonalLocalState(
             enchantReminders = obj.optBoolean("enchantReminders", true),
@@ -839,6 +845,7 @@ object PhoneTransferCodec {
             skippedAttuneChainIds = skippedAttuneChains,
             levelingSelections = leveling,
             followedGuilds = guilds,
+            guildChronicle = guildChronicle,
             guildMemberPlanningNotes = guildNotes,
             guildPairings = guildPairings,
             cachedGuildMemberProfiles = cachedGuildProfiles,

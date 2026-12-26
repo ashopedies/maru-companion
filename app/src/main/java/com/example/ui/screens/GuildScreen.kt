@@ -269,6 +269,10 @@ fun GuildScreen(
         GuildPlanning.buildProfessionDirectory(resolvedMembers)
     }
 
+    val activeGuildChronicle = remember(guild?.guildKey, uiState.guildChronicle) {
+        guild?.let { uiState.guildChronicle.guild(it.guildKey) }
+    }
+
     val guildHallSceneState = remember(
         reconciledGuild,
         resolvedMembers,
@@ -276,6 +280,7 @@ fun GuildScreen(
         uiState.syncingGuildKey,
         activeHero?.name,
         uiState.acknowledgedArrivalKeys,
+        activeGuildChronicle,
         currentNowMs
     ) {
         GuildHallSceneResolver.resolve(
@@ -285,7 +290,8 @@ fun GuildScreen(
             isSyncingGuild = guild != null && uiState.syncingGuildKey == guild.guildKey,
             nowMs = currentNowMs,
             activeCharacterName = activeHero?.name,
-            acknowledgedArrivalKeys = uiState.acknowledgedArrivalKeys
+            acknowledgedArrivalKeys = uiState.acknowledgedArrivalKeys,
+            guildChronicle = activeGuildChronicle
         )
     }
 

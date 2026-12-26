@@ -46,6 +46,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -85,6 +86,9 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.R
 import com.example.data.GuildAnchorPropTier
+import com.example.data.GuildChronicleDisplayEntry
+import com.example.data.GuildChronicleEventKind
+import com.example.data.GuildChronicleEvidenceKind
 import com.example.data.GuildHallAchievement
 import com.example.data.GuildHallAchievementId
 import com.example.data.GuildHallActivityReason
@@ -1097,7 +1101,7 @@ private fun GuildLedgerSheet(
             // 4. Recent Ledger Entries
             HearthChronicleSectionHeader(
                 title = "Recent Ledger Entries",
-                subtitle = "Confirmed level-ups, profession masteries, and ledger syncs",
+                subtitle = "Recent 7-day activity, current masteries, and latest sync",
                 trailingPillText = "${ledgerSummary.recentEntries.size} logged",
                 modifier = Modifier.testTag("guild_ledger_entries_section")
             )
@@ -1113,6 +1117,41 @@ private fun GuildLedgerSheet(
                         entry = entry,
                         nowMs = ledgerSummary.nowMs
                     )
+                }
+            }
+
+            // 5. Permanent Guild History
+            var visibleHistoryLimit by rememberSaveable(ledgerSummary.guildName) { mutableIntStateOf(20) }
+            HearthChronicleSectionHeader(
+                title = "Permanent Guild History",
+                subtitle = "Verified milestones kept permanently beyond recent activity",
+                trailingPillText = "${ledgerSummary.totalPermanentHistoryCount} recorded",
+                modifier = Modifier.testTag("guild_ledger_history_section")
+            )
+
+            if (ledgerSummary.permanentHistoryEntries.isEmpty()) {
+                HearthChronicleEmptyCard(
+                    title = "Permanent history begins on first sync",
+                    body = "Verified level milestones, profession mastery, and complete roster changes stay recorded here."
+                )
+            } else {
+                val visibleHistory = remember(ledgerSummary.permanentHistoryEntries, visibleHistoryLimit) {
+                    ledgerSummary.permanentHistoryEntries.take(visibleHistoryLimit)
+                }
+                visibleHistory.forEach { entry ->
+                    GuildChronicleHistoryRow(entry = entry)
+                }
+                val remaining = ledgerSummary.permanentHistoryEntries.size - visibleHistory.size
+                if (remaining > 0) {
+                    OutlinedButton(
+                        onClick = { visibleHistoryLimit += 30 },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("guild_ledger_history_show_more")
+                    ) {
+                        Text(text = "Show earlier history ($remaining more)")
+                    }
                 }
             }
         }
@@ -1267,6 +1306,116 @@ private fun GuildLedgerEntryRow(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
+        }
+    }
+}
+
+@Composable
+private fun GuildChronicleHistoryRow(
+    entry: GuildChronicleDisplayEntry
+) {
+    val palette = rememberHearthChroniclePalette()
+    val badgeTint = when (entry.kind) {
+        GuildChronicleEventKind.FIRST_RECORDED_LEVEL_60,
+        GuildChronicleEventKind.LEVEL_60_ACHIEVED,
+        GuildChronicleEventKind.LEVEL_MILESTONE,
+        GuildChronicleEventKind.PROFESSION_MASTERY,
+        GuildChronicleEventKind.PROFESSION_MILESTONE -> palette.accentText
+        GuildChronicleEventKind.MEMBER_JOINED -> MaterialTheme.maruColors.dealGreen
+        GuildChronicleEventKind.MEMBER_LEFT,
+        GuildChronicleEventKind.LEVEL_PROGRESSION,
+        GuildChronicleEventKind.PROFESSION_PROGRESSION,
+        GuildChronicleEventKind.GUILD_FIRST_OBSERVED -> MaterialTheme.maruColors.mutedText
+    }
+    val badgeContainer = when (entry.kind) {
+        GuildChronicleEventKind.FIRST_RECORDED_LEVEL_60,
+        GuildChronicleEventKind.LEVEL_60_ACHIEVED,
+        GuildChronicleEventKind.LEVEL_MILESTONE,
+        GuildChronicleEventKind.PROFESSION_MASTERY,
+        GuildChronicleEventKind.PROFESSION_MILESTONE -> palette.pillContainer
+        else -> badgeTint.copy(alpha = 0.12f)
+    }
+    val badgeBorder = when (entry.kind) {
+        GuildChronicleEventKind.FIRST_RECORDED_LEVEL_60,
+        GuildChronicleEventKind.LEVEL_60_ACHIEVED,
+        GuildChronicleEventKind.LEVEL_MILESTONE,
+        GuildChronicleEventKind.PROFESSION_MASTERY,
+        GuildChronicleEventKind.PROFESSION_MILESTONE -> palette.pillBorder
+        else -> badgeTint.copy(alpha = 0.34f)
+    }
+    val dateLabel = remember(entry.observedAtEpochMs, entry.earliestObservedAtEpochMs) {
+        val latestMs = entry.observedAtEpochMs
+        if (latestMs <= 0L) {
+            null
+        } else {
+            val latestDate = HearthCompanion.formatHearthDate(latestMs)
+            val earliestMs = entry.earliestObservedAtEpochMs
+            if (earliestMs != null && earliestMs > 0L) {
+                val earliestDate = HearthCompanion.formatHearthDate(earliestMs)
+                if (earliestDate != latestDate) "$earliestDate – $latestDate" else latestDate
+            } else {
+                latestDate
+            }
+        }
+    }
+
+    Surface(
+        shape = RoundedCornerShape(ChronicleCardCornerRadius),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = ChronicleEntryCardAlpha),
+        border = BorderStroke(1.dp, MaterialTheme.maruColors.cardBorder),
+        tonalElevation = 0.dp,
+        shadowElevation = 0.dp,
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("guild_ledger_history_entry_${entry.id}")
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                HearthChronicleBadgeChip(
+                    text = entry.badgeLabel,
+                    tint = badgeTint,
+                    containerColor = badgeContainer,
+                    borderColor = badgeBorder
+                )
+                dateLabel?.let { label ->
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.maruColors.mutedText
+                    )
+                }
+            }
+            Text(
+                text = entry.title,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            if (entry.subtitle.isNotBlank()) {
+                Text(
+                    text = entry.subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            entry.evidenceCaption?.let { caption ->
+                Text(
+                    text = caption,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (entry.evidence == GuildChronicleEvidenceKind.DISCOVERED_LATER) {
+                        MaterialTheme.maruColors.volatilityAmber
+                    } else {
+                        MaterialTheme.maruColors.mutedText
+                    }
+                )
+            }
         }
     }
 }
