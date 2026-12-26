@@ -441,7 +441,7 @@ internal class CampfireController(
                                             )
                                         } else {
                                             val memory = CampfireMemory(fresh, priorGearBaseline, p.fetchedAtEpochMs, p.armoryUrl)
-                                            val resolved = memory.resolvedChanges()
+                                            val resolved = memory.mentionWorthyGearChanges()
                                             arrivals = resolved.map { it.incoming }
                                             levelGain = memory.levelGain
                                             if (resolved.isNotEmpty()) {

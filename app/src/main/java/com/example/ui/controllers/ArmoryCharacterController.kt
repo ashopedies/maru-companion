@@ -341,7 +341,7 @@ internal class ArmoryCharacterController(
                             val observedMs = preview.fetchedAtEpochMs.takeIf { it > 0L } ?: refreshedNowMs
                             withContext(computationContext) {
                                 val deltaMemory = CampfireMemory(savedChar, priorBaseline, observedMs, preview.armoryUrl)
-                                val resolvedDelta = deltaMemory.resolvedChanges()
+                                val resolvedDelta = deltaMemory.mentionWorthyGearChanges()
                                 if (resolvedDelta.isNotEmpty() || deltaMemory.levelGain != null) {
                                     val refreshConfig = uiStateProvider().simConfig.let { cfg ->
                                         val leveling = cfg.levelingMode ?: (cfg.leveling || savedChar.level < 60)

@@ -84,7 +84,7 @@ fun resolveHearthPropMemoryNote(
     keepsakes: List<HearthKeepsakeRecord>,
     nowMs: Long
 ): HearthPropMemoryNote {
-    val latestChange = campfireMemory?.resolvedChanges()?.firstOrNull()
+    val latestChange = campfireMemory?.mentionWorthyGearChanges()?.firstOrNull()
     val byKind = keepsakes.associateBy { it.kind }
     return when (prop) {
         HearthSceneProp.MUG -> {

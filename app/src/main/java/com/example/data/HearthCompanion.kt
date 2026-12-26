@@ -1473,7 +1473,7 @@ object HearthCompanion {
         val memories = mutableListOf<SketchbookMemoryRecord>()
         val keepsakes = mutableListOf<HearthKeepsakeRecord>()
 
-        val evals = gearMemory.evaluateEachChange(
+        val evals = gearMemory.evaluateMentionWorthyChanges(
             config = config,
             intent = intent,
             savedProfile = savedProfile,
@@ -1659,9 +1659,13 @@ object HearthCompanion {
             }
         }
 
+        val mentionWorthyGearEvals = perItemEvaluations.filterNot { (change, _) ->
+            NonMilestoneUtilityItems.isUtilitySwap(change)
+        }
+
         // 2. Confirmed Gear Upgrade (attaching Epic Relic Tome if this swap unlocked first Epic)
-        if (perItemEvaluations.isNotEmpty() && gearMemory != null) {
-            val first = perItemEvaluations.first()
+        if (mentionWorthyGearEvals.isNotEmpty() && gearMemory != null) {
+            val first = mentionWorthyGearEvals.first()
             val incoming = first.first.incoming
             val outgoing = first.first.outgoing
             val arrivalKey = "gear|$charKey|${gearMemory.observed}|${incoming.slot.name}|${incoming.itemId}"
@@ -1806,7 +1810,7 @@ object HearthCompanion {
         @Suppress("UNUSED_VARIABLE")
         val ignoredRoutineSyncMs = lastSyncObservedMs
         val latestRecentGearOrLevelMs = gearMemory?.observed?.takeIf {
-            it > 0L && gearMemory.previous != null && (perItemEvaluations.isNotEmpty() || levelGain != null)
+            it > 0L && gearMemory.previous != null && (mentionWorthyGearEvals.isNotEmpty() || levelGain != null)
         }
         val latestRecentMemoryMs = recentMemories
             .asSequence()
@@ -1823,9 +1827,15 @@ object HearthCompanion {
             .asSequence()
             .filter { it.characterId == activeHero.id && !it.isBaselineSighting }
             .maxOfOrNull { it.earnedAtEpochMs }
+        val onlySuppressedUtilityGearSync = summary?.destinationKind == CampfireDestinationKind.VIEW_GEAR &&
+            gearMemory?.previous != null &&
+            gearMemory.resolvedChanges().isNotEmpty() &&
+            mentionWorthyGearEvals.isEmpty() &&
+            levelGain == null
         val latestConfirmedSyncResultMs = summary?.takeIf {
             it.hasNewResult &&
                 it.destinationKind != CampfireDestinationKind.VIEW_CRAFT &&
+                !onlySuppressedUtilityGearSync &&
                 it.checked > 0L
         }?.checked
         val latestNewUpgradeMs = latestNewAhUpgradeMs?.takeIf { it > 0L }

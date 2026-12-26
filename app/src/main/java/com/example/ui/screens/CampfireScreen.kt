@@ -343,7 +343,7 @@ fun CampfireScreen(
     }
     val hasConfirmedBaseline = gearMemory?.previous != null
     val resolvedChanges = remember(gearMemory, hasConfirmedBaseline) {
-        if (hasConfirmedBaseline) gearMemory.resolvedChanges() else emptyList()
+        if (hasConfirmedBaseline) gearMemory.mentionWorthyGearChanges() else emptyList()
     }
     val arrivals = remember(resolvedChanges) {
         resolvedChanges.map { it.incoming }
@@ -361,7 +361,7 @@ fun CampfireScreen(
         resolvedChanges
     ) {
         if (resolvedChanges.isNotEmpty() && gearMemory != null) {
-            gearMemory.evaluateEachChange(
+            gearMemory.evaluateMentionWorthyChanges(
                 config = uiState.simConfig,
                 intent = uiState.activePlayIntent,
                 savedProfile = uiState.savedArmoryProfile,

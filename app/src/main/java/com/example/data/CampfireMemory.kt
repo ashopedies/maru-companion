@@ -1,6 +1,7 @@
 package com.example.data
 
 import com.example.domain.*
+import java.util.Locale
 
 enum class CampfireDestinationKind {
     NONE,
@@ -19,6 +20,39 @@ data class ResolvedGearChange(
     val incoming: EquippedSlotItem,
     val outgoing: EquippedSlotItem?
 )
+
+/**
+ * Explicit list of temporary riding/utility items whose equip or unequip transitions must not
+ * surface as mention-worthy Campfire "That one's new" highlights or Sketchbook gear milestones.
+ *
+ * Uses verified item IDs from project item data (`wow_classic_item_icons.tsv`) first, with a
+ * normalized item name fallback when `itemId` is absent.
+ */
+object NonMilestoneUtilityItems {
+    // Verified in app/src/main/assets/wow_classic_item_icons.tsv (11122 -> Carrot on a Stick)
+    private val itemIds: Set<Int> = setOf(
+        11122 // Carrot on a Stick
+    )
+
+    private val normalizedNames: Set<String> = setOf(
+        "carrot on a stick"
+    )
+
+    private val WHITESPACE_REGEX = Regex("\\s+")
+
+    fun normalizeName(raw: String): String =
+        raw.trim().lowercase(Locale.ROOT).replace(WHITESPACE_REGEX, " ")
+
+    fun isUtilityItem(item: EquippedSlotItem?): Boolean {
+        if (item == null) return false
+        if (item.itemId > 0 && item.itemId in itemIds) return true
+        val normalized = normalizeName(item.name)
+        return normalized.isNotEmpty() && normalized in normalizedNames
+    }
+
+    fun isUtilitySwap(change: ResolvedGearChange): Boolean =
+        isUtilityItem(change.incoming) || isUtilityItem(change.outgoing)
+}
 
 data class GearChangeRoleVerdict(
     val role: GearScoreRole,
@@ -169,6 +203,29 @@ data class CampfireMemory(
         poiseSelection: CharacterPoiseSelection? = null
     ): List<Pair<ResolvedGearChange, GearChangeEvaluation>> =
         resolvedChanges().map { change ->
+            change to evaluateSingleChange(change, config, intent, savedProfile, poisePackage, poiseSelection)
+        }
+
+    /**
+     * Subset of [resolvedChanges] eligible for Campfire "That one's new" highlights and
+     * Sketchbook equipment replacement events. Filters out swaps into or off temporary
+     * riding/utility gear without mutating underlying scan history.
+     */
+    fun mentionWorthyGearChanges(): List<ResolvedGearChange> =
+        resolvedChanges().filterNot(NonMilestoneUtilityItems::isUtilitySwap)
+
+    /**
+     * Evaluates each mention-worthy gear change independently while excluding temporary
+     * riding/utility swaps from Campfire highlight selection.
+     */
+    fun evaluateMentionWorthyChanges(
+        config: SimConfig,
+        intent: CharacterPlayIntent = CharacterPlayIntent.AUTO,
+        savedProfile: SavedArmoryProfileRecord? = null,
+        poisePackage: PoiseWeightPackage? = null,
+        poiseSelection: CharacterPoiseSelection? = null
+    ): List<Pair<ResolvedGearChange, GearChangeEvaluation>> =
+        mentionWorthyGearChanges().map { change ->
             change to evaluateSingleChange(change, config, intent, savedProfile, poisePackage, poiseSelection)
         }
 

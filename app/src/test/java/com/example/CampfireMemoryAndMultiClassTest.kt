@@ -694,6 +694,240 @@ class CampfireMemoryAndMultiClassTest {
         }
     }
 
+    // =========================================================================
+    // 5. Temporary riding/utility gear swaps (Carrot on a Stick) suppression
+    // =========================================================================
+
+    @Test
+    fun utilityGearSwapToCarrotOnAStickSuppressesCampfireAndSketchbookWhilePreservingScanHistory() {
+        val nowMs = 1_796_600_000_000L
+        val jewel = EquippedSlotItem(
+            slot = GearSlot.TRINKET1,
+            itemId = 19949,
+            name = "Jewel of the Guard Captain",
+            itemLevel = 55,
+            rarity = ItemRarity.RARE,
+            stats = CharacterStats(stamina = 10.0)
+        )
+        val carrot = EquippedSlotItem(
+            slot = GearSlot.TRINKET1,
+            itemId = 11122,
+            name = "Carrot on a Stick",
+            itemLevel = 45,
+            rarity = ItemRarity.UNCOMMON
+        )
+        val carrotNameFallback = carrot.copy(itemId = 0, name = "  carrot  on A stick ")
+        val priorHero = shamanHero(level = 58, equipped = listOf(jewel))
+        val carrotHero = shamanHero(level = 58, equipped = listOf(carrot))
+        val fallbackHero = shamanHero(level = 58, equipped = listOf(carrotNameFallback))
+        val key = CampfireMemory.key(priorHero)
+
+        val baselineRec = SavedArmoryProfileRecord(shamanUrl, "de-de", priorHero.id, priorHero, lastSuccessfulImportMs = nowMs - 3_600_000L)
+        val carrotRec = SavedArmoryProfileRecord(shamanUrl, "de-de", carrotHero.id, carrotHero, lastSuccessfulImportMs = nowMs)
+        val observedMap = emptyMap<String, CampfireMemory>().observe(baselineRec).observe(carrotRec)
+        val memory = observedMap.getValue(key)
+
+        // Underlying scan history retains Carrot on a Stick and the raw diff without mutation
+        assertEquals("Underlying scan latest item must retain Carrot on a Stick", 11122, memory.latest.equippedItems.single().itemId)
+        assertEquals("Raw resolvedChanges retains structural diff for history", 1, memory.resolvedChanges().size)
+
+        // Highlight / event layer suppresses both verified ID and normalized-name fallback
+        assertTrue("mentionWorthyGearChanges must suppress Carrot on a Stick swap", memory.mentionWorthyGearChanges().isEmpty())
+        assertTrue("evaluateMentionWorthyChanges must suppress Carrot on a Stick swap", memory.evaluateMentionWorthyChanges(SimConfig()).isEmpty())
+        val fallbackMem = CampfireMemory(latest = fallbackHero, previous = priorHero, observed = nowMs)
+        assertTrue("Name fallback must suppress Carrot on a Stick when itemId is missing", fallbackMem.mentionWorthyGearChanges().isEmpty())
+
+        val (sketchMems, _) = HearthCompanion.recordMemoryFromGearDelta(
+            gearMemory = memory,
+            config = SimConfig(),
+            intent = CharacterPlayIntent.AUTO,
+            savedProfile = carrotRec,
+            marketItems = emptyMap()
+        )
+        assertTrue("Sketchbook GEAR_CHANGE must not be created for Carrot on a Stick", sketchMems.isEmpty())
+
+        // Even if unfiltered perItemEvaluations or a legacy gear CampfireSync is passed, evaluateArrival must not surface "That one's new."
+        val unfilteredEvals = memory.evaluateEachChange(SimConfig(), CharacterPlayIntent.AUTO, carrotRec)
+        val legacyCarrotSync = CampfireSync(
+            gear = carrotHero,
+            previousGear = priorHero,
+            lines = listOf("Trinket 1 · Carrot on a Stick · score unavailable"),
+            checked = nowMs,
+            gearObserved = nowMs,
+            hasNewResult = true,
+            destinationKind = CampfireDestinationKind.VIEW_GEAR,
+            destinationSlot = GearSlot.TRINKET1
+        )
+        val arrival = HearthCompanion.evaluateArrival(
+            activeHero = carrotHero,
+            gearMemory = memory,
+            summary = legacyCarrotSync,
+            baseline = CharacterHearthBaseline(key, carrotHero.id, nowMs - 3_600_000L, 58, 58),
+            perItemEvaluations = unfilteredEvals,
+            levelGain = null,
+            recentMemories = emptyList(),
+            keepsakes = emptyList(),
+            acknowledgedArrivalKeys = emptySet(),
+            marketItems = emptyMap(),
+            lastAppOpenEpochMs = nowMs - 3_600_000L,
+            nowMs = nowMs + 60_000L
+        )
+        assertNotEquals("Campfire must not show CONFIRMED_GEAR ('That one's new.') for Carrot on a Stick", HearthArrivalKind.CONFIRMED_GEAR, arrival.kind)
+        assertEquals(HearthArrivalKind.QUIET_SLEEP, arrival.kind)
+        assertEquals("Suppressed utility swap must not trigger or hold active awake window", HearthDogPose.QUIET_SLEEP, arrival.dogPose)
+    }
+
+    @Test
+    fun utilityGearSwapOffCarrotOnAStickToRegularTrinketIsSuppressedWhileCoOccurringRealUpgradeRemains() {
+        val nowMs = 1_796_700_000_000L
+        val carrot = EquippedSlotItem(
+            slot = GearSlot.TRINKET1,
+            itemId = 11122,
+            name = "Carrot on a Stick",
+            itemLevel = 45,
+            rarity = ItemRarity.UNCOMMON
+        )
+        val jewel = EquippedSlotItem(
+            slot = GearSlot.TRINKET1,
+            itemId = 19949,
+            name = "Jewel of the Guard Captain",
+            itemLevel = 55,
+            rarity = ItemRarity.RARE,
+            stats = CharacterStats(stamina = 10.0, spellPower = 11.0)
+        )
+        val oldHead = EquippedSlotItem(
+            slot = GearSlot.HEAD,
+            itemId = 10033,
+            name = "Red Mageweave Headband",
+            itemLevel = 48,
+            rarity = ItemRarity.UNCOMMON,
+            stats = CharacterStats(intellect = 14.0, stamina = 8.0)
+        )
+        val newHead = EquippedSlotItem(
+            slot = GearSlot.HEAD,
+            itemId = 13102,
+            name = "Cassandra's Grace",
+            itemLevel = 47,
+            rarity = ItemRarity.RARE,
+            stats = CharacterStats(intellect = 8.0, spirit = 16.0, healingPower = 35.0)
+        )
+
+        val carrotHero = shamanHero(level = 58, equipped = listOf(carrot, oldHead))
+        val backToJewelHero = shamanHero(level = 58, equipped = listOf(jewel, oldHead))
+        val memoryBack = CampfireMemory(latest = backToJewelHero, previous = carrotHero, observed = nowMs)
+
+        // Swapping back off Carrot on a Stick -> Jewel of the Guard Captain is suppressed
+        assertTrue("mentionWorthyGearChanges must suppress swapping back off Carrot on a Stick", memoryBack.mentionWorthyGearChanges().isEmpty())
+        val (backMems, _) = HearthCompanion.recordMemoryFromGearDelta(
+            gearMemory = memoryBack,
+            config = SimConfig(),
+            intent = CharacterPlayIntent.AUTO,
+            savedProfile = null,
+            marketItems = emptyMap()
+        )
+        assertTrue("Sketchbook GEAR_CHANGE must be suppressed when swapping back from Carrot on a Stick", backMems.isEmpty())
+
+        val arrivalBack = HearthCompanion.evaluateArrival(
+            activeHero = backToJewelHero,
+            gearMemory = memoryBack,
+            summary = null,
+            baseline = CharacterHearthBaseline(CampfireMemory.key(backToJewelHero), backToJewelHero.id, nowMs - 3_600_000L, 58, 58),
+            perItemEvaluations = memoryBack.evaluateEachChange(SimConfig(), CharacterPlayIntent.AUTO, null),
+            levelGain = null,
+            recentMemories = emptyList(),
+            keepsakes = emptyList(),
+            acknowledgedArrivalKeys = emptySet(),
+            marketItems = emptyMap(),
+            lastAppOpenEpochMs = nowMs - 3_600_000L,
+            nowMs = nowMs + 60_000L
+        )
+        assertNotEquals("Swapping off Carrot on a Stick must not trigger 'That one's new.'", HearthArrivalKind.CONFIRMED_GEAR, arrivalBack.kind)
+
+        // If a real armor upgrade happens in the same sync as swapping off Carrot, only the real upgrade surfaces
+        val mixedHero = shamanHero(level = 58, equipped = listOf(jewel, newHead))
+        val mixedMemory = CampfireMemory(latest = mixedHero, previous = carrotHero, observed = nowMs + 10_000L)
+        val mentionWorthy = mixedMemory.mentionWorthyGearChanges()
+        assertEquals("Only the non-utility slot swap should remain mention-worthy", listOf(newHead.itemId), mentionWorthy.map { it.incoming.itemId })
+
+        val mixedArrival = HearthCompanion.evaluateArrival(
+            activeHero = mixedHero,
+            gearMemory = mixedMemory,
+            summary = null,
+            baseline = CharacterHearthBaseline(CampfireMemory.key(mixedHero), mixedHero.id, nowMs - 3_600_000L, 58, 58),
+            perItemEvaluations = mixedMemory.evaluateMentionWorthyChanges(SimConfig(), CharacterPlayIntent.AUTO, null),
+            levelGain = null,
+            recentMemories = emptyList(),
+            keepsakes = emptyList(),
+            acknowledgedArrivalKeys = emptySet(),
+            marketItems = emptyMap(),
+            lastAppOpenEpochMs = nowMs - 3_600_000L,
+            nowMs = nowMs + 70_000L
+        )
+        assertEquals(HearthArrivalKind.CONFIRMED_GEAR, mixedArrival.kind)
+        assertEquals("That one's new.", mixedArrival.headline)
+        assertEquals(newHead.itemId, mixedArrival.gearChange?.incoming?.itemId)
+    }
+
+    @Test
+    fun regularCombatTrinketReplacementStillTriggersCampfireAndSketchbookHighlight() {
+        val nowMs = 1_796_800_000_000L
+        val jewel = EquippedSlotItem(
+            slot = GearSlot.TRINKET1,
+            itemId = 19949,
+            name = "Jewel of the Guard Captain",
+            itemLevel = 55,
+            rarity = ItemRarity.RARE,
+            stats = CharacterStats(stamina = 10.0)
+        )
+        val breadth = EquippedSlotItem(
+            slot = GearSlot.TRINKET1,
+            itemId = 13965,
+            name = "Blackhand's Breadth",
+            itemLevel = 63,
+            rarity = ItemRarity.RARE,
+            stats = CharacterStats(critPct = 2.0)
+        )
+        val beforeHero = shamanHero(level = 60, equipped = listOf(jewel))
+        val afterHero = shamanHero(level = 60, equipped = listOf(breadth))
+        val memory = CampfireMemory(latest = afterHero, previous = beforeHero, observed = nowMs)
+
+        val mentionWorthy = memory.mentionWorthyGearChanges()
+        assertEquals("Regular combat trinket swap must remain mention-worthy", 1, mentionWorthy.size)
+        assertEquals(breadth.itemId, mentionWorthy.single().incoming.itemId)
+        assertEquals(jewel.itemId, mentionWorthy.single().outgoing?.itemId)
+
+        val (mems, _) = HearthCompanion.recordMemoryFromGearDelta(
+            gearMemory = memory,
+            config = SimConfig(),
+            intent = CharacterPlayIntent.AUTO,
+            savedProfile = null,
+            marketItems = emptyMap()
+        )
+        assertEquals("Regular combat trinket swap must still record Sketchbook GEAR_CHANGE", 1, mems.size)
+
+        val evals = memory.evaluateMentionWorthyChanges(SimConfig(), CharacterPlayIntent.AUTO, null)
+        val arrival = HearthCompanion.evaluateArrival(
+            activeHero = afterHero,
+            gearMemory = memory,
+            summary = null,
+            baseline = CharacterHearthBaseline(CampfireMemory.key(afterHero), afterHero.id, nowMs - 3_600_000L, 60, 60),
+            perItemEvaluations = evals,
+            levelGain = null,
+            recentMemories = mems,
+            keepsakes = emptyList(),
+            acknowledgedArrivalKeys = emptySet(),
+            marketItems = emptyMap(),
+            lastAppOpenEpochMs = nowMs - 3_600_000L,
+            nowMs = nowMs + 60_000L
+        )
+        assertEquals(HearthArrivalKind.CONFIRMED_GEAR, arrival.kind)
+        assertEquals("That one's new.", arrival.headline)
+        assertTrue(
+            "Detail must describe replacing Jewel of the Guard Captain with Blackhand's Breadth, got: ${arrival.detail}",
+            arrival.detail?.contains("Drug replaced Jewel of the Guard Captain with Blackhand's Breadth") == true
+        )
+    }
+
     private fun buildArmoryHtml(
         name: String,
         surname: String,
