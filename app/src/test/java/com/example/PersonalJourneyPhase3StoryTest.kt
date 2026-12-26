@@ -320,8 +320,8 @@ class PersonalJourneyPhase3StoryTest {
         val drugKey = CampfireMemory.key(drug58)
         val whirlwindAxe = EquippedSlotItem(GearSlot.MAIN_HAND, 6975, "Whirlwind Axe", 40, ItemRarity.RARE, stats = CharacterStats(strength = 15.0))
         val iceBarbedSpear = EquippedSlotItem(GearSlot.MAIN_HAND, 19106, "Ice Barbed Spear", 58, ItemRarity.RARE, stats = CharacterStats(strength = 13.0, agility = 21.0))
-        val oldRing = EquippedSlotItem(GearSlot.RING_1, 11815, "Plain Silver Ring", 52, ItemRarity.UNCOMMON)
-        val newRing = EquippedSlotItem(GearSlot.RING_1, 17713, "Blackstone Ring", 54, ItemRarity.RARE)
+        val oldRing = EquippedSlotItem(GearSlot.FINGER1, 11815, "Plain Silver Ring", 52, ItemRarity.UNCOMMON)
+        val newRing = EquippedSlotItem(GearSlot.FINGER1, 17713, "Blackstone Ring", 54, ItemRarity.RARE)
 
         val baselines58 = mapOf(
             drugKey to CharacterHearthBaseline(drugKey, drug58.id, anchorMs - 40L * dayMs, 42, 58)
@@ -333,7 +333,7 @@ class PersonalJourneyPhase3StoryTest {
             SketchbookMemoryRecord("drug_lv50", drug58.id, drugKey, drug58.name, drug58.wowClass, anchorMs - 25L * dayMs, SketchbookMemoryKind.LEVEL_UP, "Reached 50", "Level 49 → 50", oldLevel = 49, newLevel = 50, isMilestoneCrossing = true),
             SketchbookMemoryRecord("drug_lv55", drug58.id, drugKey, drug58.name, drug58.wowClass, anchorMs - 14L * dayMs, SketchbookMemoryKind.LEVEL_UP, "Reached 55", "Level 54 → 55", oldLevel = 54, newLevel = 55, isMilestoneCrossing = true),
             // Isolated single-snapshot ring swap (must NOT be called long-serving)
-            gearMemory("drug_ring_iso", drug58, anchorMs - 10L * dayMs, GearSlot.RING_1, newRing, oldRing, roleLabel = "Enhancement", deltaPoints = 7.0),
+            gearMemory("drug_ring_iso", drug58, anchorMs - 10L * dayMs, GearSlot.FINGER1, newRing, oldRing, roleLabel = "Enhancement", deltaPoints = 7.0),
             // Retiring long-serving Whirlwind Axe after 35 days & 6+ levels
             gearMemory("drug_retire_ww", drug58, anchorMs - 3L * dayMs, GearSlot.MAIN_HAND, iceBarbedSpear, whirlwindAxe, roleLabel = "Enhancement", deltaPoints = 18.5)
         )
@@ -362,7 +362,12 @@ class PersonalJourneyPhase3StoryTest {
         val drug60 = heroDrug(level = 60)
         val mcChain = AttuneChainDefinition("1", "Molten Core", 55, null, "test", emptyList())
         val onyChain = AttuneChainDefinition("2", "Onyxia's Lair", 55, null, "test", emptyList())
-        val attunePackage = AttuneDefinitionPackage("16001-52", listOf("11505"), mcChain, listOf(mcChain, onyChain))
+        val attunePackage = AttuneDefinitionPackage(
+            addonVersion = "16001-52",
+            interfaceVersions = listOf("11505"),
+            chain = mcChain,
+            chains = listOf(mcChain, onyChain)
+        )
         val attuneSnapshot = AttuneSnapshot(
             addonVersion = "16001-52",
             toons = listOf(
