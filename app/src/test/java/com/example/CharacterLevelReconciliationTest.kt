@@ -24,7 +24,7 @@ import org.robolectric.annotation.Config
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34], qualifiers = "w360dp-h780dp-xxhdpi")
+@Config(qualifiers = "w360dp-h780dp-xxhdpi")
 class CharacterLevelReconciliationTest {
 
     private val guildSlug = "dahna-and-friends"

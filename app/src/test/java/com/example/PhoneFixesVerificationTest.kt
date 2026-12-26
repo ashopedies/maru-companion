@@ -61,7 +61,7 @@ import org.robolectric.annotation.Config
 import java.io.File
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34], qualifiers = "w412dp-h915dp-xxhdpi")
+@Config(qualifiers = "w412dp-h915dp-xxhdpi")
 class PhoneFixesVerificationTest {
 
     @get:Rule

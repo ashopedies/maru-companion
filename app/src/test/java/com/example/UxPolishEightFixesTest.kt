@@ -91,7 +91,7 @@ import kotlin.math.max
 import kotlin.math.min
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34], qualifiers = "w360dp-h780dp-xhdpi")
+@Config(qualifiers = "w360dp-h780dp-xhdpi")
 class UxPolishEightFixesTest {
 
     @get:Rule

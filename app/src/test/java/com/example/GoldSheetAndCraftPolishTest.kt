@@ -78,7 +78,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34], qualifiers = "w320dp-h900dp-xxhdpi")
+@Config(qualifiers = "w320dp-h900dp-xxhdpi")
 class GoldSheetAndCraftPolishTest {
 
     @get:Rule

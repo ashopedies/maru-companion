@@ -128,7 +128,8 @@ android {
       isIncludeAndroidResources = true
       all {
         it.maxHeapSize = "2g"
-        it.maxParallelForks = 1
+        // Scale forks to half available CPUs (capped at 2) so 2g test JVMs + Gradle daemon stay safely within CI RAM.
+        it.maxParallelForks = (Runtime.getRuntime().availableProcessors() / 2).coerceIn(1, 2)
         it.systemProperty(
           "captureRenders",
           providers.gradleProperty("captureRenders").getOrElse("false")

@@ -98,7 +98,7 @@ import java.util.UUID
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-@Config(sdk = [34], qualifiers = "w360dp-h780dp-xhdpi")
+@Config(qualifiers = "w360dp-h780dp-xhdpi")
 class GuildChroniclePhase4ATest {
 
     @get:Rule

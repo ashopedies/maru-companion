@@ -108,7 +108,7 @@ import java.util.Calendar
 import java.util.TimeZone
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34], qualifiers = "w360dp-h780dp-xxhdpi")
+@Config(qualifiers = "w360dp-h780dp-xxhdpi")
 class MaruVisualPolishTest {
 
     @get:Rule

@@ -50,7 +50,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34], qualifiers = "w360dp-h780dp-xhdpi")
+@Config(qualifiers = "w360dp-h780dp-xhdpi")
 class PersonalJourneySummaryTest {
 
     @get:Rule
