@@ -643,8 +643,8 @@ class MaruRemembersTest {
             kind = SketchbookMemoryKind.GEAR_CHANGE,
             headline = "Drug equipped Pauldrons of Elements",
             caption = "Replaced old shoulders",
-            incomingItem = EquippedSlotItem(GearSlot.SHOULDER, 16669, "Pauldrons of Elements", 60, ItemRarity.RARE, stats = CharacterStats(intellect = 10.0)),
-            outgoingItem = EquippedSlotItem(GearSlot.SHOULDER, 12002, "Old Mantle", 45, ItemRarity.UNCOMMON, stats = CharacterStats(intellect = 3.0)),
+            incomingItem = EquippedSlotItem(GearSlot.SHOULDERS, 16669, "Pauldrons of Elements", 60, ItemRarity.RARE, stats = CharacterStats(intellect = 10.0)),
+            outgoingItem = EquippedSlotItem(GearSlot.SHOULDERS, 12002, "Old Mantle", 45, ItemRarity.UNCOMMON, stats = CharacterStats(intellect = 3.0)),
             scoreDeltaPoints = 4.0
         )
         val alch300 = SketchbookMemoryRecord(
