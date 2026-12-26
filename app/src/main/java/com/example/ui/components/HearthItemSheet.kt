@@ -932,7 +932,7 @@ fun MaruItemDetailSheetContent(
     }
     val isMaterialSheet = data.baseItem.slot == null &&
         data.equippedInstance == null &&
-        data.recipeContext != null
+        data.swapComparison == null
 
     Column(
         modifier = modifier
