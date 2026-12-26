@@ -881,11 +881,17 @@ object MaruRemembersEngine {
         val spacedEvents = memory.recentEventKeys.takeLast(MEMORY_EVENT_COOLDOWN_WINDOW).toSet()
         val lastEvent = memory.recentEventKeys.lastOrNull()
 
+        fun eventKeysFor(cand: MemoryCandidate): Sequence<String> = sequence {
+            cand.eventKey?.takeIf { it.isNotBlank() }?.let { yield(it) }
+            cand.linkedMemoryId?.takeIf { it.isNotBlank() }?.let { yield("mem:$it") }
+            cand.linkedKeepsakeId?.takeIf { it.isNotBlank() }?.let { yield("ks:$it") }
+        }
+
         fun eventAllowed(cand: MemoryCandidate, blocked: Set<String>): Boolean =
-            cand.eventKey == null || cand.eventKey !in blocked
+            eventKeysFor(cand).none { it in blocked }
 
         fun eventNotLast(cand: MemoryCandidate): Boolean =
-            cand.eventKey == null || cand.eventKey != lastEvent
+            lastEvent == null || eventKeysFor(cand).none { it == lastEvent }
 
         // Tier 1: Unseen line, idea outside cooldown window, AND underlying event outside cooldown window
         val tier1 = candidates.filter {
