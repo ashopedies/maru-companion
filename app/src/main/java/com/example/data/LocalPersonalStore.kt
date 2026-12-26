@@ -46,6 +46,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.Locale
 
 data class CloudBackupMetadata(
     val lastBackupEpochMs: Long? = null,
@@ -309,7 +310,8 @@ interface PersonalStore {
     ) {}
     fun mergeTransferPersonalState(
         incoming: PersonalLocalState,
-        presence: TransferPersonalPresence = TransferPersonalPresence()
+        presence: TransferPersonalPresence = TransferPersonalPresence(),
+        nowMs: Long = 0L
     ) {}
     fun updateCloudBackupMetadata(transform: (CloudBackupMetadata) -> CloudBackupMetadata)
     fun saveLinkedLuaFiles(files: List<LinkedLuaFile>) {}
@@ -729,9 +731,10 @@ class InMemoryPersonalStore(
 
     override fun mergeTransferPersonalState(
         incoming: PersonalLocalState,
-        presence: TransferPersonalPresence
+        presence: TransferPersonalPresence,
+        nowMs: Long
     ) {
-        _state.value = mergePersonalStateIdempotent(_state.value, incoming, presence)
+        _state.value = mergePersonalStateIdempotent(_state.value, incoming, presence, referenceNowMs = nowMs)
     }
 
     override fun updateCloudBackupMetadata(transform: (CloudBackupMetadata) -> CloudBackupMetadata) {
@@ -1285,9 +1288,10 @@ class SharedPreferencesPersonalStore(
 
     override fun mergeTransferPersonalState(
         incoming: PersonalLocalState,
-        presence: TransferPersonalPresence
+        presence: TransferPersonalPresence,
+        nowMs: Long
     ) {
-        val merged = mergePersonalStateIdempotent(_state.value, incoming, presence)
+        val merged = mergePersonalStateIdempotent(_state.value, incoming, presence, referenceNowMs = nowMs)
         _state.value = merged
         persistFullState(merged)
     }
@@ -2710,7 +2714,8 @@ internal fun upsertLinkedLuaFilesList(
 internal fun mergePersonalStateIdempotent(
     current: PersonalLocalState,
     incoming: PersonalLocalState,
-    presence: TransferPersonalPresence = TransferPersonalPresence()
+    presence: TransferPersonalPresence = TransferPersonalPresence(),
+    referenceNowMs: Long = 0L
 ): PersonalLocalState {
     // Roster order: incoming order takes precedence when present, preserving any extra local IDs after it
     val mergedOrder = (incoming.characterOrder + current.characterOrder)
@@ -2916,7 +2921,11 @@ internal fun mergePersonalStateIdempotent(
         if (cur == null || inc.syncedAtMs > cur.syncedAtMs) mergedSyndicator[key] = inc
     }
     val mergedJournalator = newerBy(current.journalatorStatsSnapshot, incoming.journalatorStatsSnapshot) { it.syncedAtMs }
-    val mergedAttuneSnapshot = newerBy(current.attuneSnapshot, incoming.attuneSnapshot) { it.syncedAtMs }
+    val mergedAttuneSnapshot = mergeAttuneSnapshotsIdempotent(
+        current = current.attuneSnapshot,
+        incoming = incoming.attuneSnapshot,
+        referenceNowMs = referenceNowMs
+    )
     val mergedAttunePackage = newerBy(current.attunePackage, incoming.attunePackage) { it.importedAtMs }
     val mergedPoisePackage = newerBy(current.poisePackage, incoming.poisePackage) { it.importedAtMs }
     val mergedRelinkHints = (current.linkedLuaRelinkHints + incoming.linkedLuaRelinkHints)
@@ -3074,6 +3083,202 @@ private fun <T> newerBy(current: T?, incoming: T?, stamp: (T) -> Long): T? = whe
     current == null -> incoming
     stamp(incoming) > stamp(current) -> incoming
     else -> current
+}
+
+private enum class AttuneSurveyReliability {
+    RELIABLE,
+    FUTURE_UNRELIABLE,
+    MISSING_OR_INVALID
+}
+
+private fun attuneFutureSkewLimitMs(referenceNowMs: Long): Long =
+    if (referenceNowMs <= Long.MAX_VALUE - AttuneCampfirePlanner.MAX_FUTURE_SURVEY_SKEW_MS) {
+        referenceNowMs + AttuneCampfirePlanner.MAX_FUTURE_SURVEY_SKEW_MS
+    } else {
+        Long.MAX_VALUE
+    }
+
+private fun classifyAttuneSurveyTimestamp(
+    surveyEpochSec: Long,
+    referenceNowMs: Long
+): AttuneSurveyReliability {
+    if (surveyEpochSec <= 0L) return AttuneSurveyReliability.MISSING_OR_INVALID
+    val surveyMs = try {
+        Math.multiplyExact(surveyEpochSec, 1000L)
+    } catch (_: ArithmeticException) {
+        return AttuneSurveyReliability.MISSING_OR_INVALID
+    }
+    if (referenceNowMs > 0L && surveyMs > attuneFutureSkewLimitMs(referenceNowMs)) {
+        return AttuneSurveyReliability.FUTURE_UNRELIABLE
+    }
+    return AttuneSurveyReliability.RELIABLE
+}
+
+private fun isReliableAttuneSnapshotSyncMs(syncedAtMs: Long, referenceNowMs: Long): Boolean {
+    if (syncedAtMs <= 0L) return false
+    if (referenceNowMs > 0L && syncedAtMs > attuneFutureSkewLimitMs(referenceNowMs)) {
+        return false
+    }
+    return true
+}
+
+private fun attuneBaseName(record: AttuneToonRecord): String {
+    val fromName = SavedVariablesIdentity.normalizeCharacterName(
+        SavedVariablesIdentity.splitCharacterRealmKey(record.name).first
+    )
+    if (fromName.isNotEmpty()) return fromName
+    val fromKey = SavedVariablesIdentity.normalizeCharacterName(
+        SavedVariablesIdentity.splitCharacterRealmKey(record.tableKey).first
+    )
+    if (fromKey.isNotEmpty()) return fromKey
+    return SavedVariablesIdentity.normalizeCharacterName(record.tableKey)
+}
+
+private fun attuneRealmNorm(record: AttuneToonRecord): String {
+    val explicit = SavedVariablesIdentity.normalizeRealmKey(record.realm)
+    if (explicit.isNotEmpty()) return explicit
+    val fromKey = SavedVariablesIdentity.splitCharacterRealmKey(record.tableKey).second
+    val keyRealm = SavedVariablesIdentity.normalizeRealmKey(fromKey)
+    if (keyRealm.isNotEmpty()) return keyRealm
+    val fromName = SavedVariablesIdentity.splitCharacterRealmKey(record.name).second
+    return SavedVariablesIdentity.normalizeRealmKey(fromName)
+}
+
+private fun attuneClassToken(record: AttuneToonRecord): String? =
+    record.wowClass?.name ?: SavedVariablesIdentity.normalizeClassToken(record.rawClass)
+
+private fun attuneFactionToken(record: AttuneToonRecord): String? =
+    record.faction?.name ?: record.rawFaction?.trim()?.uppercase(Locale.ROOT)?.takeIf { it.isNotEmpty() }
+
+private fun attuneRecordsCompatible(a: AttuneToonRecord, b: AttuneToonRecord): Boolean {
+    val nameA = attuneBaseName(a)
+    val nameB = attuneBaseName(b)
+    if (nameA.isEmpty() || nameA != nameB) return false
+    // Never conflate owned characters (1), surveyed guildmates (0), and unknown ownership (null).
+    if (a.ownerRaw != b.ownerRaw) return false
+    val realmA = attuneRealmNorm(a)
+    val realmB = attuneRealmNorm(b)
+    if (realmA.isNotEmpty() && realmB.isNotEmpty() && realmA != realmB) return false
+    if (a.region != null && b.region != null && a.region != b.region) return false
+    val classA = attuneClassToken(a)
+    val classB = attuneClassToken(b)
+    if (classA != null && classB != null && classA != classB) return false
+    val factionA = attuneFactionToken(a)
+    val factionB = attuneFactionToken(b)
+    if (factionA != null && factionB != null && factionA != factionB) return false
+    return true
+}
+
+private fun pickPreferredAttuneRecord(
+    current: AttuneToonRecord,
+    incoming: AttuneToonRecord,
+    referenceNowMs: Long
+): AttuneToonRecord {
+    val curRel = classifyAttuneSurveyTimestamp(current.surveyEpochSec, referenceNowMs)
+    val incRel = classifyAttuneSurveyTimestamp(incoming.surveyEpochSec, referenceNowMs)
+    return when {
+        incRel == AttuneSurveyReliability.RELIABLE && curRel != AttuneSurveyReliability.RELIABLE -> incoming
+        curRel == AttuneSurveyReliability.RELIABLE && incRel != AttuneSurveyReliability.RELIABLE -> current
+        incRel == AttuneSurveyReliability.RELIABLE && curRel == AttuneSurveyReliability.RELIABLE ->
+            if (incoming.surveyEpochSec > current.surveyEpochSec) incoming else current
+        else -> current
+    }
+}
+
+/**
+ * Character-level, strictly idempotent merge for [AttuneSnapshot].
+ *
+ * - Preserves characters present in only one snapshot.
+ * - For uniquely matched compatible characters (same normalized name, ownership flag, and
+ *   non-conflicting realm/region/class/faction), selects the whole winning record using its
+ *   reliable `surveyEpochSec` rather than the file's `syncedAtMs` and never unions step lists.
+ * - Leaves ambiguous or conflicting same-name entries separate without overwriting either side.
+ */
+internal fun mergeAttuneSnapshotsIdempotent(
+    current: AttuneSnapshot?,
+    incoming: AttuneSnapshot?,
+    referenceNowMs: Long = 0L
+): AttuneSnapshot? {
+    if (incoming == null) return current
+    if (current == null) return incoming
+    if (incoming.toons.isEmpty()) {
+        return if (current.toons.isNotEmpty()) {
+            current
+        } else {
+            val preferInc = shouldPreferIncomingAttuneMeta(current, incoming, referenceNowMs)
+            AttuneSnapshot(
+                addonVersion = if (preferInc) {
+                    incoming.addonVersion?.takeIf { it.isNotBlank() } ?: current.addonVersion
+                } else {
+                    current.addonVersion?.takeIf { it.isNotBlank() } ?: incoming.addonVersion
+                },
+                websiteUrl = if (preferInc) {
+                    incoming.websiteUrl?.takeIf { it.isNotBlank() } ?: current.websiteUrl
+                } else {
+                    current.websiteUrl?.takeIf { it.isNotBlank() } ?: incoming.websiteUrl
+                },
+                toons = emptyList(),
+                syncedAtMs = if (preferInc) incoming.syncedAtMs else current.syncedAtMs
+            )
+        }
+    }
+
+    val resultToons = current.toons.toMutableList()
+    val uniqueIncoming = incoming.toons.distinct()
+
+    // Count how many distinct incoming records are compatible with each original local index
+    // so multiple compatible incoming entries for one local character are treated as ambiguous.
+    val incomingMatchesPerCurrent = IntArray(current.toons.size)
+    val currentMatchesByIncoming = uniqueIncoming.map { inc ->
+        val matches = current.toons.indices.filter { idx -> attuneRecordsCompatible(current.toons[idx], inc) }
+        matches.forEach { idx -> incomingMatchesPerCurrent[idx]++ }
+        matches
+    }
+
+    uniqueIncoming.forEachIndexed { incIdx, inc ->
+        // Exact duplicate already present — skip for strict idempotency (even among ambiguous entries).
+        if (resultToons.any { it == inc }) return@forEachIndexed
+        val matches = currentMatchesByIncoming[incIdx]
+        if (matches.size == 1) {
+            val curIdx = matches[0]
+            if (incomingMatchesPerCurrent[curIdx] == 1) {
+                resultToons[curIdx] = pickPreferredAttuneRecord(current.toons[curIdx], inc, referenceNowMs)
+                return@forEachIndexed
+            }
+        }
+        resultToons.add(inc)
+    }
+
+    val preferInc = shouldPreferIncomingAttuneMeta(current, incoming, referenceNowMs)
+    return AttuneSnapshot(
+        addonVersion = if (preferInc) {
+            incoming.addonVersion?.takeIf { it.isNotBlank() } ?: current.addonVersion
+        } else {
+            current.addonVersion?.takeIf { it.isNotBlank() } ?: incoming.addonVersion
+        },
+        websiteUrl = if (preferInc) {
+            incoming.websiteUrl?.takeIf { it.isNotBlank() } ?: current.websiteUrl
+        } else {
+            current.websiteUrl?.takeIf { it.isNotBlank() } ?: incoming.websiteUrl
+        },
+        toons = resultToons,
+        syncedAtMs = if (preferInc) incoming.syncedAtMs else current.syncedAtMs
+    )
+}
+
+private fun shouldPreferIncomingAttuneMeta(
+    current: AttuneSnapshot,
+    incoming: AttuneSnapshot,
+    referenceNowMs: Long
+): Boolean {
+    val curReliable = isReliableAttuneSnapshotSyncMs(current.syncedAtMs, referenceNowMs)
+    val incReliable = isReliableAttuneSnapshotSyncMs(incoming.syncedAtMs, referenceNowMs)
+    return when {
+        incReliable && !curReliable -> true
+        !incReliable && curReliable -> false
+        incReliable && curReliable -> incoming.syncedAtMs > current.syncedAtMs
+        else -> false
+    }
 }
 
 /**

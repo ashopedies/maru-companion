@@ -285,7 +285,11 @@ internal class BackupTransferController(
                 bundle.personalState,
                 workspaceResult.remappedCharacterIds
             )
-            personalStore.mergeTransferPersonalState(remappedPersonal, bundle.personalPresence)
+            personalStore.mergeTransferPersonalState(
+                remappedPersonal,
+                bundle.personalPresence,
+                nowMs = clockMillis()
+            )
             val afterPersonal = personalStore.state.value
 
             val preferredActiveRaw = bundle.preferences?.activeCharacterId?.takeIf { it.isNotBlank() }

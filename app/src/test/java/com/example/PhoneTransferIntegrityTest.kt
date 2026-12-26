@@ -14,6 +14,7 @@ import com.example.data.AttuneCampfireEvaluation
 import com.example.data.AttuneCampfirePlanner
 import com.example.data.AttuneChainDefinition
 import com.example.data.AttuneDefinitionPackage
+import com.example.data.AttunePrerequisiteMode
 import com.example.data.AttuneSkipReasonBucket
 import com.example.data.AttuneSnapshot
 import com.example.data.AttuneStepDefinition
@@ -44,7 +45,10 @@ import com.example.data.JournalatorStatsSnapshot
 import com.example.data.LinkedLuaFile
 import com.example.data.MaruTransferBundle
 import com.example.data.MaterialVerdictObservation
+import com.example.data.PersonalLocalState
 import com.example.data.PhoneTransferCodec
+import com.example.data.mergeAttuneSnapshotsIdempotent
+import com.example.data.mergePersonalStateIdempotent
 import com.example.data.SaddlebagAndNewsClient
 import com.example.data.SavedArmoryProfileRecord
 import com.example.data.SavedVariablesFormat
@@ -1746,5 +1750,517 @@ class PhoneTransferIntegrityTest {
         assertTrue("Decode of realistic v3 backup must succeed", PhoneTransferCodec.decodeBundle(v3Json).isSuccess)
 
         db.close()
+    }
+
+    private fun attuneToon(
+        name: String,
+        wowClass: WowClass = WowClass.SHAMAN,
+        faction: WowFaction = WowFaction.HORDE,
+        realm: String? = "EU-Normal",
+        region: WowRegion? = WowRegion.EU,
+        tableKey: String = if (realm != null) "$name-$realm" else name,
+        ownerRaw: Int? = 1,
+        level: Int = 57,
+        surveyEpochSec: Long,
+        doneSteps: Set<String> = emptySet(),
+        nextSteps: Set<String> = emptySet(),
+        skippedChains: Set<String> = emptySet(),
+        attunedPercentages: Map<String, Int> = emptyMap(),
+        addonVersion: String = "16001-52"
+    ): AttuneToonRecord = AttuneToonRecord(
+        tableKey = tableKey,
+        name = name,
+        guild = "People Centered Violence",
+        wowClass = wowClass,
+        rawClass = wowClass.name,
+        level = level,
+        faction = faction,
+        rawFaction = if (faction == WowFaction.HORDE) "Horde" else "Alliance",
+        race = if (wowClass == WowClass.PRIEST) "Undead" else "Tauren",
+        realm = realm,
+        region = region,
+        ownerRaw = ownerRaw,
+        surveyEpochSec = surveyEpochSec,
+        addonVersion = addonVersion,
+        attunedPercentages = attunedPercentages,
+        doneSteps = doneSteps,
+        nextSteps = nextSteps,
+        skippedChains = skippedChains
+    )
+
+    @Test
+    fun attuneMerge_twoLocalPlusOneNewerIncoming_preservesOtherCharacterAndUpdatesMatch() {
+        val nowMs = 1_776_300_000_000L
+        val t1Sec = (nowMs - TimeUnit.HOURS.toMillis(6)) / 1000L
+        val t2Sec = (nowMs - TimeUnit.HOURS.toMillis(2)) / 1000L
+
+        val localDrug = attuneToon(
+            name = "Drug Freeyth",
+            wowClass = WowClass.SHAMAN,
+            surveyEpochSec = t1Sec,
+            doneSteps = setOf("60-5"),
+            nextSteps = setOf("60-10"),
+            attunedPercentages = mapOf("60" to 25)
+        )
+        val localWita = attuneToon(
+            name = "Wita",
+            wowClass = WowClass.PRIEST,
+            level = 24,
+            surveyEpochSec = t1Sec,
+            doneSteps = setOf("10-1", "10-2"),
+            nextSteps = setOf("10-3"),
+            skippedChains = setOf("99"),
+            attunedPercentages = mapOf("10" to 40)
+        )
+        val incomingDrug = attuneToon(
+            name = "Drug Freeyth",
+            wowClass = WowClass.SHAMAN,
+            surveyEpochSec = t2Sec,
+            doneSteps = setOf("60-5", "60-10"),
+            nextSteps = setOf("60-40"),
+            attunedPercentages = mapOf("60" to 60)
+        )
+
+        val current = PersonalLocalState(
+            attuneSnapshot = AttuneSnapshot(
+                addonVersion = "16001-51",
+                websiteUrl = "https://example.com/attune",
+                toons = listOf(localDrug, localWita),
+                syncedAtMs = t1Sec * 1000L
+            )
+        )
+        val incoming = PersonalLocalState(
+            attuneSnapshot = AttuneSnapshot(
+                addonVersion = "16001-52",
+                websiteUrl = "https://example.com/attune",
+                toons = listOf(incomingDrug),
+                syncedAtMs = t2Sec * 1000L
+            )
+        )
+
+        val merged = mergePersonalStateIdempotent(current, incoming, referenceNowMs = nowMs)
+        val snap = merged.attuneSnapshot!!
+        assertEquals(2, snap.toons.size)
+        assertEquals(incomingDrug, snap.toons.first { it.name == "Drug Freeyth" })
+        assertEquals(localWita, snap.toons.first { it.name == "Wita" })
+        assertEquals("16001-52", snap.addonVersion)
+        assertEquals(t2Sec * 1000L, snap.syncedAtMs)
+
+        // Repeated merge is strictly idempotent
+        val mergedTwice = mergePersonalStateIdempotent(merged, incoming, referenceNowMs = nowMs)
+        assertEquals(snap, mergedTwice.attuneSnapshot)
+    }
+
+    @Test
+    fun attuneMerge_oneLocalPlusTwoIncoming_keepsBothCharacters() {
+        val nowMs = 1_776_300_000_000L
+        val t1Sec = (nowMs - TimeUnit.HOURS.toMillis(5)) / 1000L
+        val t2Sec = (nowMs - TimeUnit.HOURS.toMillis(1)) / 1000L
+
+        val localDrug = attuneToon(
+            name = "Drug Freeyth",
+            wowClass = WowClass.SHAMAN,
+            surveyEpochSec = t1Sec,
+            doneSteps = setOf("60-5"),
+            attunedPercentages = mapOf("60" to 25)
+        )
+        val incDrug = attuneToon(
+            name = "Drug Freeyth",
+            wowClass = WowClass.SHAMAN,
+            surveyEpochSec = t2Sec,
+            doneSteps = setOf("60-5", "60-10"),
+            attunedPercentages = mapOf("60" to 50)
+        )
+        val incWita = attuneToon(
+            name = "Wita",
+            wowClass = WowClass.PRIEST,
+            level = 20,
+            surveyEpochSec = t2Sec,
+            doneSteps = setOf("10-1"),
+            attunedPercentages = mapOf("10" to 20)
+        )
+
+        val merged = mergeAttuneSnapshotsIdempotent(
+            current = AttuneSnapshot("16001-52", null, listOf(localDrug), t1Sec * 1000L),
+            incoming = AttuneSnapshot("16001-52", null, listOf(incDrug, incWita), t2Sec * 1000L),
+            referenceNowMs = nowMs
+        )!!
+        assertEquals(2, merged.toons.size)
+        assertEquals(incDrug, merged.toons.first { it.name == "Drug Freeyth" })
+        assertEquals(incWita, merged.toons.first { it.name == "Wita" })
+    }
+
+    @Test
+    fun attuneMerge_olderCharacterSurveyInsideNewerSnapshot_doesNotOverwriteNewerLocalSurvey() {
+        val nowMs = 1_776_300_000_000L
+        val olderSurveySec = (nowMs - TimeUnit.HOURS.toMillis(8)) / 1000L
+        val newerSurveySec = (nowMs - TimeUnit.HOURS.toMillis(2)) / 1000L
+        val olderSnapshotMs = nowMs - TimeUnit.HOURS.toMillis(2)
+        val newerSnapshotMs = nowMs - TimeUnit.MINUTES.toMillis(15)
+
+        val localNewerDrug = attuneToon(
+            name = "Drug Freeyth",
+            surveyEpochSec = newerSurveySec,
+            doneSteps = setOf("60-5", "60-10", "60-40"),
+            attunedPercentages = mapOf("60" to 100)
+        )
+        val incomingOlderDrug = attuneToon(
+            name = "Drug Freeyth",
+            surveyEpochSec = olderSurveySec,
+            doneSteps = setOf("60-5"),
+            attunedPercentages = mapOf("60" to 25)
+        )
+
+        val merged = mergeAttuneSnapshotsIdempotent(
+            current = AttuneSnapshot("16001-52", null, listOf(localNewerDrug), olderSnapshotMs),
+            incoming = AttuneSnapshot("16001-52", null, listOf(incomingOlderDrug), newerSnapshotMs),
+            referenceNowMs = nowMs
+        )!!
+        assertEquals(1, merged.toons.size)
+        assertEquals(localNewerDrug, merged.toons.single())
+        assertEquals(newerSurveySec, merged.toons.single().surveyEpochSec)
+        assertEquals(newerSnapshotMs, merged.syncedAtMs)
+    }
+
+    @Test
+    fun attuneMerge_conflictingIdentitiesAndOwnershipFlags_staySeparate() {
+        val nowMs = 1_776_300_000_000L
+        val t1Sec = (nowMs - TimeUnit.HOURS.toMillis(4)) / 1000L
+        val t2Sec = (nowMs - TimeUnit.HOURS.toMillis(1)) / 1000L
+
+        val ownedShamanEu = attuneToon(
+            name = "Drug Freeyth",
+            wowClass = WowClass.SHAMAN,
+            faction = WowFaction.HORDE,
+            realm = "EU-Normal",
+            region = WowRegion.EU,
+            ownerRaw = 1,
+            surveyEpochSec = t1Sec,
+            doneSteps = setOf("a")
+        )
+        val guildmateSameName = ownedShamanEu.copy(ownerRaw = 0, surveyEpochSec = t2Sec, doneSteps = setOf("g"))
+        val unknownOwnerSameName = ownedShamanEu.copy(ownerRaw = null, surveyEpochSec = t2Sec, doneSteps = setOf("u"))
+        val priestSameName = ownedShamanEu.copy(wowClass = WowClass.PRIEST, surveyEpochSec = t2Sec, doneSteps = setOf("p"))
+        val usSameName = ownedShamanEu.copy(
+            tableKey = "Drug Freeyth-US-Normal",
+            realm = "US-Normal",
+            region = WowRegion.US,
+            surveyEpochSec = t2Sec,
+            doneSteps = setOf("us")
+        )
+        val allianceSameName = ownedShamanEu.copy(
+            faction = WowFaction.ALLIANCE,
+            rawFaction = "Alliance",
+            surveyEpochSec = t2Sec,
+            doneSteps = setOf("al")
+        )
+
+        val current = AttuneSnapshot("16001-52", null, listOf(ownedShamanEu), t1Sec * 1000L)
+        val incoming = AttuneSnapshot(
+            "16001-52",
+            null,
+            listOf(guildmateSameName, unknownOwnerSameName, priestSameName, usSameName, allianceSameName),
+            t2Sec * 1000L
+        )
+
+        val merged = mergeAttuneSnapshotsIdempotent(current, incoming, referenceNowMs = nowMs)!!
+        assertEquals(6, merged.toons.size)
+        assertTrue(merged.toons.contains(ownedShamanEu))
+        assertTrue(merged.toons.contains(guildmateSameName))
+        assertTrue(merged.toons.contains(unknownOwnerSameName))
+        assertTrue(merged.toons.contains(priestSameName))
+        assertTrue(merged.toons.contains(usSameName))
+        assertTrue(merged.toons.contains(allianceSameName))
+
+        // Re-importing the exact same snapshot does not duplicate any entry
+        val mergedTwice = mergeAttuneSnapshotsIdempotent(merged, incoming, referenceNowMs = nowMs)!!
+        assertEquals(merged, mergedTwice)
+    }
+
+    @Test
+    fun attuneMerge_ambiguousCompatibleEntries_areNotOverwrittenAndStayIdempotent() {
+        val nowMs = 1_776_300_000_000L
+        val t1Sec = (nowMs - TimeUnit.HOURS.toMillis(3)) / 1000L
+        val t2Sec = (nowMs - TimeUnit.HOURS.toMillis(1)) / 1000L
+
+        val eu = attuneToon(name = "Drug Freeyth", realm = "EU-Normal", region = WowRegion.EU, surveyEpochSec = t1Sec, doneSteps = setOf("eu"))
+        val us = attuneToon(name = "Drug Freeyth", realm = "US-Normal", region = WowRegion.US, surveyEpochSec = t1Sec, doneSteps = setOf("us"))
+        val ambiguousIncoming = attuneToon(name = "Drug Freeyth", realm = null, region = null, tableKey = "Drug Freeyth", surveyEpochSec = t2Sec, doneSteps = setOf("amb"))
+
+        val merged = mergeAttuneSnapshotsIdempotent(
+            current = AttuneSnapshot("16001-52", null, listOf(eu, us), t1Sec * 1000L),
+            incoming = AttuneSnapshot("16001-52", null, listOf(ambiguousIncoming), t2Sec * 1000L),
+            referenceNowMs = nowMs
+        )!!
+        assertEquals(3, merged.toons.size)
+        assertTrue(merged.toons.contains(eu))
+        assertTrue(merged.toons.contains(us))
+        assertTrue(merged.toons.contains(ambiguousIncoming))
+
+        val mergedTwice = mergeAttuneSnapshotsIdempotent(
+            merged,
+            AttuneSnapshot("16001-52", null, listOf(ambiguousIncoming), t2Sec * 1000L),
+            referenceNowMs = nowMs
+        )!!
+        assertEquals(merged, mergedTwice)
+    }
+
+    @Test
+    fun attuneMerge_missingInvalidAndFutureSurveyTimestamps_handledConservatively() {
+        val nowMs = 1_776_300_000_000L
+        val reliableSec = (nowMs - TimeUnit.HOURS.toMillis(2)) / 1000L
+        val futureSec = (nowMs + AttuneCampfirePlanner.MAX_FUTURE_SURVEY_SKEW_MS + 60_000L) / 1000L
+        val futureSnapshotMs = nowMs + AttuneCampfirePlanner.MAX_FUTURE_SURVEY_SKEW_MS + 120_000L
+
+        val reliable = attuneToon(name = "Drug Freeyth", surveyEpochSec = reliableSec, doneSteps = setOf("ok"))
+        val future = attuneToon(name = "Drug Freeyth", surveyEpochSec = futureSec, doneSteps = setOf("future"))
+        val missing = attuneToon(name = "Drug Freeyth", surveyEpochSec = 0L, doneSteps = setOf("missing"))
+        val negative = attuneToon(name = "Drug Freeyth", surveyEpochSec = -42L, doneSteps = setOf("neg"))
+        val overflow = attuneToon(name = "Drug Freeyth", surveyEpochSec = Long.MAX_VALUE, doneSteps = setOf("overflow"))
+
+        // Reliable local beats future incoming (and reliable snapshot syncedAtMs beats future syncedAtMs)
+        val keptOverFuture = mergeAttuneSnapshotsIdempotent(
+            current = AttuneSnapshot("16001-52", null, listOf(reliable), nowMs - 10_000L),
+            incoming = AttuneSnapshot("16001-53", null, listOf(future), futureSnapshotMs),
+            referenceNowMs = nowMs
+        )!!
+        assertEquals(reliable, keptOverFuture.toons.single())
+        assertEquals(nowMs - 10_000L, keptOverFuture.syncedAtMs)
+        assertEquals("16001-52", keptOverFuture.addonVersion)
+
+        // Reliable incoming replaces missing, negative, or overflow local
+        listOf(missing, negative, overflow).forEach { badLocal ->
+            val replaced = mergeAttuneSnapshotsIdempotent(
+                current = AttuneSnapshot("16001-52", null, listOf(badLocal), nowMs - 20_000L),
+                incoming = AttuneSnapshot("16001-52", null, listOf(reliable), nowMs - 5_000L),
+                referenceNowMs = nowMs
+            )!!
+            assertEquals(reliable, replaced.toons.single())
+        }
+
+        // Neither reliable -> conservatively keeps local record
+        val bothUnreliable = mergeAttuneSnapshotsIdempotent(
+            current = AttuneSnapshot("16001-52", null, listOf(missing), nowMs - 20_000L),
+            incoming = AttuneSnapshot("16001-52", null, listOf(future), futureSnapshotMs),
+            referenceNowMs = nowMs
+        )!!
+        assertEquals(missing, bothUnreliable.toons.single())
+    }
+
+    @Test
+    fun attuneMerge_legitimateProgressCorrection_replacesWholeRecordWithoutUnion() {
+        val nowMs = 1_776_300_000_000L
+        val t1Sec = (nowMs - TimeUnit.HOURS.toMillis(4)) / 1000L
+        val t2Sec = (nowMs - TimeUnit.HOURS.toMillis(1)) / 1000L
+
+        val oldRecord = attuneToon(
+            name = "Drug Freeyth",
+            surveyEpochSec = t1Sec,
+            doneSteps = setOf("60-5", "60-10", "60-40"),
+            nextSteps = emptySet(),
+            skippedChains = setOf("42"),
+            attunedPercentages = mapOf("60" to 100)
+        )
+        val correctedRecord = attuneToon(
+            name = "Drug Freeyth",
+            surveyEpochSec = t2Sec,
+            doneSteps = setOf("60-5"),
+            nextSteps = setOf("60-10"),
+            skippedChains = emptySet(),
+            attunedPercentages = mapOf("60" to 25)
+        )
+
+        val merged = mergeAttuneSnapshotsIdempotent(
+            current = AttuneSnapshot("16001-52", null, listOf(oldRecord), t1Sec * 1000L),
+            incoming = AttuneSnapshot("16001-52", null, listOf(correctedRecord), t2Sec * 1000L),
+            referenceNowMs = nowMs
+        )!!
+        val winner = merged.toons.single()
+        assertEquals(setOf("60-5"), winner.doneSteps)
+        assertEquals(setOf("60-10"), winner.nextSteps)
+        assertTrue(winner.skippedChains.isEmpty())
+        assertEquals(mapOf("60" to 25), winner.attunedPercentages)
+    }
+
+    @Test
+    fun attuneMerge_emptyIncomingToons_preservesExistingLocalProgress() {
+        val nowMs = 1_776_300_000_000L
+        val t1Sec = (nowMs - TimeUnit.HOURS.toMillis(2)) / 1000L
+        val wita = attuneToon(name = "Wita", wowClass = WowClass.PRIEST, surveyEpochSec = t1Sec, doneSteps = setOf("10-1"))
+
+        val merged = mergeAttuneSnapshotsIdempotent(
+            current = AttuneSnapshot("16001-52", "https://example.com", listOf(wita), t1Sec * 1000L),
+            incoming = AttuneSnapshot("16001-53", "https://example.com", emptyList(), nowMs),
+            referenceNowMs = nowMs
+        )!!
+        assertEquals(listOf(wita), merged.toons)
+        assertEquals("16001-52", merged.addonVersion)
+    }
+
+    @Test
+    fun attuneMerge_exportRestoreRestartAndUnchangedReimport_preservesBothCharsAndNaxxPackageWithoutFalseProgression() = runBlocking {
+        val nowMs = 1_776_300_000_000L
+        val t1Sec = (nowMs - TimeUnit.HOURS.toMillis(6)) / 1000L
+        val t2Sec = (nowMs - TimeUnit.HOURS.toMillis(1)) / 1000L
+
+        val naxxChain = AttuneChainDefinition(
+            chainId = "naxx",
+            chainName = "Naxxramas Attunement",
+            minLevel = 55,
+            factionGate = null,
+            verifiedSource = "Attune-16001-52",
+            groupName = "Raids",
+            steps = listOf(
+                AttuneStepDefinition(
+                    stepKey = "naxx_honored",
+                    questTitle = "Argent Dawn Honored",
+                    actionSummary = "Reach Honored",
+                    minLevel = 55,
+                    stepKind = AttuneStepKind.REP
+                ),
+                AttuneStepDefinition(
+                    stepKey = "naxx_revered",
+                    questTitle = "Argent Dawn Revered",
+                    actionSummary = "Reach Revered",
+                    minLevel = 55,
+                    stepKind = AttuneStepKind.REP
+                ),
+                AttuneStepDefinition(
+                    stepKey = "naxx_done",
+                    questTitle = "The Dread Citadel",
+                    actionSummary = "Enter Naxxramas",
+                    minLevel = 55,
+                    prerequisiteStepKeys = listOf("naxx_honored", "naxx_revered"),
+                    prerequisiteMode = AttunePrerequisiteMode.ANY,
+                    stepKind = AttuneStepKind.QUEST
+                )
+            )
+        )
+        val naxxPkg = AttuneDefinitionPackage(
+            addonVersion = "16001-52",
+            interfaceVersions = listOf("11503"),
+            sourceFileName = "Attune.zip",
+            importedAtMs = t1Sec * 1000L,
+            contentHash = "naxx_hash_v1",
+            chain = naxxChain,
+            chains = listOf(naxxChain)
+        )
+
+        val drugChar = drugFreeyth(nowMs, level = 60)
+        val witaChar = wita(nowMs, level = 24)
+
+        // Source phone: newer backup containing Drug Freeyth ONLY
+        val srcDb = openFileDb("it_attune_src.db")
+        val srcRepo = LocalWorkspaceRepository(srcDb.maruLocalDao(), clockMillis = { nowMs })
+        val srcStore = SharedPreferencesPersonalStore(context, "it_attune_src_prefs_${System.nanoTime()}")
+        srcRepo.saveCharacter(drugChar).getOrThrow()
+        srcRepo.ensureOrUpdatePreferences(WowRegion.EU, WowRuleset.Normal, WowFaction.HORDE, drugChar.id).getOrThrow()
+        srcStore.saveAttunePackage(naxxPkg)
+        val incomingDrug = attuneToon(
+            name = "Drug Freeyth",
+            wowClass = WowClass.SHAMAN,
+            level = 60,
+            surveyEpochSec = t2Sec,
+            doneSteps = setOf("naxx_honored"),
+            attunedPercentages = mapOf("naxx" to 50)
+        )
+        srcStore.saveAttuneSnapshot(
+            AttuneSnapshot("16001-52", "https://www.curseforge.com/wow/addons/attune", listOf(incomingDrug), t2Sec * 1000L)
+        )
+        val srcVm = MaruViewModel(
+            repository = srcRepo,
+            marketClient = offlineMarketClient(),
+            personalStore = srcStore,
+            clockMillis = { nowMs },
+            tickIntervalMs = 0L,
+            autoFetchOnInit = false
+        )
+        val backupJson = srcVm.buildPhoneTransferBundleJson().getOrThrow()
+
+        // Destination phone: already has BOTH Drug Freeyth (older) and Wita (with skipped chain)
+        val dstPrefsName = "it_attune_dst_prefs_${System.nanoTime()}"
+        val dstDbName = "it_attune_dst.db"
+        val dstDb = openFileDb(dstDbName)
+        val dstRepo = LocalWorkspaceRepository(dstDb.maruLocalDao(), clockMillis = { nowMs })
+        val dstStore = SharedPreferencesPersonalStore(context, dstPrefsName)
+        dstRepo.saveCharacter(drugChar).getOrThrow()
+        dstRepo.saveCharacter(witaChar).getOrThrow()
+        dstRepo.ensureOrUpdatePreferences(WowRegion.EU, WowRuleset.Normal, WowFaction.HORDE, drugChar.id).getOrThrow()
+        val localDrug = attuneToon(
+            name = "Drug Freeyth",
+            wowClass = WowClass.SHAMAN,
+            level = 60,
+            surveyEpochSec = t1Sec,
+            doneSteps = emptySet(),
+            attunedPercentages = mapOf("naxx" to 0)
+        )
+        val localWita = attuneToon(
+            name = "Wita",
+            wowClass = WowClass.PRIEST,
+            level = 24,
+            surveyEpochSec = t1Sec,
+            doneSteps = setOf("sfk_1"),
+            skippedChains = setOf("sfk_bonus"),
+            attunedPercentages = mapOf("sfk_horde" to 35)
+        )
+        dstStore.saveAttuneSnapshot(
+            AttuneSnapshot("16001-51", "https://www.curseforge.com/wow/addons/attune", listOf(localDrug, localWita), t1Sec * 1000L)
+        )
+        val dstVm = MaruViewModel(
+            repository = dstRepo,
+            marketClient = offlineMarketClient(),
+            personalStore = dstStore,
+            clockMillis = { nowMs },
+            tickIntervalMs = 0L,
+            autoFetchOnInit = false
+        )
+
+        val firstImportMsg = dstVm.importPhoneTransferBundleJsonSuspend(backupJson).getOrThrow()
+        assertFalse("First import should apply updates: $firstImportMsg", firstImportMsg.startsWith("Already up to date"))
+
+        val memoriesAfterFirst = dstStore.state.value.sketchbookMemories
+        val keepsakesAfterFirst = dstStore.state.value.hearthKeepsakes
+        val campfireAfterFirst = dstStore.state.value.campfire
+
+        // Re-importing the exact same backup must be a complete no-op with zero false progression
+        val secondImportMsg = dstVm.importPhoneTransferBundleJsonSuspend(backupJson).getOrThrow()
+        assertTrue("Second import should report no duplicates: $secondImportMsg", secondImportMsg.startsWith("Already up to date"))
+        assertEquals(memoriesAfterFirst, dstStore.state.value.sketchbookMemories)
+        assertEquals(keepsakesAfterFirst, dstStore.state.value.hearthKeepsakes)
+        assertEquals(campfireAfterFirst, dstStore.state.value.campfire)
+
+        // Simulate full app restart with fresh SharedPreferencesPersonalStore + Room handle
+        dstDb.close()
+        val reopenedDb = openFileDb(dstDbName)
+        val reopenedStore = SharedPreferencesPersonalStore(context, dstPrefsName)
+        val reopenedSnap = reopenedStore.state.value.attuneSnapshot!!
+        assertEquals(2, reopenedSnap.toons.size)
+        assertEquals(incomingDrug, reopenedSnap.toons.first { it.name == "Drug Freeyth" })
+        assertEquals(localWita, reopenedSnap.toons.first { it.name == "Wita" })
+        assertEquals(setOf("sfk_bonus"), reopenedSnap.toons.first { it.name == "Wita" }.skippedChains)
+        assertEquals(t1Sec, reopenedSnap.toons.first { it.name == "Wita" }.surveyEpochSec)
+        assertEquals(t2Sec, reopenedSnap.toons.first { it.name == "Drug Freeyth" }.surveyEpochSec)
+
+        // Naxxramas alternative prerequisite (ANY) survives transfer + restart
+        val reopenedPkg = reopenedStore.state.value.attunePackage!!
+        assertEquals("16001-52", reopenedPkg.addonVersion)
+        val reopenedNaxx = reopenedPkg.chains.first { it.chainId == "naxx" }
+        assertEquals(
+            AttunePrerequisiteMode.ANY,
+            reopenedNaxx.steps.first { it.stepKey == "naxx_done" }.prerequisiteMode
+        )
+
+        val eval = AttuneCampfirePlanner.evaluate(
+            snapshot = reopenedSnap,
+            character = drugChar,
+            chainDefinition = reopenedNaxx,
+            nowMs = nowMs
+        )
+        assertTrue("Expected VerifiedStepAvailable after naxx_honored OR-branch, got $eval", eval is AttuneCampfireEvaluation.VerifiedStepAvailable)
+        val verified = eval as AttuneCampfireEvaluation.VerifiedStepAvailable
+        assertEquals("naxx_done", verified.nextStep.stepKey)
+
+        srcDb.close()
+        reopenedDb.close()
     }
 }
