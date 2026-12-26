@@ -38,7 +38,8 @@ internal class GearSimController(
     private val upgradeScanRunner: (suspend (ForeverCharacter, SimConfig, Boolean, SavedArmoryProfileRecord?, CharacterPlayIntent) -> UpgradeScanResult?)?,
     private val clockMillis: () -> Long,
     private val localState: MutableStateFlow<LocalWorkspaceState>,
-    private val uiStateProvider: () -> MaruUiState
+    private val uiStateProvider: () -> MaruUiState,
+    private val onResolveMissingItemIcons: (Collection<Int>) -> Unit = {}
 ) {
     val ahUpgradeScanFlow = MutableStateFlow(AhUpgradeScanState())
     private var upgradeScanJob: Job? = null
@@ -214,6 +215,16 @@ internal class GearSimController(
                         },
                         pendingAppliedPoiseSuccessMessage = null
                     )
+                }
+                if (result != null && !result.refreshFailed) {
+                    val candidateIds = buildList {
+                        result.offers.forEach { add(it.item.itemId) }
+                        result.allRankedOffers.forEach { add(it.item.itemId) }
+                        result.unverifiedOffers.forEach { add(it.item.itemId) }
+                    }
+                    if (candidateIds.isNotEmpty()) {
+                        onResolveMissingItemIcons(candidateIds)
+                    }
                 }
             } catch (e: CancellationException) {
                 throw e

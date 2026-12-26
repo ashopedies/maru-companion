@@ -40,9 +40,13 @@ import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Gavel
 import androidx.compose.material.icons.filled.Inventory2
+import androidx.compose.material.icons.filled.Landscape
 import androidx.compose.material.icons.filled.LocalFlorist
+import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Science
+import androidx.compose.material.icons.filled.SetMeal
 import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.Texture
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -67,7 +71,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -362,6 +368,27 @@ fun itemRarityLabel(rarity: ItemRarity): String = when (rarity) {
     ItemRarity.LEGENDARY -> "Legendary"
 }
 
+private val TrousersFallbackIcon: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "MaruTrousersFallback",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f
+    ).apply {
+        path(fill = SolidColor(Color.Black)) {
+            moveTo(6.5f, 3f)
+            lineTo(17.5f, 3f)
+            lineTo(18.5f, 20.5f)
+            lineTo(13.8f, 20.5f)
+            lineTo(12f, 9.8f)
+            lineTo(10.2f, 20.5f)
+            lineTo(5.5f, 20.5f)
+            close()
+        }
+    }.build()
+}
+
 fun itemCategoryIcon(
     slot: GearSlot?,
     itemName: String = "",
@@ -370,6 +397,7 @@ fun itemCategoryIcon(
     GearSlot.RANGED -> Icons.Filled.AutoFixHigh
     GearSlot.MAIN_HAND -> Icons.Filled.Gavel
     GearSlot.OFF_HAND -> Icons.Filled.Shield
+    GearSlot.LEGS -> TrousersFallbackIcon
     GearSlot.FINGER1, GearSlot.FINGER2, GearSlot.NECK -> Icons.Filled.Diamond
     GearSlot.TRINKET1, GearSlot.TRINKET2 -> Icons.Filled.AutoAwesome
     null -> {
@@ -379,14 +407,46 @@ fun itemCategoryIcon(
             lowerCat.contains("enchant") || lowerName.contains("enchant") || lowerName.startsWith("formula:") ->
                 Icons.Filled.AutoAwesome
             lowerCat.contains("consumable") || lowerName.contains("potion") || lowerName.contains("elixir") ||
-                lowerName.contains("flask") || lowerName.contains("vial") || lowerName.contains("oil") ->
+                lowerName.contains("flask") || lowerName.contains("vial") || lowerName.contains("oil") ||
+                lowerName.contains("draught") || lowerName.contains("tonic") ->
                 Icons.Filled.Science
             lowerName.contains("lotus") || lowerName.contains("herb") || lowerName.contains("leaf") ||
                 lowerName.contains("bloom") || lowerName.contains("grass") || lowerName.contains("weed") ||
                 lowerName.contains("mushroom") || lowerName.contains("moss") || lowerName.contains("sage") ||
-                lowerName.contains("thorn") || lowerName.contains("kelp") || lowerName.contains("root") ->
+                lowerName.contains("thorn") || lowerName.contains("kelp") || lowerName.contains("root") ||
+                lowerName.contains("vine") || lowerName.contains("lichen") || lowerName.contains("cap") ||
+                lowerName.contains("foil") || lowerName.contains("flower") || lowerName.contains("petal") ||
+                lowerName.contains("briar") || lowerName.contains("thistle") || lowerName.contains("fern") ||
+                lowerName.contains("blossom") || lowerName.contains("spore") || lowerName.contains("frond") ||
+                lowerCat.contains("herb") ->
                 Icons.Filled.LocalFlorist
-            lowerCat.contains("craft") || lowerName.startsWith("transmute:") || lowerName.startsWith("recipe:") ->
+            lowerName.contains("eel") || lowerName.contains("fish") || lowerName.contains("salmon") ||
+                lowerName.contains("snapper") || lowerName.contains("catfish") || lowerName.contains("trout") ||
+                lowerName.contains("tuna") || lowerName.contains("squid") || lowerName.contains("clam") ||
+                lowerName.contains("lobster") || lowerName.contains("oyster") || lowerName.contains("mackerel") ||
+                lowerName.contains("bass") || lowerName.contains("shark") || lowerName.contains("blackmouth") ||
+                lowerName.contains("firefin") || lowerCat.contains("fish") ->
+                Icons.Filled.SetMeal
+            lowerName.contains("dye") || lowerName.contains("pigment") || lowerName.contains("ink") ->
+                Icons.Filled.Palette
+            lowerName.contains("cloth") || lowerName.contains("silk") || lowerName.contains("linen") ||
+                lowerName.contains("wool") || lowerName.contains("mageweave") || lowerName.contains("runecloth") ||
+                lowerName.contains("felcloth") || lowerName.contains("leather") || lowerName.contains("hide") ||
+                lowerName.contains("scale") || lowerName.contains("pelt") || lowerName.contains("thread") ||
+                lowerCat.contains("cloth") || lowerCat.contains("leather") ->
+                Icons.Filled.Texture
+            lowerName.contains("gem") || lowerName.contains("crystal") || lowerName.contains("pearl") ||
+                lowerName.contains("ruby") || lowerName.contains("sapphire") || lowerName.contains("emerald") ||
+                lowerName.contains("opal") || lowerName.contains("diamond") || lowerName.contains("aquamarine") ||
+                lowerName.contains("citrine") || lowerName.contains("jade") || lowerName.contains("malachite") ->
+                Icons.Filled.Diamond
+            lowerName.contains("ore") || lowerName.contains("pyrite") || lowerName.contains("mithril") ||
+                lowerName.contains("thorium") || lowerName.contains("copper") || lowerName.contains("iron") ||
+                lowerName.contains("bar") || lowerName.contains("stone") || lowerName.contains("ingot") ||
+                lowerCat.contains("metal") || lowerCat.contains("ore") ->
+                Icons.Filled.Landscape
+            lowerCat.contains("craft") || lowerName.startsWith("transmute:") || lowerName.startsWith("recipe:") ||
+                lowerName.startsWith("pattern:") || lowerName.startsWith("plans:") || lowerName.startsWith("schematic:") ->
                 Icons.Filled.Build
             lowerCat.contains("gear") || lowerCat.contains("boe") ->
                 Icons.Filled.Checkroom
@@ -465,6 +525,21 @@ fun HearthItemIcon(
         }
     }
     val fallbackDescription = "${itemRarityLabel(rarity)} ${slot?.label ?: category.ifBlank { "Item" }}"
+    val fallbackTint = if (rarity == ItemRarity.COMMON) {
+        MaterialTheme.colorScheme.onSurfaceVariant
+    } else {
+        qualityColor
+    }
+    val fallbackBorderColor = if (rarity == ItemRarity.COMMON) {
+        MaterialTheme.maruColors.cardBorder.copy(alpha = 0.85f)
+    } else {
+        qualityColor.copy(alpha = 0.72f)
+    }
+    val fallbackBackground = if (rarity == ItemRarity.COMMON) {
+        MaterialTheme.colorScheme.surfaceContainerLow
+    } else {
+        qualityColor.copy(alpha = 0.14f)
+    }
     val verifiedIcon = resolved.canonicalIconName
     if (verifiedIcon != null) {
         WowIconBadge(
@@ -481,7 +556,7 @@ fun HearthItemIcon(
                 Icon(
                     imageVector = itemCategoryIcon(slot, itemName, category),
                     contentDescription = fallbackDescription,
-                    tint = qualityColor,
+                    tint = fallbackTint,
                     modifier = Modifier.size(size * 0.52f)
                 )
             }
@@ -491,14 +566,14 @@ fun HearthItemIcon(
             modifier = modifier
                 .size(size)
                 .clip(shape)
-                .background(qualityColor.copy(alpha = 0.14f))
-                .border(borderWidth, qualityColor.copy(alpha = 0.82f), shape),
+                .background(fallbackBackground)
+                .border(borderWidth, fallbackBorderColor, shape),
             contentAlignment = Alignment.Center
         ) {
             Icon(
                 imageVector = itemCategoryIcon(slot, itemName, category),
                 contentDescription = fallbackDescription,
-                tint = qualityColor,
+                tint = fallbackTint,
                 modifier = Modifier.size(size * 0.52f)
             )
         }
@@ -532,7 +607,8 @@ fun HearthItemSummaryRow(
     inventoryLocation: ItemInventoryLocation? = null,
     iconSize: Dp = 44.dp,
     itemId: Int? = null,
-    iconName: String? = null
+    iconName: String? = null,
+    compactGearMode: Boolean = false
 ) {
     val qualityColor = itemRarityColor(rarity)
     val fontScale = LocalDensity.current.fontScale
@@ -544,7 +620,7 @@ fun HearthItemSummaryRow(
                 fontScale >= 1.2f
             )
 
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(if (compactGearMode) 5.dp else 8.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.Top,
@@ -561,7 +637,7 @@ fun HearthItemSummaryRow(
                 )
                 Column(
                     modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                    verticalArrangement = Arrangement.spacedBy(if (compactGearMode) 2.dp else 3.dp)
                 ) {
                     Text(
                         text = name,
@@ -575,34 +651,82 @@ fun HearthItemSummaryRow(
                     Text(
                         text = subtitle,
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = if (stackPriceBelow) 3 else 2,
+                        overflow = TextOverflow.Ellipsis
                     )
                     FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(if (compactGearMode) 5.dp else 6.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        HearthMetaPill(
-                            text = itemRarityLabel(rarity),
-                            tint = qualityColor
-                        )
-                        val kindPill = slot?.label ?: category.takeIf { it.isNotBlank() }
-                        if (!kindPill.isNullOrBlank()) {
+                        if (!compactGearMode) {
                             HearthMetaPill(
-                                text = kindPill,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                text = itemRarityLabel(rarity),
+                                tint = qualityColor
                             )
                         }
-                        if (!itemLevelLabel.isNullOrBlank()) {
-                            HearthMetaPill(
-                                text = itemLevelLabel,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = itemLevelTag?.let { Modifier.testTag(it) } ?: Modifier
-                            )
+                        val kindLabel = slot?.label ?: category.takeIf { it.isNotBlank() }
+                        if (compactGearMode) {
+                            val hasKind = !kindLabel.isNullOrBlank()
+                            val hasIlvl = !itemLevelLabel.isNullOrBlank()
+                            if (hasKind || hasIlvl) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    modifier = Modifier.align(Alignment.CenterVertically)
+                                ) {
+                                    if (hasKind) {
+                                        Text(
+                                            text = kindLabel!!,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    if (hasKind && hasIlvl) {
+                                        Text(
+                                            text = "·",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.maruColors.mutedText
+                                        )
+                                    }
+                                    if (hasIlvl) {
+                                        Box(
+                                            modifier = itemLevelTag?.let { Modifier.testTag(it) } ?: Modifier
+                                        ) {
+                                            Text(
+                                                text = itemLevelLabel!!,
+                                                style = MaterialTheme.typography.labelSmall.copy(
+                                                    fontFamily = maruTabularFontFamily()
+                                                ),
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                softWrap = false
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        } else {
+                            if (!kindLabel.isNullOrBlank()) {
+                                HearthMetaPill(
+                                    text = kindLabel,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            if (!itemLevelLabel.isNullOrBlank()) {
+                                HearthMetaPill(
+                                    text = itemLevelLabel,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = itemLevelTag?.let { Modifier.testTag(it) } ?: Modifier
+                                )
+                            }
                         }
                         if (!sourceLabel.isNullOrBlank()) {
                             SourceIconBadge(
                                 sourceLabel = sourceLabel,
-                                iconSize = 15.dp,
+                                iconSize = if (compactGearMode) 14.dp else 15.dp,
                                 modifier = Modifier.align(Alignment.CenterVertically)
                             )
                         }
@@ -617,6 +741,7 @@ fun HearthItemSummaryRow(
                             val trimmed = pointsDeltaLabel.trim()
                             val isNegative = trimmed.startsWith("-")
                             val isZeroOrText = trimmed == "+0%" || trimmed == "0%" || trimmed == "+0.0%" ||
+                                trimmed == "+0 pts" || trimmed == "+0.0 pts" || trimmed == "0 pts" ||
                                 (!trimmed.startsWith("+") && !isNegative)
                             val positive = isVerifiedPositiveDelta ?: (!isNegative && !isZeroOrText)
                             val neutral = (!positive && !isNegative) || isZeroOrText
@@ -2004,6 +2129,7 @@ private fun FarmContextCard(context: ItemFarmContext) {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SwapComparisonSheetBody(
     comparison: ItemSwapComparison,
@@ -2074,17 +2200,27 @@ private fun SwapComparisonSheetBody(
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.primary
                 )
-                Row(
+                FlowRow(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    val pctText = comparison.gainPercent?.let { GearScore.formatGainPercentBadge(it) }
-                    val deltaText = comparison.deltaPoints?.let { "%+.2f pts".format(it) } ?: "Score unavailable"
-                    val headlineText = if (pctText != null && comparison.deltaPoints != null) {
-                        "$pctText ($deltaText)"
+                    val isEmptySlotReplacement = comparison.replacedName.contains("empty", ignoreCase = true) ||
+                        (comparison.replacedRarity == null && (comparison.equippedScore == null || comparison.equippedScore <= 0.0))
+                    val showRelativePercent = !isEmptySlotReplacement &&
+                        comparison.equippedScore != null &&
+                        comparison.equippedScore > 0.0 &&
+                        comparison.gainPercent != null
+                    val pctText = if (showRelativePercent) {
+                        GearScore.formatGainPercentBadge(comparison.gainPercent!!)
                     } else {
-                        deltaText
+                        null
+                    }
+                    val deltaText = comparison.deltaPoints?.let { "%+.2f pts".format(Locale.US, it) } ?: "Score unavailable"
+                    val headlineText = when {
+                        pctText != null && comparison.deltaPoints != null -> "$deltaText ($pctText)"
+                        isEmptySlotReplacement && comparison.deltaPoints != null -> "$deltaText · Empty slot"
+                        else -> deltaText
                     }
                     Text(
                         text = headlineText,
@@ -2096,13 +2232,16 @@ private fun SwapComparisonSheetBody(
                             comparison.deltaPoints < -0.05 -> MaterialTheme.maruColors.alertRed
                             else -> MaterialTheme.colorScheme.onSurface
                         },
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.testTag("compare_score_headline")
                     )
                     comparison.gainPerGold?.let { gpg ->
-                        val label = if (gpg < 0.01) "<0.01 pts/g" else "${"%.2f".format(gpg)} pts/g"
+                        val label = if (gpg < 0.01) "<0.01 pts/g" else "${"%.2f".format(Locale.US, gpg)} pts/g"
                         HearthMetaPill(
                             text = label,
-                            tint = MaterialTheme.colorScheme.secondary
+                            tint = MaterialTheme.colorScheme.secondary,
+                            modifier = Modifier.align(Alignment.CenterVertically)
                         )
                     }
                 }

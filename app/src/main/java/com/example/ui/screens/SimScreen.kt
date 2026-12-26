@@ -14,6 +14,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -117,6 +118,7 @@ import com.example.ui.components.MaruItemDetailSheet
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.SpecMicroIcon
 import com.example.ui.components.buildUpgradeOfferSheetData
+import com.example.ui.components.itemRarityColor
 import com.example.ui.components.rememberReducedMotion
 import com.example.ui.theme.maruColors
 import com.example.ui.theme.maruSegmentedButtonColors
@@ -1195,7 +1197,9 @@ fun SimScreen(
                                 fallbackItemLevel = candidate.item.itemLevel
                             ),
                             itemLevelTag = "gear_item_level_${candidate.item.itemId}",
-                            itemId = candidate.item.itemId.takeIf { it > 0 }
+                            iconSize = 38.dp,
+                            itemId = candidate.item.itemId.takeIf { it > 0 },
+                            compactGearMode = true
                         )
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -1250,9 +1254,11 @@ fun SimScreen(
                     ?.let { ItemDisplayResolver.displayName(it, uiState.marketItems) }
                     ?: upgrade.currentItemName
                 val hasScore = upgrade.metricDelta != 0.0 || upgrade.equippedScore > 0.0 || upgrade.candidateScore > 0.0
-                val unverifiedGainPct = GearScore.computeGainPercent(upgrade.equippedScore, upgrade.candidateScore)
-                    .let { computed -> if (upgrade.gainPercent != 0.0 || upgrade.equippedScore > 0.0) upgrade.gainPercent else computed }
-                val scoreSummary = if (hasScore) GearScore.formatGainPercentBadge(unverifiedGainPct) else "Unscored"
+                val scoreSummary = if (hasScore && abs(upgrade.metricDelta) >= 0.05) {
+                    String.format(Locale.US, "%+.1f pts", upgrade.metricDelta)
+                } else {
+                    "Unscored"
+                }
                 MaruCard(
                     accentBorder = MaterialTheme.maruColors.volatilityAmber.copy(alpha = 0.55f),
                     modifier = Modifier
@@ -1261,7 +1267,7 @@ fun SimScreen(
                         }
                         .testTag("gear_upgrade_unverified_card_${upgrade.item.itemId}")
                 ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -1271,13 +1277,13 @@ fun SimScreen(
                                 slot = upgrade.item.slot,
                                 rarity = upgrade.item.rarity,
                                 itemName = displayItemName,
-                                size = 36.dp,
+                                size = 38.dp,
                                 itemId = upgrade.item.itemId.takeIf { it > 0 }
                             )
                             Text(
                                 text = displayItemName.ifBlank { "Item #${upgrade.item.itemId}" },
-                                style = MaterialTheme.typography.titleSmall,
-                                color = upgrade.item.rarity.color,
+                                style = MaterialTheme.typography.titleMedium,
+                                color = itemRarityColor(upgrade.item.rarity),
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f)
@@ -1966,14 +1972,14 @@ private fun GearUpgradeEntryCard(
             .clickable(onClickLabel = "Compare $displayItemName with equipped", onClick = onInspect)
             .testTag("gear_upgrade_card_${upgrade.item.itemId}")
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
             val resolvedReplacedName = equippedForSlot
                 ?.let { ItemDisplayResolver.displayName(it, marketItems) }
                 ?: upgrade.currentItemName
-            val animatedGainPercent by animateFloatAsState(
-                targetValue = resolvedGainPercent.toFloat(),
+            val animatedDeltaPts by animateFloatAsState(
+                targetValue = displayedDelta.toFloat(),
                 animationSpec = if (reducedMotion) snap() else tween(380, easing = FastOutSlowInEasing),
-                label = "sim_gain_pct_${upgrade.item.itemId}"
+                label = "sim_delta_pts_${upgrade.item.itemId}"
             )
             val rowFreshnessCue = if (entry.isAhOffer) {
                 val quoteAge = scan?.observed?.takeIf { it > 0L }?.let { formatRelativeAge(it, nowMs) }
@@ -2038,6 +2044,11 @@ private fun GearUpgradeEntryCard(
                     )
                 }
             }
+            val primaryDeltaLabel = if (displayedDelta >= 0.05) {
+                String.format(Locale.US, "+%.1f pts", animatedDeltaPts.toDouble())
+            } else {
+                null
+            }
             HearthItemSummaryRow(
                 name = displayItemName,
                 slot = upgrade.item.slot,
@@ -2050,14 +2061,15 @@ private fun GearUpgradeEntryCard(
                 priceCopper = if (entry.isAhOffer && !isSuffixEntry) upgrade.ahPriceCopper else null,
                 marketLabel = if (entry.isAhOffer && !isSuffixEntry) "${activeChar.region.code} ${activeChar.ruleset.apiName}" else null,
                 quoteAgeLabel = if (!isSuffixEntry) rowFreshnessCue else null,
-                pointsDeltaLabel = GearScore.formatGainPercentBadge(animatedGainPercent.toDouble()),
-                pointsDeltaTag = "gear_gain_pct_${upgrade.item.itemId}",
+                pointsDeltaLabel = primaryDeltaLabel,
+                pointsDeltaTag = "gear_delta_pts_${upgrade.item.itemId}",
                 isVerifiedPositiveDelta = displayedDelta >= 0.05 && resolvedGainPercent > 0.0,
                 sourceLabel = upgrade.item.sourceLocation.ifBlank { if (entry.isAhOffer) "Auction House" else upgrade.item.acquireType.label },
                 itemLevelLabel = entry.itemLevelLabel(),
                 itemLevelTag = "gear_item_level_${upgrade.item.itemId}",
                 iconSize = 38.dp,
-                itemId = upgrade.item.itemId.takeIf { it > 0 }
+                itemId = upgrade.item.itemId.takeIf { it > 0 },
+                compactGearMode = true
             )
             if (marketComparison?.compactCardLabel != null) {
                 com.example.ui.components.GearMarketComparisonIndicator(
@@ -2119,6 +2131,17 @@ private fun GearUpgradeEntryCard(
                 }
             }
 
+            val value = entry.ptsPerGold
+            val showAhValueMetric = sourceFilter == GearUpgradeSourceFilter.AH && entry.isAhOffer && !isSuffixEntry
+            val showVerdictBadge = isUnverifiedRoll || isRandomEstimate
+            val showReqLevelBadge = !canEquipNow
+            val dropSummary = if (!isSuffixEntry && !entry.isAhOffer) {
+                (entry.dropMeta?.summaryBadge() ?: upgrade.item.sourceLocation).takeIf { it.isNotBlank() }
+            } else {
+                null
+            }
+            val hasFooterMeta = showVerdictBadge || showReqLevelBadge || weaponSpeedDps != null || showAhValueMetric || missingHitCue
+
             if (isSuffixEntry && !suffixReferenceLine.isNullOrBlank()) {
                 Text(
                     text = suffixReferenceLine,
@@ -2129,143 +2152,149 @@ private fun GearUpgradeEntryCard(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.testTag("gear_suffix_reference_price_${upgrade.item.itemId}")
                 )
-            } else if (!entry.isAhOffer) {
-                val dropSummary = entry.dropMeta?.summaryBadge()
-                    ?: upgrade.item.sourceLocation
-                if (dropSummary.isNotBlank()) {
-                    Text(
-                        text = dropSummary,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        fontWeight = FontWeight.Medium,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.testTag("gear_drop_source_${upgrade.item.itemId}")
-                    )
-                }
+            } else if (dropSummary != null && hasFooterMeta) {
+                Text(
+                    text = dropSummary,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.testTag("gear_drop_source_${upgrade.item.itemId}")
+                )
             }
 
-            val value = entry.ptsPerGold
-            val showAhValueMetric = sourceFilter == GearUpgradeSourceFilter.AH && entry.isAhOffer && !isSuffixEntry
-            val showRawPointsMetric = !showAhValueMetric || sortOrder == GearUpgradeSortOrder.LARGEST_GAIN
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                FlowRow(
-                    modifier = Modifier
-                        .weight(1f)
-                        .padding(end = 6.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
+            if (hasFooterMeta || dropSummary != null || entry.isAhOffer) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Surface(
-                        shape = RoundedCornerShape(6.dp),
-                        color = when (verdictLabel) {
-                            "Upgrade" -> MaterialTheme.maruColors.dealGreenContainer
-                            "Check AH roll" -> MaterialTheme.maruColors.volatilityAmber.copy(alpha = 0.16f)
-                            "Unverified roll" -> MaterialTheme.colorScheme.surfaceVariant
-                            else -> MaterialTheme.colorScheme.surfaceVariant
-                        },
-                        modifier = Modifier.testTag("gear_offer_verdict_${upgrade.item.itemId}")
-                    ) {
+                    if (dropSummary != null && !hasFooterMeta) {
                         Text(
-                            text = verdictLabel,
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = when (verdictLabel) {
-                                "Upgrade" -> MaterialTheme.maruColors.dealGreen
-                                "Check AH roll" -> MaterialTheme.maruColors.volatilityAmber
-                                "Unverified roll" -> MaterialTheme.colorScheme.onSurfaceVariant
-                                else -> MaterialTheme.colorScheme.onSurfaceVariant
-                            },
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                        )
-                    }
-
-                    HearthMetaPill(
-                        text = reqLevelLabel,
-                        tint = if (canEquipNow) MaterialTheme.maruColors.dealGreen else MaterialTheme.maruColors.volatilityAmber,
-                        modifier = Modifier.testTag("gear_req_level_${upgrade.item.itemId}")
-                    )
-
-                    if (weaponSpeedDps != null) {
-                        HearthMetaPill(
-                            text = weaponSpeedDps,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.testTag("gear_weapon_speed_dps_${upgrade.item.itemId}")
-                        )
-                    }
-
-                    if (showRawPointsMetric && displayedDelta >= 0.05) {
-                        Text(
-                            text = String.format(Locale.US, "+%.1f pts", displayedDelta),
-                            style = MaterialTheme.typography.labelMedium.copy(fontFamily = maruTabularFontFamily()),
-                            fontWeight = FontWeight.Bold,
+                            text = dropSummary,
+                            style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            softWrap = false,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
                             modifier = Modifier
-                                .align(Alignment.CenterVertically)
-                                .testTag("gear_delta_pts_${upgrade.item.itemId}")
+                                .weight(1f)
+                                .padding(end = 6.dp)
+                                .testTag("gear_drop_source_${upgrade.item.itemId}")
                         )
-                    }
+                    } else {
+                        FlowRow(
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(end = 6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            if (showVerdictBadge) {
+                                Surface(
+                                    shape = RoundedCornerShape(6.dp),
+                                    color = when (verdictLabel) {
+                                        "Check AH roll" -> MaterialTheme.maruColors.volatilityAmber.copy(alpha = 0.16f)
+                                        "Unverified roll" -> MaterialTheme.colorScheme.surfaceVariant
+                                        else -> MaterialTheme.colorScheme.surfaceVariant
+                                    },
+                                    modifier = Modifier.testTag("gear_offer_verdict_${upgrade.item.itemId}")
+                                ) {
+                                    Text(
+                                        text = verdictLabel,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = when (verdictLabel) {
+                                            "Check AH roll" -> MaterialTheme.maruColors.volatilityAmber
+                                            else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
 
-                    if (showAhValueMetric) {
-                        if (value != null && abs(value) >= 0.01) {
-                            AnimatedRollUpMetricText(
-                                value = value,
-                                formatter = { v -> "${"%.2f".format(v)} pts / gold" },
-                                style = MaterialTheme.typography.labelMedium.copy(fontFamily = maruTabularFontFamily()),
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                reducedMotion = reducedMotion,
-                                modifier = Modifier.align(Alignment.CenterVertically)
-                            )
-                        } else {
-                            val valueLabel = if (value == null) "—" else "<0.01"
-                            Text(
-                                text = "$valueLabel pts / gold",
-                                style = MaterialTheme.typography.labelMedium.copy(fontFamily = maruTabularFontFamily()),
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.align(Alignment.CenterVertically)
-                            )
+                            if (showReqLevelBadge) {
+                                HearthMetaPill(
+                                    text = reqLevelLabel,
+                                    tint = MaterialTheme.maruColors.volatilityAmber,
+                                    modifier = Modifier.testTag("gear_req_level_${upgrade.item.itemId}")
+                                )
+                            }
+
+                            if (weaponSpeedDps != null) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.CenterVertically)
+                                        .testTag("gear_weapon_speed_dps_${upgrade.item.itemId}")
+                                ) {
+                                    Text(
+                                        text = weaponSpeedDps,
+                                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = maruTabularFontFamily()),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+
+                            if (showAhValueMetric) {
+                                if (value != null && abs(value) >= 0.01) {
+                                    AnimatedRollUpMetricText(
+                                        value = value,
+                                        formatter = { v -> "${"%.2f".format(v)} pts / gold" },
+                                        style = MaterialTheme.typography.labelMedium.copy(fontFamily = maruTabularFontFamily()),
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        reducedMotion = reducedMotion,
+                                        modifier = Modifier.align(Alignment.CenterVertically)
+                                    )
+                                } else {
+                                    val valueLabel = if (value == null) "—" else "<0.01"
+                                    Text(
+                                        text = "$valueLabel pts / gold",
+                                        style = MaterialTheme.typography.labelMedium.copy(fontFamily = maruTabularFontFamily()),
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.align(Alignment.CenterVertically)
+                                    )
+                                }
+                            }
+
+                            if (missingHitCue) {
+                                Text(
+                                    text = "Hit% unverified",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.maruColors.volatilityAmber,
+                                    modifier = Modifier.align(Alignment.CenterVertically)
+                                )
+                            }
                         }
                     }
 
-                    if (missingHitCue) {
-                        Text(
-                            text = "Hit% unverified",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.maruColors.volatilityAmber,
-                            modifier = Modifier.align(Alignment.CenterVertically)
-                        )
-                    }
-                }
-
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (entry.isAhOffer) {
-                        IconButton(
-                            onClick = { onToggleWatchItem?.invoke(upgrade.item.itemId) },
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (entry.isAhOffer) {
+                            IconButton(
+                                onClick = { onToggleWatchItem?.invoke(upgrade.item.itemId) },
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .testTag("ah_upgrade_watch_${upgrade.item.itemId}")
+                            ) {
+                                Icon(
+                                    imageVector = if (isWatched) Icons.Filled.Bookmark else Icons.Filled.BookmarkBorder,
+                                    contentDescription = if (isWatched) "Remove from price watch" else "Watch AH price",
+                                    tint = if (isWatched) MaterialTheme.maruColors.coinGold else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                        CompactExternalLinkButton(
+                            contentDescription = "Open $displayItemName on AHledger",
+                            onClick = { onOpenAhledger(upgrade.item.itemId, displayItemName) },
                             modifier = Modifier
                                 .size(36.dp)
-                                .testTag("ah_upgrade_watch_${upgrade.item.itemId}")
-                        ) {
-                            Icon(
-                                imageVector = if (isWatched) Icons.Filled.Bookmark else Icons.Filled.BookmarkBorder,
-                                contentDescription = if (isWatched) "Remove from price watch" else "Watch AH price",
-                                tint = if (isWatched) MaterialTheme.maruColors.coinGold else MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
+                                .testTag("ah_upgrade_ahledger_${upgrade.item.itemId}")
+                        )
                     }
-                    CompactExternalLinkButton(
-                        contentDescription = "Open $displayItemName on AHledger",
-                        onClick = { onOpenAhledger(upgrade.item.itemId, displayItemName) },
-                        modifier = Modifier.testTag("ah_upgrade_ahledger_${upgrade.item.itemId}")
-                    )
                 }
             }
         }

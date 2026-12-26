@@ -3,8 +3,17 @@ package com.example
 import android.content.Context
 import androidx.activity.ComponentActivity
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Checkroom
+import androidx.compose.material.icons.filled.Gavel
+import androidx.compose.material.icons.filled.Landscape
+import androidx.compose.material.icons.filled.LocalFlorist
+import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.Science
+import androidx.compose.material.icons.filled.SetMeal
+import androidx.compose.material.icons.filled.Texture
 import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material3.Icon
+import androidx.core.view.WindowCompat
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -57,6 +66,7 @@ import com.example.ui.components.VerifiedItemIconRegistry
 import com.example.ui.components.WowIconBadge
 import com.example.ui.components.WowIconImageLoader
 import com.example.ui.components.buildVerifiedItemIconRegistry
+import com.example.ui.components.itemCategoryIcon
 import com.example.ui.components.resolveHearthKeepsakeAsset
 import com.example.ui.components.resolveSketchbookKeepsakeAsset
 import com.example.ui.theme.MaruTheme
@@ -598,19 +608,20 @@ class WowIconSystemTest {
         assertTrue(WowItemIconCatalog.ensureLoaded(context.assets))
         assertTrue(WowItemIconCatalog.isLoaded)
         assertTrue("Expected >20,000 verified items, got ${WowItemIconCatalog.entryCount}", WowItemIconCatalog.entryCount >= 20_000)
-        assertEquals(1, WowItemIconCatalog.metadataVersion)
+        assertEquals(2, WowItemIconCatalog.metadataVersion)
 
         val expectedGoldAndGear = mapOf(
-            9144 to "inv_potion_34",       // Wildvine Potion
-            8153 to "inv_misc_herb_03",    // Wildvine
-            3821 to "inv_misc_herb_15",    // Goldthorn
-            3820 to "inv_misc_herb_11",    // Stranglekelp
-            8949 to "inv_potion_93",       // Elixir of Agility
-            2447 to "inv_misc_flower_02",  // Peacebloom
-            765 to "inv_misc_herb_10",     // Silverleaf
-            15063 to "inv_gauntlets_26",   // Devilsaur Gauntlets
-            19121 to "inv_misc_cape_17",   // Deep Woodlands Cloak
-            16842 to "inv_helmet_09"       // Earthfury Helmet
+            9144 to "inv_potion_34",                      // Wildvine Potion
+            8153 to "inv_misc_herb_03",                   // Wildvine
+            3821 to "inv_misc_herb_15",                   // Goldthorn
+            3820 to "inv_misc_herb_11",                   // Stranglekelp
+            8949 to "inv_potion_93",                      // Elixir of Agility
+            2447 to "inv_misc_flower_02",                 // Peacebloom
+            765 to "inv_misc_herb_10",                    // Silverleaf
+            249274 to "inv_herbalism_70_nightmaredreamleaf", // Stranglevine (Forever)
+            15063 to "inv_gauntlets_26",                  // Devilsaur Gauntlets
+            19121 to "inv_misc_cape_17",                  // Deep Woodlands Cloak
+            16842 to "inv_helmet_09"                      // Earthfury Helmet
         )
 
         val registry = buildVerifiedItemIconRegistry(
@@ -909,6 +920,147 @@ class WowIconSystemTest {
             "Expected replaced item Deep Woodlands Cloak URL in swap comparison, got $requestedUrls",
             "https://render.worldofwarcraft.com/eu/icons/56/inv_misc_cape_17.jpg" in requestedUrls
         )
+    }
+
+    @Test
+    fun wowheadTooltipParser_supportsForeverItemLinks() {
+        val json = """
+            {
+              "name": "Stranglevine",
+              "icon": "inv_herbalism_70_nightmaredreamleaf",
+              "tooltip": "<table><tr><td>Reagent for <a href=\"/forever/item=252100\">Viridian Dye</a></td></tr></table>"
+            }
+        """.trimIndent()
+        val parsed = WowheadReagentLookupClient.parseTooltipResponse(
+            itemId = 249274,
+            jsonBody = json,
+            nowMs = 1_700_000_000_000L
+        )
+        assertNotNull(parsed)
+        assertEquals("Stranglevine", parsed!!.itemName)
+        assertEquals("inv_herbalism_70_nightmaredreamleaf", parsed.iconName)
+        assertEquals(1, parsed.recipes.size)
+        assertEquals(252100, parsed.recipes.first().craftedItemId)
+    }
+
+    @Test
+    fun categoryFallbackIcons_useMeaningfulDomainIconsInsteadOfGenericBoxOrHanger() {
+        assertEquals(Icons.Filled.LocalFlorist, itemCategoryIcon(null, "Stranglevine", "Trade Goods"))
+        assertEquals(Icons.Filled.SetMeal, itemCategoryIcon(null, "Stonescale Eel", "Trade Goods"))
+        assertEquals(Icons.Filled.Science, itemCategoryIcon(null, "Wildvine Potion", "Consumable"))
+        assertEquals(Icons.Filled.Texture, itemCategoryIcon(null, "Runecloth", "Trade Goods"))
+        assertEquals(Icons.Filled.Palette, itemCategoryIcon(null, "Viridian Dye", "Trade Goods"))
+        assertEquals(Icons.Filled.Landscape, itemCategoryIcon(null, "Pyrite Ore", "Trade Goods"))
+        assertEquals(Icons.Filled.Gavel, itemCategoryIcon(GearSlot.MAIN_HAND, "Hand of Edward the Odd"))
+        val legsFallback = itemCategoryIcon(GearSlot.LEGS, "Pristine Scorpid Leggings")
+        assertNotEquals("Leg armor should not use generic coat hanger fallback", Icons.Filled.Checkroom, legsFallback)
+        assertEquals("MaruTrousersFallback", legsFallback.name)
+    }
+
+    @Test
+    fun maruTheme_syncsSystemBarIconPolarityWithInAppDarkAndLightModes() {
+        val darkThemeState = androidx.compose.runtime.mutableStateOf(true)
+        composeRule.setContent {
+            MaruTheme(darkTheme = darkThemeState.value) {}
+        }
+        composeRule.waitForIdle()
+        val controller = WindowCompat.getInsetsController(
+            composeRule.activity.window,
+            composeRule.activity.window.decorView
+        )
+        assertFalse("Dark theme must request light status bar icons", controller.isAppearanceLightStatusBars)
+        assertFalse("Dark theme must request light navigation bar icons", controller.isAppearanceLightNavigationBars)
+
+        composeRule.runOnIdle { darkThemeState.value = false }
+        composeRule.waitForIdle()
+        assertTrue("Light theme must request dark status bar icons", controller.isAppearanceLightStatusBars)
+        assertTrue("Light theme must request dark navigation bar icons", controller.isAppearanceLightNavigationBars)
+    }
+
+    @Test
+    fun expandedSheetHeadline_hidesEmptySlotPercentAndShowsRealSwapPercent() {
+        val emptySlotSheet = MaruItemSheetData(
+            baseItem = BaseItemFacts(
+                itemId = 13385,
+                name = "Tome of Knowledge",
+                slot = GearSlot.OFF_HAND,
+                rarity = ItemRarity.RARE,
+                categoryLabel = "Off Hand",
+                itemLevel = 61,
+                requiredLevel = 56,
+                sourceLabel = "Stratholme Live",
+                stats = CharacterStats(stamina = 8.0, intellect = 8.0, strength = 8.0, agility = 8.0, spirit = 8.0)
+            ),
+            equippedInstance = null,
+            marketQuote = null,
+            swapComparison = ItemSwapComparison(
+                slot = GearSlot.OFF_HAND,
+                candidateName = "Tome of Knowledge",
+                candidateRarity = ItemRarity.RARE,
+                candidateItemLevel = 61,
+                candidateStats = CharacterStats(stamina = 8.0, intellect = 8.0),
+                replacedName = "Empty Off Hand slot",
+                replacedRarity = null,
+                replacedItemLevel = null,
+                replacedStats = null,
+                profileLabel = "Enhancement",
+                deltaPoints = 18.7,
+                gainPercent = 100.0,
+                equippedScore = 0.0,
+                candidateScore = 18.7,
+                gainPerGold = null,
+                priceCopper = null,
+                marketPoolLabel = "EU Normal",
+                quoteAgeLabel = "12.5% drop",
+                scoreNotes = emptyList()
+            )
+        )
+        val realSwapSheet = emptySlotSheet.copy(
+            baseItem = emptySlotSheet.baseItem.copy(itemId = 18821, name = "Quick Strike Ring", slot = GearSlot.FINGER1, rarity = ItemRarity.EPIC),
+            swapComparison = emptySlotSheet.swapComparison!!.copy(
+                slot = GearSlot.FINGER1,
+                candidateName = "Quick Strike Ring",
+                candidateRarity = ItemRarity.EPIC,
+                replacedName = "Bloodsport Band",
+                replacedRarity = ItemRarity.RARE,
+                equippedScore = 11.9,
+                candidateScore = 32.8,
+                deltaPoints = 20.9,
+                gainPercent = 175.6
+            )
+        )
+        val activeSheet = androidx.compose.runtime.mutableStateOf(emptySlotSheet)
+        composeRule.setContent {
+            MaruTheme(darkTheme = true) {
+                MaruItemDetailSheetContent(
+                    data = activeSheet.value,
+                    showCompare = true,
+                    onToggleCompare = {},
+                    onClose = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNode(
+            androidx.compose.ui.test.hasTestTag("compare_score_headline") and
+                androidx.compose.ui.test.hasText("+18.70 pts · Empty slot"),
+            useUnmergedTree = true
+        ).assertIsDisplayed()
+        assertTrue(
+            composeRule.onAllNodes(
+                androidx.compose.ui.test.hasTestTag("compare_score_headline") and
+                    androidx.compose.ui.test.hasText("%", substring = true),
+                useUnmergedTree = true
+            ).fetchSemanticsNodes().isEmpty()
+        )
+
+        composeRule.runOnIdle { activeSheet.value = realSwapSheet }
+        composeRule.waitForIdle()
+        composeRule.onNode(
+            androidx.compose.ui.test.hasTestTag("compare_score_headline") and
+                androidx.compose.ui.test.hasText("+20.90 pts (+176%)"),
+            useUnmergedTree = true
+        ).assertIsDisplayed()
     }
 
     private fun buildMinimalAttuneZip(version: String, dataLua: String): ByteArray {

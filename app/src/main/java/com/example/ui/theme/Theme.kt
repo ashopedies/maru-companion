@@ -1,5 +1,11 @@
 package com.example.ui.theme
 
+import android.content.Context
+import android.content.ContextWrapper
+import android.view.View
+import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.enableEdgeToEdge
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SegmentedButtonColors
@@ -10,9 +16,17 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalView
+import androidx.core.view.WindowCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.domain.MaruFontChoice
 import com.example.domain.WowClass
 
@@ -362,6 +376,7 @@ fun MaruTheme(
         activeClass = activeClass
     )
     val extendedColors = if (darkTheme) MaruDarkExtendedColors else MaruLightExtendedColors
+    MaruSystemBarsAppearance(darkTheme = darkTheme)
     CompositionLocalProvider(
         LocalMaruColors provides extendedColors,
         LocalMaruFontChoice provides fontChoice
@@ -372,6 +387,56 @@ fun MaruTheme(
             content = content
         )
     }
+}
+
+@Composable
+private fun MaruSystemBarsAppearance(darkTheme: Boolean) {
+    val view = LocalView.current
+    if (view.isInEditMode) return
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val activity = remember(view) { view.context.findComponentActivity() } ?: return
+
+    SideEffect {
+        applyMaruSystemBars(activity = activity, view = view, darkTheme = darkTheme)
+    }
+    DisposableEffect(lifecycleOwner, activity, view, darkTheme) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                applyMaruSystemBars(activity = activity, view = view, darkTheme = darkTheme)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
+}
+
+private fun applyMaruSystemBars(
+    activity: ComponentActivity,
+    view: View,
+    darkTheme: Boolean
+) {
+    val transparent = android.graphics.Color.TRANSPARENT
+    val barStyle = if (darkTheme) {
+        SystemBarStyle.dark(transparent)
+    } else {
+        SystemBarStyle.light(transparent, transparent)
+    }
+    activity.enableEdgeToEdge(
+        statusBarStyle = barStyle,
+        navigationBarStyle = barStyle
+    )
+    WindowCompat.getInsetsController(activity.window, view).apply {
+        isAppearanceLightStatusBars = !darkTheme
+        isAppearanceLightNavigationBars = !darkTheme
+    }
+}
+
+private tailrec fun Context.findComponentActivity(): ComponentActivity? = when (this) {
+    is ComponentActivity -> this
+    is ContextWrapper -> baseContext.findComponentActivity()
+    else -> null
 }
 
 val MaterialTheme.maruColors: MaruExtendedColors

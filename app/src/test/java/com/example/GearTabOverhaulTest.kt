@@ -646,10 +646,13 @@ class GearTabOverhaulTest {
             hasAnyAncestor(hasTestTag("gear_item_level_1447")) and hasText("ilvl 56"),
             useUnmergedTree = true
         ).assertIsDisplayed()
-        composeRule.onNode(
-            hasAnyAncestor(hasTestTag("gear_req_level_1447")) and hasText("Equip now"),
-            useUnmergedTree = true
-        ).assertIsDisplayed()
+        assertTrue(
+            "Redundant Equip now badge should be hidden when already equippable",
+            composeRule.onAllNodes(
+                hasTestTag("gear_req_level_1447"),
+                useUnmergedTree = true
+            ).fetchSemanticsNodes().isEmpty()
+        )
 
         // Top Maru callout replaces the removed middle two-item banner and renders Maru's merchant badge
         assertTrue(composeRule.onAllNodes(hasTestTag("gear_single_maru_observation"), useUnmergedTree = true).fetchSemanticsNodes().isEmpty())

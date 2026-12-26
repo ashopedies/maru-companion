@@ -8,6 +8,7 @@ import android.net.NetworkRequest
 import android.os.Bundle
 import android.provider.OpenableColumns
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -143,7 +144,10 @@ import kotlinx.coroutines.launch
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+        )
         setContent {
             MaruTheme {
                 MaruRootApp()
@@ -190,7 +194,8 @@ private fun MaruRootApp() {
                     initialSignedInUid = existingUid,
                     upgradeScanner = com.example.data.AuctionUpgradeScan(appContext, sharedAhLedger),
                     marketHistoryStore = com.example.data.local.RoomMarketHistoryStore(localDb.maruLocalDao()),
-                    savedVariablesReader = com.example.data.ContentResolverSavedVariablesReader(appContext)
+                    savedVariablesReader = com.example.data.ContentResolverSavedVariablesReader(appContext),
+                    enableAutoItemIconLookup = true
                 )
             }
         }

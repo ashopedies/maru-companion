@@ -136,7 +136,8 @@ class MaruViewModel(
     private val marketHistoryStore: MarketHistoryStore = InMemoryMarketHistoryStore(),
     private val wowheadReagentLookupClient: WowheadReagentLookupClient = WowheadReagentLookupClient(),
     private val savedVariablesReader: SavedVariablesDocumentReader? = null,
-    private val savedVariablesParser: (String) -> SavedVariablesImportResult = SavedVariablesImportRouter::parse
+    private val savedVariablesParser: (String) -> SavedVariablesImportResult = SavedVariablesImportRouter::parse,
+    private val enableAutoItemIconLookup: Boolean = false
 ) : ViewModel() {
 
     internal fun currentClockMillis(): Long = clockMillis()
@@ -183,7 +184,8 @@ class MaruViewModel(
             observeHeroProfessionsAndBankInternal(hero, entries, ownedMaterials, nowMs)
         },
         savedVariablesReader = savedVariablesReader,
-        savedVariablesParser = savedVariablesParser
+        savedVariablesParser = savedVariablesParser,
+        enableAutoItemIconLookup = enableAutoItemIconLookup
     )
 
     private val gearSimController: GearSimController = GearSimController(
@@ -193,7 +195,12 @@ class MaruViewModel(
         upgradeScanRunner = upgradeScanRunner,
         clockMillis = clockMillis,
         localState = localState,
-        uiStateProvider = { uiState.value }
+        uiStateProvider = { uiState.value },
+        onResolveMissingItemIcons = if (enableAutoItemIconLookup) {
+            { itemIds -> goldController.resolveMissingItemIcons(itemIds) }
+        } else {
+            {}
+        }
     )
 
     private val guildController: GuildController = GuildController(

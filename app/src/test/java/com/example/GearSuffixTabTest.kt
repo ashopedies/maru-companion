@@ -1135,12 +1135,13 @@ class GearSuffixTabTest {
                 .fetchSemanticsNodes().isEmpty()
         )
         composeRule.onNodeWithTag("sim_lazy_column").performScrollToNode(hasTestTag("gear_upgrade_card_21003"))
+        assertTrue(
+            "Relative percentage should be moved out of collapsed Gear cards into expanded details",
+            composeRule.onAllNodes(hasTestTag("gear_gain_pct_21003"), useUnmergedTree = true)
+                .fetchSemanticsNodes().isEmpty()
+        )
         composeRule.onNode(
-            hasAnyAncestor(hasTestTag("gear_gain_pct_21003")) and hasText("%", substring = true),
-            useUnmergedTree = true
-        ).assertIsDisplayed()
-        composeRule.onNode(
-            hasTestTag("gear_delta_pts_21003") and hasText("pts", substring = true),
+            hasAnyAncestor(hasTestTag("gear_delta_pts_21003")) and hasText("pts", substring = true),
             useUnmergedTree = true
         ).assertIsDisplayed()
 
@@ -1158,12 +1159,17 @@ class GearSuffixTabTest {
         ).assertIsDisplayed()
         composeRule.onNodeWithTag("gear_category_filters", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithTag("sim_lazy_column").performScrollToNode(hasTestTag("gear_upgrade_card_21001"))
+        assertTrue(
+            "Relative percentage should be moved out of collapsed AH Gear cards",
+            composeRule.onAllNodes(hasTestTag("gear_gain_pct_21001"), useUnmergedTree = true)
+                .fetchSemanticsNodes().isEmpty()
+        )
         composeRule.onNode(
-            hasAnyAncestor(hasTestTag("gear_gain_pct_21001")) and hasText("%", substring = true),
+            hasAnyAncestor(hasTestTag("gear_delta_pts_21001")) and hasText("pts", substring = true),
             useUnmergedTree = true
         ).assertIsDisplayed()
 
-        // 3. Switch to Suffix -> count updates to Suffix count, metadata row stays visible, +% badge shown
+        // 3. Switch to Suffix -> count updates to Suffix count, metadata row stays visible, pts delta shown
         composeRule.onNodeWithTag("sim_lazy_column").performScrollToNode(hasTestTag("gear_source_toggle"))
         composeRule.onNodeWithTag("gear_source_suffix").performClick()
         composeRule.waitForIdle()
@@ -1172,8 +1178,13 @@ class GearSuffixTabTest {
             useUnmergedTree = true
         ).assertIsDisplayed()
         composeRule.onNodeWithTag("sim_lazy_column").performScrollToNode(hasTestTag("gear_upgrade_card_21003"))
+        assertTrue(
+            "Relative percentage should be moved out of collapsed Suffix Gear cards",
+            composeRule.onAllNodes(hasTestTag("gear_gain_pct_21003"), useUnmergedTree = true)
+                .fetchSemanticsNodes().isEmpty()
+        )
         composeRule.onNode(
-            hasAnyAncestor(hasTestTag("gear_gain_pct_21003")) and hasText("%", substring = true),
+            hasAnyAncestor(hasTestTag("gear_delta_pts_21003")) and hasText("pts", substring = true),
             useUnmergedTree = true
         ).assertIsDisplayed()
 

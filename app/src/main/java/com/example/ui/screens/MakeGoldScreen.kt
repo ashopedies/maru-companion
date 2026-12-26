@@ -2361,6 +2361,7 @@ private fun GoldTrendStrip(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ActiveHeroInventorySyncCard(
     characterName: String,
@@ -2441,12 +2442,10 @@ private fun ActiveHeroInventorySyncCard(
                     modifier = Modifier.testTag("gold_linked_lua_summary")
                 )
             }
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
+                verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 if (onPickLinkedLuaFiles != null) {
                     OutlinedButton(

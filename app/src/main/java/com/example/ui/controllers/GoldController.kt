@@ -55,6 +55,7 @@ import com.example.domain.UserPreferences
 import com.example.domain.WatchSourceKind
 import com.example.domain.WatchedItemRecord
 import com.example.domain.WowFaction
+import com.example.domain.WowItemIconCatalog
 import com.example.domain.WowRegion
 import com.example.domain.WowRuleset
 import com.example.domain.formatGoldCompact
@@ -74,6 +75,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import java.util.Collections
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
@@ -92,7 +95,8 @@ internal class GoldController(
     private val uiStateProvider: () -> MaruUiState,
     private val onObserveHeroProfessionsAndBank: (ForeverCharacter, List<CharacterProfessionEntry>, Map<Int, Int>, Long) -> Unit,
     private val savedVariablesReader: SavedVariablesDocumentReader? = null,
-    private val savedVariablesParser: (String) -> SavedVariablesImportResult = SavedVariablesImportRouter::parse
+    private val savedVariablesParser: (String) -> SavedVariablesImportResult = SavedVariablesImportRouter::parse,
+    private val enableAutoItemIconLookup: Boolean = false
 ) {
     val marketAndNews = MutableStateFlow(MarketAndNewsState())
     val hasSavedVariablesReader: Boolean
@@ -106,6 +110,7 @@ internal class GoldController(
     private val cachedMarketItemsByPool =
         mutableMapOf<Triple<WowRegion, WowRuleset, WowFaction>, Map<Int, MarketItemSnapshot>>()
     private val inFlightWowheadLookups = Collections.synchronizedSet(mutableSetOf<Int>())
+    private val iconLookupSemaphore = Semaphore(2)
     private var marketRequestId = 0L
     private val inspectedHistoryRequestId = AtomicLong(0L)
     @Volatile
@@ -153,6 +158,9 @@ internal class GoldController(
         val existing = inspectedItemHistoryFlow.value
         if (existing != null && (existing.itemId != itemId || existing.marketKey != targetMarketKey)) {
             inspectedItemHistoryFlow.value = null
+        }
+        if (enableAutoItemIconLookup && itemId > 0) {
+            resolveMissingItemIcons(listOf(itemId), maxBatchSize = 1)
         }
         inspectedHistoryJob = scope.launch {
             val loaded = loadItemPriceHistory(itemId, state.region, state.ruleset, state.faction)
@@ -1185,31 +1193,74 @@ internal class GoldController(
         presentMaterialIds: Set<Int> = emptySet()
     ) {
         val knownLookups = personalStore.state.value.wowheadReagentLookups
-        val candidateIds = ownedMaterials
+        val candidateIds = (ownedMaterials
             .asSequence()
             .filter { (itemId, qty) -> itemId > 0 && qty > 0 }
             .map { it.key } +
-            presentMaterialIds.asSequence().filter { it > 0 }
-        val unknownIds = candidateIds
+            presentMaterialIds.asSequence().filter { it > 0 })
+            .distinct()
+            .toList()
+        if (candidateIds.isEmpty()) return
+
+        val unknownReagentIds = candidateIds.filter { itemId ->
+            !MakeGoldEngine.isVendorSourcedItem(itemId) &&
+                MakeGoldEngine.recipesForReagent(itemId).isEmpty() &&
+                itemId !in knownLookups
+        }
+        val missingIconIds = if (WowItemIconCatalog.isLoaded) {
+            candidateIds.filter { itemId ->
+                itemId !in knownLookups && WowItemIconCatalog.iconForItemId(itemId) == null
+            }
+        } else {
+            emptyList()
+        }
+        val toResolve = (unknownReagentIds + missingIconIds).distinct()
+        if (toResolve.isEmpty()) return
+
+        launchBoundedWowheadLookups(toResolve)
+    }
+
+    fun resolveMissingItemIcons(
+        itemIds: Collection<Int>,
+        maxBatchSize: Int = DEFAULT_ICON_LOOKUP_BATCH_SIZE
+    ) {
+        if (itemIds.isEmpty() || maxBatchSize <= 0) return
+        val knownLookups = personalStore.state.value.wowheadReagentLookups
+        val equippedIconItemIds = uiStateProvider().characters
+            .asSequence()
+            .flatMap { it.equippedItems.asSequence() }
+            .filter { it.itemId > 0 && !it.iconName.isNullOrBlank() }
+            .map { it.itemId }
+            .toSet()
+        val missingIds = itemIds
+            .asSequence()
+            .filter { it > 0 }
             .distinct()
             .filter { itemId ->
-                !MakeGoldEngine.isVendorSourcedItem(itemId) &&
-                    MakeGoldEngine.recipesForReagent(itemId).isEmpty() &&
-                    itemId !in knownLookups
+                itemId !in knownLookups &&
+                    itemId !in equippedIconItemIds &&
+                    WowItemIconCatalog.iconForItemId(itemId) == null
             }
+            .take(maxBatchSize)
             .toList()
-        if (unknownIds.isEmpty()) return
+        if (missingIds.isEmpty()) return
 
-        unknownIds.forEach { itemId ->
+        launchBoundedWowheadLookups(missingIds)
+    }
+
+    private fun launchBoundedWowheadLookups(itemIds: List<Int>) {
+        itemIds.forEach { itemId ->
             if (!inFlightWowheadLookups.add(itemId)) return@forEach
             scope.launch(Dispatchers.IO) {
                 try {
-                    val entry = wowheadReagentLookupClient.fetchTooltip(itemId)
-                    if (entry != null) {
-                        personalStore.saveWowheadReagentLookups(mapOf(itemId to entry))
-                        val itemName = entry.itemName
-                        if (!itemName.isNullOrBlank()) {
-                            personalStore.saveVerifiedEnglishItemNames(mapOf(itemId to itemName))
+                    iconLookupSemaphore.withPermit {
+                        val entry = wowheadReagentLookupClient.fetchTooltip(itemId)
+                        if (entry != null) {
+                            personalStore.saveWowheadReagentLookups(mapOf(itemId to entry))
+                            val itemName = entry.itemName
+                            if (!itemName.isNullOrBlank()) {
+                                personalStore.saveVerifiedEnglishItemNames(mapOf(itemId to itemName))
+                            }
                         }
                     }
                 } finally {
@@ -1217,6 +1268,10 @@ internal class GoldController(
                 }
             }
         }
+    }
+
+    private companion object {
+        const val DEFAULT_ICON_LOOKUP_BATCH_SIZE = 36
     }
 
     fun setRecipeKnown(

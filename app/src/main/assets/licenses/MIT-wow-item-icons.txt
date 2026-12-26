@@ -14,6 +14,11 @@ metadata projects:
    MIT License
    Copyright (c) 2024 wowsims team
 
+3. Metadata v2 additions (World of Warcraft: Forever custom/recipe/domain items):
+   Canonical icon filenames (no image files or tooltip text) verified via the
+   public Wowhead Forever tooltip metadata API and confirmed against Blizzard
+   icon render URLs.
+
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
 in the Software without restriction, including without limitation the rights

@@ -418,13 +418,14 @@ private fun MaterialRow(
                     rarity = base.rarity,
                     itemName = base.name,
                     category = base.categoryLabel,
-                    size = 36.dp,
+                    size = 38.dp,
                     itemId = base.itemId.takeIf { it > 0 }
                 )
             },
             headlineContent = {
                 Text(
                     text = base.name,
+                    style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
                     color = com.example.ui.components.itemRarityColor(base.rarity),
                     maxLines = 2,

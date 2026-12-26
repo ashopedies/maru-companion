@@ -20,7 +20,9 @@ class WowheadReagentLookupClient(
     private val clockMillis: () -> Long = System::currentTimeMillis
 ) {
     /**
-     * Queries `https://nether.wowhead.com/classic/tooltip/item/<itemId>` on [Dispatchers.IO].
+     * Queries `https://nether.wowhead.com/forever/tooltip/item/<itemId>` on [Dispatchers.IO],
+     * falling back once to `/classic/tooltip/item/<itemId>` on HTTP 404 so both WoW: Forever
+     * custom items and legacy Classic items resolve cleanly.
      * Returns a [WowheadReagentLookupCacheEntry] (with an empty [WowheadReagentLookupCacheEntry.recipes]
      * list for negative caching when the item has no crafting links or returns 404).
      * Returns `null` only on transient I/O errors so offline scans can retry later.
@@ -28,43 +30,76 @@ class WowheadReagentLookupClient(
     suspend fun fetchTooltip(itemId: Int): WowheadReagentLookupCacheEntry? {
         if (itemId <= 0) return null
         return withContext(Dispatchers.IO) {
-            val request = Request.Builder()
-                .url("https://nether.wowhead.com/classic/tooltip/item/$itemId")
-                .header("User-Agent", "MaruWowForever/1.0")
-                .get()
-                .build()
-            try {
-                httpClient.newCall(request).execute().use { response ->
-                    val nowMs = clockMillis()
-                    if (response.code == 404) {
-                        return@withContext WowheadReagentLookupCacheEntry(
+            val primary = executeTooltipRequest(
+                url = "https://nether.wowhead.com/forever/tooltip/item/$itemId",
+                itemId = itemId
+            )
+            when (primary) {
+                is TooltipFetchResult.Found -> primary.entry
+                TooltipFetchResult.NotFound -> {
+                    when (
+                        val fallback = executeTooltipRequest(
+                            url = "https://nether.wowhead.com/classic/tooltip/item/$itemId",
+                            itemId = itemId
+                        )
+                    ) {
+                        is TooltipFetchResult.Found -> fallback.entry
+                        TooltipFetchResult.NotFound -> WowheadReagentLookupCacheEntry(
                             itemId = itemId,
                             itemName = null,
                             recipes = emptyList(),
-                            checkedAtEpochMs = nowMs
+                            checkedAtEpochMs = clockMillis()
                         )
+                        TooltipFetchResult.TransientFailure -> null
                     }
-                    if (!response.isSuccessful) return@withContext null
-                    val body = response.body?.string()?.takeIf { it.isNotBlank() }
-                        ?: return@withContext WowheadReagentLookupCacheEntry(
-                            itemId = itemId,
-                            itemName = null,
-                            recipes = emptyList(),
-                            checkedAtEpochMs = nowMs
-                        )
-                    parseTooltipResponse(itemId = itemId, jsonBody = body, nowMs = nowMs)
                 }
-            } catch (_: IOException) {
-                null
-            } catch (_: Exception) {
-                null
+                TooltipFetchResult.TransientFailure -> null
             }
         }
     }
 
+    private fun executeTooltipRequest(url: String, itemId: Int): TooltipFetchResult {
+        val request = Request.Builder()
+            .url(url)
+            .header("User-Agent", "MaruWowForever/1.0")
+            .get()
+            .build()
+        return try {
+            httpClient.newCall(request).execute().use { response ->
+                val nowMs = clockMillis()
+                if (response.code == 404) {
+                    return TooltipFetchResult.NotFound
+                }
+                if (!response.isSuccessful) return TooltipFetchResult.TransientFailure
+                val body = response.body?.string()?.takeIf { it.isNotBlank() }
+                    ?: return TooltipFetchResult.Found(
+                        WowheadReagentLookupCacheEntry(
+                            itemId = itemId,
+                            itemName = null,
+                            recipes = emptyList(),
+                            checkedAtEpochMs = nowMs
+                        )
+                    )
+                val parsed = parseTooltipResponse(itemId = itemId, jsonBody = body, nowMs = nowMs)
+                    ?: return TooltipFetchResult.TransientFailure
+                TooltipFetchResult.Found(parsed)
+            }
+        } catch (_: IOException) {
+            TooltipFetchResult.TransientFailure
+        } catch (_: Exception) {
+            TooltipFetchResult.TransientFailure
+        }
+    }
+
+    private sealed interface TooltipFetchResult {
+        data class Found(val entry: WowheadReagentLookupCacheEntry) : TooltipFetchResult
+        data object NotFound : TooltipFetchResult
+        data object TransientFailure : TooltipFetchResult
+    }
+
     companion object {
         private val itemLinkRegex = Regex(
-            """<a\s+[^>]*href=["'][^"']*/(?:classic/)?item=(\d+)[^"']*["'][^>]*>([^<]+)</a>""",
+            """<a\s+[^>]*href=["'][^"']*/(?:(?:classic|forever)/)?item=(\d+)[^"']*["'][^>]*>([^<]+)</a>""",
             RegexOption.IGNORE_CASE
         )
 

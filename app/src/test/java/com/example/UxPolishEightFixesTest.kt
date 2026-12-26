@@ -494,11 +494,13 @@ class UxPolishEightFixesTest {
         }
 
         composeRule.onNodeWithTag("sim_lazy_column").performScrollToNode(hasTestTag("gear_upgrade_card_19950"))
-        composeRule.onNode(
-            androidx.compose.ui.test.hasText("Upgrade") and
-                androidx.compose.ui.test.hasAnyAncestor(hasTestTag("gear_offer_verdict_19950")),
-            useUnmergedTree = true
-        ).assertIsDisplayed()
+        assertTrue(
+            "Redundant Upgrade badge should be omitted on verified upgrade cards",
+            composeRule.onAllNodes(
+                hasTestTag("gear_offer_verdict_19950"),
+                useUnmergedTree = true
+            ).fetchSemanticsNodes().isEmpty()
+        )
 
         composeRule.onNodeWithTag("sim_lazy_column").performScrollToNode(hasTestTag("ah_upgrade_scan_age"))
         composeRule.onNodeWithTag("ah_upgrade_scan_age").performClick()
