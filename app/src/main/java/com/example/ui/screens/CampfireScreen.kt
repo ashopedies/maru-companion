@@ -842,6 +842,8 @@ fun CampfireScreen(
             savedArmoryProfiles = uiState.savedArmoryProfiles,
             keepsakeEvalContext = sketchbookKeepsakeEvalContext,
             activeProfessions = activeHeroProfessions,
+            attuneSnapshot = uiState.attuneSnapshot,
+            attunePackage = uiState.attunePackage,
             filterByActiveHero = sketchbookFilterByActiveHero,
             onFilterByActiveHeroChange = { sketchbookFilterByActiveHero = it },
             onDismiss = {
@@ -857,7 +859,13 @@ fun CampfireScreen(
         HearthKeepsakeStoryDialog(
             keepsake = inspectedKs,
             allMatchingKind = hearthKeepsakesList.filter { it.kind == inspectedKs.kind },
-            onDismiss = { directInspectedKeepsake = null }
+            onDismiss = { directInspectedKeepsake = null },
+            onOpenSketchbook = {
+                directInspectedKeepsake = null
+                sketchbookFilterByActiveHero = activeHero != null && inspectedKs.characterId == activeHero.id
+                unseenKeepsakesAtSheetOpen = unseenKeepsakeIds
+                sketchbookOpen = true
+            }
         )
     }
 

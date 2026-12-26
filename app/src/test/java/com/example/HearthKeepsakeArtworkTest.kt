@@ -70,8 +70,9 @@ class HearthKeepsakeArtworkTest {
     )
 
     @Test
-    fun resolveSketchbookKeepsakeAsset_selectsAllEightNewStandaloneIllustrations() {
+    fun resolveSketchbookKeepsakeAsset_selectsAllElevenStandaloneIllustrations() {
         val expectedStandaloneKinds = listOf(
+            // 8 previously existing standalone WebPs
             HearthKeepsakeKind.LEVEL_10_SIGNPOST,
             HearthKeepsakeKind.LEVEL_20_SATCHEL,
             HearthKeepsakeKind.LEVEL_30_LANTERN,
@@ -79,7 +80,11 @@ class HearthKeepsakeArtworkTest {
             HearthKeepsakeKind.LEVEL_55_PENNANT,
             HearthKeepsakeKind.PROF_HERBALISM_300,
             HearthKeepsakeKind.CRAFT_TRACKER_FIRST,
-            HearthKeepsakeKind.EPIC_GEAR_TOME
+            HearthKeepsakeKind.EPIC_GEAR_TOME,
+            // 3 newly generated standalone WebPs
+            HearthKeepsakeKind.COFFERS_100G,
+            HearthKeepsakeKind.PROF_SKILL_150,
+            HearthKeepsakeKind.RECIPE_COLLECTOR_10
         )
         expectedStandaloneKinds.forEach { kind ->
             val asset = resolveSketchbookKeepsakeAsset(context, kind)
@@ -130,7 +135,7 @@ class HearthKeepsakeArtworkTest {
         val fallbackKinds = HearthKeepsakeKind.entries.filter { kind ->
             resolveSketchbookKeepsakeAsset(context, kind) is SketchbookKeepsakeAsset.ThematicFallbackIcon
         }
-        assertEquals("Expected 21 remaining fallback keepsakes (33 total - 8 new - 4 reused)", 21, fallbackKinds.size)
+        assertEquals("Expected 18 remaining fallback keepsakes (33 total - 11 standalone - 4 reused)", 18, fallbackKinds.size)
 
         // Every fallback keepsake must have a distinct thematic icon (no repeated generic trophy/lock).
         val distinctIcons = fallbackKinds.map { thematicFallbackIconFor(it) }.toSet()

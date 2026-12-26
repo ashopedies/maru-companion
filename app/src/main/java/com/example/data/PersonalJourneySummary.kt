@@ -1,5 +1,6 @@
 package com.example.data
 
+import com.example.domain.CharacterProfessionEntry
 import com.example.domain.ForeverCharacter
 import java.util.Locale
 
@@ -19,10 +20,16 @@ data class PersonalJourneySummary(
     val currentLevel: Int? = null,
     val levelsGained: Int = 0,
     val levelLine: String? = null,
+    val isMaxLevelEndgame: Boolean = false,
+    val levelProgressFraction: Float? = null,
+    val developingJourneyLabel: String? = null,
     val equipmentChangesCount: Int = 0,
     val confirmedUpgradesCount: Int = 0,
     val professionImprovementEventsCount: Int = 0,
     val professionMilestoneCrossingsCount: Int = 0,
+    val masteredProfessions: List<String> = emptyList(),
+    val completedAttunementsCount: Int = 0,
+    val completedAttunementNames: List<String> = emptyList(),
     val keepsakesUnlockedCount: Int = 0,
     val observedKeepsakesCount: Int = 0,
     val baselineKeepsakesCount: Int = 0,
@@ -30,6 +37,7 @@ data class PersonalJourneySummary(
     val totalSketchPages: Int = 0,
     val recordedCharacterCount: Int = 0,
     val firstRecordedEpochMs: Long? = null,
+    val firstRecordedAdventure: String? = null,
     val calendarDaysTracked: Int? = null,
     val travellingLine: String? = null,
     val compactHighlights: List<String> = emptyList(),
@@ -43,17 +51,20 @@ data class PersonalJourneySummary(
 
 /**
  * Pure, deterministic derivation of a character's personal journey (or shared Hearth collection)
- * strictly from existing stored baselines, Sketchbook memories, keepsakes, and sync snapshots.
+ * strictly from existing stored baselines, Sketchbook memories, keepsakes, professions, verified
+ * Attune progress, and sync snapshots.
  *
  * Guarantees:
  * - Newly imported high-level heroes never appear to have gained levels prior to import.
  * - Baseline equipment/profession snapshots never inflate equipment-change or profession-gain counts.
+ * - Level 60 characters receive an adapted endgame summary without an indefinitely-full leveling bar.
  * - Duplicate syncs and restored backups are deduplicated before counting.
  * - Calendar span since first recording never claims to be actual days played.
  */
 object PersonalJourneyResolver {
 
     private const val ONE_DAY_MS: Long = 24L * 60L * 60L * 1000L
+    private const val MAX_FOREVER_LEVEL: Int = 60
 
     fun resolve(
         activeCharacter: ForeverCharacter?,
@@ -64,7 +75,10 @@ object PersonalJourneyResolver {
         campfireMemoriesByKey: Map<String, CampfireMemory> = emptyMap(),
         savedArmoryProfiles: Map<String, SavedArmoryProfileRecord> = emptyMap(),
         totalVisibleKeepsakeKinds: Int = HearthKeepsakeKind.activeEntries.size,
-        nowMs: Long = System.currentTimeMillis()
+        nowMs: Long = System.currentTimeMillis(),
+        professions: List<CharacterProfessionEntry> = emptyList(),
+        attuneSnapshot: AttuneSnapshot? = null,
+        attunePackage: AttuneDefinitionPackage? = null
     ): PersonalJourneySummary {
         val isIndividualMode = filterByActiveHero && activeCharacter != null
         return if (isIndividualMode && activeCharacter != null) {
@@ -76,7 +90,10 @@ object PersonalJourneyResolver {
                 campfireMemoriesByKey = campfireMemoriesByKey,
                 savedArmoryProfiles = savedArmoryProfiles,
                 totalVisibleKeepsakeKinds = totalVisibleKeepsakeKinds,
-                nowMs = nowMs
+                nowMs = nowMs,
+                professions = professions,
+                attuneSnapshot = attuneSnapshot,
+                attunePackage = attunePackage
             )
         } else {
             resolveAllCharacters(
@@ -87,7 +104,10 @@ object PersonalJourneyResolver {
                 campfireMemoriesByKey = campfireMemoriesByKey,
                 savedArmoryProfiles = savedArmoryProfiles,
                 totalVisibleKeepsakeKinds = totalVisibleKeepsakeKinds,
-                nowMs = nowMs
+                nowMs = nowMs,
+                professions = professions,
+                attuneSnapshot = attuneSnapshot,
+                attunePackage = attunePackage
             )
         }
     }
@@ -100,7 +120,10 @@ object PersonalJourneyResolver {
         campfireMemoriesByKey: Map<String, CampfireMemory>,
         savedArmoryProfiles: Map<String, SavedArmoryProfileRecord>,
         totalVisibleKeepsakeKinds: Int,
-        nowMs: Long
+        nowMs: Long,
+        professions: List<CharacterProfessionEntry>,
+        attuneSnapshot: AttuneSnapshot?,
+        attunePackage: AttuneDefinitionPackage?
     ): PersonalJourneySummary {
         val charKey = CampfireMemory.key(hero)
         val baseline = baselines[charKey]
@@ -160,6 +183,55 @@ object PersonalJourneyResolver {
         val observedKeepsakesCount = heroKeepsakesByKind.values.count { !it.isBaselineSighting }
         val baselineKeepsakesCount = heroKeepsakesByKind.values.count { it.isBaselineSighting }
 
+        // Verified mastered professions (skill >= 300) for this character
+        val masteredProfByKey = LinkedHashMap<String, String>()
+        professions
+            .filter { it.skillLevel >= 300 && it.name.isNotBlank() }
+            .forEach { entry ->
+                val clean = entry.name.trim()
+                masteredProfByKey.putIfAbsent(clean.lowercase(Locale.ROOT), clean)
+            }
+        baseline?.lastObservedProfessionSkills
+            ?.filterValues { it >= 300 }
+            ?.keys
+            ?.forEach { rawName ->
+                val clean = rawName.trim()
+                if (clean.isNotEmpty()) {
+                    masteredProfByKey.putIfAbsent(clean.lowercase(Locale.ROOT), clean)
+                }
+            }
+        heroKeepsakesByKind.values
+            .filter { it.kind.name.endsWith("_300") && !it.professionName.isNullOrBlank() }
+            .forEach { rec ->
+                val clean = rec.professionName!!.trim()
+                masteredProfByKey.putIfAbsent(clean.lowercase(Locale.ROOT), clean)
+            }
+        val masteredProfessions = masteredProfByKey.values.sorted()
+
+        // Verified completed Attunements via AttuneCampfirePlanner's strict character matcher
+        val matchedAttuneToon = if (attuneSnapshot != null && attuneSnapshot.hasUsableData) {
+            (AttuneCampfirePlanner.matchCharacter(attuneSnapshot, hero) as? AttuneCharacterMatch.Matched)?.record
+        } else {
+            null
+        }
+        val completedAttunementIds = matchedAttuneToon?.attunedPercentages
+            ?.filterValues { it >= 100 }
+            ?.keys
+            ?.map { it.trim() }
+            ?.filter { it.isNotEmpty() }
+            ?.toSet()
+            .orEmpty()
+        val completedAttunementNames = if (completedAttunementIds.isNotEmpty() && attunePackage != null) {
+            attunePackage.allChains
+                .filter { it.chainId.trim() in completedAttunementIds }
+                .map { it.chainName.trim() }
+                .filter { it.isNotEmpty() }
+                .distinct()
+        } else {
+            emptyList()
+        }
+        val completedAttunementsCount = completedAttunementIds.size
+
         // First reliably recorded level (never assumed to be level 1!)
         val candidateStartLevels = buildList {
             baseline?.firstSeenLevel?.takeIf { it > 0 }?.let(::add)
@@ -168,6 +240,7 @@ object PersonalJourneyResolver {
         }
         val firstRecordedLevel = candidateStartLevels.minOrNull()?.coerceAtMost(hero.level) ?: hero.level
         val levelsGained = (hero.level - firstRecordedLevel).coerceAtLeast(0)
+        val isMaxLevelEndgame = hero.level >= MAX_FOREVER_LEVEL
 
         // Earliest reliable recorded observation date for this character
         val candidateTimestamps = buildList {
@@ -178,6 +251,12 @@ object PersonalJourneyResolver {
             savedArmory?.lastSuccessfulImportMs?.takeIf { it > 0L }?.let(::add)
         }
         val firstRecordedEpochMs = candidateTimestamps.minOrNull()
+        val firstRecordedAdventure = heroMemories
+            .filter { it.observedAtEpochMs > 0L && it.headline.isNotBlank() }
+            .minWithOrNull(compareBy<SketchbookMemoryRecord> { it.observedAtEpochMs }.thenBy { it.id })
+            ?.let { earliest ->
+                "${earliest.headline.trim()} · ${HearthCompanion.formatHearthShortDate(earliest.observedAtEpochMs)}"
+            }
         val calendarDaysTracked = firstRecordedEpochMs?.let { firstMs ->
             if (nowMs >= firstMs) {
                 (((nowMs - firstMs) / ONE_DAY_MS).toInt() + 1).coerceAtLeast(1)
@@ -189,7 +268,9 @@ object PersonalJourneyResolver {
         val isQuietNew = levelsGained == 0 &&
             gearChanges.isEmpty() &&
             profImprovements.isEmpty() &&
-            keepsakesUnlockedCount == 0
+            keepsakesUnlockedCount == 0 &&
+            masteredProfessions.isEmpty() &&
+            completedAttunementsCount == 0
 
         val shortName = hero.name.trim().ifBlank { "Hero" }
         val title = "$shortName's Journey"
@@ -205,35 +286,81 @@ object PersonalJourneyResolver {
                 quietSubtitle = "Maru is keeping the first pages ready.",
                 firstRecordedLevel = firstRecordedLevel,
                 currentLevel = hero.level,
+                isMaxLevelEndgame = isMaxLevelEndgame,
                 totalVisibleKeepsakeKinds = totalVisibleKeepsakeKinds,
                 totalSketchPages = heroMemories.size,
                 firstRecordedEpochMs = firstRecordedEpochMs,
+                firstRecordedAdventure = firstRecordedAdventure,
                 calendarDaysTracked = calendarDaysTracked,
                 travellingLine = firstRecordedEpochMs?.let {
-                    "First met ${HearthCompanion.formatHearthShortDate(it)}"
+                    "Since we met · ${HearthCompanion.formatHearthShortDate(it)}"
                 }
             )
         }
 
-        val levelLine = if (levelsGained > 0) {
+        val levelLine = if (isMaxLevelEndgame) {
+            if (levelsGained > 0) {
+                "Level $firstRecordedLevel → 60 (+$levelsGained) · Max level"
+            } else {
+                "Level 60 · Endgame adventures"
+            }
+        } else if (levelsGained > 0) {
             "Level $firstRecordedLevel → ${hero.level} (+$levelsGained)"
         } else {
             "Level ${hero.level} (since Maru first met $shortName)"
         }
 
+        val levelProgressFraction = if (isMaxLevelEndgame) {
+            null
+        } else {
+            (hero.level.coerceIn(1, MAX_FOREVER_LEVEL - 1).toFloat() / MAX_FOREVER_LEVEL.toFloat())
+        }
+        val developingJourneyLabel = if (isMaxLevelEndgame) {
+            null
+        } else {
+            "Journey underway · Lv ${hero.level} of $MAX_FOREVER_LEVEL"
+        }
+
         val compactHighlights = buildList {
-            if (gearChanges.isNotEmpty()) {
-                add("${gearChanges.size} equipment ${if (gearChanges.size == 1) "change" else "changes"}")
-            }
-            if (profImprovements.isNotEmpty()) {
-                add("${profImprovements.size} profession ${if (profImprovements.size == 1) "improvement" else "improvements"}")
-            }
-            if (keepsakesUnlockedCount > 0) {
-                val ksWord = if (keepsakesUnlockedCount == 1) "keepsake" else "keepsakes"
-                if (observedKeepsakesCount == 0 && baselineKeepsakesCount > 0) {
-                    add("$keepsakesUnlockedCount $ksWord noted on import")
-                } else {
-                    add("$keepsakesUnlockedCount $ksWord collected")
+            if (isMaxLevelEndgame) {
+                if (confirmedUpgradesCount > 0) {
+                    add("$confirmedUpgradesCount confirmed gear ${if (confirmedUpgradesCount == 1) "upgrade" else "upgrades"}")
+                } else if (gearChanges.isNotEmpty()) {
+                    add("${gearChanges.size} equipment ${if (gearChanges.size == 1) "change" else "changes"}")
+                }
+                if (masteredProfessions.isNotEmpty()) {
+                    add("${masteredProfessions.size} ${if (masteredProfessions.size == 1) "profession" else "professions"} mastered")
+                } else if (profImprovements.isNotEmpty()) {
+                    add("${profImprovements.size} profession ${if (profImprovements.size == 1) "improvement" else "improvements"}")
+                }
+                if (completedAttunementsCount > 0) {
+                    add("$completedAttunementsCount ${if (completedAttunementsCount == 1) "attunement" else "attunements"} completed")
+                }
+                if (keepsakesUnlockedCount > 0) {
+                    val ksWord = if (keepsakesUnlockedCount == 1) "keepsake" else "keepsakes"
+                    if (observedKeepsakesCount == 0 && baselineKeepsakesCount > 0) {
+                        add("$keepsakesUnlockedCount $ksWord noted on import")
+                    } else {
+                        add("$keepsakesUnlockedCount $ksWord collected")
+                    }
+                }
+            } else {
+                if (gearChanges.isNotEmpty()) {
+                    add("${gearChanges.size} equipment ${if (gearChanges.size == 1) "change" else "changes"}")
+                }
+                if (profImprovements.isNotEmpty()) {
+                    add("${profImprovements.size} profession ${if (profImprovements.size == 1) "improvement" else "improvements"}")
+                }
+                if (completedAttunementsCount > 0) {
+                    add("$completedAttunementsCount ${if (completedAttunementsCount == 1) "attunement" else "attunements"} completed")
+                }
+                if (keepsakesUnlockedCount > 0) {
+                    val ksWord = if (keepsakesUnlockedCount == 1) "keepsake" else "keepsakes"
+                    if (observedKeepsakesCount == 0 && baselineKeepsakesCount > 0) {
+                        add("$keepsakesUnlockedCount $ksWord noted on import")
+                    } else {
+                        add("$keepsakesUnlockedCount $ksWord collected")
+                    }
                 }
             }
         }
@@ -249,6 +376,8 @@ object PersonalJourneyResolver {
         val expandedDetails = buildList {
             if (levelsGained > 0) {
                 add(PersonalJourneyMetric("Levels gained with Maru", "+$levelsGained (Lv $firstRecordedLevel → ${hero.level})"))
+            } else if (isMaxLevelEndgame) {
+                add(PersonalJourneyMetric("Character stage", "Level 60 (endgame · met at max level)"))
             } else {
                 add(PersonalJourneyMetric("Recorded level", "Lv ${hero.level} (no level-ups recorded yet)"))
             }
@@ -260,6 +389,9 @@ object PersonalJourneyResolver {
                 }
                 add(PersonalJourneyMetric("Recorded equipment changes", "${gearChanges.size}$upgradeSuffix"))
             }
+            if (masteredProfessions.isNotEmpty()) {
+                add(PersonalJourneyMetric("Mastered professions (300)", masteredProfessions.joinToString(", ")))
+            }
             if (profImprovements.isNotEmpty()) {
                 val milestoneSuffix = if (profMilestonesCount > 0) {
                     " ($profMilestonesCount ${if (profMilestonesCount == 1) "milestone" else "milestones"})"
@@ -267,6 +399,16 @@ object PersonalJourneyResolver {
                     ""
                 }
                 add(PersonalJourneyMetric("Profession improvement events", "${profImprovements.size}$milestoneSuffix"))
+            }
+            if (completedAttunementsCount > 0) {
+                val attuneDetail = if (completedAttunementNames.isNotEmpty()) {
+                    val preview = completedAttunementNames.take(3).joinToString(", ")
+                    val suffix = if (completedAttunementNames.size > 3) ", …" else ""
+                    "$completedAttunementsCount ($preview$suffix)"
+                } else {
+                    "$completedAttunementsCount completed"
+                }
+                add(PersonalJourneyMetric("Verified attunements", attuneDetail))
             }
             if (keepsakesUnlockedCount > 0) {
                 val ksDetail = when {
@@ -279,8 +421,11 @@ object PersonalJourneyResolver {
                 }
                 add(PersonalJourneyMetric("Hearth keepsakes", ksDetail))
             }
+            firstRecordedAdventure?.let { firstAdv ->
+                add(PersonalJourneyMetric("First recorded adventure", firstAdv))
+            }
             firstRecordedEpochMs?.let { firstMs ->
-                add(PersonalJourneyMetric("First recorded", HearthCompanion.formatHearthDate(firstMs)))
+                add(PersonalJourneyMetric("Since we met", HearthCompanion.formatHearthDate(firstMs)))
             }
         }
 
@@ -299,10 +444,16 @@ object PersonalJourneyResolver {
             currentLevel = hero.level,
             levelsGained = levelsGained,
             levelLine = levelLine,
+            isMaxLevelEndgame = isMaxLevelEndgame,
+            levelProgressFraction = levelProgressFraction,
+            developingJourneyLabel = developingJourneyLabel,
             equipmentChangesCount = gearChanges.size,
             confirmedUpgradesCount = confirmedUpgradesCount,
             professionImprovementEventsCount = profImprovements.size,
             professionMilestoneCrossingsCount = profMilestonesCount,
+            masteredProfessions = masteredProfessions,
+            completedAttunementsCount = completedAttunementsCount,
+            completedAttunementNames = completedAttunementNames,
             keepsakesUnlockedCount = keepsakesUnlockedCount,
             observedKeepsakesCount = observedKeepsakesCount,
             baselineKeepsakesCount = baselineKeepsakesCount,
@@ -310,6 +461,7 @@ object PersonalJourneyResolver {
             totalSketchPages = heroMemories.size,
             recordedCharacterCount = 1,
             firstRecordedEpochMs = firstRecordedEpochMs,
+            firstRecordedAdventure = firstRecordedAdventure,
             calendarDaysTracked = calendarDaysTracked,
             travellingLine = travellingLine,
             compactHighlights = compactHighlights,
@@ -326,7 +478,10 @@ object PersonalJourneyResolver {
         campfireMemoriesByKey: Map<String, CampfireMemory>,
         savedArmoryProfiles: Map<String, SavedArmoryProfileRecord>,
         totalVisibleKeepsakeKinds: Int,
-        nowMs: Long
+        nowMs: Long,
+        professions: List<CharacterProfessionEntry>,
+        attuneSnapshot: AttuneSnapshot?,
+        attunePackage: AttuneDefinitionPackage?
     ): PersonalJourneySummary {
         val uniqueMemories = memories.distinctBy { it.id }
         val uniqueKeepsakesByKind = LinkedHashMap<HearthKeepsakeKind, HearthKeepsakeRecord>()
@@ -362,7 +517,10 @@ object PersonalJourneyResolver {
                 campfireMemoriesByKey = campfireMemoriesByKey,
                 savedArmoryProfiles = savedArmoryProfiles,
                 totalVisibleKeepsakeKinds = totalVisibleKeepsakeKinds,
-                nowMs = nowMs
+                nowMs = nowMs,
+                professions = professions,
+                attuneSnapshot = attuneSnapshot,
+                attunePackage = attunePackage
             )
         }
 

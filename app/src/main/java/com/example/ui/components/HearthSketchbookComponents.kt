@@ -10,6 +10,7 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -70,8 +71,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsPropertyKey
 import androidx.compose.ui.semantics.semantics
@@ -79,6 +82,8 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.data.AttuneDefinitionPackage
+import com.example.data.AttuneSnapshot
 import com.example.data.CharacterHearthBaseline
 import com.example.data.HearthCompanion
 import com.example.data.HearthKeepsakeCategory
@@ -95,6 +100,7 @@ import com.example.domain.CharacterStats
 import com.example.domain.ForeverCharacter
 import com.example.domain.ItemDisplayResolver
 import com.example.domain.MarketItemSnapshot
+import com.example.domain.WowClass
 import com.example.domain.computeRawStatDeltaLines
 import com.example.domain.formatGoldCompact
 import com.example.domain.formatRelativeAge
@@ -193,7 +199,8 @@ private fun formatKeepsakeDateLabel(keepsake: HearthKeepsakeRecord): String {
 fun HearthKeepsakeStoryDialog(
     keepsake: HearthKeepsakeRecord,
     allMatchingKind: List<HearthKeepsakeRecord>,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    onOpenSketchbook: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val resolvedAsset = remember(context, keepsake.kind) {
@@ -201,6 +208,7 @@ fun HearthKeepsakeStoryDialog(
     }
     val hasIllustratedArt = resolvedAsset is SketchbookKeepsakeAsset.StandaloneIllustration ||
         resolvedAsset is SketchbookKeepsakeAsset.CroppedOverlay
+    val dialogArtworkSize = if (resolvedAsset is SketchbookKeepsakeAsset.StandaloneIllustration) 104.dp else 88.dp
     val others = remember(keepsake, allMatchingKind) {
         allMatchingKind
             .filterNot { it.id == keepsake.id }
@@ -255,7 +263,7 @@ fun HearthKeepsakeStoryDialog(
                             isUnlocked = true,
                             cornerRadius = 14.dp,
                             artworkTestTag = "hearth_keepsake_dialog_artwork",
-                            modifier = Modifier.size(88.dp)
+                            modifier = Modifier.size(dialogArtworkSize)
                         )
                     }
                 }
@@ -299,6 +307,16 @@ fun HearthKeepsakeStoryDialog(
                             )
                         }
                     }
+                }
+            }
+        },
+        dismissButton = onOpenSketchbook?.let { openBook ->
+            {
+                TextButton(
+                    onClick = openBook,
+                    modifier = Modifier.testTag("hearth_keepsake_dialog_open_sketchbook")
+                ) {
+                    Text("Open Sketchbook")
                 }
             }
         },
@@ -995,6 +1013,7 @@ private fun SketchbookPersonalJourneyCard(
     headerSubtitle: String?,
     keepsakeBadgeText: String,
     keepsakeProgressFraction: Float,
+    activeCharacterClass: WowClass? = null,
     modifier: Modifier = Modifier
 ) {
     val palette = rememberHearthChroniclePalette()
@@ -1027,39 +1046,85 @@ private fun SketchbookPersonalJourneyCard(
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = headerTitle,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier
-                        .weight(1f, fill = false)
-                        .padding(end = 8.dp)
-                        .testTag("sketchbook_journey_title")
-                )
-                HearthChronicleBadgeChip(
-                    text = keepsakeBadgeText,
-                    tint = palette.accentText,
-                    containerColor = palette.pillContainer,
-                    borderColor = palette.pillBorder,
-                    tabular = true
-                )
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = palette.pillContainer,
+                    border = BorderStroke(1.dp, palette.snapshotBorder),
+                    tonalElevation = 0.dp,
+                    shadowElevation = 0.dp,
+                    modifier = Modifier.size(38.dp)
+                ) {
+                    if (!summary.isAllCharactersMode && activeCharacterClass != null) {
+                        Image(
+                            painter = painterResource(MaruMascotResolver.portraitDrawableRes(activeCharacterClass)),
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .testTag("sketchbook_journey_header_portrait")
+                        )
+                    } else {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier.fillMaxSize()
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.AutoStories,
+                                contentDescription = null,
+                                tint = palette.accentText,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+                }
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = headerTitle,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .weight(1f, fill = false)
+                                .padding(end = 8.dp)
+                                .testTag("sketchbook_journey_title")
+                        )
+                        HearthChronicleBadgeChip(
+                            text = keepsakeBadgeText,
+                            tint = palette.accentText,
+                            containerColor = palette.pillContainer,
+                            borderColor = palette.pillBorder,
+                            tabular = true
+                        )
+                    }
+                    headerSubtitle?.takeIf { it.isNotBlank() }?.let { meta ->
+                        Text(
+                            text = meta,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
             }
 
-            headerSubtitle?.takeIf { it.isNotBlank() }?.let { meta ->
-                Text(
-                    text = meta,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
+            HorizontalDivider(
+                thickness = 1.dp,
+                color = palette.dividerColor.copy(alpha = 0.65f)
+            )
 
             if (summary.isQuietNewJourney) {
                 Column(
@@ -1090,6 +1155,35 @@ private fun SketchbookPersonalJourneyCard(
                         color = palette.accentText,
                         modifier = Modifier.testTag("sketchbook_journey_level_line")
                     )
+                }
+
+                // Restrained level progress bar ONLY for developing (<60) individual characters.
+                // Level 60 characters omit this bar so endgame progress stays meaningful instead of stuck at 100%.
+                val levelFraction = summary.levelProgressFraction
+                if (levelFraction != null && !summary.isMaxLevelEndgame && !summary.isAllCharactersMode) {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(3.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("sketchbook_journey_level_bar")
+                    ) {
+                        summary.developingJourneyLabel?.let { label ->
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = maruTabularFontFamily()),
+                                color = MaterialTheme.maruColors.mutedText
+                            )
+                        }
+                        LinearProgressIndicator(
+                            progress = { levelFraction.coerceIn(0f, 1f) },
+                            color = palette.accent.copy(alpha = 0.85f),
+                            trackColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.72f),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(4.dp)
+                                .clip(RoundedCornerShape(999.dp))
+                        )
+                    }
                 }
 
                 if (summary.compactHighlights.isNotEmpty()) {
@@ -1234,6 +1328,8 @@ fun MaruSketchbookSheet(
     savedArmoryProfiles: Map<String, SavedArmoryProfileRecord> = emptyMap(),
     keepsakeEvalContext: HearthKeepsakeEvalContext = HearthKeepsakeEvalContext(),
     activeProfessions: List<CharacterProfessionEntry> = emptyList(),
+    attuneSnapshot: AttuneSnapshot? = null,
+    attunePackage: AttuneDefinitionPackage? = null,
     filterByActiveHero: Boolean? = null,
     onFilterByActiveHeroChange: ((Boolean) -> Unit)? = null,
     onDismiss: () -> Unit
@@ -1369,7 +1465,10 @@ fun MaruSketchbookSheet(
                 campfireMemoriesByKey,
                 savedArmoryProfiles,
                 totalKinds,
-                nowMs
+                nowMs,
+                activeProfessions,
+                attuneSnapshot,
+                attunePackage
             ) {
                 PersonalJourneyResolver.resolve(
                     activeCharacter = activeCharacter,
@@ -1380,7 +1479,10 @@ fun MaruSketchbookSheet(
                     campfireMemoriesByKey = campfireMemoriesByKey,
                     savedArmoryProfiles = savedArmoryProfiles,
                     totalVisibleKeepsakeKinds = totalKinds,
-                    nowMs = nowMs
+                    nowMs = nowMs,
+                    professions = activeProfessions,
+                    attuneSnapshot = attuneSnapshot,
+                    attunePackage = attunePackage
                 )
             }
 
@@ -1411,6 +1513,7 @@ fun MaruSketchbookSheet(
                         headerSubtitle = snapshotSubtitle,
                         keepsakeBadgeText = "${unlockedByKind.size} / $totalKinds keepsakes",
                         keepsakeProgressFraction = keepsakeProgress,
+                        activeCharacterClass = activeCharacter?.wowClass?.takeIf { effectiveFilterByActiveHero },
                         modifier = Modifier.testTag("sketchbook_snapshot_card")
                     )
                 }

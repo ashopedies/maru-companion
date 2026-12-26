@@ -11,6 +11,10 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import com.example.data.AttuneChainDefinition
+import com.example.data.AttuneDefinitionPackage
+import com.example.data.AttuneSnapshot
+import com.example.data.AttuneToonRecord
 import com.example.data.CampfireMemory
 import com.example.data.CharacterHearthBaseline
 import com.example.data.HearthKeepsakeKind
@@ -22,6 +26,7 @@ import com.example.data.PhoneTransferCodec
 import com.example.data.SketchbookMemoryKind
 import com.example.data.SketchbookMemoryRecord
 import com.example.data.mergePersonalStateIdempotent
+import com.example.domain.CharacterProfessionEntry
 import com.example.domain.CharacterSourceType
 import com.example.domain.CharacterStats
 import com.example.domain.EquippedSlotItem
@@ -36,6 +41,7 @@ import com.example.ui.components.MaruSketchbookSheet
 import com.example.ui.theme.MaruTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -363,5 +369,127 @@ class PersonalJourneySummaryTest {
         composeRule.onNodeWithTag("sketchbook_journey_active_hero_note", useUnmergedTree = true)
             .assertIsDisplayed()
             .assertTextContains("Wita", substring = true)
+    }
+
+    @Test
+    fun level60EndgameHero_adaptsPresentation_omitsLevelBar_andShowsVerifiedEndgameProgress() {
+        val drug60 = heroDrugLv57().copy(level = 60, averageItemLevel = 62)
+        val drugKey = CampfireMemory.key(drug60)
+        val wita20 = heroWitaLv20()
+        val witaKey = CampfireMemory.key(wita20)
+
+        val baselines = mapOf(
+            drugKey to CharacterHearthBaseline(
+                characterKey = drugKey,
+                characterId = drug60.id,
+                firstSeenEpochMs = anchorMs - 30L * dayMs,
+                firstSeenLevel = 60,
+                lastObservedLevel = 60,
+                lastObservedProfessionSkills = mapOf("Alchemy" to 300, "Herbalism" to 300)
+            ),
+            witaKey to CharacterHearthBaseline(
+                characterKey = witaKey,
+                characterId = wita20.id,
+                firstSeenEpochMs = anchorMs - 10L * dayMs,
+                firstSeenLevel = 12,
+                lastObservedLevel = 20
+            )
+        )
+        val memories = listOf(
+            gearMem("g_drug_epic", drug60, anchorMs - 12L * dayMs, GearSlot.MAIN_HAND, 17105, "Aurastone Hammer", 11923, 9.4)
+        )
+        val keepsakes = listOf(
+            HearthKeepsakeRecord("kd60", HearthKeepsakeKind.LEVEL_60_CREST, HearthKeepsakeKind.LEVEL_60_CREST.defaultTitle, "Met at 60", drug60.id, drug60.name, observedValue = 60, earnedAtEpochMs = anchorMs - 30L * dayMs, isBaselineSighting = true),
+            HearthKeepsakeRecord("kd_epic", HearthKeepsakeKind.EPIC_GEAR_TOME, HearthKeepsakeKind.EPIC_GEAR_TOME.defaultTitle, "First purple relic", drug60.id, drug60.name, observedValue = 1, earnedAtEpochMs = anchorMs - 12L * dayMs, isBaselineSighting = false)
+        )
+        val attuneSnapshot = AttuneSnapshot(
+            addonVersion = "16001-52",
+            toons = listOf(
+                AttuneToonRecord(
+                    tableKey = "Drug Freeyth",
+                    name = "Drug Freeyth",
+                    wowClass = WowClass.SHAMAN,
+                    level = 60,
+                    faction = WowFaction.HORDE,
+                    region = WowRegion.EU,
+                    ownerRaw = 1,
+                    surveyEpochSec = (anchorMs - 2L * dayMs) / 1000L,
+                    attunedPercentages = mapOf("1" to 100, "2" to 100, "60" to 40)
+                )
+            ),
+            syncedAtMs = anchorMs - 2L * dayMs
+        )
+        val mcChain = AttuneChainDefinition("1", "Molten Core", 55, null, "test", emptyList())
+        val onyChain = AttuneChainDefinition("2", "Onyxia's Lair", 55, null, "test", emptyList())
+        val attunePackage = AttuneDefinitionPackage(
+            addonVersion = "16001-52",
+            interfaceVersions = listOf("11505"),
+            chain = mcChain,
+            chains = listOf(mcChain, onyChain)
+        )
+        val drugProfessions = listOf(
+            CharacterProfessionEntry("Alchemy", 300),
+            CharacterProfessionEntry("Herbalism", 300)
+        )
+
+        val summary60 = PersonalJourneyResolver.resolve(
+            activeCharacter = drug60,
+            filterByActiveHero = true,
+            baselines = baselines,
+            memories = memories,
+            keepsakes = keepsakes,
+            nowMs = anchorMs,
+            professions = drugProfessions,
+            attuneSnapshot = attuneSnapshot,
+            attunePackage = attunePackage
+        )
+
+        assertTrue(summary60.isMaxLevelEndgame)
+        assertEquals(0, summary60.levelsGained)
+        assertNull(summary60.levelProgressFraction)
+        assertEquals("Level 60 · Endgame adventures", summary60.levelLine)
+        assertEquals(listOf("Alchemy", "Herbalism"), summary60.masteredProfessions)
+        assertEquals(2, summary60.completedAttunementsCount)
+        assertEquals(listOf("Molten Core", "Onyxia's Lair"), summary60.completedAttunementNames)
+        assertTrue(summary60.firstRecordedAdventure!!.contains("Aurastone Hammer"))
+        assertTrue(summary60.compactHighlights.any { it.contains("1 confirmed gear upgrade") })
+        assertTrue(summary60.compactHighlights.any { it.contains("2 professions mastered") })
+        assertTrue(summary60.compactHighlights.any { it.contains("2 attunements completed") })
+
+        // UI verification: Level 60 omits leveling bar while displaying illustrated header;
+        // switching to Lv 20 Wita reveals the restrained developing-journey level bar.
+        var activeHero by mutableStateOf(drug60)
+        composeRule.setContent {
+            MaruTheme(darkTheme = true, activeClass = activeHero.wowClass, useClassColor = false) {
+                MaruSketchbookSheet(
+                    memories = memories,
+                    activeCharacter = activeHero,
+                    marketItems = emptyMap(),
+                    marketPoolLabel = "EU Normal · Horde",
+                    nowMs = anchorMs,
+                    reducedMotion = true,
+                    onInspectGearSketch = {},
+                    keepsakes = keepsakes,
+                    characterHearthBaselines = baselines,
+                    activeProfessions = if (activeHero.id == drug60.id) drugProfessions else emptyList(),
+                    attuneSnapshot = attuneSnapshot,
+                    attunePackage = attunePackage,
+                    onDismiss = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("sketchbook_journey_header_portrait", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("sketchbook_journey_level_line", useUnmergedTree = true)
+            .assertTextContains("Level 60 · Endgame adventures")
+        composeRule.onAllNodesWithTag("sketchbook_journey_level_bar", useUnmergedTree = true)
+            .assertCountEquals(0)
+        composeRule.onNodeWithTag("sketchbook_journey_highlights", useUnmergedTree = true)
+            .assertTextContains("2 attunements completed", substring = true)
+
+        composeRule.runOnUiThread { activeHero = wita20 }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("sketchbook_journey_level_bar", useUnmergedTree = true).assertIsDisplayed()
     }
 }

@@ -17,9 +17,9 @@ This manifest tracks the visual asset status for all **33** `HearthKeepsakeKind`
 
 | Status | Count | Notes |
 | --- | ---: | --- |
-| **New standalone WebP illustrations** | **8** | Generated, trimmed/recentered, and saved in `res/drawable-nodpi/keepsake_thumb_*.webp` (`256×256` transparent WebP, 9–23 KB each). Covers the entire remaining Level Milestone pilot collection plus Herbalism 300, First Profitable Craft, and First Epic Gear. |
+| **Standalone WebP illustrations** | **11** | `256×256` transparent WebPs in `res/drawable-nodpi/keepsake_thumb_*.webp` (9–23 KB each): **8 previously existing** (`LEVEL_10_SIGNPOST`, `LEVEL_20_SATCHEL`, `LEVEL_30_LANTERN`, `LEVEL_50_ASTROLABE`, `LEVEL_55_PENNANT`, `PROF_HERBALISM_300`, `CRAFT_TRACKER_FIRST`, `EPIC_GEAR_TOME`) plus **3 newly generated** (`COFFERS_100G`, `PROF_SKILL_150`, `RECIPE_COLLECTOR_10`). Every keepsake category now has illustrated artwork. |
 | **Reused existing painted overlays** | **4** | Cropped from existing `1280×714` painted overlays in `res/drawable/` (`overlay_keepsake_mount`, `overlay_keepsake_level60`, `overlay_keepsake_alchemy`, and Sketchbook-only reuse of previously unused `overlay_keepsake_mug` for `HEARTH_STREAK_7D`). |
-| **Missing illustrations (temporary thematic icons)** | **21** | Clean per-keepsake Material vector icons (20 active + 1 retired `SUFFIX_SCAVENGER`), ready to auto-upgrade as soon as matching `keepsake_thumb_<id>.webp` files are added. |
+| **Missing illustrations (temporary thematic icons)** | **18** | Clean per-keepsake Material vector icons (17 active + 1 retired `SUFFIX_SCAVENGER`), ready to auto-upgrade as soon as matching `keepsake_thumb_<id>.webp` files are added. |
 
 ---
 
@@ -29,25 +29,25 @@ This manifest tracks the visual asset status for all **33** `HearthKeepsakeKind`
 
 | Keepsake Kind | Title | Current Status | Active Asset / Fallback | Expected Future Filename (`res/drawable-nodpi/`) |
 | --- | --- | --- | --- | --- |
-| `LEVEL_10_SIGNPOST` | Trailblazer's Road Signpost | **New WebP** | `keepsake_thumb_level_10_signpost.webp` | _(present)_ |
-| `LEVEL_20_SATCHEL` | Adventurer's Satchel & Bronze Compass | **New WebP** | `keepsake_thumb_level_20_satchel.webp` | _(present)_ |
-| `LEVEL_30_LANTERN` | Wayfarer's Brass Lantern | **New WebP** | `keepsake_thumb_level_30_lantern.webp` | _(present)_ |
+| `LEVEL_10_SIGNPOST` | Trailblazer's Road Signpost | **Existing WebP** | `keepsake_thumb_level_10_signpost.webp` | _(present)_ |
+| `LEVEL_20_SATCHEL` | Adventurer's Satchel & Bronze Compass | **Existing WebP** | `keepsake_thumb_level_20_satchel.webp` | _(present)_ |
+| `LEVEL_30_LANTERN` | Wayfarer's Brass Lantern | **Existing WebP** | `keepsake_thumb_level_30_lantern.webp` | _(present)_ |
 | `LEVEL_40_BRIDLE` | Braided Leather Bridle & Brass Stirrup | **Reused Overlay** | `overlay_keepsake_mount.webp` (cropped) | `keepsake_thumb_level_40_bridle.webp` _(optional override)_ |
-| `LEVEL_50_ASTROLABE` | Veteran's Sunken Astrolabe | **New WebP** | `keepsake_thumb_level_50_astrolabe.webp` | _(present)_ |
-| `LEVEL_55_PENNANT` | Blackrock Vanguard Pennant | **New WebP** | `keepsake_thumb_level_55_pennant.webp` | _(present)_ |
+| `LEVEL_50_ASTROLABE` | Veteran's Sunken Astrolabe | **Existing WebP** | `keepsake_thumb_level_50_astrolabe.webp` | _(present)_ |
+| `LEVEL_55_PENNANT` | Blackrock Vanguard Pennant | **Existing WebP** | `keepsake_thumb_level_55_pennant.webp` | _(present)_ |
 | `LEVEL_60_CREST` | Gilded Dragonkin Crest | **Reused Overlay** | `overlay_keepsake_level60.webp` (cropped) | `keepsake_thumb_level_60_crest.webp` _(optional override)_ |
 
-### Professions & Crafting — 3 / 17 Illustrated, 14 Missing
+### Professions & Crafting — 5 / 17 Illustrated, 12 Missing
 
 | Keepsake Kind | Title | Current Status | Active Asset / Fallback | Expected Future Filename (`res/drawable-nodpi/`) |
 | --- | --- | --- | --- | --- |
-| `PROF_SKILL_150` | Journeyman's Brass Calipers | Missing (Temp Icon) | `Icons.Filled.Straighten` | `keepsake_thumb_prof_skill_150.webp` |
+| `PROF_SKILL_150` | Journeyman's Brass Calipers | **Newly Generated WebP** | `keepsake_thumb_prof_skill_150.webp` | _(present)_ |
 | `PROF_SKILL_225` | Artisan's Stamped Guild Seal | Missing (Temp Icon) | `Icons.Filled.WorkspacePremium` | `keepsake_thumb_prof_skill_225.webp` |
 | `PROF_DUAL_300` | Twin Masterwork Seals | Missing (Temp Icon) | `Icons.Filled.MilitaryTech` | `keepsake_thumb_prof_dual_300.webp` |
-| `RECIPE_COLLECTOR_10` | Bound Recipe Folio | Missing (Temp Icon) | `Icons.AutoMirrored.Filled.MenuBook` | `keepsake_thumb_recipe_collector_10.webp` |
-| `CRAFT_TRACKER_FIRST` | Apothecary's Balance Scale | **New WebP** | `keepsake_thumb_craft_tracker_first.webp` | _(present)_ |
+| `RECIPE_COLLECTOR_10` | Bound Recipe Folio | **Newly Generated WebP** | `keepsake_thumb_recipe_collector_10.webp` | _(present)_ |
+| `CRAFT_TRACKER_FIRST` | Apothecary's Balance Scale | **Existing WebP** | `keepsake_thumb_craft_tracker_first.webp` | _(present)_ |
 | `PROF_ALCHEMY_300` | Ornate Crystal Alembic & Golden Flask | **Reused Overlay** | `overlay_keepsake_alchemy.webp` (cropped) | `keepsake_thumb_prof_alchemy_300.webp` _(optional override)_ |
-| `PROF_HERBALISM_300` | Dried Black Lotus & Golden Sansam Bundle | **New WebP** | `keepsake_thumb_prof_herbalism_300.webp` | _(present)_ |
+| `PROF_HERBALISM_300` | Dried Black Lotus & Golden Sansam Bundle | **Existing WebP** | `keepsake_thumb_prof_herbalism_300.webp` | _(present)_ |
 | `PROF_MINING_300` | Arcanite Bar & Thorium Geode | Missing (Temp Icon) | `Icons.Filled.Diamond` | `keepsake_thumb_prof_mining_300.webp` |
 | `PROF_BLACKSMITHING_300` | Dwarven Anvil & Arcanite Hammer | Missing (Temp Icon) | `Icons.Filled.Hardware` | `keepsake_thumb_prof_blacksmithing_300.webp` |
 | `PROF_ENGINEERING_300` | Brass Gyroscope & Tinkered Repair Bot | Missing (Temp Icon) | `Icons.Filled.PrecisionManufacturing` | `keepsake_thumb_prof_engineering_300.webp` |
@@ -63,14 +63,14 @@ This manifest tracks the visual asset status for all **33** `HearthKeepsakeKind`
 
 | Keepsake Kind | Title | Current Status | Active Asset / Fallback | Expected Future Filename (`res/drawable-nodpi/`) |
 | --- | --- | --- | --- | --- |
-| `EPIC_GEAR_TOME` | Violet-Runed Relic Tome | **New WebP** | `keepsake_thumb_epic_gear_tome.webp` | _(present)_ |
+| `EPIC_GEAR_TOME` | Violet-Runed Relic Tome | **Existing WebP** | `keepsake_thumb_epic_gear_tome.webp` | _(present)_ |
 
-### Economy & Auction House — 0 / 5 Illustrated, 5 Missing (1 Retired)
+### Economy & Auction House — 1 / 5 Illustrated, 4 Missing (1 Retired)
 
 | Keepsake Kind | Title | Current Status | Active Asset / Fallback | Expected Future Filename (`res/drawable-nodpi/`) |
 | --- | --- | --- | --- | --- |
 | `FIRST_VERIFIED_AH_DEAL` | Auctioneer's Wax Stamp | Missing (Temp Icon) | `Icons.Filled.Gavel` | `keepsake_thumb_first_verified_ah_deal.webp` |
-| `COFFERS_100G` | Stitched Purse of 100 Gold | Missing (Temp Icon) | `Icons.Filled.MonetizationOn` | `keepsake_thumb_coffers_100g.webp` |
+| `COFFERS_100G` | Stitched Purse of 100 Gold | **Newly Generated WebP** | `keepsake_thumb_coffers_100g.webp` | _(present)_ |
 | `COFFERS_500G` | Iron-Banded Merchant Strongbox | Missing (Temp Icon) | `Icons.Filled.Savings` | `keepsake_thumb_coffers_500g.webp` |
 | `COFFERS_1000G` | Epic Riding Coffer (1,000g) | Missing (Temp Icon) | `Icons.Filled.AccountBalance` | `keepsake_thumb_coffers_1000g.webp` |
 | `SUFFIX_SCAVENGER` _(retired)_ | Appraiser's Brass Loupe | Missing (Temp Icon) | `Icons.Filled.Search` | `keepsake_thumb_suffix_scavenger.webp` |
@@ -85,21 +85,24 @@ This manifest tracks the visual asset status for all **33** `HearthKeepsakeKind`
 
 ---
 
-## Consistent Image-Generation Prompt Template (Remaining 21 Assets)
+## Consistent Image-Generation Prompt Template (Remaining 18 Assets)
 
-Use this template to generate cohesive painterly illustrations matching the existing 8 pilot WebPs and `img_maru_campfire_quiet_sleep.webp`:
+Use this template to generate cohesive painterly illustrations matching the existing 11 standalone WebPs and `img_maru_campfire_quiet_sleep.webp`:
 
 ```text
 Hand-painted fantasy RPG inventory item illustration of <OBJECT DESCRIPTION>,
-warm dark-fantasy tavern firelight aesthetic, aged brass, worn leather, carved wood,
-and rich restrained colors, soft dark-umber (#1A1410) shadows and warm amber firelight
-(#E8A44C) highlights from the upper-left, three-quarter tabletop perspective,
-clear iconic silhouette readable at small mobile thumbnail sizes,
-centered with generous padding on a solid flat pure-white (#FFFFFF) background,
-no frame, no border, no text, no watermark, no sticker outline, no drop-shadow box.
+warm dark-fantasy tavern lighting, aged brass, worn leather, carved wood,
+and rich restrained colors, soft dark-umber (#1A1410) shadows and warm amber
+(#E8A44C) specular highlights from the upper-left, three-quarter icon view,
+clear isolated silhouette readable at small mobile thumbnail sizes,
+centered floating object with generous padding on a solid flat pure-white (#FFFFFF) background,
+no wooden table, no surface slab, no flame, no frame, no border, no text, no watermark, no drop-shadow box.
 ```
+
+> Note: Avoid words like "tabletop" or "firelight" in prompts for metal/parchment items—generators occasionally add a literal wooden slab beneath the object or literal flames on ribbons.
 
 ### Post-Processing Spec
 1. Remove the pure-white background cleanly (flood-fill edge matte + clean anti-aliased alpha fringe; zero stray specks with `alpha < 16`).
 2. Tight-crop to `alpha > 28` bounding box, scale proportionally to fit within `224×224` px, and center on a transparent `256×256` px canvas.
-3. Export as lossy/lossless WebP (`quality = 90`, `method = 6`, typically 8–22 KB) to `app/src/main/res/drawable-nodpi/keepsake_thumb_<id>.webp`.
+3. Verify corners are fully transparent (`alpha = 0`) and inspect silhouette clarity on dark `#1A1410` card surfaces before committing.
+4. Export as WebP (`quality = 90`, `method = 6`, typically 8–22 KB) to `app/src/main/res/drawable-nodpi/keepsake_thumb_<id>.webp`.

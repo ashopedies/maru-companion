@@ -612,4 +612,180 @@ class MaruRemembersTest {
             .assertTextEquals("Pine knot popped. Nearly moved.")
         composeRule.onAllNodesWithTag("campfire_quiet_memory_tap", useUnmergedTree = true).assertCountEquals(0)
     }
+
+    @Test
+    fun multiEquipmentDay_profession300Mastery_unifiedMilestoneCooldown_andMultiDayWarmth() {
+        val drug = heroDrugLv57()
+        val drugKey = CampfireMemory.key(drug)
+        val sameDayBaseMs = anchorMs - 6L * dayMs
+
+        val gearSwap1 = SketchbookMemoryRecord(
+            id = "mem_drug_gear_a",
+            characterId = drug.id,
+            characterKey = drugKey,
+            characterName = drug.name,
+            wowClass = drug.wowClass,
+            observedAtEpochMs = sameDayBaseMs,
+            kind = SketchbookMemoryKind.GEAR_CHANGE,
+            headline = "Drug equipped Elemental Raiment",
+            caption = "Replaced old mail",
+            incomingItem = EquippedSlotItem(GearSlot.CHEST, 16666, "Vest of Elements", 63, ItemRarity.RARE, stats = CharacterStats(intellect = 15.0)),
+            outgoingItem = EquippedSlotItem(GearSlot.CHEST, 12001, "Worn Mail", 48, ItemRarity.UNCOMMON, stats = CharacterStats(intellect = 5.0)),
+            scoreDeltaPoints = 6.5
+        )
+        val gearSwap2 = SketchbookMemoryRecord(
+            id = "mem_drug_gear_b",
+            characterId = drug.id,
+            characterKey = drugKey,
+            characterName = drug.name,
+            wowClass = drug.wowClass,
+            observedAtEpochMs = sameDayBaseMs + 2L * hourMs,
+            kind = SketchbookMemoryKind.GEAR_CHANGE,
+            headline = "Drug equipped Pauldrons of Elements",
+            caption = "Replaced old shoulders",
+            incomingItem = EquippedSlotItem(GearSlot.SHOULDER, 16669, "Pauldrons of Elements", 60, ItemRarity.RARE, stats = CharacterStats(intellect = 10.0)),
+            outgoingItem = EquippedSlotItem(GearSlot.SHOULDER, 12002, "Old Mantle", 45, ItemRarity.UNCOMMON, stats = CharacterStats(intellect = 3.0)),
+            scoreDeltaPoints = 4.0
+        )
+        val alch300 = SketchbookMemoryRecord(
+            id = "mem_drug_alch_300",
+            characterId = drug.id,
+            characterKey = drugKey,
+            characterName = drug.name,
+            wowClass = drug.wowClass,
+            observedAtEpochMs = anchorMs - 9L * dayMs,
+            kind = SketchbookMemoryKind.PROFESSION_MILESTONE,
+            headline = "Drug reached Alchemy 300",
+            caption = "Alchemy 295 → 300 · Mastered",
+            professionName = "Alchemy",
+            oldSkill = 295,
+            newSkill = 300,
+            isMilestoneCrossing = true
+        )
+        val lv40Mem = drugLevel40Memory(drug)
+        val lv40Keepsake = HearthKeepsakeRecord(
+            id = "ks_drug_lv40_obs",
+            kind = HearthKeepsakeKind.LEVEL_40_BRIDLE,
+            title = HearthKeepsakeKind.LEVEL_40_BRIDLE.defaultTitle,
+            story = "Observed Drug reaching level 40.",
+            characterId = drug.id,
+            characterName = drug.name,
+            observedValue = 40,
+            earnedAtEpochMs = anchorMs - 20L * dayMs,
+            isBaselineSighting = false
+        )
+        val baseline = CharacterHearthBaseline(drugKey, drug.id, anchorMs - 30L * dayMs, 38, 57)
+
+        val candidates = MaruRemembersEngine.buildCandidates(
+            MaruGreetingContext(
+                activeHero = drug,
+                hasExistingBaseline = true,
+                sketchbookMemories = listOf(gearSwap1, gearSwap2, alch300, lv40Mem),
+                hearthKeepsakes = listOf(lv40Keepsake),
+                baseline = baseline,
+                nowMs = anchorMs,
+                previousVisitEpochMs = anchorMs - 5L * dayMs,
+                visitSeed = "multi-check"
+            ),
+            drug
+        )
+
+        // 1. Multi-equipment-day cluster links to the best upgrade of that day
+        val multiGearCandidate = candidates.firstOrNull { it.ideaGroup.startsWith("memory.gear_day.") }
+        assertNotNull("Expected multi-equipment-day candidate for 2 swaps within 12h", multiGearCandidate)
+        assertEquals("mem_drug_gear_a", multiGearCandidate!!.linkedMemoryId)
+
+        // 2. Profession 300 uses mastery phrasing
+        assertTrue(
+            "Expected profession mastery phrasing for 300 Alchemy",
+            candidates.any { it.ideaGroup == "memory.prof.alchemy" && it.text.contains("mastered Alchemy") }
+        )
+
+        // 3. Level 40 memory and observed Level 40 keepsake share unified milestone ideaGroup
+        val lv40MemIdeas = candidates.filter { it.linkedMemoryId == lv40Mem.id }.map { it.ideaGroup }.toSet()
+        val lv40KsIdeas = candidates.filter { it.linkedKeepsakeId == lv40Keepsake.id }.map { it.ideaGroup }.toSet()
+        assertEquals(setOf("memory.milestone.level.40"), lv40MemIdeas)
+        assertEquals(lv40MemIdeas, lv40KsIdeas)
+
+        // 4. Multi-day absence (>= 3 days) produces warm welcome-back variants with zero guilt
+        assertTrue(
+            "Expected warm multi-day return variant",
+            candidates.any { it.text.contains("Welcome back by the embers") }
+        )
+    }
+
+    @Test
+    fun tappingRememberedKeepsake_opensStoryDialog_andAllowsOpeningSketchbook() {
+        val drug = heroDrugLv57()
+        val drugKey = CampfireMemory.key(drug)
+        val purseKeepsake = HearthKeepsakeRecord(
+            id = "ks_drug_100g",
+            kind = HearthKeepsakeKind.COFFERS_100G,
+            title = HearthKeepsakeKind.COFFERS_100G.defaultTitle,
+            story = "Observed Drug Freeyth filling a 100g purse.",
+            characterId = drug.id,
+            characterName = drug.name,
+            observedValue = 100,
+            earnedAtEpochMs = anchorMs - 4L * dayMs,
+            isBaselineSighting = false
+        )
+        val pinnedKeepsakeMemory = CampfirePinnedGreeting(
+            characterKey = drugKey,
+            selection = MaruGreetingSelection(
+                trigger = MaruGreetingTrigger.QUIET_MEMORY,
+                lineId = "mem.keepsake.${purseKeepsake.id}",
+                ideaGroup = "memory.keepsake.coffers_100g",
+                text = "Still remember filling that stitched purse of 100 gold together.",
+                isSilence = false,
+                linkedKeepsakeId = purseKeepsake.id
+            ),
+            recordKey = "$drugKey|QUIET_MEMORY|$anchorMs|mem.keepsake.${purseKeepsake.id}|"
+        )
+
+        val state = MaruUiState(
+            activeCharacter = drug,
+            characters = listOf(drug),
+            characterHearthBaselines = mapOf(
+                drugKey to CharacterHearthBaseline(drugKey, drug.id, anchorMs - 14L * dayMs, 52, 57)
+            ),
+            campfireMemory = CampfireMemory(drug, null, anchorMs - 3L * hourMs),
+            hearthKeepsakes = mapOf(purseKeepsake.id to purseKeepsake),
+            pinnedCampfireGreeting = pinnedKeepsakeMemory,
+            lastAppOpenEpochMs = anchorMs - hourMs,
+            previousSessionOpenEpochMs = anchorMs - hourMs
+        )
+
+        composeRule.setContent {
+            MaruTheme(darkTheme = true, activeClass = WowClass.SHAMAN, useClassColor = false) {
+                CompositionLocalProvider(LocalMaruMascot provides MaruMascotContext(WowClass.SHAMAN, true)) {
+                    CampfireScreen(
+                        uiState = state,
+                        onNavigateTab = {},
+                        onOpenGold = {},
+                        onPreviewFixInSim = { _, _ -> },
+                        onInspectMarketItem = {},
+                        onOpenQuickPriceCheck = {},
+                        reducedMotionOverride = true,
+                        isOfflineOverride = false,
+                        nowMs = anchorMs
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Tap remembered keepsake line -> opens HearthKeepsakeStoryDialog with illustrated art + Open Sketchbook action
+        composeRule.onNodeWithTag("campfire_quiet_memory_tap", useUnmergedTree = true).performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("hearth_keepsake_dialog_artwork", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("hearth_keepsake_dialog_story", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("hearth_keepsake_dialog_open_sketchbook", useUnmergedTree = true)
+            .assertIsDisplayed()
+            .performClick()
+        composeRule.waitForIdle()
+
+        // Natural shared companion flow into the active character's Sketchbook & Personal Journey
+        composeRule.onNodeWithTag("maru_sketchbook_sheet", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("sketchbook_journey_title", useUnmergedTree = true).assertIsDisplayed()
+    }
 }

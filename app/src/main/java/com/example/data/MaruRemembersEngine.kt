@@ -17,9 +17,11 @@ object MaruRemembersEngine {
 
     private const val ONE_HOUR_MS: Long = 3_600_000L
     private const val ONE_DAY_MS: Long = 24L * ONE_HOUR_MS
+    private const val MULTI_GEAR_WINDOW_MS: Long = 12L * ONE_HOUR_MS
     private const val RECENT_MEMORY_WINDOW_MS: Long = 3L * ONE_DAY_MS
     private const val OLDER_MEMORY_WINDOW_MS: Long = 14L * ONE_DAY_MS
     private const val LONG_VISIT_GAP_MS: Long = 18L * ONE_HOUR_MS
+    private const val MULTI_DAY_VISIT_GAP_MS: Long = 3L * ONE_DAY_MS
     private const val MEMORY_IDEA_PREFIX = "memory."
     private const val MEMORY_IDEA_COOLDOWN_WINDOW = 6
 
@@ -101,9 +103,13 @@ object MaruRemembersEngine {
             ?.let { ctx.nowMs - it }
             ?: 0L
         val hash = (ctx.visitSeed.hashCode() and 0x7fffffff) % 100
-        // Slightly warmer nostalgia odds when returning after an evening/day away (~55%),
+        // Slightly warmer nostalgia odds after several days away (~60%) or an overnight gap (~55%),
         // otherwise ~40% of eligible non-consecutive quiet visits.
-        val threshold = if (visitGapMs >= LONG_VISIT_GAP_MS) 55 else 40
+        val threshold = when {
+            visitGapMs >= MULTI_DAY_VISIT_GAP_MS -> 60
+            visitGapMs >= LONG_VISIT_GAP_MS -> 55
+            else -> 40
+        }
         return hash < threshold
     }
 
@@ -119,7 +125,9 @@ object MaruRemembersEngine {
             ?.let { nowMs - it }
             ?: 0L
         val isReturningAfterGap = visitGapMs >= LONG_VISIT_GAP_MS
+        val isMultiDayReturn = visitGapMs >= MULTI_DAY_VISIT_GAP_MS
         val approaching60 = hero.level in 55..59
+        val isMaxLevel = hero.level >= 60
 
         val heroMemories = ctx.sketchbookMemories
             .filter { mem ->
@@ -145,11 +153,44 @@ object MaruRemembersEngine {
         val firstWandId = wandMemories.minByOrNull { it.observedAtEpochMs }?.id
 
         val gearMemories = heroMemories.filter { it.kind == SketchbookMemoryKind.GEAR_CHANGE }
-        gearMemories.take(10).forEach { mem ->
-            val incoming = mem.incomingItem ?: return@forEach
+        val namedGearMemories = gearMemories.mapNotNull { mem ->
+            val incoming = mem.incomingItem ?: return@mapNotNull null
             val incomingName = ItemDisplayResolver.displayName(incoming, ctx.marketItems)
                 .takeIf { it.isNotBlank() && !it.startsWith("Item #") }
-                ?: return@forEach
+                ?: return@mapNotNull null
+            Triple(mem, incoming, incomingName)
+        }
+
+        // 1a. Multi-equipment-day cluster (>= 2 distinct gear swaps within 12 hours)
+        val busiestGearCluster = findRecentMultiGearCluster(namedGearMemories)
+        if (busiestGearCluster != null && busiestGearCluster.size >= 2) {
+            val anchorTriple = busiestGearCluster
+                .maxWithOrNull(
+                    compareBy<Triple<SketchbookMemoryRecord, com.example.domain.EquippedSlotItem, String>> {
+                        it.first.scoreDeltaPoints ?: Double.NEGATIVE_INFINITY
+                    }.thenBy { it.first.observedAtEpochMs }
+                )
+                ?: busiestGearCluster.first()
+            val (anchorMem, _, anchorName) = anchorTriple
+            val dayBucket = anchorMem.observedAtEpochMs / ONE_DAY_MS
+            val idea = "${MEMORY_IDEA_PREFIX}gear_day.$dayBucket"
+            val variants = listOf(
+                "v1" to "That was quite a day for new equipment—${busiestGearCluster.size} swaps for $shortName.",
+                "v2" to "Still remember that busy gear day when $shortName picked up $anchorName."
+            )
+            variants.forEach { (suffix, text) ->
+                result += MemoryCandidate(
+                    lineId = "mem.gear_day.$dayBucket.${anchorMem.id}.$suffix",
+                    ideaGroup = idea,
+                    text = text,
+                    linkedMemoryId = anchorMem.id,
+                    observedAtEpochMs = anchorMem.observedAtEpochMs,
+                    priorityWeight = 3
+                )
+            }
+        }
+
+        namedGearMemories.take(10).forEach { (mem, incoming, incomingName) ->
             val outgoingName = mem.outgoingItem
                 ?.let { ItemDisplayResolver.displayName(it, ctx.marketItems) }
                 ?.takeIf { it.isNotBlank() && !it.startsWith("Item #") }
@@ -219,8 +260,9 @@ object MaruRemembersEngine {
                             add("v1" to "$outgoingName served $shortName well before $incomingName.")
                         }
                         add(
-                            "v2" to when (age) {
-                                EventAgeBucket.LONG_AGO -> "$incomingName has seen plenty of road with $shortName."
+                            "v2" to when {
+                                isMultiDayReturn -> "Good to have $shortName back by the fire—still fond of that $incomingName swap."
+                                age == EventAgeBucket.LONG_AGO -> "$incomingName has seen plenty of road with $shortName."
                                 else -> "Still fond of that swap to $incomingName."
                             }
                         )
@@ -246,6 +288,7 @@ object MaruRemembersEngine {
                         }
                         add(
                             "v2" to when {
+                                isMultiDayReturn -> "Nice to see you back—$shortName still carries $incomingName well."
                                 isReturningAfterGap -> "Good to see $shortName still carrying $incomingName."
                                 age == EventAgeBucket.LONG_AGO -> "$incomingName has held down that $slotName slot nicely."
                                 else -> "Remember when $shortName picked up $incomingName?"
@@ -275,10 +318,20 @@ object MaruRemembersEngine {
             val oldLv = mem.oldLevel ?: return@forEach
             val age = resolveAgeBucket(mem.observedAtEpochMs, nowMs)
             val isMilestone = mem.isMilestoneCrossing || newLv in MILESTONE_LEVELS
-            val idea = "${MEMORY_IDEA_PREFIX}level.${mem.id}"
+            // Unify milestone level ideaGroup with the matching level keepsake so the same level
+            // milestone is not reminisced back-to-back under two separate record types.
+            val idea = if (isMilestone) {
+                milestoneLevelIdeaGroup(newLv)
+            } else {
+                "${MEMORY_IDEA_PREFIX}level.${mem.id}"
+            }
             val variants = buildList {
                 if (isMilestone) {
-                    add("v1" to "I still remember that trip to level $newLv.")
+                    if (newLv == 60) {
+                        add("v1" to "Sixty looked good on $shortName that day.")
+                    } else {
+                        add("v1" to "I still remember that trip to level $newLv.")
+                    }
                     if (hero.level > newLv) {
                         add("v2" to "Level $newLv feels like a few campfires ago for $shortName.")
                     }
@@ -314,10 +367,16 @@ object MaruRemembersEngine {
             val idea = "${MEMORY_IDEA_PREFIX}climb.$charKey"
             val variants = buildList {
                 add("v1" to "$shortName has come a long way since level $startLv.")
-                if (approaching60) {
-                    add("v2" to "From level $startLv to ${hero.level}—sixty is right around the bend.")
-                } else {
-                    add("v2" to "Level $startLv to ${hero.level} together. Not a bad trail.")
+                when {
+                    isMaxLevel ->
+                        add("v2" to "From level $startLv all the way to 60—quite a trail together.")
+                    approaching60 ->
+                        add("v2" to "From level $startLv to ${hero.level}—sixty is right around the bend.")
+                    else ->
+                        add("v2" to "Level $startLv to ${hero.level} together. Not a bad trail.")
+                }
+                if (isMultiDayReturn) {
+                    add("v3" to "Welcome back by the embers. $shortName has come a long way since level $startLv.")
                 }
             }
             variants.forEach { (suffix, text) ->
@@ -338,16 +397,24 @@ object MaruRemembersEngine {
                 !it.professionName.isNullOrBlank()
         }
         profMemories.groupBy { it.professionName!!.lowercase(Locale.ROOT) }.values.forEach { group ->
-            val best = group.firstOrNull { it.isMilestoneCrossing } ?: group.first()
+            val best = group.firstOrNull { (it.newSkill ?: 0) >= 300 }
+                ?: group.firstOrNull { it.isMilestoneCrossing }
+                ?: group.first()
             val prof = best.professionName ?: return@forEach
             val newSkill = best.newSkill
+            val isMastered = (newSkill ?: 0) >= 300
             val idea = "${MEMORY_IDEA_PREFIX}prof.${prof.lowercase(Locale.ROOT)}"
             val variants = buildList {
-                add("v1" to "$prof has been quite a journey.")
-                if (newSkill != null && best.isMilestoneCrossing) {
-                    add("v2" to "Still remember $shortName crossing $prof $newSkill.")
-                } else if (newSkill != null) {
-                    add("v2" to "$shortName's $prof bench has come along nicely since ${best.oldSkill ?: newSkill}.")
+                if (isMastered) {
+                    add("v1" to "I still remember when $shortName mastered $prof.")
+                    add("v2" to "300 $prof was no small feat for $shortName.")
+                } else {
+                    add("v1" to "$prof has been quite a journey.")
+                    if (newSkill != null && best.isMilestoneCrossing) {
+                        add("v2" to "Still remember $shortName crossing $prof $newSkill.")
+                    } else if (newSkill != null) {
+                        add("v2" to "$shortName's $prof bench has come along nicely since ${best.oldSkill ?: newSkill}.")
+                    }
                 }
             }
             variants.forEach { (suffix, text) ->
@@ -357,23 +424,29 @@ object MaruRemembersEngine {
                     text = text,
                     linkedMemoryId = best.id,
                     observedAtEpochMs = best.observedAtEpochMs,
-                    priorityWeight = if (best.isMilestoneCrossing) 3 else 2
+                    priorityWeight = if (isMastered || best.isMilestoneCrossing) 3 else 2
                 )
             }
         }
 
         // 5. Observed keepsakes (STRICTLY !isBaselineSighting — never treat a baseline sighting as witnessed!)
         observedKeepsakes.sortedByDescending { it.earnedAtEpochMs }.take(4).forEach { ks ->
-            val idea = "${MEMORY_IDEA_PREFIX}keepsake.${ks.kind.name.lowercase(Locale.ROOT)}"
+            val idea = keepsakeIdeaGroup(ks)
             val text = when {
                 ks.kind == HearthKeepsakeKind.LEVEL_40_BRIDLE ->
                     "I still remember that trip to level 40."
                 ks.kind == HearthKeepsakeKind.LEVEL_20_SATCHEL ->
                     "Remember packing $shortName's satchel at level 20?"
+                ks.kind == HearthKeepsakeKind.LEVEL_60_CREST && isMultiDayReturn ->
+                    "Good to see you back—that level 60 crest still gleams on the mantel."
                 ks.kind == HearthKeepsakeKind.LEVEL_60_CREST ->
                     "Still proud of that level 60 crest on the mantel."
                 ks.kind == HearthKeepsakeKind.EPIC_GEAR_TOME ->
                     "Still remember $shortName's first purple relic."
+                ks.kind == HearthKeepsakeKind.COFFERS_100G ||
+                    ks.kind == HearthKeepsakeKind.COFFERS_500G ||
+                    ks.kind == HearthKeepsakeKind.COFFERS_1000G ->
+                    "Still remember filling that ${ks.title.lowercase(Locale.ROOT)} together."
                 ks.professionName != null ->
                     "That ${ks.professionName} keepsake still looks right at home here."
                 else ->
@@ -410,6 +483,47 @@ object MaruRemembersEngine {
         }
 
         return result
+    }
+
+    private fun milestoneLevelIdeaGroup(level: Int): String =
+        "${MEMORY_IDEA_PREFIX}milestone.level.$level"
+
+    private fun keepsakeIdeaGroup(ks: HearthKeepsakeRecord): String = when (ks.kind) {
+        HearthKeepsakeKind.LEVEL_10_SIGNPOST -> milestoneLevelIdeaGroup(10)
+        HearthKeepsakeKind.LEVEL_20_SATCHEL -> milestoneLevelIdeaGroup(20)
+        HearthKeepsakeKind.LEVEL_30_LANTERN -> milestoneLevelIdeaGroup(30)
+        HearthKeepsakeKind.LEVEL_40_BRIDLE -> milestoneLevelIdeaGroup(40)
+        HearthKeepsakeKind.LEVEL_50_ASTROLABE -> milestoneLevelIdeaGroup(50)
+        HearthKeepsakeKind.LEVEL_55_PENNANT -> milestoneLevelIdeaGroup(55)
+        HearthKeepsakeKind.LEVEL_60_CREST -> milestoneLevelIdeaGroup(60)
+        else -> if (!ks.professionName.isNullOrBlank() && ks.kind.name.endsWith("_300")) {
+            "${MEMORY_IDEA_PREFIX}prof.${ks.professionName.lowercase(Locale.ROOT)}"
+        } else {
+            "${MEMORY_IDEA_PREFIX}keepsake.${ks.kind.name.lowercase(Locale.ROOT)}"
+        }
+    }
+
+    private fun findRecentMultiGearCluster(
+        namedGearMemories: List<Triple<SketchbookMemoryRecord, com.example.domain.EquippedSlotItem, String>>
+    ): List<Triple<SketchbookMemoryRecord, com.example.domain.EquippedSlotItem, String>>? {
+        if (namedGearMemories.size < 2) return null
+        for (i in namedGearMemories.indices) {
+            val headTs = namedGearMemories[i].first.observedAtEpochMs
+            val cluster = mutableListOf<Triple<SketchbookMemoryRecord, com.example.domain.EquippedSlotItem, String>>()
+            val seenSwaps = hashSetOf<String>()
+            for (j in i until namedGearMemories.size) {
+                val entry = namedGearMemories[j]
+                if (headTs - entry.first.observedAtEpochMs > MULTI_GEAR_WINDOW_MS) break
+                val swapSig = "${entry.second.slot.name}|${entry.second.itemId}"
+                if (seenSwaps.add(swapSig)) {
+                    cluster += entry
+                }
+            }
+            if (cluster.size >= 2) {
+                return cluster
+            }
+        }
+        return null
     }
 
     private fun pickCandidate(
