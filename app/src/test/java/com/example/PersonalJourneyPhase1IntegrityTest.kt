@@ -114,7 +114,7 @@ class PersonalJourneyPhase1IntegrityTest {
         id = id,
         name = "Drug Freeyth",
         region = WowRegion.EU,
-        ruleset = WowRuleset.PVE,
+        ruleset = WowRuleset.Normal,
         faction = WowFaction.HORDE,
         wowClass = WowClass.SHAMAN,
         spec = "Enhancement",
@@ -149,7 +149,7 @@ class PersonalJourneyPhase1IntegrityTest {
         id = id,
         name = "Wita",
         region = WowRegion.EU,
-        ruleset = WowRuleset.PVE,
+        ruleset = WowRuleset.Normal,
         faction = WowFaction.HORDE,
         wowClass = WowClass.PRIEST,
         spec = "Shadow",
@@ -246,13 +246,13 @@ class PersonalJourneyPhase1IntegrityTest {
         val prefsName = "test_personal_journey_${UUID.randomUUID()}"
         val rawPrefs = context.getSharedPreferences(prefsName, Context.MODE_PRIVATE)
         rawPrefs.edit()
-            .putString("hearth.sketchbook.v1", encodeSketchbookMemories(memories.take(130)))
+            .putString("hearth_sketchbook_memories_json", encodeSketchbookMemories(memories.take(130)))
             .commit()
 
         val migratedStore = SharedPreferencesPersonalStore(context, prefsName)
         assertEquals(130, migratedStore.state.value.sketchbookMemories.size)
         // Legacy prefs key should be cleaned up once atomically migrated to the durable archive file
-        assertFalse(rawPrefs.contains("hearth.sketchbook.v1"))
+        assertFalse(rawPrefs.contains("hearth_sketchbook_memories_json"))
         val expectedArchive = File(context.filesDir, "maru_sketchbook_$prefsName.json")
         assertTrue("Expected durable archive file at ${expectedArchive.absolutePath}", expectedArchive.isFile)
 
@@ -380,7 +380,7 @@ class PersonalJourneyPhase1IntegrityTest {
                 levelOriginal.copy(
                     id = "sketch|level|foreign_wita|20",
                     characterId = "foreign_wita",
-                    characterKey = "foreign_wita|EU|PVE|HORDE",
+                    characterKey = charKey.replace(wita.id, "foreign_wita"),
                     observedAtEpochMs = laterDuplicateTs
                 )
             )
@@ -493,7 +493,16 @@ class PersonalJourneyPhase1IntegrityTest {
         assertFalse(firstWandTexts.any { it.contains("Wita's first wand upgrade?") })
 
         // 2. Currently equipped wand MAY use present tense ("has been a loyal wand")
-        val currentWandTexts = candidates.filter { it.linkedMemoryId == secondWandMem.id }.map { it.text }
+        val currentWandCandidates = MaruRemembersEngine.buildCandidates(
+            ctx = MaruGreetingContext(
+                activeHero = witaNow,
+                sketchbookMemories = listOf(firstWandMem, secondWandMem),
+                nowMs = nowMs,
+                previousVisitEpochMs = nowMs - 4L * dayMs
+            ),
+            hero = witaNow
+        )
+        val currentWandTexts = currentWandCandidates.filter { it.linkedMemoryId == secondWandMem.id }.map { it.text }
         assertTrue(currentWandTexts.any { it.contains("has been a loyal wand") })
 
         // 3. Replaced ring NEVER claims "still carries" / "still carrying" / "has held down"
@@ -543,7 +552,7 @@ class PersonalJourneyPhase1IntegrityTest {
             equipped = listOf(
                 makeItem(GearSlot.HEAD, 1001, "Helm", ItemRarity.RARE, 50, CharacterStats(stamina = 10.0)),
                 makeItem(GearSlot.NECK, 1002, "Neck", ItemRarity.RARE, 50, CharacterStats(stamina = 10.0)),
-                makeItem(GearSlot.SHOULDER, 1003, "Shoulders", ItemRarity.RARE, 50, CharacterStats(stamina = 10.0)),
+                makeItem(GearSlot.SHOULDERS, 1003, "Shoulders", ItemRarity.RARE, 50, CharacterStats(stamina = 10.0)),
                 makeItem(GearSlot.CHEST, 1004, "Chest", ItemRarity.RARE, 50, CharacterStats(stamina = 10.0)),
                 makeItem(GearSlot.WAIST, 1005, "Belt", ItemRarity.RARE, 50, CharacterStats(stamina = 10.0)),
                 makeItem(GearSlot.LEGS, 1006, "Legs", ItemRarity.RARE, 50, CharacterStats(stamina = 10.0)),
@@ -657,7 +666,7 @@ class PersonalJourneyPhase1IntegrityTest {
         val (poiseMemories, _) = HearthCompanion.recordMemoryFromGearDelta(
             gearMemory = memory,
             config = config,
-            intent = CharacterPlayIntent.DPS,
+            intent = CharacterPlayIntent.SOLO_DAMAGE,
             savedProfile = null,
             marketItems = emptyMap(),
             poisePackage = poisePkgV1,
@@ -666,7 +675,7 @@ class PersonalJourneyPhase1IntegrityTest {
         val (builtInMemories, _) = HearthCompanion.recordMemoryFromGearDelta(
             gearMemory = memory,
             config = config,
-            intent = CharacterPlayIntent.DPS,
+            intent = CharacterPlayIntent.SOLO_DAMAGE,
             savedProfile = null,
             marketItems = emptyMap(),
             poisePackage = null,
@@ -680,12 +689,12 @@ class PersonalJourneyPhase1IntegrityTest {
         val expectedPoiseDelta = GearScore.forRole(
             hero = witaNew,
             config = config,
-            role = GearScoreRole.CASTER_DPS,
+            role = GearScoreRole.CASTER,
             ranks = emptyMap(),
             talentsAvailable = false,
             poisePackage = poisePkgV1,
             poiseSelection = selection,
-            intent = CharacterPlayIntent.DPS
+            intent = CharacterPlayIntent.SOLO_DAMAGE
         ).compare(oldChest.stats, newChest.stats, currentHit = null, slot = GearSlot.CHEST)!!.sumOf { it.second }
 
         assertNotNull(savedPoiseMem.scoreDeltaPoints)
@@ -704,7 +713,7 @@ class PersonalJourneyPhase1IntegrityTest {
         val prefsName = "test_poise_immutability_${UUID.randomUUID()}"
         val store = SharedPreferencesPersonalStore(context, prefsName)
         store.savePoisePackage(poisePkgV1)
-        store.setPoiseSelection(witaNew.id, selection)
+        store.setCharacterPoiseSelection(witaNew.id, selection)
         store.recordSketchbookMemories(poiseMemories)
 
         val poisePkgV2 = PoiseWeightPackage(
@@ -729,7 +738,7 @@ class PersonalJourneyPhase1IntegrityTest {
             )
         )
         store.savePoisePackage(poisePkgV2)
-        store.setPlayIntent(witaNew.id, CharacterPlayIntent.HEAL)
+        store.setPlayIntent(witaNew.id, CharacterPlayIntent.HEALING)
 
         // Reload store and verify the historical memory remained 100% immutable!
         val reloaded = SharedPreferencesPersonalStore(context, prefsName)
