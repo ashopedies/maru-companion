@@ -1083,6 +1083,8 @@ object MaruRemembersEngine {
             mem.professionName?.takeIf { it.isNotBlank() }?.let { prof ->
                 if ((mem.newSkill ?: 0) >= 300) "$prof mastery" else prof
             }
+        SketchbookMemoryKind.BANK_INSIGHT, SketchbookMemoryKind.FRIEND_PAIRED ->
+            mem.headline.takeIf { it.isNotBlank() }
     }
 
     /**
