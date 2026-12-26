@@ -1162,8 +1162,16 @@ internal fun androidx.compose.foundation.lazy.LazyListScope.professionShoppingLi
                                 .clickable { onInspectMarketItem(mat.itemId) }
                                 .padding(horizontal = 8.dp, vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
+                            com.example.ui.components.HearthItemIcon(
+                                slot = null,
+                                rarity = com.example.domain.ItemRarity.COMMON,
+                                itemName = mat.itemName,
+                                category = "Trade Goods",
+                                size = 28.dp,
+                                itemId = mat.itemId.takeIf { it > 0 }
+                            )
                             Column(modifier = Modifier.weight(1f)) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,

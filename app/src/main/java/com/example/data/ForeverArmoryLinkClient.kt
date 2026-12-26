@@ -841,19 +841,21 @@ class ForeverArmoryLinkClient(
         return GearSlot.entries.mapNotNull { parsedBySlot[it] }
     }
 
-    private fun extractArmoryItemIconName(itemObj: JSONObject): String? {
-        WowIconResolver.normalizeIconName(itemObj.optString("icon"))?.let { return it }
+    internal fun extractArmoryItemIconName(itemObj: JSONObject): String? {
+        WowIconResolver.parseBlizzardRenderAssetIconToken(itemObj.optString("icon"))?.let { return it }
         val mediaObj = itemObj.optJSONObject("media")
         if (mediaObj != null) {
-            WowIconResolver.normalizeIconName(mediaObj.optString("icon"))?.let { return it }
-            val assets = mediaObj.optJSONArray("assets")
-            if (assets != null) {
+            WowIconResolver.parseBlizzardRenderAssetIconToken(mediaObj.optString("icon"))?.let { return it }
+            val assetArrays = listOfNotNull(
+                mediaObj.optJSONArray("assets"),
+                mediaObj.optJSONObject("content")?.optJSONArray("assets")
+            )
+            for (assets in assetArrays) {
                 for (i in 0 until assets.length()) {
                     val asset = assets.optJSONObject(i) ?: continue
                     if (asset.optString("key").equals("icon", ignoreCase = true)) {
                         val rawValue = asset.optString("value").trim()
-                        val fileSegment = rawValue.substringAfterLast('/').substringBefore('?')
-                        WowIconResolver.normalizeIconName(fileSegment)?.let { return it }
+                        WowIconResolver.parseBlizzardRenderAssetIconToken(rawValue)?.let { return it }
                     }
                 }
             }

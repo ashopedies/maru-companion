@@ -988,11 +988,19 @@ private fun WatchSwingAlertCard(
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            com.example.ui.components.HearthItemIcon(
+                slot = null,
+                rarity = com.example.domain.ItemRarity.COMMON,
+                itemName = alert.itemName,
+                category = "Trade Goods",
+                size = 34.dp,
+                itemId = alert.itemId.takeIf { it > 0 }
+            )
             Icon(
                 imageVector = if (isSnipe) Icons.AutoMirrored.Rounded.TrendingDown else Icons.AutoMirrored.Rounded.TrendingUp,
                 contentDescription = alert.kind.label,
                 tint = accentColor,
-                modifier = Modifier.size(22.dp)
+                modifier = Modifier.size(18.dp)
             )
             Column(
                 modifier = Modifier.weight(1f),
@@ -1728,21 +1736,35 @@ private fun CraftOpportunityCard(
                             hasAnyOwned || hasPresenceOnly -> " · ${mat.toBuyQty} to buy"
                             else -> ""
                         }
-                        Text(
-                            text = "• ${mat.requiredQty}x ${mat.itemName} @ $priceText · $sourceLabel$supplyNote$stockNote",
-                            style = MaterialTheme.typography.bodySmall,
-                            fontWeight = if (isVendor) FontWeight.SemiBold else FontWeight.Normal,
-                            color = if (isVendor) {
-                                MaterialTheme.maruColors.dealGreen
-                            } else {
-                                MaterialTheme.colorScheme.primary
-                            },
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("craft_reagent_tap_${mat.itemId}")
                                 .clickable { onInspectReagent(mat.itemId) }
                                 .padding(vertical = 2.dp)
-                        )
+                        ) {
+                            com.example.ui.components.HearthItemIcon(
+                                slot = null,
+                                rarity = com.example.domain.ItemRarity.COMMON,
+                                itemName = mat.itemName,
+                                category = "Trade Goods",
+                                size = 22.dp,
+                                itemId = mat.itemId.takeIf { it > 0 }
+                            )
+                            Text(
+                                text = "• ${mat.requiredQty}x ${mat.itemName} @ $priceText · $sourceLabel$supplyNote$stockNote",
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = if (isVendor) FontWeight.SemiBold else FontWeight.Normal,
+                                color = if (isVendor) {
+                                    MaterialTheme.maruColors.dealGreen
+                                } else {
+                                    MaterialTheme.colorScheme.primary
+                                },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
                     }
                     val compactMathLines = remember(opp) { formatCompactCraftMathLines(opp) }
                     if (compactMathLines.isNotEmpty()) {
@@ -2050,6 +2072,15 @@ private fun MaterialPicker(initial: Set<Int>, onClose: () -> Unit, onSave: (Set<
                         selected = if (checked) selected - mat.itemId else selected + mat.itemId
                     }.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                         Checkbox(checked = checked, onCheckedChange = null)
+                        Spacer(Modifier.width(8.dp))
+                        com.example.ui.components.HearthItemIcon(
+                            slot = null,
+                            rarity = com.example.domain.ItemRarity.COMMON,
+                            itemName = mat.name,
+                            category = mat.category,
+                            size = 26.dp,
+                            itemId = mat.itemId.takeIf { it > 0 }
+                        )
                         Spacer(Modifier.width(8.dp))
                         Text(mat.name)
                     }

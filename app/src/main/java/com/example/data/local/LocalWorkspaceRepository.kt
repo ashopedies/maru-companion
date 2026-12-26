@@ -544,6 +544,7 @@ class LocalWorkspaceRepository(
                     .put("rarity", item.rarity.name)
                     .put("enchantName", item.enchantName ?: JSONObject.NULL)
                     .put("stats", encodeCharacterStats(item.stats))
+                    .put("iconName", item.iconName ?: JSONObject.NULL)
             )
         }
         return arr.toString()
@@ -562,7 +563,8 @@ class LocalWorkspaceRepository(
                         itemLevel = obj.optInt("itemLevel", 0),
                         rarity = ItemRarity.fromRaw(obj.optString("rarity")),
                         enchantName = if (obj.isNull("enchantName")) null else obj.optString("enchantName").takeIf { it.isNotBlank() },
-                        stats = decodeCharacterStats(obj.optJSONObject("stats")?.toString())
+                        stats = decodeCharacterStats(obj.optJSONObject("stats")?.toString()),
+                        iconName = if (obj.isNull("iconName")) null else obj.optString("iconName").takeIf { it.isNotBlank() }
                     )
                 )
             }

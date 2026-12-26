@@ -112,6 +112,7 @@ import com.example.data.PoiseZipImporter
 import com.example.domain.PoisePackageDiff
 import com.example.domain.PoiseScaleDiffKind
 import com.example.domain.ResetTimerInfo
+import com.example.domain.WowItemIconCatalog
 import com.example.domain.formatDurationCountdown
 import com.example.ui.MaruTab
 import com.example.ui.MaruUiState
@@ -195,11 +196,12 @@ private fun MaruRootApp() {
         }
     )
 
-    // Warm canonical English item names and crowdsourced Forever drop rates on Dispatchers.IO without blocking startup.
+    // Warm canonical English item names, crowdsourced Forever drop rates, and verified item icon catalog on Dispatchers.IO without blocking startup.
     LaunchedEffect(appContext) {
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             com.example.domain.ItemDisplayResolver.warmFromUpgradeDb(appContext)
             com.example.domain.MakeGoldEngine.ensureForeverDropRatesLoaded(appContext.assets)
+            WowItemIconCatalog.ensureLoaded(appContext.assets)
         }
     }
 
@@ -452,10 +454,23 @@ internal fun MaruCompanionShell(viewModel: MaruViewModel) {
         matchClassLook = uiState.appearance.matchMaruClassLook
     )
 
-    val verifiedItemIcons = remember(uiState.wowheadReagentLookups, uiState.characters) {
+    LaunchedEffect(context) {
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            WowItemIconCatalog.ensureLoaded(context.assets)
+        }
+    }
+    val itemIconCatalogVersion by WowItemIconCatalog.catalogVersionFlow.collectAsStateWithLifecycle()
+    val verifiedItemIcons = remember(
+        itemIconCatalogVersion,
+        uiState.wowheadReagentLookups,
+        uiState.characters,
+        uiState.marketItems
+    ) {
         buildVerifiedItemIconRegistry(
             wowheadLookups = uiState.wowheadReagentLookups,
-            equippedItems = uiState.characters.flatMap { it.equippedItems }
+            equippedItems = uiState.characters.flatMap { it.equippedItems },
+            catalogIconsByItemId = WowItemIconCatalog.iconsByItemId(),
+            marketItems = uiState.marketItems
         )
     }
 

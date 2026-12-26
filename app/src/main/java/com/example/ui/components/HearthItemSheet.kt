@@ -186,6 +186,10 @@ data class ItemSwapComparison(
     val replacedItemLevel: Int?,
     val replacedStats: CharacterStats?,
     val removedOffhandName: String? = null,
+    val candidateItemId: Int? = null,
+    val candidateIconName: String? = null,
+    val replacedItemId: Int? = null,
+    val replacedIconName: String? = null,
     val profileLabel: String,
     val deltaPoints: Double?,
     val gainPercent: Double? = null,
@@ -428,19 +432,37 @@ fun HearthItemIcon(
     size: Dp = 44.dp,
     modifier: Modifier = Modifier,
     itemId: Int? = null,
-    iconName: String? = null
+    iconName: String? = null,
+    iconTestTag: String? = null
 ) {
     val qualityColor = itemRarityColor(rarity)
-    val shape = RoundedCornerShape(11.dp)
+    val cornerRadius = if (size <= 28.dp) 6.dp else 11.dp
+    val borderWidth = if (size <= 28.dp) 1.dp else 1.5.dp
+    val shape = RoundedCornerShape(cornerRadius)
     val registry = LocalVerifiedItemIcons.current
-    val resolved = remember(itemId, itemName, iconName, registry) {
-        WowIconResolver.resolveItemIcon(
+    val urlProvider = LocalWowIconUrlProvider.current
+    val resolved = remember(itemId, itemName, iconName, registry, urlProvider) {
+        val primary = WowIconResolver.resolveItemIcon(
             itemId = itemId,
             itemName = itemName,
             explicitIconRaw = iconName,
             verifiedIconsByItemId = registry.byItemId,
             verifiedIconsByBaseName = registry.byBaseName
         )
+        val primaryIcon = primary.canonicalIconName
+        if (primaryIcon != null && urlProvider.buildIconUrl(primaryIcon) == null && !iconName.isNullOrBlank()) {
+            // If an explicit Forever FileDataID token is unsupported by an alternate provider,
+            // fall back cleanly to the verified Classic icon name in the registry.
+            WowIconResolver.resolveItemIcon(
+                itemId = itemId,
+                itemName = itemName,
+                explicitIconRaw = null,
+                verifiedIconsByItemId = registry.byItemId,
+                verifiedIconsByBaseName = registry.byBaseName
+            )
+        } else {
+            primary
+        }
     }
     val fallbackDescription = "${itemRarityLabel(rarity)} ${slot?.label ?: category.ifBlank { "Item" }}"
     val verifiedIcon = resolved.canonicalIconName
@@ -448,11 +470,12 @@ fun HearthItemIcon(
         WowIconBadge(
             iconName = verifiedIcon,
             size = size,
-            cornerRadius = 11.dp,
+            cornerRadius = cornerRadius,
             borderColor = qualityColor.copy(alpha = 0.82f),
-            borderWidth = 1.5.dp,
+            borderWidth = borderWidth,
             backgroundColor = qualityColor.copy(alpha = 0.14f),
             contentDescription = fallbackDescription,
+            iconTestTag = iconTestTag,
             modifier = modifier,
             fallback = {
                 Icon(
@@ -469,7 +492,7 @@ fun HearthItemIcon(
                 .size(size)
                 .clip(shape)
                 .background(qualityColor.copy(alpha = 0.14f))
-                .border(1.5.dp, qualityColor.copy(alpha = 0.82f), shape),
+                .border(borderWidth, qualityColor.copy(alpha = 0.82f), shape),
             contentAlignment = Alignment.Center
         ) {
             Icon(
@@ -821,7 +844,8 @@ fun MaruItemDetailSheetContent(
                             ItemInventoryLocation.EQUIPPED
                         } else null,
                         iconSize = 48.dp,
-                        itemId = data.baseItem.itemId.takeIf { it > 0 }
+                        itemId = data.baseItem.itemId.takeIf { it > 0 },
+                        iconName = data.equippedInstance?.takeIf { it.isViewingEquippedItem }?.equippedItem?.iconName
                     )
                 }
                 if (data.onToggleWatch != null && data.baseItem.itemId > 0) {
@@ -1566,8 +1590,23 @@ private fun RecipeContextCard(
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+                    val recipeOutputBase = remember(recipe.spec.finishedItemId, recipe.spec.name) {
+                        HearthItemCatalogIndex.resolveBaseItemFacts(
+                            itemId = recipe.spec.finishedItemId,
+                            fallbackName = recipe.spec.name,
+                            fallbackCategory = "Consumable"
+                        )
+                    }
+                    HearthItemIcon(
+                        slot = recipeOutputBase.slot,
+                        rarity = recipeOutputBase.rarity,
+                        itemName = recipe.spec.name,
+                        category = recipeOutputBase.categoryLabel,
+                        size = 28.dp,
+                        itemId = recipe.spec.finishedItemId.takeIf { it > 0 }
+                    )
                     Column(modifier = Modifier.weight(1f)) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -1713,9 +1752,17 @@ private fun RecipeContextCard(
                                 } else Modifier
                             )
                             .padding(vertical = 2.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        HearthItemIcon(
+                            slot = null,
+                            rarity = ItemRarity.COMMON,
+                            itemName = mat.itemName,
+                            category = "Trade Goods",
+                            size = 22.dp,
+                            itemId = mat.itemId.takeIf { it > 0 }
+                        )
                         Text(
                             text = "• ${mat.requiredQty}× ${mat.itemName} ($sourceTag)",
                             style = MaterialTheme.typography.bodySmall,
@@ -2177,19 +2224,38 @@ private fun SwapComparisonSheetBody(
             title = "Equipping (${comparison.slot.label})",
             subtitle = if (comparison.candidateItemLevel > 0) "ilvl ${comparison.candidateItemLevel}" else null
         ) {
-            Text(
-                text = comparison.candidateName,
-                style = MaterialTheme.typography.titleSmall,
-                color = itemRarityColor(comparison.candidateRarity),
-                fontWeight = FontWeight.SemiBold
-            )
-            val lines = formatItemStatLines(comparison.candidateStats, comparison.slot)
-            if (lines.isNotEmpty()) {
-                Text(
-                    text = lines.joinToString(" · "),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                HearthItemIcon(
+                    slot = comparison.slot,
+                    rarity = comparison.candidateRarity,
+                    itemName = comparison.candidateName,
+                    size = 36.dp,
+                    itemId = comparison.candidateItemId?.takeIf { it > 0 },
+                    iconName = comparison.candidateIconName
                 )
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    Text(
+                        text = comparison.candidateName,
+                        style = MaterialTheme.typography.titleSmall,
+                        color = itemRarityColor(comparison.candidateRarity),
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    val lines = formatItemStatLines(comparison.candidateStats, comparison.slot)
+                    if (lines.isNotEmpty()) {
+                        Text(
+                            text = lines.joinToString(" · "),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
             }
         }
 
@@ -2197,21 +2263,42 @@ private fun SwapComparisonSheetBody(
             title = "Replacing (${comparison.slot.label})",
             subtitle = comparison.replacedItemLevel?.takeIf { it > 0 }?.let { "ilvl $it" }
         ) {
-            Text(
-                text = comparison.replacedName,
-                style = MaterialTheme.typography.titleSmall,
-                color = comparison.replacedRarity?.let { itemRarityColor(it) }
-                    ?: MaterialTheme.colorScheme.onSurfaceVariant,
-                fontWeight = FontWeight.SemiBold
-            )
-            comparison.replacedStats?.let { stats ->
-                val lines = formatItemStatLines(stats, comparison.slot)
-                if (lines.isNotEmpty()) {
-                    Text(
-                        text = lines.joinToString(" · "),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                if (comparison.replacedItemId != null || comparison.replacedRarity != null) {
+                    HearthItemIcon(
+                        slot = comparison.slot,
+                        rarity = comparison.replacedRarity ?: ItemRarity.COMMON,
+                        itemName = comparison.replacedName,
+                        size = 36.dp,
+                        itemId = comparison.replacedItemId?.takeIf { it > 0 },
+                        iconName = comparison.replacedIconName
                     )
+                }
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    Text(
+                        text = comparison.replacedName,
+                        style = MaterialTheme.typography.titleSmall,
+                        color = comparison.replacedRarity?.let { itemRarityColor(it) }
+                            ?: MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    comparison.replacedStats?.let { stats ->
+                        val lines = formatItemStatLines(stats, comparison.slot)
+                        if (lines.isNotEmpty()) {
+                            Text(
+                                text = lines.joinToString(" · "),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
                 }
             }
             if (!comparison.removedOffhandName.isNullOrBlank()) {
@@ -2472,6 +2559,9 @@ internal fun buildUpgradeOfferSheetData(
             replacedItemLevel = equipped?.itemLevel,
             replacedStats = equipped?.stats,
             removedOffhandName = removedOffhand,
+            candidateItemId = item.itemId.takeIf { it > 0 },
+            replacedItemId = equipped?.itemId?.takeIf { it > 0 },
+            replacedIconName = equipped?.iconName,
             profileLabel = resolvedProfileLabel,
             deltaPoints = resolvedDelta,
             gainPercent = resolvedGainPercent,
@@ -2557,6 +2647,10 @@ fun buildEquippedItemSheetData(
                 replacedRarity = replacedItem?.rarity,
                 replacedItemLevel = replacedItem?.itemLevel,
                 replacedStats = replacedItem?.stats,
+                candidateItemId = equipped.itemId.takeIf { it > 0 },
+                candidateIconName = equipped.iconName,
+                replacedItemId = replacedItem?.itemId?.takeIf { it > 0 },
+                replacedIconName = replacedItem?.iconName,
                 profileLabel = profileLabel.ifBlank { "Relative gear score" },
                 deltaPoints = deltaPoints,
                 gainPerGold = null,

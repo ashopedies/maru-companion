@@ -1264,9 +1264,16 @@ fun SimScreen(
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
+                            com.example.ui.components.HearthItemIcon(
+                                slot = upgrade.item.slot,
+                                rarity = upgrade.item.rarity,
+                                itemName = displayItemName,
+                                size = 36.dp,
+                                itemId = upgrade.item.itemId.takeIf { it > 0 }
+                            )
                             Text(
                                 text = displayItemName.ifBlank { "Item #${upgrade.item.itemId}" },
                                 style = MaterialTheme.typography.titleSmall,

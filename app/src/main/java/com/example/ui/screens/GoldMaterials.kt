@@ -522,7 +522,20 @@ private fun MaterialRow(
     if (details) ModalBottomSheet(onDismissRequest = { details = false }) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(row.name, style = MaterialTheme.typography.titleLarge)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                com.example.ui.components.HearthItemIcon(
+                    slot = null,
+                    rarity = com.example.domain.ItemRarity.COMMON,
+                    itemName = row.name,
+                    category = "Trade Goods",
+                    size = 36.dp,
+                    itemId = row.id.takeIf { it > 0 }
+                )
+                Text(row.name, style = MaterialTheme.typography.titleLarge)
+            }
             activeSyndicatorSnapshot?.stockFor(row.id)?.let { stock ->
                 val parts = buildList {
                     if (stock.bags > 0) add("${stock.bags} bags")
@@ -571,6 +584,14 @@ private fun MaterialRow(
                 var expanded by rememberSaveable(row.id, recipe.spec.finishedItemId) { mutableStateOf(index == 0) }
                 HorizontalDivider()
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    com.example.ui.components.HearthItemIcon(
+                        slot = null,
+                        rarity = com.example.domain.ItemRarity.COMMON,
+                        itemName = recipe.spec.name,
+                        category = "Consumable",
+                        size = 26.dp,
+                        itemId = recipe.spec.finishedItemId.takeIf { it > 0 }
+                    )
                     TextButton({ expanded = !expanded }, modifier = Modifier.weight(1f)) {
                         Text(recipe.spec.name + if (expanded) " ▴" else " ▾")
                     }
@@ -616,8 +637,25 @@ private fun MaterialRow(
                             mat.isPresenceOnly -> "present (qty unknown · ${mat.toBuyQty} to buy)"
                             else -> mat.buySource
                         }
-                        Text("${mat.requiredQty} × ${mat.itemName} · $sourceNote · " +
-                            (price?.let { "${formatGoldCompact(it)} each" } ?: "missing price (#${mat.itemId})"))
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            com.example.ui.components.HearthItemIcon(
+                                slot = null,
+                                rarity = com.example.domain.ItemRarity.COMMON,
+                                itemName = mat.itemName,
+                                category = "Trade Goods",
+                                size = 22.dp,
+                                itemId = mat.itemId.takeIf { it > 0 }
+                            )
+                            Text(
+                                text = "${mat.requiredQty} × ${mat.itemName} · $sourceNote · " +
+                                    (price?.let { "${formatGoldCompact(it)} each" } ?: "missing price (#${mat.itemId})"),
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
                     }
                     recipe.cashOutlayNowCopper?.let { Text("Purchases per craft · ${formatGoldCompact(it)}") }
                     recipe.ahFeeCopper?.let { Text("Auction fee · ${formatGoldCompact(it)}") }

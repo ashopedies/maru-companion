@@ -66,6 +66,10 @@ class BlizzardRenderIconUrlProvider(
     override fun buildIconUrl(canonicalIconName: String): String? {
         val safe = WowIconResolver.normalizeIconName(canonicalIconName) ?: return null
         val safeSize = sizePx.takeIf { it in SUPPORTED_SIZES } ?: 56
+        val fileDataId = WowIconResolver.extractBlizzardFileDataId(safe)
+        if (fileDataId != null) {
+            return "https://render.worldofwarcraft.com/forever-$normalizedRegion/icons/$safeSize/$fileDataId.jpg"
+        }
         return "https://render.worldofwarcraft.com/$normalizedRegion/icons/$safeSize/$safe.jpg"
     }
 
@@ -89,6 +93,7 @@ class WowheadZamimgIconUrlProvider(
 
     override fun buildIconUrl(canonicalIconName: String): String? {
         val safe = WowIconResolver.normalizeIconName(canonicalIconName) ?: return null
+        if (WowIconResolver.extractBlizzardFileDataId(safe) != null) return null
         return "https://wow.zamimg.com/images/wow/icons/$normalizedSize/$safe.jpg"
     }
 
@@ -190,6 +195,32 @@ object WowIconResolver {
         if (!SAFE_ICON_NAME_REGEX.matches(candidate)) return null
         return candidate
     }
+
+    private val BLIZZARD_RENDER_FDID_URL_REGEX = Regex(
+        """^https://render\.worldofwarcraft\.com/(?:forever-)?(?:eu|us|kr|tw)/icons/(?:18|36|56)/([0-9]{4,9})\.(?:jpg|jpeg|png|webp)(?:\?.*)?$""",
+        RegexOption.IGNORE_CASE
+    )
+    private val FDID_TOKEN_REGEX = Regex("""^fdid_([0-9]{4,9})$""")
+
+    /**
+     * Extracts a canonical icon token from a Blizzard Armory icon asset URL or filename.
+     * - Standard string icon filenames (`.../inv_helmet_09.jpg`) normalize to `"inv_helmet_09"`.
+     * - Verified Blizzard Forever render FileDataID URLs
+     *   (`https://render.worldofwarcraft.com/forever-eu/icons/56/133769.jpg`) are encoded as an
+     *   explicitly namespaced token (`"fdid_133769"`), preserving [normalizeIconName]'s guarantee
+     *   that raw numeric item IDs or display IDs are never mistaken for icon filenames.
+     */
+    fun parseBlizzardRenderAssetIconToken(rawUrlOrFile: String?): String? {
+        val trimmed = rawUrlOrFile?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        val fileSegment = trimmed.substringAfterLast('/').substringBefore('?')
+        normalizeIconName(fileSegment)?.let { return it }
+        val match = BLIZZARD_RENDER_FDID_URL_REGEX.matchEntire(trimmed) ?: return null
+        val digits = match.groupValues[1]
+        return "fdid_$digits"
+    }
+
+    internal fun extractBlizzardFileDataId(canonicalIconName: String): String? =
+        FDID_TOKEN_REGEX.matchEntire(canonicalIconName)?.groupValues?.getOrNull(1)
 
     /**
      * Builds a safe remote icon URL for [rawOrCanonicalIcon] via [provider], returning `null`

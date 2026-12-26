@@ -71,7 +71,29 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import android.graphics.Color
+import android.graphics.drawable.ColorDrawable
+import androidx.room.Room
+import coil.ImageLoader
+import coil.decode.DataSource
+import coil.intercept.Interceptor
+import coil.request.SuccessResult
+import com.example.data.ForeverArmoryLinkClient
+import com.example.data.local.LocalWorkspaceRepository
+import com.example.data.local.MaruLocalDatabase
+import com.example.domain.CharacterStats
+import com.example.domain.WowItemIconCatalog
+import com.example.ui.components.BaseItemFacts
+import com.example.ui.components.ItemSwapComparison
+import com.example.ui.components.LocalWowIconImageLoader
+import com.example.ui.components.MaruItemDetailSheetContent
+import com.example.ui.components.MaruItemSheetData
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import org.json.JSONObject
+import java.io.BufferedReader
 import java.io.ByteArrayOutputStream
+import java.io.InputStreamReader
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
@@ -568,6 +590,325 @@ class WowIconSystemTest {
 
         composeRule.onNodeWithTag("offline_wow_icon_fallback", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithTag("offline_hearth_item_icon", useUnmergedTree = true).assertIsDisplayed()
+    }
+
+    @Test
+    fun bundledItemIconCatalog_resolvesRepresentativeGoldAndGearItemsAndAchievesHighCatalogCoverage() {
+        WowItemIconCatalog.resetForTesting()
+        assertTrue(WowItemIconCatalog.ensureLoaded(context.assets))
+        assertTrue(WowItemIconCatalog.isLoaded)
+        assertTrue("Expected >20,000 verified items, got ${WowItemIconCatalog.entryCount}", WowItemIconCatalog.entryCount >= 20_000)
+        assertEquals(1, WowItemIconCatalog.metadataVersion)
+
+        val expectedGoldAndGear = mapOf(
+            9144 to "inv_potion_34",       // Wildvine Potion
+            8153 to "inv_misc_herb_03",    // Wildvine
+            3821 to "inv_misc_herb_15",    // Goldthorn
+            3820 to "inv_misc_herb_11",    // Stranglekelp
+            8949 to "inv_potion_93",       // Elixir of Agility
+            2447 to "inv_misc_flower_02",  // Peacebloom
+            765 to "inv_misc_herb_10",     // Silverleaf
+            15063 to "inv_gauntlets_26",   // Devilsaur Gauntlets
+            19121 to "inv_misc_cape_17",   // Deep Woodlands Cloak
+            16842 to "inv_helmet_09"       // Earthfury Helmet
+        )
+
+        val registry = buildVerifiedItemIconRegistry(
+            catalogIconsByItemId = WowItemIconCatalog.iconsByItemId()
+        )
+        expectedGoldAndGear.forEach { (itemId, expectedIcon) ->
+            assertEquals("Catalog mismatch for item #$itemId", expectedIcon, WowItemIconCatalog.iconForItemId(itemId))
+            val resolved = WowIconResolver.resolveItemIcon(
+                itemId = itemId,
+                verifiedIconsByItemId = registry.byItemId,
+                verifiedIconsByBaseName = registry.byBaseName
+            )
+            assertEquals(expectedIcon, resolved.canonicalIconName)
+            assertEquals(
+                "https://render.worldofwarcraft.com/eu/icons/56/$expectedIcon.jpg",
+                WowIconResolver.buildRemoteUrl(resolved.canonicalIconName)
+            )
+        }
+
+        // Random-suffix item inherits base item's verified icon via catalog-indexed base names
+        val suffixed = WowIconResolver.resolveItemIcon(
+            itemId = null,
+            itemName = "Devilsaur Gauntlets of the Monkey",
+            verifiedIconsByItemId = registry.byItemId,
+            verifiedIconsByBaseName = registry.byBaseName
+        )
+        assertEquals("inv_gauntlets_26", suffixed.canonicalIconName)
+
+        // Verify actual coverage across bundled profession_recipes.tsv and forever_drop_rates.tsv
+        val recipeItemIds = linkedSetOf<Int>()
+        context.assets.open("profession_recipes.tsv").use { stream ->
+            BufferedReader(InputStreamReader(stream, Charsets.UTF_8)).useLines { lines ->
+                lines.drop(1).forEach { raw ->
+                    val parts = raw.trim().split('\t')
+                    if (parts.size >= 7) {
+                        parts[4].toIntOrNull()?.takeIf { it > 0 }?.let(recipeItemIds::add)
+                        parts[6].split(',').forEach { pair ->
+                            pair.substringBefore(':').toIntOrNull()?.takeIf { it > 0 }?.let(recipeItemIds::add)
+                        }
+                    }
+                }
+            }
+        }
+        val mappedRecipes = recipeItemIds.count { WowItemIconCatalog.iconForItemId(it) != null }
+        assertTrue(
+            "Expected >=90% coverage of profession_recipes.tsv, got $mappedRecipes/${recipeItemIds.size}",
+            mappedRecipes.toDouble() / recipeItemIds.size.coerceAtLeast(1) >= 0.90
+        )
+
+        val dropItemIds = linkedSetOf<Int>()
+        context.assets.open("forever_drop_rates.tsv").use { stream ->
+            BufferedReader(InputStreamReader(stream, Charsets.UTF_8)).useLines { lines ->
+                lines.forEach { raw ->
+                    val first = raw.trim().substringBefore('\t')
+                    first.toIntOrNull()?.takeIf { it > 0 }?.let(dropItemIds::add)
+                }
+            }
+        }
+        val mappedDrops = dropItemIds.count { WowItemIconCatalog.iconForItemId(it) != null }
+        assertTrue(
+            "Expected >=90% coverage of forever_drop_rates.tsv, got $mappedDrops/${dropItemIds.size}",
+            mappedDrops.toDouble() / dropItemIds.size.coerceAtLeast(1) >= 0.90
+        )
+    }
+
+    @Test
+    fun armoryMediaContentAssets_parsesStringAndVerifiedForeverFileDataIdTokensSafely() {
+        val client = ForeverArmoryLinkClient()
+
+        // Real Blizzard Forever Armory nested media.content.assets with FileDataID URL
+        val foreverArmoryItem = JSONObject(
+            """
+            {
+              "media": {
+                "content": {
+                  "assets": [
+                    {
+                      "key": "icon",
+                      "value": "https://render.worldofwarcraft.com/forever-eu/icons/56/133769.jpg"
+                    }
+                  ]
+                }
+              }
+            }
+            """.trimIndent()
+        )
+        val fdidToken = client.extractArmoryItemIconName(foreverArmoryItem)
+        assertEquals("fdid_133769", fdidToken)
+        assertEquals(
+            "https://render.worldofwarcraft.com/forever-eu/icons/56/133769.jpg",
+            WowIconResolver.buildRemoteUrl(fdidToken)
+        )
+        assertNull(WowIconResolver.buildRemoteUrl(fdidToken, WowheadZamimgIconUrlProvider()))
+
+        // Standard string icon URL inside media.content.assets
+        val namedArmoryItem = JSONObject(
+            """
+            {
+              "media": {
+                "content": {
+                  "assets": [
+                    {
+                      "key": "icon",
+                      "value": "https://render.worldofwarcraft.com/eu/icons/56/inv_helmet_09.jpg"
+                    }
+                  ]
+                }
+              }
+            }
+            """.trimIndent()
+        )
+        assertEquals("inv_helmet_09", client.extractArmoryItemIconName(namedArmoryItem))
+
+        // Untrusted numeric URL or raw numeric ID must still be rejected
+        val untrustedNumeric = JSONObject(
+            """
+            {
+              "media": {
+                "content": {
+                  "assets": [
+                    {
+                      "key": "icon",
+                      "value": "https://untrusted.example/icons/56/133769.jpg"
+                    }
+                  ]
+                }
+              }
+            }
+            """.trimIndent()
+        )
+        assertNull(client.extractArmoryItemIconName(untrustedNumeric))
+        assertNull(WowIconResolver.normalizeIconName("133769"))
+    }
+
+    @Test
+    fun roomLocalWorkspaceRepository_persistsAndRestoresEquippedItemIconName() = runBlocking {
+        val db = Room.inMemoryDatabaseBuilder(context, MaruLocalDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        try {
+            val repo = LocalWorkspaceRepository(db.maruLocalDao(), clockMillis = { 1_700_000_000_000L })
+            val hero = ForeverCharacter(
+                id = "drug_freeyth_eu",
+                name = "Drug Freeyth",
+                region = WowRegion.EU,
+                ruleset = WowRuleset.Normal,
+                faction = WowFaction.HORDE,
+                wowClass = WowClass.SHAMAN,
+                spec = "Enhancement",
+                level = 60,
+                averageItemLevel = 62,
+                sourceType = CharacterSourceType.BLIZZARD_ARMORY,
+                equippedItems = listOf(
+                    EquippedSlotItem(
+                        slot = GearSlot.HEAD,
+                        itemId = 16842,
+                        name = "Earthfury Helmet",
+                        itemLevel = 66,
+                        rarity = ItemRarity.EPIC,
+                        iconName = "inv_helmet_09"
+                    ),
+                    EquippedSlotItem(
+                        slot = GearSlot.HANDS,
+                        itemId = 15063,
+                        name = "Devilsaur Gauntlets",
+                        itemLevel = 58,
+                        rarity = ItemRarity.RARE,
+                        iconName = "fdid_133769"
+                    )
+                )
+            )
+            assertTrue(repo.saveCharacter(hero).isSuccess)
+            val restored = repo.observeCharacters("local").first().single()
+            assertEquals("inv_helmet_09", restored.equippedItems.first { it.slot == GearSlot.HEAD }.iconName)
+            assertEquals("fdid_133769", restored.equippedItems.first { it.slot == GearSlot.HANDS }.iconName)
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test
+    fun composeGoldAndGearIcons_renderVerifiedBlizzardUrlsEndToEndFromCatalog() {
+        assertTrue(WowItemIconCatalog.ensureLoaded(context.assets))
+        val registry = buildVerifiedItemIconRegistry(
+            catalogIconsByItemId = WowItemIconCatalog.iconsByItemId()
+        )
+        val requestedUrls = mutableListOf<String>()
+        val fakeImageLoader = ImageLoader.Builder(context)
+            .components {
+                add(
+                    Interceptor { chain ->
+                        requestedUrls += chain.request.data.toString()
+                        SuccessResult(
+                            drawable = ColorDrawable(Color.rgb(92, 160, 88)),
+                            request = chain.request,
+                            dataSource = DataSource.MEMORY
+                        )
+                    }
+                )
+            }
+            .build()
+
+        val swapSheetData = MaruItemSheetData(
+            baseItem = BaseItemFacts(
+                itemId = 15063,
+                name = "Devilsaur Gauntlets",
+                slot = GearSlot.HANDS,
+                rarity = ItemRarity.RARE,
+                categoryLabel = "Armor · Hands",
+                itemLevel = 58,
+                requiredLevel = 53,
+                sourceLabel = "Auction House",
+                stats = CharacterStats(stamina = 9.0, attackPower = 28.0, critPct = 1.0)
+            ),
+            equippedInstance = null,
+            marketQuote = null,
+            swapComparison = ItemSwapComparison(
+                slot = GearSlot.HANDS,
+                candidateName = "Devilsaur Gauntlets",
+                candidateRarity = ItemRarity.RARE,
+                candidateItemLevel = 58,
+                candidateStats = CharacterStats(stamina = 9.0, attackPower = 28.0, critPct = 1.0),
+                replacedName = "Deep Woodlands Cloak",
+                replacedRarity = ItemRarity.RARE,
+                replacedItemLevel = 57,
+                replacedStats = CharacterStats(stamina = 8.0),
+                candidateItemId = 15063,
+                replacedItemId = 19121,
+                profileLabel = "Enhancement",
+                deltaPoints = 14.5,
+                gainPerGold = 0.25,
+                priceCopper = 580_000L,
+                marketPoolLabel = "EU Normal · Horde",
+                quoteAgeLabel = "5m ago",
+                scoreNotes = listOf("+28 AP, +1% crit")
+            )
+        )
+
+        composeRule.setContent {
+            MaruTheme {
+                CompositionLocalProvider(
+                    LocalWowIconOfflineMode provides false,
+                    LocalWowIconImageLoader provides fakeImageLoader,
+                    LocalVerifiedItemIcons provides registry
+                ) {
+                    HearthItemIcon(
+                        slot = null,
+                        rarity = ItemRarity.COMMON,
+                        itemName = "Wildvine Potion",
+                        category = "Consumable",
+                        itemId = 9144,
+                        iconTestTag = "resolved_icon_9144"
+                    )
+                    HearthItemIcon(
+                        slot = null,
+                        rarity = ItemRarity.COMMON,
+                        itemName = "Wildvine",
+                        category = "Trade Goods",
+                        itemId = 8153,
+                        iconTestTag = "resolved_icon_8153"
+                    )
+                    HearthItemIcon(
+                        slot = GearSlot.HANDS,
+                        rarity = ItemRarity.RARE,
+                        itemName = "Devilsaur Gauntlets",
+                        itemId = 15063,
+                        iconTestTag = "resolved_icon_15063"
+                    )
+                    MaruItemDetailSheetContent(
+                        data = swapSheetData,
+                        showCompare = true,
+                        onToggleCompare = {},
+                        onClose = {}
+                    )
+                }
+            }
+        }
+
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("resolved_icon_9144", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("resolved_icon_8153", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("resolved_icon_15063", useUnmergedTree = true).assertIsDisplayed()
+        assertTrue(
+            "Expected Wildvine Potion URL, got $requestedUrls",
+            "https://render.worldofwarcraft.com/eu/icons/56/inv_potion_34.jpg" in requestedUrls
+        )
+        assertTrue(
+            "Expected Wildvine URL, got $requestedUrls",
+            "https://render.worldofwarcraft.com/eu/icons/56/inv_misc_herb_03.jpg" in requestedUrls
+        )
+        assertTrue(
+            "Expected Devilsaur Gauntlets URL, got $requestedUrls",
+            "https://render.worldofwarcraft.com/eu/icons/56/inv_gauntlets_26.jpg" in requestedUrls
+        )
+        assertTrue(
+            "Expected replaced item Deep Woodlands Cloak URL in swap comparison, got $requestedUrls",
+            "https://render.worldofwarcraft.com/eu/icons/56/inv_misc_cape_17.jpg" in requestedUrls
+        )
     }
 
     private fun buildMinimalAttuneZip(version: String, dataLua: String): ByteArray {

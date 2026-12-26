@@ -36,6 +36,9 @@ import coil.request.ImageRequest
 import coil.size.Size
 import com.example.domain.BoundedNegativeIconCache
 import com.example.domain.EquippedSlotItem
+import com.example.domain.ForeverCatalog
+import com.example.domain.MakeGoldEngine
+import com.example.domain.MarketItemSnapshot
 import com.example.domain.RandomSuffixResolver
 import com.example.domain.WowIconResolver
 import com.example.domain.WowIconUrlProvider
@@ -60,21 +63,41 @@ data class VerifiedItemIconRegistry(
     val byBaseName: Map<String, String> = emptyMap()
 )
 
+/**
+ * Zero-copy layered read-only map that checks [primary] overrides (equipped Armory / cached live
+ * tooltip lookups) before falling through to [fallback] (the bundled local item icon catalog)
+ * in O(1) without duplicating tens of thousands of entries on state updates.
+ */
+private class LayeredItemIconMap(
+    private val primary: Map<Int, String>,
+    private val fallback: Map<Int, String>
+) : kotlin.collections.AbstractMap<Int, String>() {
+    override fun get(key: Int): String? = primary[key] ?: fallback[key]
+    override fun containsKey(key: Int): Boolean = primary.containsKey(key) || fallback.containsKey(key)
+    override fun isEmpty(): Boolean = primary.isEmpty() && fallback.isEmpty()
+    override val size: Int
+        get() = if (primary.isEmpty()) fallback.size else entries.size
+    override val entries: Set<Map.Entry<Int, String>>
+        get() = LinkedHashMap<Int, String>(fallback.size + primary.size).apply {
+            putAll(fallback)
+            putAll(primary)
+        }.entries
+}
+
 fun buildVerifiedItemIconRegistry(
     wowheadLookups: Map<Int, WowheadReagentLookupCacheEntry> = emptyMap(),
-    equippedItems: Iterable<EquippedSlotItem> = emptyList()
+    equippedItems: Iterable<EquippedSlotItem> = emptyList(),
+    catalogIconsByItemId: Map<Int, String> = emptyMap(),
+    marketItems: Map<Int, MarketItemSnapshot> = emptyMap()
 ): VerifiedItemIconRegistry {
-    if (wowheadLookups.isEmpty() && !equippedItems.iterator().hasNext()) {
+    val hasEquipped = equippedItems.iterator().hasNext()
+    if (wowheadLookups.isEmpty() && !hasEquipped && catalogIconsByItemId.isEmpty()) {
         return VerifiedItemIconRegistry()
     }
-    val byId = LinkedHashMap<Int, String>()
+    val primaryById = LinkedHashMap<Int, String>()
     val byBase = LinkedHashMap<String, String>()
 
-    fun record(itemId: Int?, itemName: String?, rawIcon: String?) {
-        val canonical = WowIconResolver.normalizeIconName(rawIcon) ?: return
-        if (itemId != null && itemId > 0) {
-            byId.putIfAbsent(itemId, canonical)
-        }
+    fun recordBaseName(itemName: String?, canonical: String) {
         val cleanName = itemName?.trim()?.takeIf { it.isNotEmpty() } ?: return
         val lower = cleanName.lowercase(Locale.ROOT)
         byBase.putIfAbsent(lower, canonical)
@@ -84,14 +107,55 @@ fun buildVerifiedItemIconRegistry(
         }
     }
 
-    // Priority: Forever-equipped item metadata first, then cached Classic tooltip lookups.
+    fun record(itemId: Int?, itemName: String?, rawIcon: String?) {
+        val canonical = WowIconResolver.normalizeIconName(rawIcon) ?: return
+        if (itemId != null && itemId > 0) {
+            primaryById.putIfAbsent(itemId, canonical)
+        }
+        recordBaseName(itemName, canonical)
+    }
+
+    // Priority: Forever-equipped item metadata first, then cached Classic tooltip lookups,
+    // then bundled verified local Classic/Forever item-to-icon metadata catalog.
     for (item in equippedItems) {
         record(item.itemId, item.name, item.iconName)
     }
     for ((itemId, entry) in wowheadLookups) {
         record(itemId, entry.itemName, entry.iconName)
     }
-    return VerifiedItemIconRegistry(byItemId = byId, byBaseName = byBase)
+
+    val effectiveById: Map<Int, String> = when {
+        catalogIconsByItemId.isEmpty() -> primaryById
+        primaryById.isEmpty() -> catalogIconsByItemId
+        else -> LayeredItemIconMap(primary = primaryById, fallback = catalogIconsByItemId)
+    }
+
+    // Index canonical item names from local catalogs and active market snapshots for random-suffix
+    // base-name inheritance whenever a card or comparison does not have an exact itemId.
+    if (catalogIconsByItemId.isNotEmpty()) {
+        for (item in equippedItems) {
+            val icon = effectiveById[item.itemId] ?: continue
+            recordBaseName(item.name, icon)
+        }
+        for (gear in ForeverCatalog.gearCatalog) {
+            val icon = effectiveById[gear.itemId] ?: continue
+            recordBaseName(gear.name, icon)
+        }
+        for (tracked in ForeverCatalog.trackedMarketItems) {
+            val icon = effectiveById[tracked.itemId] ?: continue
+            recordBaseName(tracked.name, icon)
+        }
+        for (craft in MakeGoldEngine.defaultCraftSpecs) {
+            val icon = effectiveById[craft.finishedItemId] ?: continue
+            recordBaseName(craft.name, icon)
+        }
+        for ((itemId, snap) in marketItems) {
+            val icon = effectiveById[itemId] ?: continue
+            recordBaseName(snap.name, icon)
+        }
+    }
+
+    return VerifiedItemIconRegistry(byItemId = effectiveById, byBaseName = byBase)
 }
 
 /**

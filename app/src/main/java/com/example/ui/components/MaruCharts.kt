@@ -1047,7 +1047,8 @@ fun QuickPriceCheckSheet(
                                 rarity = baseQuick.rarity,
                                 itemName = baseQuick.name,
                                 category = baseQuick.categoryLabel,
-                                size = 34.dp
+                                size = 34.dp,
+                                itemId = item.itemId.takeIf { it > 0 }
                             )
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
