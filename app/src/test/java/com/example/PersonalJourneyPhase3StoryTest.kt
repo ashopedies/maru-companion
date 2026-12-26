@@ -301,12 +301,15 @@ class PersonalJourneyPhase3StoryTest {
         assertEquals(
             listOf(
                 CharacterStoryChapterKind.WHEN_WE_FIRST_MET,
-                CharacterStoryChapterKind.FINDING_YOUR_FOOTING,
-                CharacterStoryChapterKind.LEARNING_A_TRADE
+                CharacterStoryChapterKind.FINDING_YOUR_FOOTING
             ),
             timeline.chapters.map { it.kind }
         )
         val footingEntries = timeline.chapters.first { it.kind == CharacterStoryChapterKind.FINDING_YOUR_FOOTING }.entries
+        assertEquals(
+            listOf("wita_wand_1", "wita_tailor_75", "wita_wand_2", "wita_lv20"),
+            footingEntries.map { it.primaryMemoryId }
+        )
         val secondWand = footingEntries.first { it.primaryMemoryId == "wita_wand_2" }
         assertTrue(secondWand.maruNote?.contains("Another wand, Wita?") == true)
 
@@ -410,7 +413,7 @@ class PersonalJourneyPhase3StoryTest {
         val beyondChapter = timeline60.chapters.first { it.kind == CharacterStoryChapterKind.BEYOND_SIXTY }
         val attuneEntry = beyondChapter.entries.first { it.kind == CharacterStoryMomentKind.ATTUNEMENT_COMPLETED }
         assertEquals(listOf("Molten Core", "Onyxia's Lair"), attuneEntry.attunementNames)
-        assertTrue(attuneEntry.dateLabel.startsWith("Verified via Attune"))
+        assertTrue(attuneEntry.dateLabel.startsWith("Noted via Attune"))
     }
 
     @Test
@@ -733,6 +736,11 @@ class PersonalJourneyPhase3StoryTest {
         composeRule.onNodeWithTag("sketchbook_story_mode_toggle").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("sketchbook_lazy_list").performScrollToKey("story_sync_gear_narrow_robe")
+        composeRule.onAllNodesWithTag("sketchbook_story_bundle_item_narrow_wand", useUnmergedTree = true)
+            .assertCountEquals(0)
+        composeRule.onNodeWithTag("sketchbook_story_bundle_toggle_story_sync_gear_narrow_robe", useUnmergedTree = true)
+            .performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("sketchbook_story_bundle_item_narrow_wand", useUnmergedTree = true).performClick()
         composeRule.waitForIdle()
 

@@ -2577,6 +2577,7 @@ private fun CharacterStoryEntryRow(
 ) {
     val palette = rememberHearthChroniclePalette()
     val isBundle = entry.kind == CharacterStoryMomentKind.SYNC_GEAR_BUNDLE && entry.groupedGearMemories.size > 1
+    var bundleExpanded by remember(entry.id) { mutableStateOf(false) }
     val singleGear = entry.primaryGearMemory?.takeIf { !isBundle && it.incomingItem != null }
     val keepsake = entry.linkedKeepsake
     val pageId = entry.primaryMemoryId
@@ -2640,7 +2641,7 @@ private fun CharacterStoryEntryRow(
                             color = palette.accentText
                         )
                     }
-                    if (entry.isPriorToFirstMeeting) {
+                    if (entry.isPriorToFirstMeeting && entry.kind != CharacterStoryMomentKind.PRIOR_ACHIEVEMENTS) {
                         Text(
                             text = "· Before we met",
                             style = MaterialTheme.typography.labelSmall,
@@ -2656,7 +2657,7 @@ private fun CharacterStoryEntryRow(
                     color = titleColor
                 )
 
-                if (entry.subtitle.isNotBlank()) {
+                if (!isBundle && entry.subtitle.isNotBlank()) {
                     Text(
                         text = entry.subtitle,
                         style = MaterialTheme.typography.bodySmall,
@@ -2675,56 +2676,173 @@ private fun CharacterStoryEntryRow(
                 }
 
                 if (isBundle) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 4.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        entry.groupedGearMemories.forEach { gearMem ->
-                            val inc = gearMem.incomingItem ?: return@forEach
-                            val incName = ItemDisplayResolver.displayName(inc, marketItems)
-                                .ifBlank { inc.name.ifBlank { inc.slot.label } }
-                            val incColor = if (inc.rarity == ItemRarity.COMMON) {
-                                MaterialTheme.colorScheme.onSurface
-                            } else {
-                                itemRarityColor(inc.rarity)
-                            }
-                            Row(
+                    if (!bundleExpanded) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 4.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(8.dp))
                                     .clickable(
                                         role = Role.Button,
-                                        onClickLabel = "Compare $incName",
-                                        onClick = { onInspectGearMemory(gearMem) }
+                                        onClickLabel = "Expand ${entry.groupedGearMemories.size} swapped items",
+                                        onClick = { bundleExpanded = true }
                                     )
-                                    .padding(vertical = 4.dp, horizontal = 2.dp)
-                                    .testTag("sketchbook_story_bundle_item_${gearMem.id}"),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    .padding(vertical = 2.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    entry.groupedGearMemories.take(4).forEach { gearMem ->
+                                        val inc = gearMem.incomingItem ?: return@forEach
+                                        val incName = ItemDisplayResolver.displayName(inc, marketItems)
+                                            .ifBlank { inc.name.ifBlank { inc.slot.label } }
+                                        HearthItemIcon(
+                                            slot = inc.slot,
+                                            rarity = inc.rarity,
+                                            itemName = incName,
+                                            size = 22.dp,
+                                            itemId = inc.itemId.takeIf { it > 0 },
+                                            iconName = inc.iconName
+                                        )
+                                    }
+                                    val hiddenIconCount = (entry.groupedGearMemories.size - 4).coerceAtLeast(0)
+                                    if (hiddenIconCount > 0) {
+                                        Text(
+                                            text = "+$hiddenIconCount",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.maruColors.mutedText,
+                                            modifier = Modifier.padding(start = 2.dp)
+                                        )
+                                    }
+                                }
+                                if (entry.subtitle.isNotBlank()) {
+                                    Text(
+                                        text = entry.subtitle,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable(
+                                        role = Role.Button,
+                                        onClickLabel = "Inspect all ${entry.groupedGearMemories.size} items",
+                                        onClick = { bundleExpanded = true }
+                                    )
+                                    .padding(vertical = 3.dp, horizontal = 2.dp)
+                                    .testTag("sketchbook_story_bundle_toggle_${entry.id}"),
+                                horizontalArrangement = Arrangement.spacedBy(3.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                HearthItemIcon(
-                                    slot = inc.slot,
-                                    rarity = inc.rarity,
-                                    itemName = incName,
-                                    size = 24.dp,
-                                    itemId = inc.itemId.takeIf { it > 0 },
-                                    iconName = inc.iconName
-                                )
                                 Text(
-                                    text = incName,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.Medium,
-                                    color = incColor,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f)
+                                    text = "Inspect all ${entry.groupedGearMemories.size} items",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = palette.accentText
                                 )
                                 Icon(
-                                    imageVector = Icons.Filled.ChevronRight,
+                                    imageVector = Icons.Filled.ExpandMore,
                                     contentDescription = null,
-                                    tint = palette.accentText.copy(alpha = 0.8f),
+                                    tint = palette.accentText,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
+                    } else {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 4.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            entry.groupedGearMemories.forEach { gearMem ->
+                                val inc = gearMem.incomingItem ?: return@forEach
+                                val incName = ItemDisplayResolver.displayName(inc, marketItems)
+                                    .ifBlank { inc.name.ifBlank { inc.slot.label } }
+                                val incColor = if (inc.rarity == ItemRarity.COMMON) {
+                                    MaterialTheme.colorScheme.onSurface
+                                } else {
+                                    itemRarityColor(inc.rarity)
+                                }
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clickable(
+                                            role = Role.Button,
+                                            onClickLabel = "Compare $incName",
+                                            onClick = { onInspectGearMemory(gearMem) }
+                                        )
+                                        .padding(vertical = 4.dp, horizontal = 2.dp)
+                                        .testTag("sketchbook_story_bundle_item_${gearMem.id}"),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    HearthItemIcon(
+                                        slot = inc.slot,
+                                        rarity = inc.rarity,
+                                        itemName = incName,
+                                        size = 24.dp,
+                                        itemId = inc.itemId.takeIf { it > 0 },
+                                        iconName = inc.iconName
+                                    )
+                                    Text(
+                                        text = incName,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Medium,
+                                        color = incColor,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Text(
+                                        text = inc.slot.label,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.maruColors.mutedText,
+                                        maxLines = 1
+                                    )
+                                    Icon(
+                                        imageVector = Icons.Filled.ChevronRight,
+                                        contentDescription = null,
+                                        tint = palette.accentText.copy(alpha = 0.8f),
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable(
+                                        role = Role.Button,
+                                        onClickLabel = "Hide swapped items",
+                                        onClick = { bundleExpanded = false }
+                                    )
+                                    .padding(vertical = 3.dp, horizontal = 2.dp)
+                                    .testTag("sketchbook_story_bundle_toggle_${entry.id}"),
+                                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Hide items",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = palette.accentText
+                                )
+                                Icon(
+                                    imageVector = Icons.Filled.ExpandLess,
+                                    contentDescription = null,
+                                    tint = palette.accentText,
                                     modifier = Modifier.size(16.dp)
                                 )
                             }
@@ -2839,7 +2957,8 @@ private fun CharacterStoryArtwork(
         }
 
         CharacterStoryMomentKind.KEEPSAKE_EARNED,
-        CharacterStoryMomentKind.PRIOR_ACHIEVEMENTS -> {
+        CharacterStoryMomentKind.PRIOR_ACHIEVEMENTS,
+        CharacterStoryMomentKind.UNCERTAIN_MILESTONE -> {
             entry.linkedKeepsake?.let { ks ->
                 SketchbookKeepsakeThumbnail(
                     kind = ks.kind,
@@ -2848,6 +2967,26 @@ private fun CharacterStoryArtwork(
                     modifier = Modifier.size(size)
                 )
                 return
+            }
+            if (entry.professionName != null) {
+                val profIcon = WowIconResolver.professionIconName(entry.professionName)
+                if (profIcon != null) {
+                    WowIconBadge(
+                        iconName = profIcon,
+                        size = size,
+                        cornerRadius = 10.dp,
+                        borderColor = palette.iconBadgeBorder,
+                        backgroundColor = palette.iconBadgeContainer
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.AutoStories,
+                            contentDescription = null,
+                            tint = palette.accentText,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    return
+                }
             }
         }
 
