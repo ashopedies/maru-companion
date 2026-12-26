@@ -9,6 +9,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
@@ -18,6 +21,7 @@ import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -52,6 +56,8 @@ import com.example.domain.WowRegion
 import com.example.domain.WowRuleset
 import com.example.ui.components.MaruItemSheetData
 import com.example.ui.components.MaruSketchbookSheet
+import com.example.ui.components.formatSketchbookMemoryPresentation
+import com.example.ui.components.keepsakeEarnedMetaLine
 import com.example.ui.theme.MaruTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -728,11 +734,16 @@ class PersonalJourneyPhase3StoryTest {
         composeRule.onNodeWithTag("sketchbook_journey_earliest_obs", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithTag("sketchbook_journey_recent_prog", useUnmergedTree = true).assertIsDisplayed()
 
-        // Switch to Story mode and tap an individual item inside a same-sync gear bundle
+        // Switch to Story mode, verify bundle is collapsed with toggle, expand it, then tap an individual item
         composeRule.onNodeWithTag("sketchbook_lazy_list").performScrollToKey("sketchbook_filter_controls")
         composeRule.onNodeWithTag("sketchbook_story_mode_toggle").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("sketchbook_lazy_list").performScrollToKey("story_sync_gear_narrow_robe")
+        composeRule.onAllNodesWithTag("sketchbook_story_bundle_item_narrow_wand", useUnmergedTree = true)
+            .assertCountEquals(0)
+        composeRule.onNodeWithTag("sketchbook_story_bundle_toggle_story_sync_gear_narrow_robe", useUnmergedTree = true)
+            .performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("sketchbook_story_bundle_item_narrow_wand", useUnmergedTree = true).performClick()
         composeRule.waitForIdle()
 
@@ -741,5 +752,302 @@ class PersonalJourneyPhase3StoryTest {
             hasAnyAncestor(hasTestTag("maru_sketchbook_sheet")) and hasText("Baseline", substring = true, ignoreCase = true),
             useUnmergedTree = true
         ).assertCountEquals(0)
+    }
+
+    @Test
+    fun pagination_hidesControlsForEmptyAndSingleMemory_andShowsForMultiple() {
+        val wita = heroWita(level = 20)
+        val mem1 = gearMemory(
+            "single_mem_1",
+            wita,
+            anchorMs - 2L * dayMs,
+            GearSlot.TRINKET1,
+            EquippedSlotItem(GearSlot.TRINKET1, 19949, "Jewel of the Guard Captain", 55, ItemRarity.RARE),
+            EquippedSlotItem(GearSlot.TRINKET1, 11122, "Carrot on a Stick", 45, ItemRarity.UNCOMMON),
+            deltaPoints = null
+        )
+        val mem2 = gearMemory(
+            "single_mem_2",
+            wita,
+            anchorMs - dayMs,
+            GearSlot.FEET,
+            EquippedSlotItem(GearSlot.FEET, 4320, "Spidersilk Boots", 22, ItemRarity.UNCOMMON),
+            null,
+            deltaPoints = 3.0
+        )
+
+        var listState by mutableStateOf<List<SketchbookMemoryRecord>>(emptyList())
+
+        composeRule.setContent {
+            MaruTheme(darkTheme = true, activeClass = wita.wowClass, useClassColor = false) {
+                MaruSketchbookSheet(
+                    memories = listState,
+                    activeCharacter = wita,
+                    marketItems = emptyMap(),
+                    marketPoolLabel = "EU Normal · Horde",
+                    nowMs = anchorMs,
+                    reducedMotion = true,
+                    onInspectGearSketch = {},
+                    onDismiss = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Empty collection: no pager controls
+        composeRule.onAllNodesWithTag("sketchbook_prev_page_btn", useUnmergedTree = true).assertCountEquals(0)
+        composeRule.onAllNodesWithTag("sketchbook_next_page_btn", useUnmergedTree = true).assertCountEquals(0)
+        composeRule.onAllNodesWithTag("sketchbook_page_indicator", useUnmergedTree = true).assertCountEquals(0)
+
+        // Single memory: still no pager controls
+        composeRule.runOnUiThread { listState = listOf(mem1) }
+        composeRule.waitForIdle()
+        composeRule.onAllNodesWithTag("sketchbook_prev_page_btn", useUnmergedTree = true).assertCountEquals(0)
+        composeRule.onAllNodesWithTag("sketchbook_next_page_btn", useUnmergedTree = true).assertCountEquals(0)
+        composeRule.onAllNodesWithTag("sketchbook_page_indicator", useUnmergedTree = true).assertCountEquals(0)
+
+        // Multiple memories: pager controls appear
+        composeRule.runOnUiThread { listState = listOf(mem1, mem2) }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("sketchbook_prev_page_btn", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("sketchbook_next_page_btn", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("sketchbook_page_indicator", useUnmergedTree = true)
+            .assertTextContains("Page 1 of 2", substring = false)
+    }
+
+    @Test
+    fun professionAndUnavailableScoreGear_avoidDuplication_andPreserveDetailedScoreLimitation() {
+        val wita = heroWita(level = 20)
+        val witaKey = CampfireMemory.key(wita)
+        val profMem = SketchbookMemoryRecord(
+            id = "prof_tailor_166",
+            characterId = wita.id,
+            characterKey = witaKey,
+            characterName = wita.name,
+            wowClass = wita.wowClass,
+            observedAtEpochMs = anchorMs - 2L * dayMs,
+            kind = SketchbookMemoryKind.PROFESSION_GAIN,
+            headline = "Wita progressed in Tailoring",
+            caption = "Tailoring 160 → 166",
+            professionName = "Tailoring",
+            oldSkill = 160,
+            newSkill = 166
+        )
+        val trinketMem = gearMemory(
+            id = "trinket_no_score",
+            hero = wita,
+            observedAtMs = anchorMs - dayMs,
+            slot = GearSlot.TRINKET1,
+            incoming = EquippedSlotItem(GearSlot.TRINKET1, 19949, "Jewel of the Guard Captain", 55, ItemRarity.RARE),
+            outgoing = EquippedSlotItem(GearSlot.TRINKET1, 11122, "Carrot on a Stick", 45, ItemRarity.UNCOMMON),
+            deltaPoints = null
+        ).copy(caption = "Replaced Carrot on a Stick · score unavailable")
+
+        val profPresentation = formatSketchbookMemoryPresentation(profMem, emptyMap())
+        assertNull(profPresentation.headline)
+        assertNull(profPresentation.subtitle)
+        assertEquals("Tailoring 160 → 166", profPresentation.progressionText)
+
+        val gearPresentation = formatSketchbookMemoryPresentation(trinketMem, emptyMap())
+        assertEquals("A change of trinkets", gearPresentation.headline)
+        assertEquals("Carrot on a Stick", gearPresentation.gearOutgoingName)
+        assertEquals("Jewel of the Guard Captain", gearPresentation.gearIncomingName)
+        assertFalse(gearPresentation.showGearDelta)
+
+        var inspectedSheet: MaruItemSheetData? = null
+        composeRule.setContent {
+            MaruTheme(darkTheme = true, activeClass = wita.wowClass, useClassColor = false) {
+                MaruSketchbookSheet(
+                    memories = listOf(trinketMem, profMem),
+                    activeCharacter = wita,
+                    marketItems = emptyMap(),
+                    marketPoolLabel = "EU Normal · Horde",
+                    nowMs = anchorMs,
+                    reducedMotion = true,
+                    onInspectGearSketch = { inspectedSheet = it },
+                    onDismiss = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Main gear card shows clean heading, transition, and no technical warning
+        composeRule.onNodeWithText("A change of trinkets", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Compare equipment", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onAllNodesWithText("score unavailable", substring = true, ignoreCase = true, useUnmergedTree = true)
+            .assertCountEquals(0)
+        composeRule.onAllNodesWithText("score breakdown unavailable", substring = true, ignoreCase = true, useUnmergedTree = true)
+            .assertCountEquals(0)
+        composeRule.onAllNodesWithText("Replaced Carrot on a Stick", substring = true, useUnmergedTree = true)
+            .assertCountEquals(0)
+
+        // Detailed comparison still preserves missing score (never invents a delta)
+        composeRule.onNodeWithTag("sketchbook_inspect_gear_btn").performClick()
+        composeRule.waitForIdle()
+        assertNotNull(inspectedSheet)
+        assertNull(inspectedSheet!!.swapComparison!!.deltaPoints)
+
+        // Navigate to profession page: "Tailoring 160 → 166" appears only once
+        composeRule.onNodeWithTag("sketchbook_next_page_btn").performClick()
+        composeRule.waitForIdle()
+        composeRule.onAllNodesWithText("Tailoring 160 → 166", useUnmergedTree = true).assertCountEquals(1)
+        composeRule.onAllNodesWithText("progressed in Tailoring", substring = true, useUnmergedTree = true)
+            .assertCountEquals(0)
+    }
+
+    @Test
+    fun keepsakes_singleCount_noRedundantUnlockedPill_preservesA11yAndNewFlag_andCharacterIdentity() {
+        val wita = heroWita(level = 20)
+        val drug = heroDrug(level = 58)
+        val ksSeen = HearthKeepsakeRecord(
+            id = "ks_seen_10",
+            kind = HearthKeepsakeKind.LEVEL_10_SIGNPOST,
+            title = HearthKeepsakeKind.LEVEL_10_SIGNPOST.defaultTitle,
+            story = "Reached 10",
+            characterId = wita.id,
+            characterName = wita.name,
+            observedValue = 10,
+            earnedAtEpochMs = anchorMs - 10L * dayMs,
+            isBaselineSighting = false
+        )
+        val ksNew = HearthKeepsakeRecord(
+            id = "ks_new_20",
+            kind = HearthKeepsakeKind.LEVEL_20_SATCHEL,
+            title = HearthKeepsakeKind.LEVEL_20_SATCHEL.defaultTitle,
+            story = "Reached 20",
+            characterId = wita.id,
+            characterName = wita.name,
+            observedValue = 20,
+            earnedAtEpochMs = anchorMs - dayMs,
+            isBaselineSighting = false
+        )
+        val drugMem = gearMemory(
+            "drug_only_mem",
+            drug,
+            anchorMs - 2L * dayMs,
+            GearSlot.FEET,
+            EquippedSlotItem(GearSlot.FEET, 4320, "Spidersilk Boots", 22, ItemRarity.UNCOMMON),
+            null
+        )
+
+        assertNull(keepsakeEarnedMetaLine(ksSeen))
+
+        composeRule.setContent {
+            MaruTheme(darkTheme = true, activeClass = wita.wowClass, useClassColor = false) {
+                MaruSketchbookSheet(
+                    memories = listOf(drugMem),
+                    activeCharacter = wita,
+                    marketItems = emptyMap(),
+                    marketPoolLabel = "EU Normal · Horde",
+                    nowMs = anchorMs,
+                    reducedMotion = true,
+                    onInspectGearSketch = {},
+                    keepsakes = listOf(ksSeen, ksNew),
+                    unseenKeepsakeIds = setOf(ksNew.id),
+                    onDismiss = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Keepsakes section shows unlock count once, without repeating on top Journey card
+        val totalKinds = HearthKeepsakeKind.activeEntries.size
+        composeRule.onAllNodesWithText("2 / $totalKinds keepsakes", substring = true, useUnmergedTree = true)
+            .assertCountEquals(0)
+        composeRule.onNodeWithTag("sketchbook_lazy_list").performScrollToKey("keepsake_${ksSeen.id}")
+        composeRule.onNodeWithTag("sketchbook_keepsake_${ksSeen.id}")
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Unlocked"))
+        composeRule.onAllNodesWithText("Unlocked", useUnmergedTree = true).assertCountEquals(0)
+        composeRule.onNodeWithTag("sketchbook_lazy_list").performScrollToKey("keepsake_${ksNew.id}")
+        composeRule.onNodeWithTag("sketchbook_keepsake_new_${ksNew.id}", useUnmergedTree = true).assertIsDisplayed()
+
+        // Switch to All Characters mode: character identity appears on Drug's memory card
+        composeRule.onNodeWithTag("sketchbook_lazy_list").performScrollToKey("sketchbook_filter_controls")
+        composeRule.onNodeWithTag("sketchbook_filter_all").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("sketchbook_lazy_list").performScrollToKey("sketchbook_active_page")
+        composeRule.onNodeWithTag("sketchbook_memory_drug_only_mem", useUnmergedTree = true)
+            .assertTextContains("Drug Freeyth", substring = true)
+    }
+
+    @Test
+    fun longCharacterNameAndLongItemName_renderCleanlyOnNarrowPhoneWithLargeFont() {
+        val longHero = ForeverCharacter(
+            id = "hero_long",
+            name = "Alexandrina Dawnstrider",
+            region = WowRegion.EU,
+            ruleset = WowRuleset.Normal,
+            faction = WowFaction.HORDE,
+            wowClass = WowClass.SHAMAN,
+            spec = "Enhancement",
+            level = 58,
+            averageItemLevel = 54,
+            sourceType = CharacterSourceType.BLIZZARD_ARMORY
+        )
+        val syncTs = anchorMs - 2L * dayMs
+        val m1 = gearMemory(
+            "long_item_1",
+            longHero,
+            syncTs,
+            GearSlot.TRINKET1,
+            EquippedSlotItem(GearSlot.TRINKET1, 19949, "Insignia of the Enchanted Stormward Keeper", 58, ItemRarity.RARE),
+            EquippedSlotItem(GearSlot.TRINKET1, 11122, "Carrot on a Stick", 45, ItemRarity.UNCOMMON),
+            deltaPoints = null
+        )
+        val m2 = gearMemory(
+            "long_item_2",
+            longHero,
+            syncTs + 20_000L,
+            GearSlot.HEAD,
+            EquippedSlotItem(GearSlot.HEAD, 12587, "Eye of Flame of the Endless Horizon", 56, ItemRarity.EPIC),
+            null,
+            deltaPoints = 8.4
+        )
+
+        val timeline = CharacterStoryResolver.resolve(
+            activeCharacter = longHero,
+            filterByActiveHero = true,
+            memories = listOf(m1, m2),
+            nowMs = anchorMs
+        )
+        val bundleEntry = timeline.chapters
+            .flatMap { it.entries }
+            .first { it.kind == CharacterStoryMomentKind.SYNC_GEAR_BUNDLE }
+        assertEquals("A new look for Alexandrina", bundleEntry.title)
+        assertEquals("", bundleEntry.subtitle)
+        assertNull(bundleEntry.maruNote)
+
+        composeRule.setContent {
+            val baseDensity = LocalDensity.current
+            CompositionLocalProvider(
+                LocalDensity provides Density(density = baseDensity.density, fontScale = 1.4f)
+            ) {
+                MaruTheme(darkTheme = true, activeClass = longHero.wowClass, useClassColor = false) {
+                    Box(modifier = Modifier.width(320.dp)) {
+                        MaruSketchbookSheet(
+                            memories = listOf(m1, m2),
+                            activeCharacter = longHero,
+                            marketItems = emptyMap(),
+                            marketPoolLabel = "EU Normal · Horde",
+                            nowMs = anchorMs,
+                            reducedMotion = true,
+                            onInspectGearSketch = {},
+                            onDismiss = {}
+                        )
+                    }
+                }
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("sketchbook_filter_hero", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("sketchbook_story_mode_toggle").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("sketchbook_lazy_list").performScrollToKey(bundleEntry.id)
+        composeRule.onNodeWithText("A new look for Alexandrina", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("sketchbook_story_bundle_toggle_${bundleEntry.id}", useUnmergedTree = true)
+            .performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Insignia of the Enchanted Stormward Keeper", useUnmergedTree = true)
+            .assertIsDisplayed()
     }
 }

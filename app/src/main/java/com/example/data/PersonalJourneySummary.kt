@@ -939,8 +939,8 @@ object CharacterStoryResolver {
                         kind = CharacterStoryMomentKind.FIRST_SNAPSHOT,
                         observedAtEpochMs = firstTs,
                         dateLabel = HearthCompanion.formatHearthDate(firstTs),
-                        title = "First met $shortName at level $startLevel",
-                        subtitle = "$specLabel · First recorded campfire snapshot.",
+                        title = "When Maru first met you · level $startLevel",
+                        subtitle = specLabel,
                         characterId = activeCharacter.id,
                         characterName = activeCharacter.name,
                         wowClass = activeCharacter.wowClass,
@@ -1004,7 +1004,7 @@ object CharacterStoryResolver {
                 val title = if (startLv != null) {
                     "First met $charName at level $startLv"
                 } else {
-                    "First recorded $charName"
+                    "When Maru first met $charName"
                 }
                 addEntry(
                     CharacterStoryEntry(
@@ -1014,8 +1014,7 @@ object CharacterStoryResolver {
                         observedAtEpochMs = firstTs,
                         dateLabel = HearthCompanion.formatHearthDate(firstTs),
                         title = title,
-                        subtitle = charClass?.let { "${it.displayName} · First recorded snapshot." }
-                            ?: "First recorded campfire snapshot.",
+                        subtitle = charClass?.displayName.orEmpty(),
                         characterId = cid,
                         characterName = charName,
                         wowClass = charClass,
@@ -1058,9 +1057,9 @@ object CharacterStoryResolver {
                         kind = if (isSignificant) CharacterStoryMomentKind.LEVEL_MILESTONE else CharacterStoryMomentKind.MEMORY_PAGE,
                         observedAtEpochMs = mem.observedAtEpochMs,
                         dateLabel = HearthCompanion.formatHearthDate(mem.observedAtEpochMs),
-                        title = if (isSignificant) "Reached level $newLv" else "Climbed from $oldLv to $newLv",
-                        subtitle = matchingKs?.let { "Level $oldLv → $newLv · Earned ${it.title}." }
-                            ?: "Level $oldLv → $newLv.",
+                        title = if (isSignificant) "Reached level $newLv" else "Climbed to level $newLv",
+                        subtitle = matchingKs?.let { "Level $oldLv → $newLv · ${it.title}" }
+                            ?: "Level $oldLv → $newLv",
                         characterId = mem.characterId,
                         characterName = mem.characterName,
                         wowClass = mem.wowClass,
@@ -1106,16 +1105,18 @@ object CharacterStoryResolver {
 
                 val shortName = firstWord(lead.characterName)
                 val title = when {
-                    isMastery -> "Mastered $prof (300)"
-                    newSkill != null && isMilestone -> "$prof reached $newSkill"
-                    else -> lead.headline.ifBlank { "$prof progress" }
+                    isMastery -> "Mastered $prof"
+                    isMilestone -> "$prof milestone"
+                    else -> prof
                 }
                 val subtitle = when {
                     oldSkill != null && newSkill != null && matchingKs != null ->
-                        "$prof $oldSkill → $newSkill · Earned ${matchingKs.title}."
+                        "$oldSkill → $newSkill · ${matchingKs.title}"
                     oldSkill != null && newSkill != null ->
-                        "$prof $oldSkill → $newSkill."
-                    else -> lead.caption.ifBlank { prof }
+                        "$oldSkill → $newSkill"
+                    newSkill != null ->
+                        "$newSkill"
+                    else -> ""
                 }
                 addEntry(
                     CharacterStoryEntry(
@@ -1150,8 +1151,8 @@ object CharacterStoryResolver {
                         kind = CharacterStoryMomentKind.MEMORY_PAGE,
                         observedAtEpochMs = lead.observedAtEpochMs,
                         dateLabel = HearthCompanion.formatHearthDate(lead.observedAtEpochMs),
-                        title = "Craft bench session (${run.size} gains)",
-                        subtitle = profLabels.joinToString(" · ").ifBlank { "Profession training recorded together." },
+                        title = "Time at the workbench",
+                        subtitle = profLabels.joinToString(" · "),
                         characterId = lead.characterId,
                         characterName = lead.characterName,
                         wowClass = lead.wowClass,
@@ -1241,7 +1242,12 @@ object CharacterStoryResolver {
                 val transition = if (outgoingName != null) {
                     "$outgoingName → $incomingName"
                 } else {
-                    "Equipped $incomingName (${incoming.slot.label})"
+                    incomingName
+                }
+                val gearTitle = if (isLongServing && outgoingName != null) {
+                    "Retired $outgoingName"
+                } else {
+                    naturalGearChangeHeadlineForSlot(incoming.slot, hasOutgoing = outgoingName != null)
                 }
                 addEntry(
                     CharacterStoryEntry(
@@ -1250,11 +1256,7 @@ object CharacterStoryResolver {
                         kind = if (isLongServing) CharacterStoryMomentKind.LONG_SERVING_GEAR else CharacterStoryMomentKind.GEAR_REPLACEMENT,
                         observedAtEpochMs = anchor.observedAtEpochMs,
                         dateLabel = HearthCompanion.formatHearthDate(anchor.observedAtEpochMs),
-                        title = if (isLongServing && outgoingName != null) {
-                            "Retired $outgoingName for $incomingName"
-                        } else {
-                            "Equipped $incomingName"
-                        },
+                        title = gearTitle,
                         subtitle = transition,
                         characterId = anchor.characterId,
                         characterName = anchor.characterName,
@@ -1268,10 +1270,6 @@ object CharacterStoryResolver {
                     )
                 )
             } else {
-                val namesPreview = group.take(3).mapNotNull { m ->
-                    m.incomingItem?.let { ItemDisplayResolver.displayName(it, marketItems).ifBlank { it.name } }
-                }
-                val extraSuffix = if (group.size > 3) " +${group.size - 3} more" else ""
                 addEntry(
                     CharacterStoryEntry(
                         id = "story_sync_gear_${anchor.id}",
@@ -1279,13 +1277,13 @@ object CharacterStoryResolver {
                         kind = CharacterStoryMomentKind.SYNC_GEAR_BUNDLE,
                         observedAtEpochMs = anchor.observedAtEpochMs,
                         dateLabel = HearthCompanion.formatHearthDate(anchor.observedAtEpochMs),
-                        title = "Busy gear session (${group.size} swaps)",
-                        subtitle = "${namesPreview.joinToString(", ")}$extraSuffix",
+                        title = if (shortName.isNotBlank()) "A new look for $shortName" else "A change of equipment",
+                        subtitle = "",
                         characterId = anchor.characterId,
                         characterName = anchor.characterName,
                         wowClass = anchor.wowClass,
                         isMemorableHighlight = true,
-                        maruNote = maruNote ?: "Quite a day for new equipment—${group.size} swaps on one page.",
+                        maruNote = maruNote,
                         primaryMemoryId = anchor.id,
                         groupedMemoryIds = group.map { it.id },
                         primaryGearMemory = anchor,
@@ -1446,7 +1444,7 @@ object CharacterStoryResolver {
             isIndividual && activeCharacter != null && activeCharacter.level <= 30 ->
                 "Every early step counts. Here is how ${activeCharacter.name}'s ${activeCharacter.wowClass.displayName} story has unfolded so far."
             isIndividual && activeCharacter != null ->
-                "Chronological pages from ${activeCharacter.name}'s travels, drawn strictly from what Maru has observed."
+                "Chronological moments from ${activeCharacter.name}'s travels."
             else ->
                 "Chronological moments across your Hearth characters, each credited to the hero who lived it."
         }
@@ -1641,4 +1639,43 @@ object CharacterStoryResolver {
 
     private fun firstWord(name: String): String =
         name.trim().substringBefore(' ').ifBlank { name.trim().ifBlank { "Hero" } }
+
+    internal fun naturalGearChangeHeadlineForSlot(slot: GearSlot, hasOutgoing: Boolean): String =
+        if (hasOutgoing) {
+            when (slot) {
+                GearSlot.TRINKET1, GearSlot.TRINKET2 -> "A change of trinkets"
+                GearSlot.FINGER1, GearSlot.FINGER2 -> "A change of rings"
+                GearSlot.HEAD -> "A change of helm"
+                GearSlot.NECK -> "A change of necklace"
+                GearSlot.SHOULDERS -> "A change of shoulders"
+                GearSlot.BACK -> "A change of cloak"
+                GearSlot.CHEST -> "A change of chest armor"
+                GearSlot.WRIST -> "A change of bracers"
+                GearSlot.HANDS -> "A change of gloves"
+                GearSlot.WAIST -> "A change of belt"
+                GearSlot.LEGS -> "A change of leg armor"
+                GearSlot.FEET -> "A change of boots"
+                GearSlot.MAIN_HAND -> "A change of weapon"
+                GearSlot.OFF_HAND -> "A change of off-hand"
+                GearSlot.RANGED -> "A change of ranged gear"
+            }
+        } else {
+            when (slot) {
+                GearSlot.TRINKET1, GearSlot.TRINKET2 -> "A new trinket"
+                GearSlot.FINGER1, GearSlot.FINGER2 -> "A new ring"
+                GearSlot.HEAD -> "A new helm"
+                GearSlot.NECK -> "A new necklace"
+                GearSlot.SHOULDERS -> "New shoulder armor"
+                GearSlot.BACK -> "A new cloak"
+                GearSlot.CHEST -> "A new chestpiece"
+                GearSlot.WRIST -> "New bracers"
+                GearSlot.HANDS -> "New gloves"
+                GearSlot.WAIST -> "A new belt"
+                GearSlot.LEGS -> "New leg armor"
+                GearSlot.FEET -> "New boots"
+                GearSlot.MAIN_HAND -> "A new weapon"
+                GearSlot.OFF_HAND -> "A new off-hand"
+                GearSlot.RANGED -> "New ranged gear"
+            }
+        }
 }

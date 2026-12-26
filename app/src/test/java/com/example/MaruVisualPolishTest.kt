@@ -1101,13 +1101,14 @@ class MaruVisualPolishTest {
         ).assertIsDisplayed()
         composeRule.onNodeWithTag("sketchbook_snapshot_card", useUnmergedTree = true)
             .assertIsDisplayed()
-            .assert(hasAnyDescendant(hasText("1 / ${HearthKeepsakeKind.activeEntries.size} keepsakes", substring = true)))
             .assert(hasAnyDescendant(hasText("Lv 42 Shaman · EU Normal · Horde", substring = true)))
         composeRule.onNodeWithTag("sketchbook_lazy_list")
             .performScrollToKey("hearth_table_keepsakes_header")
         composeRule.onNodeWithTag("sketchbook_keepsakes_section", useUnmergedTree = true)
             .assertIsDisplayed()
             .assert(hasAnyDescendant(hasText("1 / ${HearthKeepsakeKind.activeEntries.size} unlocked", substring = true)))
+        composeRule.onAllNodesWithText("1 / ${HearthKeepsakeKind.activeEntries.size} keepsakes", substring = true, useUnmergedTree = true)
+            .assertCountEquals(0)
     }
 
     @Test

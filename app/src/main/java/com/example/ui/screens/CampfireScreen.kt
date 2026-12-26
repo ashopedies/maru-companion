@@ -681,6 +681,12 @@ fun CampfireScreen(
     }
     var selectedSketchMemoryId by rememberSaveable(activeHero?.id) { mutableStateOf<String?>(null) }
     var sketchbookFilterByActiveHero by rememberSaveable(activeHero?.id) { mutableStateOf(activeHero != null) }
+    var sketchbookViewModeKey by rememberSaveable(activeHero?.id) { mutableStateOf<String?>(null) }
+    var sketchbookScrollIndex by rememberSaveable(activeHero?.id) { mutableStateOf(0) }
+    var sketchbookScrollOffset by rememberSaveable(activeHero?.id) { mutableStateOf(0) }
+    var sketchbookDisplayedIndexCount by rememberSaveable(activeHero?.id) { mutableStateOf<Int?>(null) }
+    var sketchbookDisplayedStoryEntries by rememberSaveable(activeHero?.id) { mutableStateOf<Int?>(null) }
+    var sketchbookExpandedBundleIds by remember(activeHero?.id) { mutableStateOf<Set<String>>(emptySet()) }
     var reopenSketchbookAfterDetailDismiss by remember(activeHero?.id) { mutableStateOf(false) }
     var directInspectedKeepsake by remember(activeHero?.id) { mutableStateOf<HearthKeepsakeRecord?>(null) }
     var localSeenKeepsakeIds by remember { mutableStateOf(emptySet<String>()) }
@@ -846,10 +852,43 @@ fun CampfireScreen(
             attuneSnapshot = uiState.attuneSnapshot,
             attunePackage = uiState.attunePackage,
             filterByActiveHero = sketchbookFilterByActiveHero,
-            onFilterByActiveHeroChange = { sketchbookFilterByActiveHero = it },
+            onFilterByActiveHeroChange = { next ->
+                sketchbookFilterByActiveHero = next
+                sketchbookScrollIndex = 0
+                sketchbookScrollOffset = 0
+                sketchbookDisplayedIndexCount = null
+                sketchbookDisplayedStoryEntries = null
+            },
+            savedViewModeKey = sketchbookViewModeKey,
+            onSavedViewModeKeyChange = { nextMode ->
+                val effectiveCurrent = sketchbookViewModeKey ?: "SINGLE_PAGE"
+                if (effectiveCurrent != nextMode) {
+                    sketchbookScrollIndex = 0
+                    sketchbookScrollOffset = 0
+                }
+                sketchbookViewModeKey = nextMode
+            },
+            savedScrollIndex = sketchbookScrollIndex,
+            savedScrollOffset = sketchbookScrollOffset,
+            onSaveScrollPosition = { index, offset ->
+                sketchbookScrollIndex = index
+                sketchbookScrollOffset = offset
+            },
+            savedDisplayedIndexCount = sketchbookDisplayedIndexCount,
+            onSavedDisplayedIndexCountChange = { sketchbookDisplayedIndexCount = it },
+            savedDisplayedStoryEntries = sketchbookDisplayedStoryEntries,
+            onSavedDisplayedStoryEntriesChange = { sketchbookDisplayedStoryEntries = it },
+            savedExpandedBundleIds = sketchbookExpandedBundleIds,
+            onSavedExpandedBundleIdsChange = { sketchbookExpandedBundleIds = it },
             onDismiss = {
                 reopenSketchbookAfterDetailDismiss = false
                 sketchbookFilterByActiveHero = activeHero != null
+                sketchbookViewModeKey = null
+                sketchbookScrollIndex = 0
+                sketchbookScrollOffset = 0
+                sketchbookDisplayedIndexCount = null
+                sketchbookDisplayedStoryEntries = null
+                sketchbookExpandedBundleIds = emptySet()
                 markOpenKeepsakesSeen()
                 sketchbookOpen = false
             }
