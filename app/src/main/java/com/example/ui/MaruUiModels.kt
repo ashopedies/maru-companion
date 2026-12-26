@@ -138,6 +138,7 @@ data class MaruUiState(
     val pendingCraftJump: CraftJumpTarget? = null,
     val farmGoldOpportunities: List<FarmGoldOpportunity> = emptyList(),
     val craftGoldOpportunities: List<CraftGoldOpportunity> = emptyList(),
+    val wowheadReagentLookups: Map<Int, WowheadReagentLookupCacheEntry> = emptyMap(),
     val pinnedGoldPlans: List<PinnedGoldPlan> = emptyList(),
     val watchedItems: List<WatchedItemRecord> = emptyList(),
     val watchStatuses: List<WatchedItemStatus> = emptyList(),

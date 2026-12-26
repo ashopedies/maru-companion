@@ -525,7 +525,8 @@ fun AuctionsScreen(
                             rarity = baseMarket.rarity,
                             itemName = baseMarket.name,
                             category = baseMarket.categoryLabel,
-                            size = 38.dp
+                            size = 38.dp,
+                            itemId = baseMarket.itemId.takeIf { it > 0 }
                         )
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
@@ -1029,11 +1030,30 @@ internal fun androidx.compose.foundation.lazy.LazyListScope.professionShoppingLi
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(ForeverCatalog.professionRoutes.filter { uiState.activeProfessionProfile?.hasProfession(it.name) == true &&
                         uiState.levelingSelection?.contains(com.example.domain.professionKey(it.name)) != false }) { route ->
+                        val profIcon = com.example.domain.WowIconResolver.professionIconName(route.name)
                         FilterChip(
                             selected = uiState.selectedProfession.equals(route.name, ignoreCase = true),
                             onClick = {
                                 onSelectProfessionRange(route.name, uiState.profFromSkill, uiState.profToSkill)
                             },
+                            leadingIcon = if (profIcon != null) {
+                                {
+                                    com.example.ui.components.WowIconBadge(
+                                        iconName = profIcon,
+                                        size = 18.dp,
+                                        cornerRadius = 4.dp,
+                                        borderColor = MaterialTheme.maruColors.cardBorder,
+                                        contentDescription = null,
+                                        fallback = {
+                                            Text(
+                                                text = route.name.take(1).uppercase(),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.primary
+                                            )
+                                        }
+                                    )
+                                }
+                            } else null,
                             label = { Text(route.name) },
                             modifier = Modifier.testTag("prof_chip_${route.name}")
                         )

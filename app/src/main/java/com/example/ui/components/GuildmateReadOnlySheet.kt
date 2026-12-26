@@ -221,8 +221,28 @@ internal fun GuildmateReadOnlySheetContent(
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+                    displayClass?.let { wowClass ->
+                        WowIconBadge(
+                            iconName = com.example.domain.WowIconResolver.classIconName(wowClass),
+                            size = 28.dp,
+                            cornerRadius = 7.dp,
+                            borderColor = wowClass.color.copy(alpha = 0.85f),
+                            borderWidth = 1.25.dp,
+                            backgroundColor = wowClass.color.copy(alpha = 0.16f),
+                            contentDescription = null,
+                            iconTestTag = "guildmate_sheet_class_icon",
+                            fallback = {
+                                Box(
+                                    modifier = Modifier
+                                        .size(10.dp)
+                                        .clip(CircleShape)
+                                        .background(wowClass.color)
+                                )
+                            }
+                        )
+                    }
                     Text(
                         text = displayName,
                         style = MaterialTheme.typography.titleLarge,
@@ -313,13 +333,41 @@ internal fun GuildmateReadOnlySheetContent(
                     }
                     else -> "${displayClass?.displayName ?: "Class"} · Spec unknown"
                 }
-                Text(
-                    text = specLine,
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.testTag("guildmate_sheet_verified_spec")
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    val specIcon = displayClass?.let { cls ->
+                        com.example.domain.WowIconResolver.specIconName(cls, specState.canonicalSpec)
+                            ?: com.example.domain.WowIconResolver.classIconName(cls)
+                    }
+                    if (specIcon != null && displayClass != null) {
+                        WowIconBadge(
+                            iconName = specIcon,
+                            size = 22.dp,
+                            cornerRadius = 6.dp,
+                            borderColor = displayClass.color.copy(alpha = 0.75f),
+                            backgroundColor = displayClass.color.copy(alpha = 0.14f),
+                            contentDescription = null,
+                            iconTestTag = "guildmate_sheet_spec_icon",
+                            fallback = {
+                                Box(
+                                    modifier = Modifier
+                                        .size(8.dp)
+                                        .clip(CircleShape)
+                                        .background(displayClass.color)
+                                )
+                            }
+                        )
+                    }
+                    Text(
+                        text = specLine,
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.testTag("guildmate_sheet_verified_spec")
+                    )
+                }
                 val sourceRole = GuildPlanning.parseSourceReportedRole(state.member.rosterRoleRaw)
                 val inferredText = when {
                     sourceRole != null ->
@@ -628,9 +676,28 @@ internal fun GuildmateReadOnlySheetContent(
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 modifier = Modifier.weight(1f)
                             ) {
+                                val profIcon = com.example.domain.WowIconResolver.professionIconName(prof.name)
+                                if (profIcon != null) {
+                                    WowIconBadge(
+                                        iconName = profIcon,
+                                        size = 22.dp,
+                                        cornerRadius = 5.dp,
+                                        borderColor = MaterialTheme.maruColors.cardBorder,
+                                        backgroundColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                                        contentDescription = null,
+                                        fallback = {
+                                            Text(
+                                                text = prof.name.take(1).uppercase(),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = MaterialTheme.colorScheme.primary
+                                            )
+                                        }
+                                    )
+                                }
                                 Text(
                                     text = prof.name,
                                     style = MaterialTheme.typography.bodyMedium,

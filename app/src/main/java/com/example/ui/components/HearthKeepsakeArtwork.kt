@@ -385,10 +385,15 @@ sealed interface SketchbookKeepsakeAsset {
     ) : SketchbookKeepsakeAsset
 
     /**
-     * Distinct, thematically appropriate Material vector icon used as a clean temporary fallback
-     * until a matching painted `keepsake_thumb_<id>.webp` asset is added to `res/drawable-nodpi/`.
+     * Distinct, thematically appropriate fallback icon used until a matching painted
+     * `keepsake_thumb_<id>.webp` asset is added to `res/drawable-nodpi/`.
+     * Renders a verified Classic WoW icon when available/cached and gracefully falls back to
+     * the offline Material [icon] vector when offline or uncached.
      */
-    data class ThematicFallbackIcon(val icon: ImageVector) : SketchbookKeepsakeAsset
+    data class ThematicFallbackIcon(
+        val icon: ImageVector,
+        val wowIconName: String? = null
+    ) : SketchbookKeepsakeAsset
 }
 
 /**
@@ -523,7 +528,10 @@ fun resolveSketchbookKeepsakeAsset(
             crop = overlaySpec.crop
         )
     }
-    return SketchbookKeepsakeAsset.ThematicFallbackIcon(thematicFallbackIconFor(kind))
+    return SketchbookKeepsakeAsset.ThematicFallbackIcon(
+        icon = thematicFallbackIconFor(kind),
+        wowIconName = com.example.domain.WowIconResolver.keepsakeFallbackIconName(kind)
+    )
 }
 
 /**
@@ -695,14 +703,37 @@ fun SketchbookKeepsakeThumbnail(
             }
 
             is SketchbookKeepsakeAsset.ThematicFallbackIcon -> {
-                Icon(
-                    imageVector = asset.icon,
-                    contentDescription = null,
-                    tint = if (isUnlocked) HearthFirelightGold else HearthFirelightGold.copy(alpha = 0.34f),
-                    modifier = Modifier
-                        .size(iconSize)
-                        .testTag(resolvedFallbackTag)
-                )
+                if (asset.wowIconName != null) {
+                    WowIconBadge(
+                        iconName = asset.wowIconName,
+                        size = (iconSize * 1.45f).coerceAtLeast(28.dp),
+                        cornerRadius = (cornerRadius - 3.dp).coerceAtLeast(6.dp),
+                        borderColor = null,
+                        borderWidth = 0.dp,
+                        backgroundColor = Color.Transparent,
+                        contentDescription = null,
+                        colorFilter = lockedDesaturationFilter,
+                        iconAlpha = if (isUnlocked) 1f else 0.38f,
+                        modifier = Modifier.testTag(resolvedFallbackTag),
+                        fallback = {
+                            Icon(
+                                imageVector = asset.icon,
+                                contentDescription = null,
+                                tint = if (isUnlocked) HearthFirelightGold else HearthFirelightGold.copy(alpha = 0.34f),
+                                modifier = Modifier.size(iconSize)
+                            )
+                        }
+                    )
+                } else {
+                    Icon(
+                        imageVector = asset.icon,
+                        contentDescription = null,
+                        tint = if (isUnlocked) HearthFirelightGold else HearthFirelightGold.copy(alpha = 0.34f),
+                        modifier = Modifier
+                            .size(iconSize)
+                            .testTag(resolvedFallbackTag)
+                    )
+                }
             }
         }
     }

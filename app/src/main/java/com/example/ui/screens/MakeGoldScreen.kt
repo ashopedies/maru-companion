@@ -1085,7 +1085,8 @@ private fun WatchItemCard(
                     rarity = baseItem.rarity,
                     itemName = baseItem.name,
                     category = baseItem.categoryLabel,
-                    size = 38.dp
+                    size = 38.dp,
+                    itemId = baseItem.itemId.takeIf { it > 0 }
                 )
                 Column(
                     modifier = Modifier.weight(1f),
@@ -1262,6 +1263,7 @@ private fun CraftOpportunityCard(
                     itemName = baseItem.name,
                     category = baseItem.categoryLabel,
                     size = 38.dp,
+                    itemId = baseItem.itemId.takeIf { it > 0 },
                     modifier = Modifier
                         .clickable(onClickLabel = "Inspect ${baseItem.name}", onClick = onInspectItem)
                         .testTag("craft_item_sheet_${opp.spec.finishedItemId}")
@@ -2109,12 +2111,31 @@ private fun ProfessionProfileEditorSheet(
             ) {
                 MakeGoldEngine.supportedProfessions.forEach { prof ->
                     val enabled = prof in selectedProfs
+                    val profIcon = com.example.domain.WowIconResolver.professionIconName(prof)
                     FilterChip(
                         selected = enabled,
                         onClick = {
                             if (enabled) selectedProfs.remove(prof)
                             else selectedProfs[prof] = 300
                         },
+                        leadingIcon = if (profIcon != null) {
+                            {
+                                com.example.ui.components.WowIconBadge(
+                                    iconName = profIcon,
+                                    size = 18.dp,
+                                    cornerRadius = 4.dp,
+                                    borderColor = MaterialTheme.maruColors.cardBorder,
+                                    contentDescription = null,
+                                    fallback = {
+                                        Text(
+                                            text = prof.take(1).uppercase(),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+                                )
+                            }
+                        } else null,
                         label = { Text(prof) },
                         modifier = Modifier.testTag("prof_chip_${prof.lowercase()}")
                     )
@@ -2123,12 +2144,35 @@ private fun ProfessionProfileEditorSheet(
 
             // Skill sliders for enabled professions
             selectedProfs.entries.sortedBy { it.key }.forEach { (prof, skill) ->
+                val profIcon = com.example.domain.WowIconResolver.professionIconName(prof)
                 Column {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(prof, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            if (profIcon != null) {
+                                com.example.ui.components.WowIconBadge(
+                                    iconName = profIcon,
+                                    size = 20.dp,
+                                    cornerRadius = 5.dp,
+                                    borderColor = MaterialTheme.maruColors.cardBorder,
+                                    contentDescription = null,
+                                    fallback = {
+                                        Text(
+                                            text = prof.take(1).uppercase(),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+                                )
+                            }
+                            Text(prof, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                        }
                         Text("$skill / 300", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
                     }
                     Slider(

@@ -624,6 +624,7 @@ class MaruViewModel(
             }?.second ?: MakeGoldFilterState(),
             farmGoldOpportunities = computed.farmOpps,
             craftGoldOpportunities = computed.eligibleCrafts,
+            wowheadReagentLookups = personal.wowheadReagentLookups,
             pinnedGoldPlans = personal.pinnedPlans.filter { it.characterId == activeChar?.id || it.characterId == null },
             ignoredFindItemIds = ignoredFinds,
             materialVerdictMemory = personal.materialVerdictMemory,

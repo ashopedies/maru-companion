@@ -98,6 +98,7 @@ import com.example.domain.ItemRarity
 import com.example.domain.MakeGoldEngine
 import com.example.domain.MarketItemSnapshot
 import com.example.domain.UpgradeCandidateResult
+import com.example.domain.WowIconResolver
 import com.example.domain.computeRawStatDeltaLines
 import com.example.domain.formatGoldCompact
 import com.example.domain.formatRelativeAge
@@ -425,24 +426,59 @@ fun HearthItemIcon(
     itemName: String = "",
     category: String = "",
     size: Dp = 44.dp,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    itemId: Int? = null,
+    iconName: String? = null
 ) {
     val qualityColor = itemRarityColor(rarity)
     val shape = RoundedCornerShape(11.dp)
-    Box(
-        modifier = modifier
-            .size(size)
-            .clip(shape)
-            .background(qualityColor.copy(alpha = 0.14f))
-            .border(1.5.dp, qualityColor.copy(alpha = 0.82f), shape),
-        contentAlignment = Alignment.Center
-    ) {
-        Icon(
-            imageVector = itemCategoryIcon(slot, itemName, category),
-            contentDescription = "${itemRarityLabel(rarity)} ${slot?.label ?: category.ifBlank { "Item" }}",
-            tint = qualityColor,
-            modifier = Modifier.size(size * 0.52f)
+    val registry = LocalVerifiedItemIcons.current
+    val resolved = remember(itemId, itemName, iconName, registry) {
+        WowIconResolver.resolveItemIcon(
+            itemId = itemId,
+            itemName = itemName,
+            explicitIconRaw = iconName,
+            verifiedIconsByItemId = registry.byItemId,
+            verifiedIconsByBaseName = registry.byBaseName
         )
+    }
+    val fallbackDescription = "${itemRarityLabel(rarity)} ${slot?.label ?: category.ifBlank { "Item" }}"
+    val verifiedIcon = resolved.canonicalIconName
+    if (verifiedIcon != null) {
+        WowIconBadge(
+            iconName = verifiedIcon,
+            size = size,
+            cornerRadius = 11.dp,
+            borderColor = qualityColor.copy(alpha = 0.82f),
+            borderWidth = 1.5.dp,
+            backgroundColor = qualityColor.copy(alpha = 0.14f),
+            contentDescription = fallbackDescription,
+            modifier = modifier,
+            fallback = {
+                Icon(
+                    imageVector = itemCategoryIcon(slot, itemName, category),
+                    contentDescription = fallbackDescription,
+                    tint = qualityColor,
+                    modifier = Modifier.size(size * 0.52f)
+                )
+            }
+        )
+    } else {
+        Box(
+            modifier = modifier
+                .size(size)
+                .clip(shape)
+                .background(qualityColor.copy(alpha = 0.14f))
+                .border(1.5.dp, qualityColor.copy(alpha = 0.82f), shape),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = itemCategoryIcon(slot, itemName, category),
+                contentDescription = fallbackDescription,
+                tint = qualityColor,
+                modifier = Modifier.size(size * 0.52f)
+            )
+        }
     }
 }
 
@@ -471,7 +507,9 @@ fun HearthItemSummaryRow(
     itemLevelLabel: String? = null,
     itemLevelTag: String? = null,
     inventoryLocation: ItemInventoryLocation? = null,
-    iconSize: Dp = 44.dp
+    iconSize: Dp = 44.dp,
+    itemId: Int? = null,
+    iconName: String? = null
 ) {
     val qualityColor = itemRarityColor(rarity)
     val fontScale = LocalDensity.current.fontScale
@@ -494,7 +532,9 @@ fun HearthItemSummaryRow(
                     rarity = rarity,
                     itemName = name,
                     category = category,
-                    size = iconSize
+                    size = iconSize,
+                    itemId = itemId,
+                    iconName = iconName
                 )
                 Column(
                     modifier = Modifier.weight(1f),
@@ -780,7 +820,8 @@ fun MaruItemDetailSheetContent(
                         inventoryLocation = if (data.equippedInstance?.isViewingEquippedItem == true) {
                             ItemInventoryLocation.EQUIPPED
                         } else null,
-                        iconSize = 48.dp
+                        iconSize = 48.dp,
+                        itemId = data.baseItem.itemId.takeIf { it > 0 }
                     )
                 }
                 if (data.onToggleWatch != null && data.baseItem.itemId > 0) {

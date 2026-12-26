@@ -816,11 +816,23 @@ fun ArmoryScreen(
                                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                                     modifier = Modifier.weight(1f)
                                 ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(12.dp)
-                                            .clip(CircleShape)
-                                            .background(char.wowClass.color)
+                                    com.example.ui.components.WowIconBadge(
+                                        iconName = com.example.domain.WowIconResolver.classIconName(char.wowClass),
+                                        size = 28.dp,
+                                        cornerRadius = 7.dp,
+                                        borderColor = char.wowClass.color.copy(alpha = 0.85f),
+                                        borderWidth = 1.25.dp,
+                                        backgroundColor = char.wowClass.color.copy(alpha = 0.16f),
+                                        contentDescription = null,
+                                        iconTestTag = "roster_class_icon_${char.id}",
+                                        fallback = {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(10.dp)
+                                                    .clip(CircleShape)
+                                                    .background(char.wowClass.color)
+                                            )
+                                        }
                                     )
                                     Column {
                                         Row(
@@ -970,11 +982,35 @@ fun ArmoryScreen(
                                             style = MaterialTheme.typography.headlineSmall,
                                             color = wowClassBorderAccent(activeChar.wowClass, MaterialTheme.colorScheme.surface.luminance() <= 0.5f)
                                         )
-                                        Text(
-                                            text = "Lv ${activeChar.level} ${activeChar.spec} ${activeChar.wowClass.displayName} · ${activeChar.faction.label} · ${activeChar.region.code} ${activeChar.ruleset.apiName}",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            val specOrClassIcon = com.example.domain.WowIconResolver.specIconName(activeChar.wowClass, activeChar.spec)
+                                                ?: com.example.domain.WowIconResolver.classIconName(activeChar.wowClass)
+                                            com.example.ui.components.WowIconBadge(
+                                                iconName = specOrClassIcon,
+                                                size = 20.dp,
+                                                cornerRadius = 5.dp,
+                                                borderColor = activeChar.wowClass.color.copy(alpha = 0.8f),
+                                                backgroundColor = activeChar.wowClass.color.copy(alpha = 0.14f),
+                                                contentDescription = null,
+                                                iconTestTag = "armory_active_spec_icon",
+                                                fallback = {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .size(8.dp)
+                                                            .clip(CircleShape)
+                                                            .background(activeChar.wowClass.color)
+                                                    )
+                                                }
+                                            )
+                                            Text(
+                                                text = "Lv ${activeChar.level} ${activeChar.spec} ${activeChar.wowClass.displayName} · ${activeChar.faction.label} · ${activeChar.region.code} ${activeChar.ruleset.apiName}",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -1050,7 +1086,9 @@ fun ArmoryScreen(
                                         slot = slot,
                                         rarity = equipped.rarity,
                                         itemName = resolvedEquippedName ?: equipped.name,
-                                        size = 34.dp
+                                        size = 34.dp,
+                                        itemId = equipped.itemId.takeIf { it > 0 },
+                                        iconName = equipped.iconName
                                     )
                                 } else {
                                     Text(

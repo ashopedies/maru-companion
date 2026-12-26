@@ -22,6 +22,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.FileUpload
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -429,16 +430,40 @@ fun CampfireAttuneCard(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(
-                            text = chainLabels[current.chain.chainId] ?: current.chain.chainName,
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("campfire_attune_chain_name")
-                        )
+                        Row(
+                            modifier = Modifier.weight(1f),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            current.chain.iconName?.let { chainIcon ->
+                                WowIconBadge(
+                                    iconName = chainIcon,
+                                    size = 24.dp,
+                                    cornerRadius = 6.dp,
+                                    borderColor = MaterialTheme.maruColors.cardBorder,
+                                    contentDescription = null,
+                                    iconTestTag = "campfire_attune_chain_icon_${current.chain.chainId}",
+                                    fallback = {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Explore,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(15.dp)
+                                        )
+                                    }
+                                )
+                            }
+                            Text(
+                                text = chainLabels[current.chain.chainId] ?: current.chain.chainName,
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("campfire_attune_chain_name")
+                            )
+                        }
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
                             text = when {
@@ -757,9 +782,29 @@ private fun CampfireAttuneChainPickerSheet(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(horizontal = 12.dp, vertical = 10.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
+                            WowIconBadge(
+                                iconName = candidate.chain.iconName,
+                                size = 32.dp,
+                                cornerRadius = 8.dp,
+                                borderColor = if (isSelected) {
+                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)
+                                } else {
+                                    MaterialTheme.maruColors.cardBorder
+                                },
+                                contentDescription = null,
+                                iconTestTag = "campfire_attune_picker_icon_${candidate.chain.chainId}",
+                                fallback = {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Explore,
+                                        contentDescription = null,
+                                        tint = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.maruColors.mutedText,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            )
                             Column(
                                 modifier = Modifier.weight(1f),
                                 verticalArrangement = Arrangement.spacedBy(2.dp)
@@ -890,15 +935,39 @@ fun CampfireAttuneBreakdownSheet(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = chainLabels[current.chain.chainId] ?: current.chain.chainName,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("campfire_attune_sheet_title")
-                    )
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        current.chain.iconName?.let { chainIcon ->
+                            WowIconBadge(
+                                iconName = chainIcon,
+                                size = 32.dp,
+                                cornerRadius = 8.dp,
+                                borderColor = MaterialTheme.maruColors.cardBorder,
+                                contentDescription = null,
+                                iconTestTag = "campfire_attune_sheet_chain_icon_${current.chain.chainId}",
+                                fallback = {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Explore,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            )
+                        }
+                        Text(
+                            text = chainLabels[current.chain.chainId] ?: current.chain.chainName,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("campfire_attune_sheet_title")
+                        )
+                    }
                     if (onSkipChain != null) {
                         Spacer(modifier = Modifier.width(8.dp))
                         TextButton(
@@ -1221,14 +1290,34 @@ private fun AttuneStepBreakdownRow(
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalAlignment = Alignment.Top
         ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = statusLabel,
-                tint = statusColor,
-                modifier = Modifier
-                    .padding(top = 2.dp)
-                    .size(18.dp)
-            )
+            if (step.iconName != null) {
+                WowIconBadge(
+                    iconName = step.iconName,
+                    size = 28.dp,
+                    cornerRadius = 7.dp,
+                    borderColor = statusColor.copy(alpha = 0.65f),
+                    contentDescription = statusLabel,
+                    iconTestTag = "campfire_attune_step_icon_${step.stepKey}",
+                    modifier = Modifier.padding(top = 1.dp),
+                    fallback = {
+                        Icon(
+                            imageVector = icon,
+                            contentDescription = statusLabel,
+                            tint = statusColor,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                )
+            } else {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = statusLabel,
+                    tint = statusColor,
+                    modifier = Modifier
+                        .padding(top = 2.dp)
+                        .size(18.dp)
+                )
+            }
             Column(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(3.dp)

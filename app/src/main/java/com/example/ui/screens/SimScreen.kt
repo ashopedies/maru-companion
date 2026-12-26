@@ -1194,7 +1194,8 @@ fun SimScreen(
                                 itemId = candidate.item.itemId,
                                 fallbackItemLevel = candidate.item.itemLevel
                             ),
-                            itemLevelTag = "gear_item_level_${candidate.item.itemId}"
+                            itemLevelTag = "gear_item_level_${candidate.item.itemId}",
+                            itemId = candidate.item.itemId.takeIf { it > 0 }
                         )
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -2048,7 +2049,8 @@ private fun GearUpgradeEntryCard(
                 sourceLabel = upgrade.item.sourceLocation.ifBlank { if (entry.isAhOffer) "Auction House" else upgrade.item.acquireType.label },
                 itemLevelLabel = entry.itemLevelLabel(),
                 itemLevelTag = "gear_item_level_${upgrade.item.itemId}",
-                iconSize = 38.dp
+                iconSize = 38.dp,
+                itemId = upgrade.item.itemId.takeIf { it > 0 }
             )
             if (marketComparison?.compactCardLabel != null) {
                 com.example.ui.components.GearMarketComparisonIndicator(

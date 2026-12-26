@@ -1372,6 +1372,26 @@ private fun GuildProfessionGroupRow(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+                    val profIconName = com.example.domain.WowIconResolver.professionIconName(group.canonicalName)
+                    if (profIconName != null) {
+                        com.example.ui.components.WowIconBadge(
+                            iconName = profIconName,
+                            size = 28.dp,
+                            cornerRadius = 7.dp,
+                            borderColor = MaterialTheme.maruColors.cardBorder,
+                            backgroundColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                            contentDescription = null,
+                            iconTestTag = "guild_prof_icon_$slug",
+                            fallback = {
+                                Text(
+                                    text = group.canonicalName.take(1).uppercase(),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        )
+                    }
                     Column(
                         modifier = Modifier.weight(1f),
                         verticalArrangement = Arrangement.spacedBy(1.dp)

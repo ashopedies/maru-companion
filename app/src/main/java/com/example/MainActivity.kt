@@ -117,7 +117,9 @@ import com.example.ui.MaruTab
 import com.example.ui.MaruUiState
 import com.example.ui.MaruViewModel
 import com.example.ui.components.LocalMaruMascot
+import com.example.ui.components.LocalVerifiedItemIcons
 import com.example.ui.components.MaruMascotContext
+import com.example.ui.components.buildVerifiedItemIconRegistry
 import com.example.ui.components.rememberForegroundResumeTick
 import com.example.ui.components.MaruMascotResolver
 import com.example.ui.components.MaruMascotScene
@@ -450,13 +452,23 @@ internal fun MaruCompanionShell(viewModel: MaruViewModel) {
         matchClassLook = uiState.appearance.matchMaruClassLook
     )
 
+    val verifiedItemIcons = remember(uiState.wowheadReagentLookups, uiState.characters) {
+        buildVerifiedItemIconRegistry(
+            wowheadLookups = uiState.wowheadReagentLookups,
+            equippedItems = uiState.characters.flatMap { it.equippedItems }
+        )
+    }
+
     MaruTheme(
         darkTheme = uiState.appearance.darkTheme,
         useClassColor = uiState.appearance.useClassColor,
         activeClass = uiState.activeCharacter?.wowClass,
         fontChoice = uiState.appearance.fontChoice
     ) {
-        CompositionLocalProvider(LocalMaruMascot provides mascotContext) {
+        CompositionLocalProvider(
+            LocalMaruMascot provides mascotContext,
+            LocalVerifiedItemIcons provides verifiedItemIcons
+        ) {
             BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxSize()

@@ -418,7 +418,8 @@ private fun MaterialRow(
                     rarity = base.rarity,
                     itemName = base.name,
                     category = base.categoryLabel,
-                    size = 36.dp
+                    size = 36.dp,
+                    itemId = base.itemId.takeIf { it > 0 }
                 )
             },
             headlineContent = {

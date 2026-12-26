@@ -2,6 +2,7 @@ package com.example.data
 
 import com.example.domain.WowClass
 import com.example.domain.WowFaction
+import com.example.domain.WowIconResolver
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
@@ -210,6 +211,11 @@ private fun diffAttuneChainMetadata(
     ) {
         details += "classes ${formatAttuneClassRestriction(previous.classGate, previous.allowedClasses)} → ${formatAttuneClassRestriction(incoming.classGate, incoming.allowedClasses)}"
     }
+    val oldIcon = WowIconResolver.normalizeIconName(previous.iconName)
+    val newIcon = WowIconResolver.normalizeIconName(incoming.iconName)
+    if (oldIcon != newIcon) {
+        details += "icon updated"
+    }
     return details
 }
 
@@ -286,6 +292,11 @@ private fun diffAttuneStepFields(
     if (oldDirections != newDirections) {
         details += "directions updated"
     }
+    val oldIcon = WowIconResolver.normalizeIconName(previous.iconName)
+    val newIcon = WowIconResolver.normalizeIconName(incoming.iconName)
+    if (oldIcon != newIcon) {
+        details += "icon updated"
+    }
     return details
 }
 
@@ -301,7 +312,7 @@ internal fun canonicalAttuneDefinitionsString(chains: List<AttuneChainDefinition
         .values
         .sortedBy { it.chainId.trim() }
     return buildString {
-        append("attune-semantic-v3\n")
+        append("attune-semantic-v4\n")
         for (chain in uniqueSortedChains) {
             append("C|")
                 .append(escapeCanonicalField(chain.chainId.trim())).append('|')
@@ -313,7 +324,8 @@ internal fun canonicalAttuneDefinitionsString(chains: List<AttuneChainDefinition
                 .append(escapeCanonicalField(chain.recommendedMaxLevel?.toString())).append('|')
                 .append(escapeCanonicalField(chain.factionGate?.name)).append('|')
                 .append(escapeCanonicalField(chain.classGate?.name)).append('|')
-                .append(escapeCanonicalField(normAttuneClasses(chain.allowedClasses).joinToString(",") { it.name }))
+                .append(escapeCanonicalField(normAttuneClasses(chain.allowedClasses).joinToString(",") { it.name })).append('|')
+                .append(escapeCanonicalField(WowIconResolver.normalizeIconName(chain.iconName)))
                 .append('\n')
             for (step in chain.steps) {
                 val prereqs = normAttunePrereqs(step.prerequisiteStepKeys).joinToString(",")
@@ -336,7 +348,8 @@ internal fun canonicalAttuneDefinitionsString(chains: List<AttuneChainDefinition
                     .append(escapeCanonicalField(normAttuneText(step.actionSummary).orEmpty())).append('|')
                     .append(escapeCanonicalField(normAttuneText(step.giverHint))).append('|')
                     .append(escapeCanonicalField(normAttuneText(step.zoneName))).append('|')
-                    .append(escapeCanonicalField(normAttuneText(step.directions)))
+                    .append(escapeCanonicalField(normAttuneText(step.directions))).append('|')
+                    .append(escapeCanonicalField(WowIconResolver.normalizeIconName(step.iconName)))
                     .append('\n')
             }
         }
@@ -2205,6 +2218,9 @@ object AttuneZipImporter {
             ).filter { it in 1..80 }.maxOrNull()
 
             val questId = if (refType == AttuneStepRefType.QUEST) refId else null
+            val stepIconName = WowIconResolver.normalizeIconName(
+                stepTbl.stringCI("ICON", "ICON_PATH", "TEXTURE")
+            )
             parsedSteps += ParsedRawStep(
                 stepKey = stepKey,
                 stepKind = stepKind,
@@ -2224,7 +2240,8 @@ object AttuneZipImporter {
                 actionSummary = display.actionSummary,
                 zoneName = zoneName,
                 giverHint = giverHint,
-                directions = display.directions
+                directions = display.directions,
+                iconName = stepIconName
             )
         }
 
@@ -2375,6 +2392,9 @@ object AttuneZipImporter {
         val groupName = chainEntry.stringCI("GROUP", "CATEGORY", "SUBCATEGORY", "INSTANCE_TYPE")
             ?.let { stripWowColorCodes(resolveLocaleKeyIfPresent(it, localeStrings)) }
             ?.takeIf { it.isNotBlank() }
+        val chainIconName = WowIconResolver.normalizeIconName(
+            chainEntry.stringCI("ICON", "ICON_PATH", "TEXTURE")
+        )
 
         val finalSteps = normalizedSteps.map { raw ->
             val stepMin = maxOf(effectiveMinLevel(raw.stepKey), if (raw.stepKind == AttuneStepKind.LEVEL) raw.explicitLevel ?: 1 else 1)
@@ -2396,7 +2416,8 @@ object AttuneZipImporter {
                 directions = raw.directions,
                 prerequisiteMode = raw.prerequisiteMode,
                 isOrChoice = raw.isOrChoice,
-                stage = raw.stage
+                stage = raw.stage,
+                iconName = raw.iconName
             )
         }
 
@@ -2413,7 +2434,8 @@ object AttuneZipImporter {
                 maxLevel = chainMaxLevel,
                 groupName = groupName,
                 recommendedMinLevel = explicitRecommendedMin,
-                recommendedMaxLevel = explicitRecommendedMax
+                recommendedMaxLevel = explicitRecommendedMax,
+                iconName = chainIconName
             )
         )
     }
@@ -3439,6 +3461,7 @@ object AttuneZipImporter {
         val actionSummary: String,
         val zoneName: String?,
         val giverHint: String?,
-        val directions: String? = null
+        val directions: String? = null,
+        val iconName: String? = null
     )
 }

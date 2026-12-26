@@ -40,7 +40,8 @@ data class AttuneStepDefinition(
     val directions: String? = null,
     val prerequisiteMode: AttunePrerequisiteMode = AttunePrerequisiteMode.ALL,
     val isOrChoice: Boolean = false,
-    val stage: Int? = null
+    val stage: Int? = null,
+    val iconName: String? = null
 ) {
     fun matchesClass(wowClass: WowClass): Boolean =
         (classGate == null || classGate == wowClass) &&
@@ -62,7 +63,8 @@ data class AttuneChainDefinition(
     val maxLevel: Int? = null,
     val groupName: String? = null,
     val recommendedMinLevel: Int? = null,
-    val recommendedMaxLevel: Int? = null
+    val recommendedMaxLevel: Int? = null,
+    val iconName: String? = null
 ) {
     fun matchesClass(wowClass: WowClass): Boolean =
         (classGate == null || classGate == wowClass) &&

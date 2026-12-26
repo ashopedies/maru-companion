@@ -2618,7 +2618,8 @@ private fun CampfireFindOpportunityCard(
                             priceCopper = offer.ahPriceCopper,
                             marketLabel = marketShortLabel,
                             quoteAgeLabel = quoteAgeLabel,
-                            pointsDeltaLabel = offerPctBadge
+                            pointsDeltaLabel = offerPctBadge,
+                            itemId = offer.item.itemId.takeIf { it > 0 }
                         )
                         if (marketComparison?.compactCardLabel != null) {
                             com.example.ui.components.GearMarketComparisonIndicator(
@@ -2854,7 +2855,9 @@ private fun CampfireAccomplishCard(
                                     slot = gear.slot,
                                     rarity = gear.rarity,
                                     subtitle = "Replaced $priorDisplay",
-                                    pointsDeltaLabel = ptsPill
+                                    pointsDeltaLabel = ptsPill,
+                                    itemId = gear.itemId.takeIf { it > 0 },
+                                    iconName = gear.iconName
                                 )
                                 if (itemEval.unknownRole || itemEval.rolesDisagree) {
                                     Text(

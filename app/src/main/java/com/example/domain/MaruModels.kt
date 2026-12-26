@@ -243,7 +243,8 @@ data class EquippedSlotItem(
     val rarity: ItemRarity,
     val enchantName: String? = null,
     val stats: CharacterStats = CharacterStats(),
-    val weaponSpeedSec: Double? = null
+    val weaponSpeedSec: Double? = null,
+    val iconName: String? = null
 ) {
     fun toFirestoreMap(): Map<String, Any> = buildMap {
         put("slot", slot.name)
@@ -254,6 +255,7 @@ data class EquippedSlotItem(
         if (!enchantName.isNullOrBlank()) put("enchantName", enchantName)
         put("stats", stats.toFirestoreMap())
         if (weaponSpeedSec != null && weaponSpeedSec > 0.0) put("weaponSpeedSec", weaponSpeedSec)
+        if (!iconName.isNullOrBlank()) put("iconName", iconName)
     }
 
     companion object {
@@ -267,7 +269,8 @@ data class EquippedSlotItem(
                 rarity = ItemRarity.fromRaw(map["rarity"] as? String),
                 enchantName = map["enchantName"] as? String,
                 stats = CharacterStats.fromMap(map["stats"] as? Map<String, Any?>),
-                weaponSpeedSec = (map["weaponSpeedSec"] as? Number)?.toDouble()?.takeIf { it > 0.0 }
+                weaponSpeedSec = (map["weaponSpeedSec"] as? Number)?.toDouble()?.takeIf { it > 0.0 },
+                iconName = WowIconResolver.normalizeIconName(map["iconName"] as? String)
             )
         }
     }

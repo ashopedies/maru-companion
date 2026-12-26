@@ -34,6 +34,7 @@ import com.example.domain.WatchSourceKind
 import com.example.domain.WatchedItemRecord
 import com.example.domain.WowClass
 import com.example.domain.WowFaction
+import com.example.domain.WowIconResolver
 import com.example.domain.WowRegion
 import com.example.domain.WowRuleset
 import com.example.domain.WowheadReagentLookupCacheEntry
@@ -2329,6 +2330,7 @@ class SharedPreferencesPersonalStore(
                     .put("rarity", item.rarity.name)
                     .put("enchantName", item.enchantName ?: JSONObject.NULL)
                     .put("stats", encodeStats(item.stats))
+                    .put("iconName", item.iconName ?: JSONObject.NULL)
             )
         }
         return JSONObject()
@@ -2354,6 +2356,8 @@ class SharedPreferencesPersonalStore(
         obj.optJSONArray("equippedItems")?.let { arr ->
             for (i in 0 until arr.length()) {
                 val g = arr.optJSONObject(i) ?: continue
+                val iconName = if (!g.has("iconName") || g.isNull("iconName")) null
+                else WowIconResolver.normalizeIconName(g.optString("iconName"))
                 gear += EquippedSlotItem(
                     slot = GearSlot.fromRaw(g.optString("slot")),
                     itemId = g.optInt("itemId", 0),
@@ -2361,7 +2365,8 @@ class SharedPreferencesPersonalStore(
                     itemLevel = g.optInt("itemLevel", 0),
                     rarity = ItemRarity.fromRaw(g.optString("rarity")),
                     enchantName = if (g.isNull("enchantName")) null else g.optString("enchantName").takeIf { it.isNotBlank() },
-                    stats = decodeStats(g.optJSONObject("stats"))
+                    stats = decodeStats(g.optJSONObject("stats")),
+                    iconName = iconName
                 )
             }
         }
@@ -2503,6 +2508,7 @@ class SharedPreferencesPersonalStore(
                 JSONObject()
                     .put("itemId", entry.itemId)
                     .put("itemName", entry.itemName ?: JSONObject.NULL)
+                    .put("iconName", entry.iconName ?: JSONObject.NULL)
                     .put("checkedAtEpochMs", entry.checkedAtEpochMs)
                     .put("recipes", recipesArr)
             )
@@ -2520,6 +2526,8 @@ class SharedPreferencesPersonalStore(
             val itemId = key.toIntOrNull()?.takeIf { it > 0 } ?: continue
             val entryObj = obj.optJSONObject(key) ?: continue
             val itemName = if (entryObj.isNull("itemName")) null else entryObj.optString("itemName").takeIf { it.isNotBlank() }
+            val iconName = if (!entryObj.has("iconName") || entryObj.isNull("iconName")) null
+            else WowIconResolver.normalizeIconName(entryObj.optString("iconName"))
             val checkedAt = entryObj.optLong("checkedAtEpochMs", 0L)
             val recipesArr = entryObj.optJSONArray("recipes")
             val recipes = buildList {
@@ -2537,6 +2545,7 @@ class SharedPreferencesPersonalStore(
             out[itemId] = WowheadReagentLookupCacheEntry(
                 itemId = itemId,
                 itemName = itemName,
+                iconName = iconName,
                 recipes = recipes,
                 checkedAtEpochMs = checkedAt
             )
@@ -4372,6 +4381,7 @@ private fun encodeAttuneChainJson(chain: AttuneChainDefinition): JSONObject {
                 .put("refId", step.refId ?: JSONObject.NULL)
                 .put("zoneName", step.zoneName ?: JSONObject.NULL)
                 .put("directions", step.directions ?: JSONObject.NULL)
+                .put("iconName", step.iconName ?: JSONObject.NULL)
         )
     }
     return JSONObject()
@@ -4386,6 +4396,7 @@ private fun encodeAttuneChainJson(chain: AttuneChainDefinition): JSONObject {
         .put("classGate", chain.classGate?.name ?: JSONObject.NULL)
         .put("allowedClasses", JSONArray(chain.allowedClasses.map { it.name }))
         .put("verifiedSource", chain.verifiedSource)
+        .put("iconName", chain.iconName ?: JSONObject.NULL)
         .put("steps", stepsArr)
 }
 
@@ -4451,6 +4462,8 @@ private fun decodeAttuneChainJson(chainObj: JSONObject, addonVersion: String): A
             else sObj.optInt("stage").takeIf { it >= 0 }
             val directions = if (sObj.isNull("directions")) null
             else sObj.optString("directions").trim().takeIf { it.isNotEmpty() && it != "null" }
+            val stepIconName = if (!sObj.has("iconName") || sObj.isNull("iconName")) null
+            else WowIconResolver.normalizeIconName(sObj.optString("iconName"))
             add(
                 AttuneStepDefinition(
                     stepKey = stepKey,
@@ -4470,7 +4483,8 @@ private fun decodeAttuneChainJson(chainObj: JSONObject, addonVersion: String): A
                     directions = directions,
                     prerequisiteMode = prerequisiteMode,
                     isOrChoice = isOrChoice,
-                    stage = stage
+                    stage = stage,
+                    iconName = stepIconName
                 )
             )
         }
@@ -4483,6 +4497,8 @@ private fun decodeAttuneChainJson(chainObj: JSONObject, addonVersion: String): A
     else chainObj.optInt("recommendedMaxLevel").takeIf { it > 0 }
     val chainGroupName = if (chainObj.isNull("groupName")) null
     else chainObj.optString("groupName").trim().takeIf { it.isNotEmpty() && it != "null" }
+    val chainIconName = if (!chainObj.has("iconName") || chainObj.isNull("iconName")) null
+    else WowIconResolver.normalizeIconName(chainObj.optString("iconName"))
     return AttuneChainDefinition(
         chainId = chainId,
         chainName = chainName,
@@ -4495,7 +4511,8 @@ private fun decodeAttuneChainJson(chainObj: JSONObject, addonVersion: String): A
         maxLevel = chainMaxLevel,
         groupName = chainGroupName,
         recommendedMinLevel = recommendedMinLevel,
-        recommendedMaxLevel = recommendedMaxLevel
+        recommendedMaxLevel = recommendedMaxLevel,
+        iconName = chainIconName
     )
 }
 

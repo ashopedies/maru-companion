@@ -1,5 +1,6 @@
 package com.example.data
 
+import com.example.domain.WowIconResolver
 import com.example.domain.WowheadReagentLookupCacheEntry
 import com.example.domain.WowheadReagentRecipeRef
 import kotlinx.coroutines.Dispatchers
@@ -75,6 +76,7 @@ class WowheadReagentLookupClient(
             if (itemId <= 0 || jsonBody.isBlank()) return null
             val obj = runCatching { JSONObject(jsonBody) }.getOrNull() ?: return null
             val itemName = obj.optString("name").trim().takeIf { it.isNotBlank() }
+            val iconName = WowIconResolver.normalizeIconName(obj.optString("icon"))
             val tooltip = obj.optString("tooltip")
 
             val searchRegion = when {
@@ -106,6 +108,7 @@ class WowheadReagentLookupClient(
             return WowheadReagentLookupCacheEntry(
                 itemId = itemId,
                 itemName = itemName,
+                iconName = iconName,
                 recipes = refs,
                 checkedAtEpochMs = nowMs
             )

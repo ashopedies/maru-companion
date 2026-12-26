@@ -10,6 +10,7 @@ import com.example.domain.ItemRarity
 import com.example.domain.RandomSuffixResolver
 import com.example.domain.WowClass
 import com.example.domain.WowFaction
+import com.example.domain.WowIconResolver
 import com.example.domain.WowRegion
 import com.example.domain.WowRuleset
 import kotlinx.coroutines.CoroutineDispatcher
@@ -812,6 +813,7 @@ class ForeverArmoryLinkClient(
                 }
             }
 
+            val iconName = extractArmoryItemIconName(itemObj)
             parsedBySlot[slot] = EquippedSlotItem(
                 slot = slot,
                 itemId = itemId,
@@ -831,11 +833,32 @@ class ForeverArmoryLinkClient(
                     mp5 = mp5,
                     armor = armor,
                     weaponDps = weaponDps
-                )
+                ),
+                iconName = iconName
             )
         }
 
         return GearSlot.entries.mapNotNull { parsedBySlot[it] }
+    }
+
+    private fun extractArmoryItemIconName(itemObj: JSONObject): String? {
+        WowIconResolver.normalizeIconName(itemObj.optString("icon"))?.let { return it }
+        val mediaObj = itemObj.optJSONObject("media")
+        if (mediaObj != null) {
+            WowIconResolver.normalizeIconName(mediaObj.optString("icon"))?.let { return it }
+            val assets = mediaObj.optJSONArray("assets")
+            if (assets != null) {
+                for (i in 0 until assets.length()) {
+                    val asset = assets.optJSONObject(i) ?: continue
+                    if (asset.optString("key").equals("icon", ignoreCase = true)) {
+                        val rawValue = asset.optString("value").trim()
+                        val fileSegment = rawValue.substringAfterLast('/').substringBefore('?')
+                        WowIconResolver.normalizeIconName(fileSegment)?.let { return it }
+                    }
+                }
+            }
+        }
+        return null
     }
 
     private fun mapArmorySlot(gearKey: String, slotType: String): GearSlot? {

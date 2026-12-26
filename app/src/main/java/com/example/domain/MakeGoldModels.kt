@@ -449,6 +449,7 @@ data class WowheadReagentRecipeRef(
 data class WowheadReagentLookupCacheEntry(
     val itemId: Int,
     val itemName: String? = null,
+    val iconName: String? = null,
     val recipes: List<WowheadReagentRecipeRef> = emptyList(),
     val checkedAtEpochMs: Long
 )

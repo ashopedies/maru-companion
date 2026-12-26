@@ -1193,6 +1193,7 @@ object PhoneTransferCodec {
                         .put("rarity", item.rarity.name)
                         .put("enchantName", item.enchantName ?: JSONObject.NULL)
                         .put("stats", encodeStats(item.stats))
+                        .put("iconName", item.iconName ?: JSONObject.NULL)
                 )
             }
         })
@@ -1211,7 +1212,8 @@ object PhoneTransferCodec {
                     itemLevel = g.optInt("itemLevel", 0),
                     rarity = ItemRarity.fromRaw(g.optString("rarity")),
                     enchantName = optNullableString(g, "enchantName"),
-                    stats = decodeStats(g.optJSONObject("stats"))
+                    stats = decodeStats(g.optJSONObject("stats")),
+                    iconName = com.example.domain.WowIconResolver.normalizeIconName(optNullableString(g, "iconName"))
                 )
             }
         }
