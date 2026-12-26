@@ -2098,7 +2098,7 @@ class PhoneTransferIntegrityTest {
     }
 
     @Test
-    fun attuneMerge_exportRestoreRestartAndUnchangedReimport_preservesBothCharsAndNaxxPackageWithoutFalseProgression() = runBlocking {
+    fun attuneMerge_roundTrip_preservesBothCharsAndNaxxWithoutFalseProgression() = runBlocking {
         val nowMs = 1_776_300_000_000L
         val t1Sec = (nowMs - TimeUnit.HOURS.toMillis(6)) / 1000L
         val t2Sec = (nowMs - TimeUnit.HOURS.toMillis(1)) / 1000L

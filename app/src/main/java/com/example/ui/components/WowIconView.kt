@@ -254,11 +254,16 @@ fun WowIconBadge(
     }
 
     val offline = explicitOffline || !isNetworkAvailableForIcons(context)
-    val imageLoader = remember(context, customLoader) {
-        customLoader ?: WowIconImageLoader.get(context)
+    val appContext = remember(context) { context.applicationContext }
+    val imageLoader = remember(appContext, customLoader) {
+        customLoader ?: WowIconImageLoader.get(appContext)
     }
-    val request = remember(context, remoteUrl, offline) {
-        ImageRequest.Builder(context)
+    // Use applicationContext so Coil resolves GlobalLifecycle rather than the host Activity's
+    // LifecycleRegistry: AsyncImagePainter already cancels requests in onForgotten(), and this
+    // avoids Activity retention plus off-main-thread removeObserver crashes when tests install
+    // UnconfinedTestDispatcher as Dispatchers.Main.
+    val request = remember(appContext, remoteUrl, offline) {
+        ImageRequest.Builder(appContext)
             .data(remoteUrl)
             .size(Size(112, 112))
             .memoryCacheKey("wow_icon_$canonicalName")
