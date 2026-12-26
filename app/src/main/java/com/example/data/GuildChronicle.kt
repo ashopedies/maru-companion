@@ -404,7 +404,7 @@ object GuildChronicle {
         if (explicitGuildMatches &&
             chronicleMember != null &&
             chronicleMember.isCurrentlyInRoster &&
-            (chronicleMember.lastJoinedEpochMs > latestObservedAt ||
+            (lastJoinedAt > latestObservedAt ||
                 chronicleMember.lastObservedEpochMs > latestObservedAt)
         ) {
             return true
