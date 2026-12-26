@@ -147,11 +147,10 @@ internal class CampfireController(
     ) {
         val personal = personalStore.state.value
         val charKey = CampfireMemory.key(hero)
-        val priorBaseline = personal.characterHearthBaselines[charKey]
         val outcome = HearthCompanion.observeProfessions(
             hero = hero,
             entries = entries,
-            existingBaseline = priorBaseline,
+            existingBaseline = personal.characterHearthBaselines[charKey],
             existingKeepsakes = personal.hearthKeepsakes,
             nowMs = nowMs
         )
@@ -168,9 +167,6 @@ internal class CampfireController(
                 lastBankObservedEpochMs = nowMs
             )
         }
-        nextBaseline = nextBaseline.copy(
-            lastObservedLevel = maxOf(nextBaseline.lastObservedLevel, hero.level)
-        )
 
         personalStore.saveCharacterHearthBaseline(nextBaseline)
         personalStore.recordSketchbookMemories(allMemories)
@@ -178,8 +174,7 @@ internal class CampfireController(
         evaluateAndPersistCharacterKeepsakes(
             hero = hero,
             professions = entries,
-            previousLevel = priorBaseline?.lastObservedLevel,
-            previousProfessionSkills = priorBaseline?.lastObservedProfessionSkills,
+            previousProfessionSkills = personal.characterHearthBaselines[charKey]?.lastObservedProfessionSkills,
             nowMs = nowMs
         )
     }

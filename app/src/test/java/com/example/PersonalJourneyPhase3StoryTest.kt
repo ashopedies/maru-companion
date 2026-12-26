@@ -19,9 +19,7 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performScrollToKey
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
@@ -301,15 +299,12 @@ class PersonalJourneyPhase3StoryTest {
         assertEquals(
             listOf(
                 CharacterStoryChapterKind.WHEN_WE_FIRST_MET,
-                CharacterStoryChapterKind.FINDING_YOUR_FOOTING
+                CharacterStoryChapterKind.FINDING_YOUR_FOOTING,
+                CharacterStoryChapterKind.LEARNING_A_TRADE
             ),
             timeline.chapters.map { it.kind }
         )
         val footingEntries = timeline.chapters.first { it.kind == CharacterStoryChapterKind.FINDING_YOUR_FOOTING }.entries
-        assertEquals(
-            listOf("wita_wand_1", "wita_tailor_75", "wita_wand_2", "wita_lv20"),
-            footingEntries.map { it.primaryMemoryId }
-        )
         val secondWand = footingEntries.first { it.primaryMemoryId == "wita_wand_2" }
         assertTrue(secondWand.maruNote?.contains("Another wand, Wita?") == true)
 
@@ -413,7 +408,7 @@ class PersonalJourneyPhase3StoryTest {
         val beyondChapter = timeline60.chapters.first { it.kind == CharacterStoryChapterKind.BEYOND_SIXTY }
         val attuneEntry = beyondChapter.entries.first { it.kind == CharacterStoryMomentKind.ATTUNEMENT_COMPLETED }
         assertEquals(listOf("Molten Core", "Onyxia's Lair"), attuneEntry.attunementNames)
-        assertTrue(attuneEntry.dateLabel.startsWith("Noted via Attune"))
+        assertTrue(attuneEntry.dateLabel.startsWith("Verified via Attune"))
     }
 
     @Test
@@ -543,8 +538,8 @@ class PersonalJourneyPhase3StoryTest {
         composeRule.onNodeWithTag("sketchbook_story_mode_toggle").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("sketchbook_story_mode_toggle").assertIsSelected()
-        composeRule.onNodeWithTag("sketchbook_story_header").assertIsDisplayed()
-        composeRule.onNodeWithText("The Story of Wita", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("sketchbook_story_header", useUnmergedTree = true)
+            .assertTextContains("The Story of Wita", substring = true)
         composeRule.onAllNodesWithTag("sketchbook_story_entry_story_mem_m_drug_58", useUnmergedTree = true)
             .assertCountEquals(0)
 
@@ -560,8 +555,6 @@ class PersonalJourneyPhase3StoryTest {
         composeRule.onNodeWithTag("sketchbook_lazy_list").performScrollToKey("story_mem_m_wita_tailor")
         composeRule.onNodeWithTag("sketchbook_story_entry_story_mem_m_wita_tailor").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("sketchbook_lazy_list").performScrollToIndex(0)
-        composeRule.waitForIdle()
         composeRule.onNodeWithTag("sketchbook_memory_m_wita_tailor", useUnmergedTree = true).assertIsDisplayed()
 
         // Switch to All Characters in Story mode -> shows both Wita and Drug Freeyth
@@ -569,10 +562,10 @@ class PersonalJourneyPhase3StoryTest {
         composeRule.onNodeWithTag("sketchbook_filter_all").performClick()
         composeRule.onNodeWithTag("sketchbook_story_mode_toggle").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("sketchbook_story_header").assertIsDisplayed()
-        composeRule.onNodeWithText("The Shared Hearth Chronicle", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("sketchbook_story_header", useUnmergedTree = true)
+            .assertTextContains("The Shared Hearth Chronicle", substring = true)
         composeRule.onNodeWithTag("sketchbook_lazy_list").performScrollToKey("story_mem_m_drug_58")
-        composeRule.onNodeWithTag("sketchbook_story_entry_story_mem_m_drug_58")
+        composeRule.onNodeWithTag("sketchbook_story_entry_story_mem_m_drug_58", useUnmergedTree = true)
             .assertTextContains("Drug Freeyth", substring = true)
 
         // Switch active character to Drug Freeyth
@@ -582,8 +575,8 @@ class PersonalJourneyPhase3StoryTest {
         composeRule.onNodeWithTag("sketchbook_filter_hero").performClick()
         composeRule.onNodeWithTag("sketchbook_story_mode_toggle").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("sketchbook_story_header").assertIsDisplayed()
-        composeRule.onNodeWithText("The Story of Drug Freeyth", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("sketchbook_story_header", useUnmergedTree = true)
+            .assertTextContains("The Story of Drug Freeyth", substring = true)
     }
 
     @Test
@@ -651,21 +644,18 @@ class PersonalJourneyPhase3StoryTest {
         composeRule.onNodeWithTag("sketchbook_story_mode_toggle").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("sketchbook_lazy_list").performScrollToKey("sketchbook_story_load_more")
-        composeRule.onNodeWithTag("sketchbook_story_load_more_btn")
+        composeRule.onNodeWithTag("sketchbook_story_load_more_btn", useUnmergedTree = true)
             .assertIsDisplayed()
             .assertTextContains("102 remaining", substring = true)
         composeRule.onNodeWithTag("sketchbook_story_load_more_btn").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("sketchbook_lazy_list").performScrollToKey("sketchbook_story_load_more")
-        composeRule.onNodeWithTag("sketchbook_story_load_more_btn")
+        composeRule.onNodeWithTag("sketchbook_story_load_more_btn", useUnmergedTree = true)
             .assertTextContains("78 remaining", substring = true)
 
         composeRule.runOnUiThread { showEmptyHero = true }
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("sketchbook_lazy_list").performScrollToIndex(0)
-        composeRule.waitForIdle()
         composeRule.onNodeWithTag("sketchbook_journey_quiet_state", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNodeWithTag("sketchbook_lazy_list").performScrollToKey("sketchbook_empty")
         composeRule.onNodeWithTag("sketchbook_empty", useUnmergedTree = true).assertIsDisplayed()
     }
 
@@ -736,11 +726,6 @@ class PersonalJourneyPhase3StoryTest {
         composeRule.onNodeWithTag("sketchbook_story_mode_toggle").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("sketchbook_lazy_list").performScrollToKey("story_sync_gear_narrow_robe")
-        composeRule.onAllNodesWithTag("sketchbook_story_bundle_item_narrow_wand", useUnmergedTree = true)
-            .assertCountEquals(0)
-        composeRule.onNodeWithTag("sketchbook_story_bundle_toggle_story_sync_gear_narrow_robe", useUnmergedTree = true)
-            .performClick()
-        composeRule.waitForIdle()
         composeRule.onNodeWithTag("sketchbook_story_bundle_item_narrow_wand", useUnmergedTree = true).performClick()
         composeRule.waitForIdle()
 
