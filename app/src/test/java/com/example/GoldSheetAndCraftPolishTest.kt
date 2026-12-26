@@ -44,6 +44,7 @@ import com.example.domain.ItemRarity
 import com.example.domain.MakeGoldFilterState
 import com.example.domain.MakeGoldSegment
 import com.example.domain.OpportunityReadiness
+import com.example.domain.WatchSourceKind
 import com.example.domain.WowClass
 import com.example.domain.WowFaction
 import com.example.domain.WowRegion
@@ -439,6 +440,11 @@ class GoldSheetAndCraftPolishTest {
                             onSaveProfessions = { _, _, _, _ -> },
                             onPinFarm = {},
                             onPinCraft = { watchedToggled = true },
+                            onToggleWatchItem = { itemId, _, sourceKind, _ ->
+                                if (itemId == 9179 && sourceKind == WatchSourceKind.CRAFT) {
+                                    watchedToggled = true
+                                }
+                            },
                             onUnpinPlan = {},
                             onOpenArmory = {},
                             onInspectMarketItem = { inspectedReagent = it }
@@ -570,7 +576,6 @@ class GoldSheetAndCraftPolishTest {
         val hero = testHero()
         val opp = elixirOpp()
         val inspectedItems = mutableListOf<Int>()
-        var sheetOpen by mutableStateOf(false)
         var filterState by mutableStateOf(MakeGoldFilterState(segment = MakeGoldSegment.CRAFT))
 
         composeRule.setContent {
@@ -598,7 +603,6 @@ class GoldSheetAndCraftPolishTest {
                     onOpenArmory = {},
                     onInspectMarketItem = {
                         inspectedItems += it
-                        sheetOpen = true
                     }
                 )
             }
@@ -616,6 +620,8 @@ class GoldSheetAndCraftPolishTest {
         ).performClick()
         composeRule.waitForIdle()
         assertTrue(inspectedItems.isEmpty())
+        composeRule.onAllNodesWithTag("item_sheet_base_facts", useUnmergedTree = true)
+            .assertCountEquals(0)
         assertEquals("craft_9179", filterState.expandedOpportunityId)
         composeRule.onNodeWithTag("craft_card_9179", useUnmergedTree = true)
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Expanded"))
@@ -627,26 +633,37 @@ class GoldSheetAndCraftPolishTest {
         composeRule.waitForIdle()
         assertEquals("craft_9179", filterState.expandedOpportunityId)
 
-        // Tapping output artwork opens the item sheet without toggling expansion
+        // Tapping output artwork opens the built-in unified item sheet without toggling expansion
         composeRule.onNodeWithTag("craft_card_header_9179", useUnmergedTree = true).performScrollTo()
         composeRule.onNodeWithTag("craft_item_sheet_9179", useUnmergedTree = true).performClick()
         composeRule.waitForIdle()
-        assertEquals(listOf(9179), inspectedItems)
-        assertTrue(sheetOpen)
+        composeRule.onNodeWithTag("item_sheet_base_facts", useUnmergedTree = true)
+            .performScrollTo()
+            .assertIsDisplayed()
         assertEquals("craft_9179", filterState.expandedOpportunityId)
 
-        // Dismissing the simulated sheet preserves expanded state
-        sheetOpen = false
+        // Dismissing the unified sheet preserves expanded state
+        composeRule.onNodeWithTag("item_sheet_close_button", useUnmergedTree = true)
+            .performScrollTo()
+            .performClick()
         composeRule.waitForIdle()
+        composeRule.onAllNodesWithTag("item_sheet_base_facts", useUnmergedTree = true)
+            .assertCountEquals(0)
         assertEquals("craft_9179", filterState.expandedOpportunityId)
 
-        // Explicit Item sheet button also navigates without collapsing the parent card
+        // Explicit Item sheet button also opens the unified sheet without collapsing the parent card
         composeRule.onNodeWithTag("craft_open_sheet_btn_9179", useUnmergedTree = true)
             .performScrollTo()
             .performClick()
         composeRule.waitForIdle()
-        assertEquals(listOf(9179, 9179), inspectedItems)
+        composeRule.onNodeWithTag("item_sheet_base_facts", useUnmergedTree = true)
+            .performScrollTo()
+            .assertIsDisplayed()
         assertEquals("craft_9179", filterState.expandedOpportunityId)
+        composeRule.onNodeWithTag("item_sheet_close_button", useUnmergedTree = true)
+            .performScrollTo()
+            .performClick()
+        composeRule.waitForIdle()
 
         // Header toggles collapse and re-expand cleanly
         composeRule.onNodeWithTag("craft_card_header_9179", useUnmergedTree = true)

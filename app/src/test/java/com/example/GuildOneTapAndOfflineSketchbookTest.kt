@@ -991,12 +991,12 @@ class GuildOneTapAndOfflineSketchbookTest {
             composeRule.onNodeWithTag("close_sketchbook_sheet").performClick()
             composeRule.waitForIdle()
 
-            // 4. Switch active character to Drug -> defaults to Drug's 1 memory, then "All characters" + "All pages" accesses Wita's wand memory
+            // 4. Switch active character to Drug -> defaults to Drug's 1 memory (pager hidden when only 1 page), then "All characters" + "All pages" accesses Wita's wand memory
             composeRule.runOnUiThread { currentHero.value = drug }
             composeRule.waitForIdle()
             composeRule.onNodeWithTag("campfire_sketchbook_btn").performScrollTo().performClick()
             composeRule.waitForIdle()
-            composeRule.onNodeWithTag("sketchbook_page_indicator").assertTextContains("Page 1 of 1")
+            composeRule.onNodeWithTag("sketchbook_page_indicator").assertDoesNotExist()
             composeRule.onNodeWithTag("sketchbook_memory_${drugAlchemyMemory.id}").assertIsDisplayed()
             composeRule.onNodeWithTag("sketchbook_filter_all").performClick()
             composeRule.waitForIdle()
