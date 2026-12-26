@@ -324,49 +324,11 @@ class CampfireGuildRetentionTest {
         val eventTime = t0 + 1 * hourMs
         var currentNow = eventTime + 23 * hourMs
 
-        val drug = ForeverCharacter(
-            id = "drug_resume",
-            name = "Drug",
-            level = 54,
-            wowClass = WowClass.SHAMAN,
-            faction = WowFaction.HORDE,
-            region = WowRegion.EU,
-            ruleset = WowRuleset.FOREVER,
-            sourceType = CharacterSourceType.ARMORY_LINKED,
-            armoryUrl = GuildLedger.canonicalCharacterUrl(WowRegion.EU, "drug-freeyth")
-        )
-        val snapBefore = GuildSnapshot(
-            region = WowRegion.EU,
-            guildSlug = "people-centered-violence",
-            guildName = "People Centered Violence",
-            guildUrl = GuildLedger.canonicalGuildUrl(WowRegion.EU, "people-centered-violence"),
-            members = listOf(
-                GuildRosterMemberSnapshot(
-                    name = "Drug",
-                    slug = "drug-freeyth",
-                    level = 54,
-                    wowClass = WowClass.SHAMAN,
-                    rankName = "Officer",
-                    rankId = 1
-                ),
-                GuildRosterMemberSnapshot(
-                    name = "Wita",
-                    slug = "wita",
-                    level = 51,
-                    wowClass = WowClass.PRIEST,
-                    rankName = "Member",
-                    rankId = 2
-                )
-            ),
-            fetchedAtMillis = t0
-        )
-        val snapLevelUp = snapBefore.copy(
-            members = listOf(
-                snapBefore.members[0],
-                snapBefore.members[1].copy(level = 52)
-            ),
-            fetchedAtMillis = eventTime
-        )
+        val drug = drugShaman()
+        val drugMember = member("drug-freeyth", "Drug Freeyth", 52, WowClass.SHAMAN)
+        val wita = member("wita", "Wita", 51, WowClass.PRIEST)
+        val snapBefore = guildSnap(t0, listOf(drugMember, wita))
+        val snapLevelUp = guildSnap(eventTime, listOf(drugMember, wita.copy(level = 52)))
         var guild = GuildLedger.recordSync(null, snapBefore)
         guild = GuildLedger.recordSync(guild, snapLevelUp)
 
@@ -389,11 +351,11 @@ class CampfireGuildRetentionTest {
                 addonVersion = "16001-52",
                 toons = listOf(
                     AttuneToonRecord(
-                        tableKey = "Drug",
-                        name = "Drug",
-                        wowClass = WowClass.SHAMAN,
-                        faction = WowFaction.HORDE,
-                        region = WowRegion.EU,
+                        tableKey = drug.name,
+                        name = drug.name,
+                        wowClass = drug.wowClass,
+                        faction = drug.faction,
+                        region = drug.region,
                         realm = "Freeyth",
                         surveyEpochSec = surveySec,
                         addonVersion = "16001-52"
@@ -481,49 +443,11 @@ class CampfireGuildRetentionTest {
         val eventTime = t0 + 1 * hourMs
         var currentNow = eventTime + 23 * hourMs
 
-        val drug = ForeverCharacter(
-            id = "drug_guild_resume",
-            name = "Drug",
-            level = 54,
-            wowClass = WowClass.SHAMAN,
-            faction = WowFaction.HORDE,
-            region = WowRegion.EU,
-            ruleset = WowRuleset.FOREVER,
-            sourceType = CharacterSourceType.ARMORY_LINKED,
-            armoryUrl = GuildLedger.canonicalCharacterUrl(WowRegion.EU, "drug-freeyth")
-        )
-        val snapBefore = GuildSnapshot(
-            region = WowRegion.EU,
-            guildSlug = "people-centered-violence",
-            guildName = "People Centered Violence",
-            guildUrl = GuildLedger.canonicalGuildUrl(WowRegion.EU, "people-centered-violence"),
-            members = listOf(
-                GuildRosterMemberSnapshot(
-                    name = "Drug",
-                    slug = "drug-freeyth",
-                    level = 54,
-                    wowClass = WowClass.SHAMAN,
-                    rankName = "Officer",
-                    rankId = 1
-                ),
-                GuildRosterMemberSnapshot(
-                    name = "Wita",
-                    slug = "wita",
-                    level = 51,
-                    wowClass = WowClass.PRIEST,
-                    rankName = "Member",
-                    rankId = 2
-                )
-            ),
-            fetchedAtMillis = t0
-        )
-        val snapLevelUp = snapBefore.copy(
-            members = listOf(
-                snapBefore.members[0],
-                snapBefore.members[1].copy(level = 52)
-            ),
-            fetchedAtMillis = eventTime
-        )
+        val drug = drugShaman()
+        val drugMember = member("drug-freeyth", "Drug Freeyth", 52, WowClass.SHAMAN)
+        val wita = member("wita", "Wita", 51, WowClass.PRIEST)
+        val snapBefore = guildSnap(t0, listOf(drugMember, wita))
+        val snapLevelUp = guildSnap(eventTime, listOf(drugMember, wita.copy(level = 52)))
         var guild = GuildLedger.recordSync(null, snapBefore)
         guild = GuildLedger.recordSync(guild, snapLevelUp)
 
