@@ -34,11 +34,14 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
 
 /**
  * Focused regression tests for Personal Journey, Phase 2: "Maru Remembers".
  * Uses representative characters Drug Freeyth (Shaman) and Wita (Priest).
  */
+@RunWith(RobolectricTestRunner::class)
 class MaruRemembersPhase2Test {
 
     private val hourMs = 3_600_000L
@@ -406,7 +409,7 @@ class MaruRemembersPhase2Test {
         val axeA = makeItem(GearSlot.MAIN_HAND, 19103, "Spinal Reaper", ItemRarity.EPIC, 76)
         val ringB = makeItem(GearSlot.FINGER1, 18821, "Quick Strike Ring", ItemRarity.EPIC, 67)
         val swapA = gearMem("mem_swap_a", drug, nowMs - 2L * dayMs, null, axeA, deltaPoints = 15.0)
-        val swapB = gearMem("mem_swap_b", drug, nowMs - 2L * dayMs + hourMs, null, ringB, deltaPoints = 4.0)
+        val swapB = gearMem("mem_swap_b", drug, nowMs - 4L * dayMs, null, ringB, deltaPoints = 4.0)
 
         // Canonical event key unifies gear_day cluster & individual swap memory
         val dayBucket = swapA.observedAtEpochMs / dayMs
