@@ -798,6 +798,7 @@ class MaruViewModel(
             inspectedItemHistory = inspectedHistory?.takeIf {
                 it.itemId == state.inspectingMarketItemId && it.marketKey == activeMarketKey
             },
+            marketHistoriesByItemId = historyByItem,
             marketHistoryRevision = histRevision,
             marketRadarSummary = radarSummary,
             watchStatuses = watchStatuses,

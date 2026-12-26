@@ -103,7 +103,8 @@ internal class CampfireController(
                 ideaGroup = pin.selection.ideaGroup,
                 isSilence = pin.selection.isSilence,
                 epochMs = epochMs,
-                countsTowardAmbientSilence = pin.selection.trigger == MaruGreetingTrigger.QUIET_AMBIENT
+                countsTowardAmbientSilence = pin.selection.trigger == MaruGreetingTrigger.QUIET_AMBIENT ||
+                    pin.selection.trigger == MaruGreetingTrigger.QUIET_MEMORY
             )
         }
     }

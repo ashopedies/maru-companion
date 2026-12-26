@@ -565,6 +565,7 @@ fun SimScreen(
 
     inspectedOffer?.let { offer ->
         val matchedHistory = inspectedOfferHistory?.takeIf { it.itemId == offer.item.itemId }
+            ?: uiState.marketHistoriesByItemId[offer.item.itemId]
         val sheetData = buildUpgradeOfferSheetData(
             offer = offer,
             character = activeChar,
@@ -576,12 +577,13 @@ fun SimScreen(
             scorer = activeScorer,
             currentHit = currentHitPct,
             priceHistory = matchedHistory,
-            showPriceHistory = matchedHistory != null
+            showPriceHistory = matchedHistory != null,
+            nowMs = nowMs
         )
         MaruItemDetailSheet(
             data = sheetData,
             initialShowCompare = true,
-        onDismiss = { inspectedOffer = null }
+            onDismiss = { inspectedOffer = null }
         )
     }
 
@@ -1111,6 +1113,7 @@ fun SimScreen(
                 activeChar = activeChar,
                 equippedBySlot = equippedBySlot,
                 marketItems = uiState.marketItems,
+                marketHistory = uiState.marketHistoriesByItemId[entry.offer.item.itemId],
                 scan = scan,
                 nowMs = nowMs,
                 isLiveMarketApi = uiState.isLiveMarketApi,
@@ -1921,6 +1924,7 @@ private fun GearUpgradeEntryCard(
     activeChar: com.example.domain.ForeverCharacter,
     equippedBySlot: Map<com.example.domain.GearSlot, EquippedSlotItem>,
     marketItems: Map<Int, com.example.domain.MarketItemSnapshot>,
+    marketHistory: com.example.domain.ItemPriceHistoryRecord? = null,
     scan: UpgradeScanResult?,
     nowMs: Long,
     isLiveMarketApi: Boolean,
@@ -1999,6 +2003,33 @@ private fun GearUpgradeEntryCard(
                     formatCopper = ::formatGoldCompact
                 )
             }
+            val marketComparison = remember(
+                entry.isAhOffer,
+                isSuffixEntry,
+                upgrade,
+                activeChar.region,
+                activeChar.ruleset,
+                activeChar.faction,
+                marketItems[upgrade.item.itemId],
+                marketHistory,
+                scan?.observed,
+                nowMs
+            ) {
+                if (!entry.isAhOffer || isSuffixEntry) {
+                    null
+                } else {
+                    com.example.domain.GearMarketComparison.evaluateForOffer(
+                        offer = upgrade,
+                        region = activeChar.region,
+                        ruleset = activeChar.ruleset,
+                        faction = activeChar.faction,
+                        marketItem = marketItems[upgrade.item.itemId],
+                        history = marketHistory,
+                        currentObservedAtMs = scan?.observed,
+                        nowMs = nowMs
+                    )
+                }
+            }
             HearthItemSummaryRow(
                 name = displayItemName,
                 slot = upgrade.item.slot,
@@ -2019,6 +2050,12 @@ private fun GearUpgradeEntryCard(
                 itemLevelTag = "gear_item_level_${upgrade.item.itemId}",
                 iconSize = 38.dp
             )
+            if (marketComparison?.compactCardLabel != null) {
+                com.example.ui.components.GearMarketComparisonIndicator(
+                    comparison = marketComparison,
+                    modifier = Modifier.testTag("gear_price_comparison_${upgrade.item.itemId}")
+                )
+            }
 
             rollBreakdown?.let { rolls ->
                 val rollAccent = if (isUnverifiedRoll) {

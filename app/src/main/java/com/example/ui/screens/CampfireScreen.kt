@@ -127,6 +127,7 @@ import com.example.data.HearthCompanion
 import com.example.data.HearthDogPose
 import com.example.data.HearthKeepsakeEvalContext
 import com.example.data.HearthKeepsakeKind
+import com.example.data.HearthKeepsakeRecord
 import com.example.data.JournalatorItemMilestone
 import com.example.data.JournalatorMilestoneScope
 import com.example.data.JournalatorStatsSnapshot
@@ -168,6 +169,7 @@ import com.example.ui.components.HearthChronicleBadgeChip
 import com.example.ui.components.HearthChronicleSemantics
 import com.example.ui.components.HearthHeroReactionState
 import com.example.ui.components.HearthItemSummaryRow
+import com.example.ui.components.HearthKeepsakeStoryDialog
 import com.example.ui.components.HearthMetaPill
 import com.example.ui.components.HearthPropMemoryNote
 import com.example.ui.components.HearthSceneProp
@@ -490,6 +492,10 @@ fun CampfireScreen(
             } else {
                 val token = uiState.deliberateQuietSyncToken
                 val hasExistingBaseline = activeBaseline != null || gearMemory != null || summary?.gear != null
+                val hasSyncFailure = summary?.armoryOutcome == SyncSourceOutcome.FAILED ||
+                    summary?.armoryOutcome == SyncSourceOutcome.INCOMPLETE ||
+                    summary?.luaOutcome == SyncSourceOutcome.FAILED ||
+                    summary?.marketOutcome == SyncSourceOutcome.FAILED
                 val ctx = MaruGreetingContext(
                     activeHero = activeHero,
                     armoryOutcome = summary?.armoryOutcome ?: SyncSourceOutcome.NOT_ATTEMPTED,
@@ -501,7 +507,14 @@ fun CampfireScreen(
                     syndicatorMoneyCopper = activeSyndicator?.moneyCopper,
                     hasSyncedTrainerSpells = activeProf?.knownRecipeIds?.isNotEmpty() == true,
                     memory = uiState.maruGreetingHistory,
-                    visitSeed = "$charKey|visit|$currentNowMs|${token.orEmpty()}"
+                    visitSeed = "$charKey|visit|$currentNowMs|${token.orEmpty()}",
+                    sketchbookMemories = uiState.sketchbookMemories,
+                    hearthKeepsakes = hearthKeepsakesList,
+                    baseline = activeBaseline,
+                    nowMs = currentNowMs,
+                    previousVisitEpochMs = uiState.previousSessionOpenEpochMs ?: uiState.lastAppOpenEpochMs,
+                    marketItems = uiState.marketItems,
+                    hasSyncError = hasSyncFailure
                 )
                 val canUseSyncGreeting = !token.isNullOrBlank() &&
                     summary?.hasNewResult != true &&
@@ -511,7 +524,7 @@ fun CampfireScreen(
                 val syncSelection = if (canUseSyncGreeting) {
                     MaruGreetingSelector.selectUnchangedArmorySync(ctx)
                 } else null
-                val resolved = syncSelection ?: MaruGreetingSelector.selectQuietAmbient(ctx)
+                val resolved = syncSelection ?: MaruGreetingSelector.selectQuietVisit(ctx)
                 val appliedToken = if (syncSelection != null) token else null
                 CampfirePinnedGreeting(
                     characterKey = charKey,
@@ -657,6 +670,7 @@ fun CampfireScreen(
     var selectedSketchMemoryId by rememberSaveable(activeHero?.id) { mutableStateOf<String?>(null) }
     var sketchbookFilterByActiveHero by rememberSaveable(activeHero?.id) { mutableStateOf(activeHero != null) }
     var reopenSketchbookAfterDetailDismiss by remember(activeHero?.id) { mutableStateOf(false) }
+    var directInspectedKeepsake by remember(activeHero?.id) { mutableStateOf<HearthKeepsakeRecord?>(null) }
     var localSeenKeepsakeIds by remember { mutableStateOf(emptySet<String>()) }
     val unseenKeepsakeIds = remember(activeHeroKeepsakes, uiState.acknowledgedArrivalKeys, localSeenKeepsakeIds) {
         activeHeroKeepsakes
@@ -822,6 +836,8 @@ fun CampfireScreen(
                 }
             },
             campfireMemoriesByKey = uiState.campfireMemoriesByKey,
+            characterHearthBaselines = uiState.characterHearthBaselines,
+            savedArmoryProfiles = uiState.savedArmoryProfiles,
             keepsakeEvalContext = sketchbookKeepsakeEvalContext,
             activeProfessions = activeHeroProfessions,
             filterByActiveHero = sketchbookFilterByActiveHero,
@@ -832,6 +848,14 @@ fun CampfireScreen(
                 markOpenKeepsakesSeen()
                 sketchbookOpen = false
             }
+        )
+    }
+
+    directInspectedKeepsake?.let { inspectedKs ->
+        HearthKeepsakeStoryDialog(
+            keepsake = inspectedKs,
+            allMatchingKind = hearthKeepsakesList.filter { it.kind == inspectedKs.kind },
+            onDismiss = { directInspectedKeepsake = null }
         )
     }
 
@@ -1147,6 +1171,47 @@ fun CampfireScreen(
                     when {
                         arrivalVerdict.isQuietCaptionFree -> {
                             if (quietGreetingText != null) {
+                                val quietSelection = activeQuietGreetingPin.selection
+                                val linkedMemory = quietSelection?.linkedMemoryId?.let { targetId ->
+                                    uiState.sketchbookMemories.firstOrNull { it.id == targetId }
+                                }
+                                val linkedKeepsake = if (linkedMemory == null) {
+                                    quietSelection?.linkedKeepsakeId?.let { targetId ->
+                                        hearthKeepsakesList.firstOrNull { it.id == targetId }
+                                    }
+                                } else {
+                                    null
+                                }
+                                val canOpenRememberedDetail = linkedMemory != null || linkedKeepsake != null
+                                val openRememberedDetail: () -> Unit = {
+                                    when {
+                                        linkedMemory != null &&
+                                            linkedMemory.kind == SketchbookMemoryKind.GEAR_CHANGE &&
+                                            linkedMemory.incomingItem != null -> {
+                                            selectedSketchMemoryId = linkedMemory.id
+                                            reopenSketchbookAfterDetailDismiss = false
+                                            activeItemSheet = buildImmutableSketchComparisonSheetData(
+                                                sketch = linkedMemory,
+                                                marketItems = uiState.marketItems,
+                                                marketPoolLabel = marketFullLabel,
+                                                nowMs = currentNowMs,
+                                                allMemories = uiState.sketchbookMemories,
+                                                campfireMemoryForCharacter = uiState.campfireMemoriesByKey[linkedMemory.characterKey]
+                                                    ?: uiState.campfireMemory
+                                            ) to true
+                                        }
+                                        linkedMemory != null -> {
+                                            selectedSketchMemoryId = linkedMemory.id
+                                            sketchbookFilterByActiveHero = activeHero != null &&
+                                                linkedMemory.characterId == activeHero.id
+                                            unseenKeepsakesAtSheetOpen = unseenKeepsakeIds
+                                            sketchbookOpen = true
+                                        }
+                                        linkedKeepsake != null -> {
+                                            directInspectedKeepsake = linkedKeepsake
+                                        }
+                                    }
+                                }
                                 Column(
                                     modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 12.dp),
                                     verticalArrangement = Arrangement.spacedBy(4.dp)
@@ -1154,7 +1219,14 @@ fun CampfireScreen(
                                     Surface(
                                         shape = RoundedCornerShape(14.dp),
                                         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.36f),
-                                        border = BorderStroke(1.dp, MaterialTheme.maruColors.cardBorder),
+                                        border = BorderStroke(
+                                            1.dp,
+                                            if (canOpenRememberedDetail) {
+                                                MaterialTheme.colorScheme.primary.copy(alpha = 0.34f)
+                                            } else {
+                                                MaterialTheme.maruColors.cardBorder
+                                            }
+                                        ),
                                         tonalElevation = 0.dp,
                                         shadowElevation = 0.dp,
                                         modifier = Modifier
@@ -1168,17 +1240,36 @@ fun CampfireScreen(
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                                         ) {
-                                            Text(
-                                                text = quietGreetingText,
-                                                style = MaterialTheme.typography.bodyMedium,
-                                                color = MaterialTheme.colorScheme.onSurface,
-                                                maxLines = 2,
-                                                overflow = TextOverflow.Ellipsis,
-                                                modifier = Modifier
+                                            val textContainerModifier = if (canOpenRememberedDetail) {
+                                                Modifier
+                                                    .weight(1f)
+                                                    .clip(RoundedCornerShape(8.dp))
+                                                    .clickable(
+                                                        role = Role.Button,
+                                                        onClickLabel = "Open remembered moment",
+                                                        onClick = openRememberedDetail
+                                                    )
+                                                    .heightIn(min = 36.dp)
+                                                    .padding(vertical = 3.dp)
+                                                    .testTag("campfire_quiet_memory_tap")
+                                            } else {
+                                                Modifier
                                                     .weight(1f)
                                                     .padding(vertical = 3.dp)
-                                                    .testTag("campfire_quiet_greeting_text")
-                                            )
+                                            }
+                                            Box(
+                                                modifier = textContainerModifier,
+                                                contentAlignment = Alignment.CenterStart
+                                            ) {
+                                                Text(
+                                                    text = quietGreetingText,
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    color = MaterialTheme.colorScheme.onSurface,
+                                                    maxLines = 2,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.testTag("campfire_quiet_greeting_text")
+                                                )
+                                            }
                                             Row(
                                                 verticalAlignment = Alignment.CenterVertically,
                                                 horizontalArrangement = Arrangement.spacedBy(2.dp),
@@ -1186,10 +1277,18 @@ fun CampfireScreen(
                                                     .clip(RoundedCornerShape(ChronicleBadgeCornerRadius))
                                                     .clickable(
                                                         role = Role.Button,
-                                                        onClickLabel = "Open Sketchbook",
+                                                        onClickLabel = if (canOpenRememberedDetail) {
+                                                            "Open remembered moment"
+                                                        } else {
+                                                            "Open Sketchbook"
+                                                        },
                                                         onClick = {
-                                                            unseenKeepsakesAtSheetOpen = unseenKeepsakeIds
-                                                            sketchbookOpen = true
+                                                            if (canOpenRememberedDetail) {
+                                                                openRememberedDetail()
+                                                            } else {
+                                                                unseenKeepsakesAtSheetOpen = unseenKeepsakeIds
+                                                                sketchbookOpen = true
+                                                            }
                                                         }
                                                     )
                                                     .heightIn(min = 36.dp)
@@ -1197,16 +1296,24 @@ fun CampfireScreen(
                                                     .testTag("campfire_quiet_open_sketchbook")
                                             ) {
                                                 Text(
-                                                    text = "Sketchbook",
+                                                    text = if (canOpenRememberedDetail) "Memory" else "Sketchbook",
                                                     style = MaterialTheme.typography.labelMedium,
                                                     fontWeight = FontWeight.Medium,
-                                                    color = MaterialTheme.maruColors.mutedText,
+                                                    color = if (canOpenRememberedDetail) {
+                                                        MaterialTheme.colorScheme.primary
+                                                    } else {
+                                                        MaterialTheme.maruColors.mutedText
+                                                    },
                                                     maxLines = 1
                                                 )
                                                 Icon(
                                                     imageVector = Icons.Filled.ChevronRight,
                                                     contentDescription = null,
-                                                    tint = MaterialTheme.maruColors.mutedText,
+                                                    tint = if (canOpenRememberedDetail) {
+                                                        MaterialTheme.colorScheme.primary
+                                                    } else {
+                                                        MaterialTheme.maruColors.mutedText
+                                                    },
                                                     modifier = Modifier.size(15.dp)
                                                 )
                                             }
@@ -1788,7 +1895,12 @@ fun CampfireScreen(
                             isFromFullIndex = uiState.isAhUpgradeScanFromFullIndex,
                             scorer = activeScorer,
                             currentHit = activeSaved?.reportedStats?.hitPct,
+                            marketItems = uiState.marketItems,
+                            marketHistoriesByItemId = uiState.marketHistoriesByItemId,
+                            scanObservedMs = scanObservedMs,
+                            nowMs = currentNowMs,
                             onTapItem = { offer ->
+                                val cachedHistory = uiState.marketHistoriesByItemId[offer.item.itemId]
                                 val sheet = buildUpgradeOfferSheetData(
                                     offer = offer,
                                     character = activeHero,
@@ -1799,11 +1911,14 @@ fun CampfireScreen(
                                     isOfflineOrCached = isMarketCachedOrStale,
                                     scorer = activeScorer,
                                     currentHit = activeSaved?.reportedStats?.hitPct,
+                                    priceHistory = cachedHistory,
+                                    showPriceHistory = cachedHistory != null,
                                     nowMs = currentNowMs
                                 )
                                 activeItemSheet = sheet to false
                             },
                             onTapCompare = { offer ->
+                                val cachedHistory = uiState.marketHistoriesByItemId[offer.item.itemId]
                                 val sheet = buildUpgradeOfferSheetData(
                                     offer = offer,
                                     character = activeHero,
@@ -1814,6 +1929,8 @@ fun CampfireScreen(
                                     isOfflineOrCached = isMarketCachedOrStale,
                                     scorer = activeScorer,
                                     currentHit = activeSaved?.reportedStats?.hitPct,
+                                    priceHistory = cachedHistory,
+                                    showPriceHistory = cachedHistory != null,
                                     nowMs = currentNowMs
                                 )
                                 activeItemSheet = sheet to true
@@ -2383,6 +2500,10 @@ private fun CampfireFindOpportunityCard(
     isFromFullIndex: Boolean,
     scorer: GearScore? = null,
     currentHit: Double? = null,
+    marketItems: Map<Int, MarketItemSnapshot> = emptyMap(),
+    marketHistoriesByItemId: Map<Int, com.example.domain.ItemPriceHistoryRecord> = emptyMap(),
+    scanObservedMs: Long? = null,
+    nowMs: Long = System.currentTimeMillis(),
     onTapItem: (UpgradeCandidateResult) -> Unit,
     onTapCompare: (UpgradeCandidateResult) -> Unit,
     onFindAnother: () -> Unit,
@@ -2458,6 +2579,27 @@ private fun CampfireFindOpportunityCard(
                         val offerPctBadge = GearScore.formatGainPercentBadge(
                             resolveUpgradeGainPercent(offer, hero, scorer, currentHit)
                         )
+                        val marketComparison = remember(
+                            offer,
+                            hero.region,
+                            hero.ruleset,
+                            hero.faction,
+                            marketItems[offer.item.itemId],
+                            marketHistoriesByItemId[offer.item.itemId],
+                            scanObservedMs,
+                            nowMs
+                        ) {
+                            com.example.domain.GearMarketComparison.evaluateForOffer(
+                                offer = offer,
+                                region = hero.region,
+                                ruleset = hero.ruleset,
+                                faction = hero.faction,
+                                marketItem = marketItems[offer.item.itemId],
+                                history = marketHistoriesByItemId[offer.item.itemId],
+                                currentObservedAtMs = scanObservedMs,
+                                nowMs = nowMs
+                            )
+                        }
                         HearthItemSummaryRow(
                             name = ItemDisplayResolver.displayOfferName(offer),
                             slot = offer.item.slot,
@@ -2468,6 +2610,12 @@ private fun CampfireFindOpportunityCard(
                             quoteAgeLabel = quoteAgeLabel,
                             pointsDeltaLabel = offerPctBadge
                         )
+                        if (marketComparison?.compactCardLabel != null) {
+                            com.example.ui.components.GearMarketComparisonIndicator(
+                                comparison = marketComparison,
+                                modifier = Modifier.testTag("campfire_find_price_comparison_${offer.item.itemId}")
+                            )
+                        }
                         FlowRow(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,

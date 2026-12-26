@@ -2,6 +2,7 @@ package com.example.data
 
 import com.example.domain.ForeverCharacter
 import com.example.domain.GearSlot
+import com.example.domain.MarketItemSnapshot
 import com.example.domain.WowClass
 import com.example.domain.formatGoldCompact
 import org.json.JSONArray
@@ -9,7 +10,8 @@ import org.json.JSONObject
 
 enum class MaruGreetingTrigger {
     QUIET_AMBIENT,
-    QUIET_SYNC_ARMORY
+    QUIET_SYNC_ARMORY,
+    QUIET_MEMORY
 }
 
 /**
@@ -91,7 +93,14 @@ data class MaruGreetingContext(
     val syndicatorMoneyCopper: Long? = null,
     val hasSyncedTrainerSpells: Boolean = false,
     val memory: MaruGreetingMemory = MaruGreetingMemory(),
-    val visitSeed: String = ""
+    val visitSeed: String = "",
+    val sketchbookMemories: List<SketchbookMemoryRecord> = emptyList(),
+    val hearthKeepsakes: List<HearthKeepsakeRecord> = emptyList(),
+    val baseline: CharacterHearthBaseline? = null,
+    val nowMs: Long = 0L,
+    val previousVisitEpochMs: Long? = null,
+    val marketItems: Map<Int, MarketItemSnapshot> = emptyMap(),
+    val hasSyncError: Boolean = false
 ) {
     val isVerifiedUnchangedArmory: Boolean
         get() = armoryOutcome == SyncSourceOutcome.SUCCEEDED_UNCHANGED && hasExistingBaseline
@@ -118,8 +127,13 @@ data class MaruGreetingSelection(
     val ideaGroup: String?,
     val text: String?,
     val isSilence: Boolean,
-    val suggestEarPeek: Boolean = false
-)
+    val suggestEarPeek: Boolean = false,
+    val linkedMemoryId: String? = null,
+    val linkedKeepsakeId: String? = null
+) {
+    val hasInteractiveDetail: Boolean
+        get() = !isSilence && (!linkedMemoryId.isNullOrBlank() || !linkedKeepsakeId.isNullOrBlank())
+}
 
 fun hasVerifiedEquippedWand(hero: ForeverCharacter?): Boolean {
     if (hero == null) return false
@@ -403,6 +417,21 @@ object MaruGreetingSelector {
 
     private const val AMBIENT_IDEA_COOLDOWN_WINDOW = 6
     private const val SYNC_EXHAUSTION_IDEA_WINDOW = 2
+
+    /**
+     * Selects a quiet Campfire reaction for an ordinary visit with no higher-priority arrival,
+     * guild celebration, or sync error:
+     * 1. Respects the natural silent/ear-lift nap cadence.
+     * 2. Occasionally reminisces about a verified past adventure via [MaruRemembersEngine]
+     *    (never back-to-back, never on failed syncs, never from baseline sightings).
+     * 3. Otherwise chooses a quiet ambient remark via [selectQuietAmbient].
+     */
+    fun selectQuietVisit(ctx: MaruGreetingContext): MaruGreetingSelection {
+        if (ctx.memory.quietVisitsSinceSilence >= MaruGreetingMemory.AMBIENT_VISITS_BEFORE_SILENCE) {
+            return selectQuietAmbient(ctx)
+        }
+        return MaruRemembersEngine.selectQuietMemoryIfEligible(ctx) ?: selectQuietAmbient(ctx)
+    }
 
     /**
      * Selects a quiet ambient greeting (or intentional quiet ear-lift/sleep silence)

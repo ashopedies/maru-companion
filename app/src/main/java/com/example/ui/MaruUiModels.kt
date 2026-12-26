@@ -124,6 +124,7 @@ data class MaruUiState(
     val quickPriceSheetOpen: Boolean = false,
     val inspectingMarketItemId: Int? = null,
     val inspectedItemHistory: ItemPriceHistoryRecord? = null,
+    val marketHistoriesByItemId: Map<Int, ItemPriceHistoryRecord> = emptyMap(),
     val marketHistoryRevision: Long = 0L,
     val marketRadarSummary: MarketAlertSummary = MarketAlertSummary(),
     val marketRadarPrefs: MarketRadarPreferences = MarketRadarPreferences(),

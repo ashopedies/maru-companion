@@ -146,7 +146,8 @@ data class ItemMarketQuoteFacts(
     val historyCoverage: com.example.domain.PriceHistoryCoverage = com.example.domain.PriceHistoryCoverage.UNKNOWN,
     val bidCopper: Long? = null,
     val hasObservedBuyout: Boolean = minBuyoutCopper != null && minBuyoutCopper > 0L,
-    val hasActiveDealOrSpike: Boolean = false
+    val hasActiveDealOrSpike: Boolean = false,
+    val marketComparison: com.example.domain.GearMarketPriceComparison? = null
 )
 
 data class ItemRecipeContext(
@@ -198,7 +199,8 @@ data class ItemSwapComparison(
     val weightedContributions: List<Pair<String, Double>> = emptyList(),
     val mainReason: String? = null,
     val scoringAssumptions: String? = null,
-    val sketchMemoryHeader: SketchbookGearMemoryHeader? = null
+    val sketchMemoryHeader: SketchbookGearMemoryHeader? = null,
+    val marketComparison: com.example.domain.GearMarketPriceComparison? = null
 )
 
 @Immutable
@@ -752,6 +754,7 @@ fun MaruItemDetailSheetContent(
             SwapComparisonSheetBody(
                 comparison = data.swapComparison,
                 slotHistory = data.slotHistory,
+                referenceNowMs = data.referenceNowMs,
                 onBackToItem = { onToggleCompare(false) },
                 onClose = onClose
             )
@@ -1317,6 +1320,13 @@ private fun MarketQuoteAndHistoryCard(
                 modifier = Modifier.testTag("item_sheet_vendor_price")
             )
         }
+        quote.marketComparison?.let { comparison ->
+            GearMarketComparisonBreakdown(
+                comparison = comparison,
+                referenceNowMs = referenceNowMs,
+                modifier = Modifier.testTag("item_sheet_market_comparison")
+            )
+        }
         if (showPriceHistory) {
             HorizontalDivider(color = MaterialTheme.maruColors.cardBorder.copy(alpha = 0.6f))
             ItemPriceHistorySection(
@@ -1328,6 +1338,126 @@ private fun MarketQuoteAndHistoryCard(
                 coverage = quote.historyCoverage,
                 hasActiveDealOrSpike = quote.hasActiveDealOrSpike
             )
+        }
+    }
+}
+
+/**
+ * Restrained single-line historical market comparison indicator for compact gear cards.
+ * Uses muted green (below median), muted amber (above median), and neutral styling (sparse),
+ * always pairing color with clear directional text cues (never color alone).
+ */
+@Composable
+fun GearMarketComparisonIndicator(
+    comparison: com.example.domain.GearMarketPriceComparison,
+    modifier: Modifier = Modifier
+) {
+    val label = comparison.compactCardLabel ?: return
+    val (prefix, tint) = when (comparison.verdict) {
+        com.example.domain.GearPriceComparisonVerdict.BELOW_MEDIAN ->
+            "↓ " to MaterialTheme.maruColors.dealGreen.copy(alpha = 0.90f)
+        com.example.domain.GearPriceComparisonVerdict.ABOVE_MEDIAN ->
+            "↑ " to MaterialTheme.maruColors.volatilityAmber.copy(alpha = 0.90f)
+        com.example.domain.GearPriceComparisonVerdict.NEAR_MEDIAN,
+        com.example.domain.GearPriceComparisonVerdict.SPARSE_HISTORY ->
+            "" to MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    Text(
+        text = "$prefix$label",
+        style = MaterialTheme.typography.labelMedium.copy(fontFamily = maruTabularFontFamily()),
+        fontWeight = if (comparison.verdict == com.example.domain.GearPriceComparisonVerdict.BELOW_MEDIAN ||
+            comparison.verdict == com.example.domain.GearPriceComparisonVerdict.ABOVE_MEDIAN
+        ) {
+            FontWeight.SemiBold
+        } else {
+            FontWeight.Normal
+        },
+        color = tint,
+        maxLines = 2,
+        overflow = TextOverflow.Ellipsis,
+        modifier = modifier
+    )
+}
+
+/**
+ * Expanded historical market comparison breakdown shown inside item details and swap sheets.
+ * Explains current price, historical median/reference, percentage difference, observation count,
+ * covered observation period, and last historical observation time.
+ */
+@Composable
+internal fun GearMarketComparisonBreakdown(
+    comparison: com.example.domain.GearMarketPriceComparison,
+    referenceNowMs: Long,
+    modifier: Modifier = Modifier
+) {
+    val (prefix, headlineTint, borderTint) = when (comparison.verdict) {
+        com.example.domain.GearPriceComparisonVerdict.BELOW_MEDIAN -> Triple(
+            "↓ ",
+            MaterialTheme.maruColors.dealGreen,
+            MaterialTheme.maruColors.dealGreen.copy(alpha = 0.36f)
+        )
+        com.example.domain.GearPriceComparisonVerdict.ABOVE_MEDIAN -> Triple(
+            "↑ ",
+            MaterialTheme.maruColors.volatilityAmber,
+            MaterialTheme.maruColors.volatilityAmber.copy(alpha = 0.36f)
+        )
+        com.example.domain.GearPriceComparisonVerdict.NEAR_MEDIAN,
+        com.example.domain.GearPriceComparisonVerdict.SPARSE_HISTORY -> Triple(
+            "",
+            MaterialTheme.colorScheme.onSurface,
+            MaterialTheme.maruColors.cardBorder
+        )
+    }
+    val currentStr = com.example.domain.formatExactCurrency(comparison.currentPriceCopper)
+    val baselineStr = com.example.domain.formatExactCurrency(comparison.baselineCopper)
+    val lastObsText = if (comparison.lastHistoricalObservedAtMs > 0L && referenceNowMs > 0L) {
+        "Last prior observation ${formatRelativeAge(comparison.lastHistoricalObservedAtMs, referenceNowMs)}"
+    } else {
+        null
+    }
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.65f),
+        border = BorderStroke(0.85.dp, borderTint),
+        modifier = modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
+            Text(
+                text = "$prefix${comparison.expandedHeadline}",
+                style = MaterialTheme.typography.labelLarge.copy(fontFamily = maruTabularFontFamily()),
+                fontWeight = FontWeight.SemiBold,
+                color = headlineTint,
+                modifier = Modifier.testTag("item_sheet_market_comparison_headline")
+            )
+            val priceLine = buildString {
+                append("Current $currentStr · ${comparison.baselineLabel} $baselineStr")
+                if (comparison.verdict != com.example.domain.GearPriceComparisonVerdict.SPARSE_HISTORY) {
+                    append(" (${comparison.formattedPercentDifference()})")
+                }
+            }
+            Text(
+                text = priceLine,
+                style = MaterialTheme.typography.bodySmall.copy(fontFamily = maruTabularFontFamily()),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.testTag("item_sheet_market_comparison_prices")
+            )
+            Text(
+                text = comparison.observationsSummary(),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.maruColors.mutedText,
+                modifier = Modifier.testTag("item_sheet_market_comparison_samples")
+            )
+            if (!lastObsText.isNullOrBlank()) {
+                Text(
+                    text = lastObsText,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.maruColors.mutedText,
+                    modifier = Modifier.testTag("item_sheet_market_comparison_last_obs")
+                )
+            }
         }
     }
 }
@@ -1790,6 +1920,7 @@ private fun FarmContextCard(context: ItemFarmContext) {
 private fun SwapComparisonSheetBody(
     comparison: ItemSwapComparison,
     slotHistory: GearSlotHistorySectionData? = null,
+    referenceNowMs: Long = System.currentTimeMillis(),
     onBackToItem: () -> Unit,
     onClose: () -> Unit
 ) {
@@ -1914,6 +2045,13 @@ private fun SwapComparisonSheetBody(
                         text = quoteLine,
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                comparison.marketComparison?.let { marketCmp ->
+                    GearMarketComparisonBreakdown(
+                        comparison = marketCmp,
+                        referenceNowMs = referenceNowMs,
+                        modifier = Modifier.testTag("compare_market_comparison")
                     )
                 }
             }
@@ -2166,7 +2304,8 @@ internal fun buildUpgradeOfferSheetData(
     currentHit: Double? = null,
     priceHistory: ItemPriceHistoryRecord? = null,
     showPriceHistory: Boolean = priceHistory != null,
-    nowMs: Long = System.currentTimeMillis()
+    nowMs: Long = System.currentTimeMillis(),
+    marketComparison: com.example.domain.GearMarketPriceComparison? = null
 ): MaruItemSheetData {
     val item = offer.item
     val isAhOffer = item.acquireType == com.example.domain.ItemAcquireType.AH_BOE ||
@@ -2244,6 +2383,20 @@ internal fun buildUpgradeOfferSheetData(
         notes.firstOrNull()
     }
     val includeMarketQuote = isAhOffer || offer.ahPriceCopper != null || marketItem?.hasObservedQuote == true
+    val resolvedMarketComparison = marketComparison ?: if (includeMarketQuote && character != null && priceHistory != null) {
+        com.example.domain.GearMarketComparison.evaluateForOffer(
+            offer = offer,
+            region = character.region,
+            ruleset = character.ruleset,
+            faction = character.faction,
+            marketItem = marketItem,
+            history = priceHistory,
+            currentObservedAtMs = quoteTs,
+            nowMs = nowMs
+        )
+    } else {
+        null
+    }
 
     return MaruItemSheetData(
         baseItem = base,
@@ -2263,7 +2416,8 @@ internal fun buildUpgradeOfferSheetData(
                 isOfflineOrCached = isOfflineOrCached || marketItem?.isStale == true,
                 sourceLabel = marketItem?.sourceLabel?.takeIf { it.isNotBlank() } ?: "AHledger",
                 marketAvg7dCopper = marketItem?.marketAvg7dCopper,
-                hasActiveDealOrSpike = hasActiveDealOrSpike(marketItem)
+                hasActiveDealOrSpike = hasActiveDealOrSpike(marketItem),
+                marketComparison = resolvedMarketComparison
             )
         } else null,
         swapComparison = ItemSwapComparison(
@@ -2290,7 +2444,8 @@ internal fun buildUpgradeOfferSheetData(
             rawStatDeltas = rawStatDeltas,
             weightedContributions = liveExplanation?.statBreakdown.orEmpty(),
             mainReason = mainReason,
-            scoringAssumptions = assumptions
+            scoringAssumptions = assumptions,
+            marketComparison = resolvedMarketComparison
         ),
         priceHistory = priceHistory,
         referenceNowMs = nowMs,
