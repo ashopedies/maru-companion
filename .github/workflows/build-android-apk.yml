@@ -270,6 +270,7 @@ jobs:
 
     steps:
       - name: Checkout repository
+        id: checkout
         uses: actions/checkout@v4
 
       - name: Set up JDK 21
@@ -285,9 +286,37 @@ jobs:
           cache-read-only: ${{ github.event_name == 'pull_request' }}
 
       - name: Run unit tests
+        id: run_unit_tests
         run: |
           chmod +x ./gradlew
-          ./gradlew :app:testDebugUnitTest --parallel --no-daemon --stacktrace
+          mkdir -p "${RUNNER_TEMP:-/tmp}/maru-ci"
+          LOG_FILE="${RUNNER_TEMP:-/tmp}/maru-ci/unit-tests.log"
+          set +e
+          ./gradlew :app:testDebugUnitTest --parallel --no-daemon --stacktrace 2>&1 | tee "${LOG_FILE}"
+          GRADLE_EXIT=${PIPESTATUS[0]}
+          set -e
+          printf 'GRADLE_LOG_FILE=%s\n' "${LOG_FILE}" >> "${GITHUB_ENV}"
+          printf 'GRADLE_EXIT=%s\n' "${GRADLE_EXIT}" >> "${GITHUB_ENV}"
+          exit "${GRADLE_EXIT}"
+
+      - name: Report unit test results
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+        env:
+          TESTED_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          python3 tools/report_unit_test_results.py \
+            --xml-dir app/build/test-results/testDebugUnitTest \
+            --log-file "${GRADLE_LOG_FILE:-}" \
+            --exit-code "${GRADLE_EXIT:-}" \
+            --step-outcome "${{ steps.run_unit_tests.outcome }}" \
+            --repo "${{ github.repository }}" \
+            --commit-sha "${TESTED_SHA}" \
+            --server-url "${{ github.server_url }}" \
+            --run-id "${{ github.run_id }}" \
+            --run-number "${{ github.run_number }}" \
+            --run-attempt "${{ github.run_attempt }}" \
+            --ref-name "${{ github.ref_name }}" \
+            --summary-file "${GITHUB_STEP_SUMMARY:-}"
 
   debug-apk-check:
     name: Debug APK Check
