@@ -16,7 +16,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.FolderOpen
-import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.SyncProblem
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -35,6 +34,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.LinkedLuaFile
+import com.example.domain.DataFreshnessPolicy
+import com.example.domain.DataFreshnessTier
+import com.example.domain.FreshnessSource
 import com.example.domain.formatRelativeAge
 import com.example.ui.theme.maruColors
 import com.example.ui.theme.maruTabularFontFamily
@@ -55,7 +57,8 @@ fun LinkedLuaFilesCard(
     modifier: Modifier = Modifier,
     nowMs: Long = System.currentTimeMillis(),
     testTagPrefix: String = "linked_lua",
-    relinkHints: List<com.example.data.LinkedLuaRelinkHint> = emptyList()
+    relinkHints: List<com.example.data.LinkedLuaRelinkHint> = emptyList(),
+    sourceModifiedMsByUri: Map<String, Long> = emptyMap()
 ) {
     Surface(
         shape = RoundedCornerShape(14.dp),
@@ -116,35 +119,42 @@ fun LinkedLuaFilesCard(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-                Button(
-                    onClick = onSyncAllNow,
+                val anyFileModified = linkedFiles.any { file ->
+                    val currentMod = sourceModifiedMsByUri[file.uriString]
+                    val syncedMod = file.lastSyncedSourceModifiedMs
+                    currentMod != null && syncedMod != null && currentMod > syncedMod
+                }
+                val anyFileFailed = linkedFiles.any { !it.lastError.isNullOrBlank() }
+                val oldestSyncedMs = linkedFiles.mapNotNull { it.lastSyncedAtMs }.minOrNull()
+                val anyUnsynced = linkedFiles.any { it.lastSyncedAtMs == null }
+                val luaEval = DataFreshnessPolicy.evaluate(
+                    source = FreshnessSource.LINKED_SAVED_VARIABLES,
+                    nowMs = nowMs,
+                    lastSyncedAtMs = if (anyUnsynced && !anyFileFailed) null else oldestSyncedMs,
+                    dataObservedAtMs = if (anyUnsynced && !anyFileFailed) null else oldestSyncedMs,
+                    isScanning = isSyncing,
+                    lastAttemptFailed = anyFileFailed,
+                    isSourceFileModified = anyFileModified,
+                    scanNoun = "sync"
+                )
+                val syncAllLabel = when {
+                    isSyncing -> "Syncing…"
+                    anyFileFailed -> "Retry sync"
+                    anyFileModified -> "Updated · Sync all"
+                    luaEval.tier == DataFreshnessTier.FRESH -> "✓ Synced ${luaEval.relativeAgeLabel}"
+                    luaEval.tier == DataFreshnessTier.NEVER_SCANNED -> "Sync all now"
+                    else -> "Sync all · ${luaEval.relativeAgeLabel ?: "now"}"
+                }
+                MaruFreshnessScanButton(
+                    evaluation = luaEval,
+                    labelOverride = syncAllLabel,
+                    showSecondaryInline = false,
                     enabled = linkedFiles.isNotEmpty() && !isSyncing,
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                    onClick = onSyncAllNow,
                     modifier = Modifier
                         .weight(1f)
-                        .heightIn(min = 48.dp)
                         .testTag("${testTagPrefix}_sync_all_button")
-                ) {
-                    if (isSyncing) {
-                        CircularProgressIndicator(
-                            strokeWidth = 2.dp,
-                            color = MaterialTheme.colorScheme.onPrimary,
-                            modifier = Modifier.size(16.dp)
-                        )
-                    } else {
-                        Icon(
-                            imageVector = Icons.Rounded.Sync,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp)
-                        )
-                    }
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = if (isSyncing) "Syncing…" else "Sync all now",
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
+                )
             }
 
             if (!lastSyncSummary.isNullOrBlank()) {
@@ -175,9 +185,19 @@ fun LinkedLuaFilesCard(
                         } else {
                             file.displayName
                         }
+                        val fileCurrentMod = sourceModifiedMsByUri[file.uriString]
+                        val fileModifiedSinceSync = fileCurrentMod != null &&
+                            file.lastSyncedSourceModifiedMs != null &&
+                            fileCurrentMod > file.lastSyncedSourceModifiedMs
                         val statusLine = when {
                             isSyncing -> "Syncing…"
                             hasError -> file.lastError!!
+                            fileModifiedSinceSync -> {
+                                val syncedPart = file.lastSyncedAtMs?.let {
+                                    "Last synced ${formatRelativeAge(it, nowMs)}"
+                                } ?: "Never synced"
+                                "File updated on disk · $syncedPart"
+                            }
                             file.lastSyncedAtMs != null -> {
                                 val syncedPart = "Synced ${formatRelativeAge(file.lastSyncedAtMs, nowMs)}"
                                 val note = file.syncNote?.trim()?.takeIf { it.isNotEmpty() }

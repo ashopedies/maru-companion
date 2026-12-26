@@ -66,6 +66,8 @@ import com.example.R
 import com.example.domain.DropRateBasis
 import com.example.domain.FarmGoldOpportunity
 import com.example.domain.ForeverCatalog
+import com.example.domain.DataFreshnessPolicy
+import com.example.domain.FreshnessSource
 import com.example.domain.ItemRarity
 import com.example.domain.MakeGoldEngine
 import com.example.domain.MakeGoldFilterState
@@ -87,6 +89,8 @@ import com.example.ui.components.CompactListingMeta
 import com.example.ui.components.DealScoreBadge
 import com.example.ui.components.MarketRadarCard
 import com.example.ui.components.MaruCard
+import com.example.ui.components.MaruFreshnessScanButton
+import com.example.ui.components.rememberFreshnessClockMs
 import com.example.ui.components.PriceHistoryMicroIcon
 import com.example.ui.components.RecipeStatusIcon
 import com.example.ui.components.MaruGuideBanner
@@ -311,17 +315,40 @@ fun AuctionsScreen(
                                 ) {
                                     Text(if (showDiagnosticsDetails) "Hide details" else "Details")
                                 }
-                                IconButton(
+                                val marketClockNowMs = rememberFreshnessClockMs()
+                                val ahScopeKey = DataFreshnessPolicy.ahMarketScopeKey(
+                                    uiState.region,
+                                    uiState.ruleset,
+                                    uiState.faction
+                                )
+                                val persistedAh = uiState.sourceFreshness[ahScopeKey]
+                                val observedMs = maxOf(
+                                    uiState.marketLastSyncedMs,
+                                    persistedAh?.dataObservedAtMs ?: 0L
+                                ).takeIf { it > 0L }
+                                val syncedMs = maxOf(
+                                    uiState.marketLastCheckedAtMs,
+                                    persistedAh?.lastSyncedAtMs ?: 0L,
+                                    observedMs ?: 0L
+                                ).takeIf { it > 0L }
+                                val lastFailed = diagnostics.outcome != MarketRefreshOutcome.VERIFIED_QUOTES &&
+                                    diagnostics.attemptedAtEpochMs >= (syncedMs ?: 0L)
+                                val ahEval = DataFreshnessPolicy.evaluate(
+                                    source = FreshnessSource.AH_MARKET,
+                                    nowMs = marketClockNowMs,
+                                    lastSyncedAtMs = syncedMs,
+                                    dataObservedAtMs = observedMs,
+                                    isScanning = uiState.isRefreshingMarket,
+                                    lastAttemptFailed = lastFailed
+                                )
+                                MaruFreshnessScanButton(
+                                    evaluation = ahEval,
+                                    compact = true,
+                                    showSecondaryInline = ahEval.isFailed || ahEval.detailHint != null,
+                                    reducedMotion = reducedMotion,
                                     onClick = onRefreshMarket,
-                                    enabled = !uiState.isRefreshingMarket,
                                     modifier = Modifier.testTag("refresh_market_button")
-                                ) {
-                                    if (uiState.isRefreshingMarket) {
-                                        CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
-                                    } else {
-                                        Icon(Icons.Filled.Refresh, contentDescription = "Refresh AH prices")
-                                    }
-                                }
+                                )
                             }
 
                             if (showDiagnosticsDetails) {
@@ -375,17 +402,38 @@ fun AuctionsScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.End
                     ) {
-                        IconButton(
+                        val marketClockNowMs = rememberFreshnessClockMs()
+                        val ahScopeKey = DataFreshnessPolicy.ahMarketScopeKey(
+                            uiState.region,
+                            uiState.ruleset,
+                            uiState.faction
+                        )
+                        val persistedAh = uiState.sourceFreshness[ahScopeKey]
+                        val observedMs = maxOf(
+                            uiState.marketLastSyncedMs,
+                            persistedAh?.dataObservedAtMs ?: 0L
+                        ).takeIf { it > 0L }
+                        val syncedMs = maxOf(
+                            uiState.marketLastCheckedAtMs,
+                            persistedAh?.lastSyncedAtMs ?: 0L,
+                            observedMs ?: 0L
+                        ).takeIf { it > 0L }
+                        val ahEval = DataFreshnessPolicy.evaluate(
+                            source = FreshnessSource.AH_MARKET,
+                            nowMs = marketClockNowMs,
+                            lastSyncedAtMs = syncedMs,
+                            dataObservedAtMs = observedMs,
+                            isScanning = uiState.isRefreshingMarket,
+                            lastAttemptFailed = false
+                        )
+                        MaruFreshnessScanButton(
+                            evaluation = ahEval,
+                            compact = true,
+                            showSecondaryInline = ahEval.isFailed || ahEval.detailHint != null,
+                            reducedMotion = reducedMotion,
                             onClick = onRefreshMarket,
-                            enabled = !uiState.isRefreshingMarket,
                             modifier = Modifier.testTag("refresh_market_button")
-                        ) {
-                            if (uiState.isRefreshingMarket) {
-                                CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
-                            } else {
-                                Icon(Icons.Filled.Refresh, contentDescription = "Refresh AH prices")
-                            }
-                        }
+                        )
                     }
                 }
             }

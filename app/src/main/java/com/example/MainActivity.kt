@@ -192,10 +192,13 @@ private fun MaruRootApp() {
                     armoryLinkClient = ForeverArmoryLinkClient(),
                     cloudBackupManager = backupManager,
                     initialSignedInUid = existingUid,
+                    autoFetchOnInit = false,
                     upgradeScanner = com.example.data.AuctionUpgradeScan(appContext, sharedAhLedger),
                     marketHistoryStore = com.example.data.local.RoomMarketHistoryStore(localDb.maruLocalDao()),
                     savedVariablesReader = com.example.data.ContentResolverSavedVariablesReader(appContext),
-                    enableAutoItemIconLookup = true
+                    enableAutoItemIconLookup = true,
+                    computationContext = kotlinx.coroutines.Dispatchers.Default,
+                    ioContext = kotlinx.coroutines.Dispatchers.IO
                 )
             }
         }
@@ -459,24 +462,39 @@ internal fun MaruCompanionShell(viewModel: MaruViewModel) {
         matchClassLook = uiState.appearance.matchMaruClassLook
     )
 
-    LaunchedEffect(context) {
-        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-            WowItemIconCatalog.ensureLoaded(context.assets)
+    // Lightweight metadata-only check for linked SavedVariables last-modified timestamps when
+    // opening Settings or Gold (never reads or parses file contents automatically).
+    LaunchedEffect(uiState.settingsSheetOpen, uiState.selectedTab, uiState.linkedLuaFiles.size) {
+        if ((uiState.settingsSheetOpen || uiState.selectedTab == MaruTab.MAKE_GOLD) &&
+            uiState.linkedLuaFiles.isNotEmpty()
+        ) {
+            viewModel.probeLinkedLuaModifiedTimestamps()
         }
     }
+
     val itemIconCatalogVersion by WowItemIconCatalog.catalogVersionFlow.collectAsStateWithLifecycle()
-    val verifiedItemIcons = remember(
-        itemIconCatalogVersion,
-        uiState.wowheadReagentLookups,
-        uiState.characters,
-        uiState.marketItems
-    ) {
-        buildVerifiedItemIconRegistry(
+    val verifiedItemIcons by androidx.compose.runtime.produceState(
+        initialValue = buildVerifiedItemIconRegistry(
             wowheadLookups = uiState.wowheadReagentLookups,
             equippedItems = uiState.characters.flatMap { it.equippedItems },
             catalogIconsByItemId = WowItemIconCatalog.iconsByItemId(),
-            marketItems = uiState.marketItems
+            marketItems = emptyMap()
+        ),
+        keys = arrayOf(
+            itemIconCatalogVersion,
+            uiState.wowheadReagentLookups,
+            uiState.characters,
+            uiState.marketItems
         )
+    ) {
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+            buildVerifiedItemIconRegistry(
+                wowheadLookups = uiState.wowheadReagentLookups,
+                equippedItems = uiState.characters.flatMap { it.equippedItems },
+                catalogIconsByItemId = WowItemIconCatalog.iconsByItemId(),
+                marketItems = uiState.marketItems
+            )
+        }
     }
 
     MaruTheme(
@@ -985,6 +1003,7 @@ internal fun MaruCompanionShell(viewModel: MaruViewModel) {
                     guildSearchHasRun = uiState.guildSearchHasRun,
                     syncingGuildKey = uiState.syncingGuildKey,
                     linkedLuaFiles = uiState.linkedLuaFiles,
+                    linkedLuaSourceModifiedMsByUri = uiState.linkedLuaSourceModifiedMsByUri,
                     unresolvedLuaRelinkHints = uiState.unresolvedLuaRelinkHints,
                     isSyncingLinkedLuaFiles = uiState.isSyncingLinkedLuaFiles,
                     linkedLuaSyncSummary = uiState.linkedLuaSyncSummary,

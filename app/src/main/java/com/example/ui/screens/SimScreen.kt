@@ -78,6 +78,8 @@ import com.example.data.gearScoreFor
 import com.example.data.isVerifiedAhGearOffer
 import com.example.data.matchingScoreProfile
 import com.example.domain.ArmorType
+import com.example.domain.DataFreshnessPolicy
+import com.example.domain.DataFreshnessTier
 import com.example.domain.CharacterPlayIntent
 import com.example.domain.CharacterStats
 import com.example.domain.ClassEquipmentRules
@@ -113,8 +115,10 @@ import com.example.ui.components.HearthItemSummaryRow
 import com.example.ui.components.HearthMetaPill
 import com.example.ui.components.HearthScanProgressArc
 import com.example.ui.components.MaruCard
+import com.example.ui.components.MaruFreshnessScanButton
 import com.example.ui.components.MaruGuideBanner
 import com.example.ui.components.MaruItemDetailSheet
+import com.example.ui.components.rememberFreshnessClockMs
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.SpecMicroIcon
 import com.example.ui.components.buildUpgradeOfferSheetData
@@ -251,6 +255,16 @@ fun SimScreen(
     ) {
         mutableIntStateOf(0)
     }
+    var recalcRequest by remember(
+        activeChar,
+        effectiveConfig,
+        uiState.savedArmoryProfile,
+        uiState.activePlayIntent,
+        uiState.poisePackage,
+        uiState.activePoiseSelection
+    ) {
+        mutableIntStateOf(0)
+    }
     var localLoading by remember(
         activeChar,
         effectiveConfig,
@@ -272,6 +286,7 @@ fun SimScreen(
         mutableStateOf<String?>(null)
     }
 
+    // Manual-only Gear AH scan & local recalculation: never runs unsolicited on tab open or character switch.
     LaunchedEffect(
         activeChar,
         effectiveConfig,
@@ -279,10 +294,13 @@ fun SimScreen(
         uiState.activePlayIntent,
         uiState.poisePackage,
         uiState.activePoiseSelection,
-        request
+        request,
+        recalcRequest
     ) {
+        if (request == 0 && recalcRequest == 0) return@LaunchedEffect
+        val wantsRefresh = request > 0
         if (onScanAhUpgrades != null) {
-            onScanAhUpgrades(request > 0)
+            onScanAhUpgrades(wantsRefresh)
         } else {
             localLoading = true
             localError = null
@@ -303,7 +321,7 @@ fun SimScreen(
                 localScan = scanner.run(
                     character = activeChar,
                     config = effectiveConfig,
-                    refresh = request > 0,
+                    refresh = wantsRefresh,
                     profile = uiState.savedArmoryProfile,
                     intent = uiState.activePlayIntent,
                     observedItemNames = observedNames,
@@ -749,27 +767,59 @@ fun SimScreen(
                             .weight(1f)
                             .padding(end = 8.dp)
                     )
-                    IconButton(
-                        onClick = { request++ },
-                        enabled = !loading,
-                        modifier = Modifier
-                            .size(36.dp)
-                            .testTag("ah_upgrade_scan_button")
-                    ) {
-                        if (loading) {
-                            HearthScanProgressArc(
-                                reducedMotion = reducedMotion,
-                                size = 18.dp,
-                                modifier = Modifier.testTag("ah_scan_progress_arc")
-                            )
-                        } else {
-                            Icon(
-                                imageVector = Icons.Filled.Refresh,
-                                contentDescription = if (activeAhOffers.isEmpty()) "Find an upgrade" else "Refresh auction house upgrades",
-                                tint = MaterialTheme.colorScheme.primary
+                    val gearClockNowMs = rememberFreshnessClockMs(overrideNowMs = nowMs)
+                    val ahScopeKey = DataFreshnessPolicy.ahMarketScopeKey(
+                        activeChar.region,
+                        activeChar.ruleset,
+                        activeChar.faction
+                    )
+                    val gearScopeKey = DataFreshnessPolicy.gearScanScopeKey(
+                        activeChar.id,
+                        activeChar.region,
+                        activeChar.ruleset,
+                        activeChar.faction
+                    )
+                    val marketFreshness = uiState.sourceFreshness[ahScopeKey]
+                        ?: uiState.marketLastSyncedMs.takeIf { it > 0L }?.let { obs ->
+                            com.example.domain.PersistedSourceFreshness(
+                                scopeKey = ahScopeKey,
+                                sourceId = com.example.domain.FreshnessSource.AH_MARKET.id,
+                                lastSyncedAtMs = uiState.marketLastCheckedAtMs.takeIf { it > 0L } ?: obs,
+                                dataObservedAtMs = obs
                             )
                         }
-                    }
+                    val gearFreshness = uiState.sourceFreshness[gearScopeKey]
+                    val gearEval = DataFreshnessPolicy.evaluateGearRecommendations(
+                        nowMs = gearClockNowMs,
+                        marketFreshness = marketFreshness,
+                        gearFreshness = gearFreshness,
+                        currentScoringProfileKey = uiState.currentGearScoringProfileKey,
+                        inMemoryScanObservedMs = scan?.observed,
+                        hasExactCurrentScanInMemory = uiState.hasExactGearScanForCurrentScoring ||
+                            (onScanAhUpgrades == null && scan != null),
+                        isScanning = loading,
+                        lastAttemptFailed = error != null || scan?.refreshFailed == true
+                    )
+                    MaruFreshnessScanButton(
+                        evaluation = gearEval,
+                        compact = true,
+                        showSecondaryInline = gearEval.isFailed || gearEval.isDerivedScoringOutdated,
+                        reducedMotion = reducedMotion,
+                        onClick = {
+                            val marketObsMs = marketFreshness?.effectiveDataTimestampMs
+                            if (gearEval.isDerivedScoringOutdated &&
+                                gearEval.tier == DataFreshnessTier.REFRESH_USEFUL &&
+                                marketObsMs != null &&
+                                (gearClockNowMs - marketObsMs) < com.example.domain.FreshnessSource.AH_MARKET.freshThresholdMs &&
+                                scanner.hasCachedDatabase()
+                            ) {
+                                recalcRequest++
+                            } else {
+                                request++
+                            }
+                        },
+                        modifier = Modifier.testTag("ah_upgrade_scan_button")
+                    )
                 }
 
                 Surface(

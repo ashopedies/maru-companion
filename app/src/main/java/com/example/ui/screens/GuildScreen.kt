@@ -102,6 +102,8 @@ import com.example.data.GuildProfessionDirectory
 import com.example.data.GuildProfessionGroup
 import com.example.data.GuildRosterMemberSnapshot
 import com.example.data.ResolvedGuildMember
+import com.example.domain.DataFreshnessPolicy
+import com.example.domain.FreshnessSource
 import com.example.domain.WowClass
 import com.example.domain.WowRegion
 import com.example.domain.formatRelativeAge
@@ -401,6 +403,10 @@ fun GuildScreen(
                 marketContextLabel = marketContextLabel,
                 isOffline = isOffline,
                 isSyncingGuild = guild != null && uiState.syncingGuildKey == guild.guildKey,
+                guildSyncError = uiState.guildSyncError,
+                persistedGuildFreshness = guild?.let {
+                    uiState.sourceFreshness[DataFreshnessPolicy.guildScopeKey(it.guildKey)]
+                },
                 nowMs = currentNowMs,
                 followedGuilds = uiState.followedGuilds,
                 showGuildSearch = showGuildSearch,
@@ -1520,6 +1526,8 @@ private fun GuildScreenHeaderCard(
     marketContextLabel: String,
     isOffline: Boolean,
     isSyncingGuild: Boolean,
+    guildSyncError: String? = null,
+    persistedGuildFreshness: com.example.domain.PersistedSourceFreshness? = null,
     nowMs: Long,
     followedGuilds: List<FollowedGuildRecord>,
     showGuildSearch: Boolean,
@@ -1703,6 +1711,24 @@ private fun GuildScreenHeaderCard(
                                 modifier = Modifier.testTag("guild_last_checked")
                             )
                         }
+                        val guildObservedMs = maxOf(
+                            guild.latest?.observedAtEpochMs ?: 0L,
+                            guild.lastCheckedAtEpochMs ?: 0L,
+                            persistedGuildFreshness?.dataObservedAtMs ?: 0L
+                        ).takeIf { it > 0L }
+                        val guildSyncedMs = maxOf(
+                            guild.lastCheckedAtEpochMs ?: 0L,
+                            persistedGuildFreshness?.lastSyncedAtMs ?: 0L,
+                            guildObservedMs ?: 0L
+                        ).takeIf { it > 0L }
+                        val guildFreshness = DataFreshnessPolicy.evaluate(
+                            source = FreshnessSource.GUILD_ROSTER,
+                            nowMs = nowMs,
+                            lastSyncedAtMs = guildSyncedMs,
+                            dataObservedAtMs = guildObservedMs,
+                            isScanning = isSyncingGuild,
+                            lastAttemptFailed = !guildSyncError.isNullOrBlank()
+                        )
                         MaruSyncActionButton(
                             idleLabel = "Sync guild",
                             syncingLabel = "Syncing…",
@@ -1714,6 +1740,8 @@ private fun GuildScreenHeaderCard(
                             buttonSize = MaruSyncButtonSize.COMPACT,
                             showSuccessOnComplete = false,
                             stateResetKey = guild.guildKey,
+                            idleSubtitle = if (isOffline) null else guildFreshness.primaryButtonLabel,
+                            freshnessTier = if (isOffline) null else guildFreshness.tier,
                             idleContentDescription = "Sync ${guild.name} guild roster",
                             syncingContentDescription = "Syncing ${guild.name} guild roster",
                             idleIconTag = "guild_sync_icon_idle",

@@ -18,6 +18,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -62,6 +63,7 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.domain.DataFreshnessTier
 import com.example.domain.WowClass
 import com.example.ui.theme.AmberHighlight
 import com.example.ui.theme.DealEmerald
@@ -260,7 +262,9 @@ fun MaruSyncActionButton(
     doneContentDescription: String = doneLabel,
     idleIconTag: String? = null,
     syncingIconTag: String? = null,
-    doneIconTag: String? = null
+    doneIconTag: String? = null,
+    idleSubtitle: String? = null,
+    freshnessTier: DataFreshnessTier? = null
 ) {
     val isInspection = LocalInspectionMode.current
     val effectiveReducedMotion = reducedMotion || isInspection
@@ -324,7 +328,7 @@ fun MaruSyncActionButton(
         }
     }
 
-    val palette = resolveMaruSyncButtonPalette(
+    val basePalette = resolveMaruSyncButtonPalette(
         activeClass = activeClass,
         darkTheme = isDarkSurface,
         phase = phase,
@@ -333,6 +337,32 @@ fun MaruSyncActionButton(
         disabledBorderColor = MaterialTheme.maruColors.cardBorder,
         disabledContentColor = MaterialTheme.maruColors.mutedText
     )
+    val maruPalette = MaterialTheme.maruColors
+    val palette = if (phase == MaruSyncButtonPhase.IDLE && effectiveEnabled && freshnessTier != null) {
+        when (freshnessTier) {
+            DataFreshnessTier.FRESH -> basePalette.copy(
+                borderColors = listOf(
+                    maruPalette.dealGreen.copy(alpha = if (isDarkSurface) 0.72f else 0.65f),
+                    maruPalette.dealGreen.copy(alpha = if (isDarkSurface) 0.42f else 0.40f)
+                ),
+                iconTint = maruPalette.dealGreen,
+                medallionBg = maruPalette.dealGreen.copy(alpha = if (isDarkSurface) 0.16f else 0.12f),
+                medallionBorder = maruPalette.dealGreen.copy(alpha = if (isDarkSurface) 0.40f else 0.34f)
+            )
+            DataFreshnessTier.STALE, DataFreshnessTier.FAILED -> basePalette.copy(
+                borderColors = listOf(
+                    maruPalette.volatilityAmber.copy(alpha = if (isDarkSurface) 0.80f else 0.72f),
+                    maruPalette.volatilityAmber.copy(alpha = if (isDarkSurface) 0.48f else 0.44f)
+                ),
+                iconTint = maruPalette.volatilityAmber,
+                medallionBg = maruPalette.volatilityAmber.copy(alpha = if (isDarkSurface) 0.18f else 0.14f),
+                medallionBorder = maruPalette.volatilityAmber.copy(alpha = if (isDarkSurface) 0.45f else 0.38f)
+            )
+            else -> basePalette
+        }
+    } else {
+        basePalette
+    }
 
     val cornerDp = if (buttonSize == MaruSyncButtonSize.HERO) 16.dp else 14.dp
     val shape = RoundedCornerShape(cornerDp)
@@ -388,15 +418,26 @@ fun MaruSyncActionButton(
                 role = Role.Button
                 if (!effectiveEnabled) disabled()
                 this[MaruSyncButtonSemantics.classAccent] = activeClass?.name?.lowercase() ?: "default"
+                freshnessTier?.let { this[FreshnessButtonSemantics.tier] = it.name }
                 contentDescription = when (phase) {
                     MaruSyncButtonPhase.SYNCING -> syncingContentDescription
                     MaruSyncButtonPhase.DONE -> doneContentDescription
-                    MaruSyncButtonPhase.IDLE -> idleContentDescription
+                    MaruSyncButtonPhase.IDLE -> if (!idleSubtitle.isNullOrBlank()) {
+                        "$idleContentDescription. $idleSubtitle"
+                    } else {
+                        idleContentDescription
+                    }
                 }
                 stateDescription = when (phase) {
                     MaruSyncButtonPhase.SYNCING -> "Syncing"
                     MaruSyncButtonPhase.DONE -> "Up to date"
-                    MaruSyncButtonPhase.IDLE -> if (effectiveEnabled) "Ready" else "Offline"
+                    MaruSyncButtonPhase.IDLE -> when {
+                        !effectiveEnabled -> "Offline"
+                        freshnessTier == DataFreshnessTier.FRESH -> "Fresh"
+                        freshnessTier == DataFreshnessTier.FAILED -> "Failed"
+                        freshnessTier == DataFreshnessTier.STALE -> "Outdated"
+                        else -> "Ready"
+                    }
                 }
             }
     ) {
@@ -489,16 +530,41 @@ fun MaruSyncActionButton(
                         }
                     }
                 }
+                val activeSubtitle = if (phase == MaruSyncButtonPhase.IDLE) {
+                    idleSubtitle?.takeIf { it.isNotBlank() }
+                } else {
+                    null
+                }
                 val renderLabel: @Composable (String) -> Unit = { text ->
-                    Text(
-                        text = text,
-                        style = labelStyle,
-                        fontWeight = FontWeight.SemiBold,
-                        color = palette.contentColor,
-                        maxLines = 1,
-                        softWrap = false,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(1.dp),
+                        horizontalAlignment = Alignment.Start
+                    ) {
+                        Text(
+                            text = text,
+                            style = labelStyle,
+                            fontWeight = FontWeight.SemiBold,
+                            color = palette.contentColor,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        if (activeSubtitle != null) {
+                            Text(
+                                text = activeSubtitle,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Medium,
+                                color = when (freshnessTier) {
+                                    DataFreshnessTier.FRESH -> maruPalette.dealGreen
+                                    DataFreshnessTier.STALE, DataFreshnessTier.FAILED -> maruPalette.volatilityAmber
+                                    else -> palette.contentColor.copy(alpha = 0.82f)
+                                },
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
                 }
                 if (effectiveReducedMotion) {
                     renderLabel(labelText)

@@ -60,8 +60,9 @@ internal data class LocalWorkspaceState(
 internal data class MarketAndNewsState(
     val pool: Triple<WowRegion, WowRuleset, WowFaction>? = null,
     val items: Map<Int, MarketItemSnapshot> = emptyMap(),
-    val sourceSummary: String = "Loading Forever AH…",
+    val sourceSummary: String = "Awaiting scan",
     val lastSyncedMs: Long = 0L,
+    val lastCheckedAtMs: Long = 0L,
     val isLiveApi: Boolean = false,
     val isRefreshing: Boolean = false,
     val diagnostics: MarketRefreshDiagnostics? = null
@@ -79,6 +80,7 @@ internal data class CloudBackupUiState(
 
 internal data class AhUpgradeScanState(
     val scansByKey: Map<String, com.example.data.UpgradeScanResult> = emptyMap(),
+    val lastScanByCharId: Map<String, Pair<String, com.example.data.UpgradeScanResult>> = emptyMap(),
     val scanningKey: String? = null,
     val errorByKey: Map<String, String?> = emptyMap(),
     val findIndexByCharId: Map<String, Int> = emptyMap(),

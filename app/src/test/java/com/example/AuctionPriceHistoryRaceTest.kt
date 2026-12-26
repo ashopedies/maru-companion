@@ -761,6 +761,17 @@ class AuctionPriceHistoryRaceTest {
                 )
             )
             harness.vm.updateRegionRulesetFaction(WowRegion.US, WowRuleset.PvP, WowFaction.ALLIANCE)
+            awaitCondition {
+                harness.vm.uiState.value.region == WowRegion.US &&
+                    harness.vm.uiState.value.ruleset == WowRuleset.PvP &&
+                    harness.vm.uiState.value.faction == WowFaction.ALLIANCE
+            }
+            // Release any offline cache-hydration window load for Market B before explicit manual refresh
+            harness.store.pendingWindowLoads.filter { it.marketKey == marketB }.forEach {
+                it.gate.complete(Unit)
+                harness.store.pendingWindowLoads.remove(it)
+            }
+            harness.vm.refreshMarketAndNews(WowRegion.US, WowRuleset.PvP, WowFaction.ALLIANCE)
             val loadB = harness.store.awaitPendingWindowLoad(testScheduler, marketB)
             assertEquals(nowMs - PriceHistoryPeriod.ONE_WEEK.windowMs, loadB.minObservedAtEpochMs)
 

@@ -31,13 +31,16 @@ import com.example.data.marketPoolKey
 import com.example.domain.CharacterPlayIntent
 import com.example.domain.CharacterProfessionEntry
 import com.example.domain.CharacterProfessionProfile
+import com.example.domain.DataFreshnessPolicy
 import com.example.domain.EquippedSlotItem
 import com.example.domain.ForeverCharacter
+import com.example.domain.FreshnessSource
 import com.example.domain.GearScore
 import com.example.domain.GearSlot
 import com.example.domain.ItemDisplayResolver
 import com.example.domain.MakeGoldEngine
 import com.example.domain.MarketItemSnapshot
+import com.example.domain.PersistedSourceFreshness
 import com.example.domain.SimConfig
 import com.example.domain.WowFaction
 import com.example.domain.WowRegion
@@ -54,6 +57,9 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlin.coroutines.CoroutineContext
+import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.math.abs
 
 internal class CampfireController(
@@ -68,7 +74,9 @@ internal class CampfireController(
     private val uiStateProvider: () -> MaruUiState,
     private val goldController: GoldController,
     private val gearSimController: GearSimController,
-    private val guildController: GuildController
+    private val guildController: GuildController,
+    private val computationContext: CoroutineContext = EmptyCoroutineContext,
+    private val ioContext: CoroutineContext = EmptyCoroutineContext
 ) {
     val campfireGreetingSessionFlow = MutableStateFlow(CampfireGreetingSessionState())
 
@@ -386,6 +394,15 @@ internal class CampfireController(
                                             talentTrees = p.talentTrees
                                         )
                                         personalStore.saveArmoryProfile(record)
+                                        val armorySyncedNow = clockMillis()
+                                        personalStore.recordSourceFreshness(
+                                            PersistedSourceFreshness(
+                                                scopeKey = DataFreshnessPolicy.armoryScopeKey(hero.id),
+                                                sourceId = FreshnessSource.CHARACTER_ARMORY.id,
+                                                lastSyncedAtMs = armorySyncedNow,
+                                                dataObservedAtMs = p.fetchedAtEpochMs.takeIf { it > 0L } ?: armorySyncedNow
+                                            )
+                                        )
                                         syncRetrievedArmoryProfessions(hero.id, p)
                                         val syncedSlug = GuildLedger.extractCharacterSlug(
                                             rawUrl = p.armoryUrl,
@@ -439,17 +456,19 @@ internal class CampfireController(
                                                 )
                                             }
                                             if (resolved.isNotEmpty() || memory.levelGain != null) {
-                                                val (gearMems, gearKeepsakes) = HearthCompanion.recordMemoryFromGearDelta(
-                                                    gearMemory = memory,
-                                                    config = config,
-                                                    intent = intent,
-                                                    savedProfile = record,
-                                                    marketItems = goldController.marketAndNews.value.items,
-                                                    poisePackage = poisePackage,
-                                                    poiseSelection = poiseSelection
-                                                )
-                                                personalStore.recordSketchbookMemories(gearMems)
-                                                personalStore.recordHearthKeepsakes(gearKeepsakes)
+                                                withContext(computationContext) {
+                                                    val (gearMems, gearKeepsakes) = HearthCompanion.recordMemoryFromGearDelta(
+                                                        gearMemory = memory,
+                                                        config = config,
+                                                        intent = intent,
+                                                        savedProfile = record,
+                                                        marketItems = goldController.marketAndNews.value.items,
+                                                        poisePackage = poisePackage,
+                                                        poiseSelection = poiseSelection
+                                                    )
+                                                    personalStore.recordSketchbookMemories(gearMems)
+                                                    personalStore.recordHearthKeepsakes(gearKeepsakes)
+                                                }
                                             }
                                             evaluateAndPersistCharacterKeepsakes(
                                                 hero = fresh,
@@ -507,24 +526,28 @@ internal class CampfireController(
                         val market = marketLoader?.invoke(hero.region, hero.ruleset, hero.faction, true)
                             ?: ledger?.load(hero.region, hero.ruleset, hero.faction, true)
                         if (market != null) {
-                            goldController.recordMarketHistory(market, hero.faction)
+                            withContext(ioContext) { goldController.recordMarketHistory(market, hero.faction) }
                         }
                         val activeNow = uiStateProvider().activeCharacter
                         val activePoolMatches = activeNow == null ||
                             Triple(activeNow.region, activeNow.ruleset, activeNow.faction) == pool
                         val mergedMarketItems: Map<Int, MarketItemSnapshot> = if (market != null) {
                             val priorForPool = goldController.existingMarketItemsForPool(pool, goldController.marketAndNews.value)
-                            val mergedRaw = goldController.mergeMarketItems(
-                                priorForPool,
-                                market.items,
-                                markRetainedStale = market.refreshFailed
-                            )
-                            goldController.hydrateMissingQuotesWithFallbacks(
-                                region = hero.region,
-                                ruleset = hero.ruleset,
-                                faction = hero.faction,
-                                baseItems = mergedRaw
-                            ).also {
+                            val mergedRaw = withContext(computationContext) {
+                                goldController.mergeMarketItems(
+                                    priorForPool,
+                                    market.items,
+                                    markRetainedStale = market.refreshFailed
+                                )
+                            }
+                            withContext(ioContext) {
+                                goldController.hydrateMissingQuotesWithFallbacks(
+                                    region = hero.region,
+                                    ruleset = hero.ruleset,
+                                    faction = hero.faction,
+                                    baseItems = mergedRaw
+                                )
+                            }.also {
                                 goldController.cacheMarketItemsForPool(pool, it)
                             }
                         } else {
@@ -532,6 +555,18 @@ internal class CampfireController(
                         }
                         if (market != null && ticket == requestNumber && activePoolMatches) {
                             goldController.publishSyncedMarketForPool(pool, market, mergedMarketItems)
+                        } else if (market != null &&
+                            !market.refreshFailed &&
+                            market.isLiveApi &&
+                            market.lastSyncedEpochMs > 0L
+                        ) {
+                            goldController.recordAhMarketFreshnessSuccess(
+                                region = hero.region,
+                                ruleset = hero.ruleset,
+                                faction = hero.faction,
+                                observedAtEpochMs = market.lastSyncedEpochMs,
+                                syncedAtEpochMs = clockMillis()
+                            )
                         }
                         if (market == null || market.refreshFailed || !market.isLiveApi || market.lastSyncedEpochMs <= 0L) {
                             marketFailed = true
@@ -541,13 +576,15 @@ internal class CampfireController(
                             }
                             nextMarketTime = market.lastSyncedEpochMs
                             nextMarketPool = poolStr
-                            gearSimController.recordPostSyncAhUpgradeOffers(
-                                syncHero = nextGear ?: hero,
-                                config = config,
-                                intent = intent,
-                                marketItems = mergedMarketItems,
-                                lastSyncedEpochMs = market.lastSyncedEpochMs
-                            )
+                            withContext(computationContext) {
+                                gearSimController.recordPostSyncAhUpgradeOffers(
+                                    syncHero = nextGear ?: hero,
+                                    config = config,
+                                    intent = intent,
+                                    marketItems = mergedMarketItems,
+                                    lastSyncedEpochMs = market.lastSyncedEpochMs
+                                )
+                            }
                         }
                     } catch (e: CancellationException) {
                         throw e

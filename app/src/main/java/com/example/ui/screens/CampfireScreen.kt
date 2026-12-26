@@ -143,6 +143,9 @@ import com.example.domain.CharacterProfessionEntry
 import com.example.domain.EquippedSlotItem
 import com.example.domain.ForeverCharacter
 import com.example.domain.GearScore
+import com.example.domain.DataFreshnessPolicy
+import com.example.domain.DataFreshnessTier
+import com.example.domain.FreshnessSource
 import com.example.domain.GearSlot
 import com.example.domain.ItemDisplayResolver
 import com.example.domain.MakeGoldSegment
@@ -742,15 +745,6 @@ fun CampfireScreen(
         isPetting = hearthReaction.isLongPressPetting
     )
 
-    // Load cached offline AH gear index on Campfire open (and when opening "Find me something") without network calls
-    LaunchedEffect(activePrompt, activeHero?.id) {
-        if (activeHero != null && !uiState.isAhUpgradeScanFromFullIndex &&
-            (activePrompt == null || activePrompt == CampfirePromptMode.FIND_SOMETHING)
-        ) {
-            onScanAhUpgrades(false)
-        }
-    }
-
     val marketShortLabel = "${uiState.region.code} ${uiState.ruleset.apiName}"
     val marketFullLabel = "$marketShortLabel · ${uiState.faction.label}"
 
@@ -1007,6 +1001,101 @@ fun CampfireScreen(
         hasLuaFilesToSync = hasLuaFilesToSync,
         luaSyncMs = luaSyncObservedMs
     )
+    val syncAllFreshness = remember(
+        activeHero?.id,
+        uiState.region,
+        uiState.ruleset,
+        uiState.faction,
+        uiState.sourceFreshness,
+        uiState.linkedLuaFiles,
+        uiState.linkedLuaSourceModifiedMsByUri,
+        uiState.marketLastSyncedMs,
+        uiState.marketLastCheckedAtMs,
+        hasArmoryLink,
+        hasGuildToSync,
+        hasLuaFilesToSync,
+        characterSyncObservedMs,
+        guildSyncObservedMs,
+        ahSyncObservedMs,
+        luaSyncObservedMs,
+        guildSelection.resolvedGuild?.guildKey,
+        summary?.armoryOutcome,
+        summary?.guildOutcome,
+        summary?.marketOutcome,
+        summary?.luaOutcome,
+        busySyncing,
+        currentNowMs
+    ) {
+        val evals = buildList {
+            if (hasArmoryLink && activeHero != null) {
+                val p = uiState.sourceFreshness[DataFreshnessPolicy.armoryScopeKey(activeHero.id)]
+                val obs = maxOf(characterSyncObservedMs ?: 0L, p?.dataObservedAtMs ?: 0L).takeIf { it > 0L }
+                val synced = maxOf(p?.lastSyncedAtMs ?: 0L, obs ?: 0L).takeIf { it > 0L }
+                add(
+                    DataFreshnessPolicy.evaluate(
+                        source = FreshnessSource.CHARACTER_ARMORY,
+                        nowMs = currentNowMs,
+                        lastSyncedAtMs = synced,
+                        dataObservedAtMs = obs,
+                        lastAttemptFailed = summary?.armoryOutcome == SyncSourceOutcome.FAILED
+                    )
+                )
+            }
+            if (hasGuildToSync) {
+                val gKey = guildSelection.resolvedGuild?.guildKey
+                val p = gKey?.let { uiState.sourceFreshness[DataFreshnessPolicy.guildScopeKey(it)] }
+                val obs = maxOf(guildSyncObservedMs ?: 0L, p?.dataObservedAtMs ?: 0L).takeIf { it > 0L }
+                val synced = maxOf(p?.lastSyncedAtMs ?: 0L, obs ?: 0L).takeIf { it > 0L }
+                add(
+                    DataFreshnessPolicy.evaluate(
+                        source = FreshnessSource.GUILD_ROSTER,
+                        nowMs = currentNowMs,
+                        lastSyncedAtMs = synced,
+                        dataObservedAtMs = obs,
+                        lastAttemptFailed = summary?.guildOutcome == SyncSourceOutcome.FAILED
+                    )
+                )
+            }
+            if (hasLuaFilesToSync) {
+                val anyMod = uiState.linkedLuaFiles.any { file ->
+                    val cur = uiState.linkedLuaSourceModifiedMsByUri[file.uriString]
+                    val prev = file.lastSyncedSourceModifiedMs
+                    cur != null && prev != null && cur > prev
+                }
+                val anyErr = uiState.linkedLuaFiles.any { !it.lastError.isNullOrBlank() }
+                add(
+                    DataFreshnessPolicy.evaluate(
+                        source = FreshnessSource.LINKED_SAVED_VARIABLES,
+                        nowMs = currentNowMs,
+                        lastSyncedAtMs = luaSyncObservedMs,
+                        dataObservedAtMs = luaSyncObservedMs,
+                        lastAttemptFailed = anyErr || summary?.luaOutcome == SyncSourceOutcome.FAILED,
+                        isSourceFileModified = anyMod,
+                        scanNoun = "sync"
+                    )
+                )
+            }
+            val ahScope = DataFreshnessPolicy.ahMarketScopeKey(uiState.region, uiState.ruleset, uiState.faction)
+            val ahP = uiState.sourceFreshness[ahScope]
+            val ahObs = maxOf(ahSyncObservedMs ?: 0L, ahP?.dataObservedAtMs ?: 0L).takeIf { it > 0L }
+            val ahSynced = maxOf(uiState.marketLastCheckedAtMs, ahP?.lastSyncedAtMs ?: 0L, ahObs ?: 0L).takeIf { it > 0L }
+            add(
+                DataFreshnessPolicy.evaluate(
+                    source = FreshnessSource.AH_MARKET,
+                    nowMs = currentNowMs,
+                    lastSyncedAtMs = ahSynced,
+                    dataObservedAtMs = ahObs,
+                    lastAttemptFailed = summary?.marketOutcome == SyncSourceOutcome.FAILED &&
+                        !connectivityStatus.ahSupersededAfterSyncFailure
+                )
+            )
+        }
+        DataFreshnessPolicy.evaluateSyncAll(
+            evaluations = evals,
+            isScanning = busySyncing,
+            nowMs = currentNowMs
+        )
+    }
 
     LazyColumn(
         state = listState,
@@ -1148,6 +1237,8 @@ fun CampfireScreen(
                                         showSuccessOnComplete = !isOffline,
                                         heroKey = activeHero.id,
                                         fillMaxWidth = true,
+                                        idleSubtitle = if (isOffline) null else syncAllFreshness.buttonSubLabel,
+                                        freshnessTier = if (isOffline) null else syncAllFreshness.tier,
                                         onClick = {
                                             hearthReaction.onSyncRequested(isQuietSleepMode, reducedMotion)
                                             onSync()
@@ -1174,6 +1265,8 @@ fun CampfireScreen(
                                         showSuccessOnComplete = !isOffline,
                                         heroKey = activeHero.id,
                                         fillMaxWidth = false,
+                                        idleSubtitle = if (isOffline) null else syncAllFreshness.buttonSubLabel,
+                                        freshnessTier = if (isOffline) null else syncAllFreshness.tier,
                                         onClick = {
                                             hearthReaction.onSyncRequested(isQuietSleepMode, reducedMotion)
                                             onSync()
@@ -3335,7 +3428,9 @@ private fun CampfireSyncAllPillButton(
     modifier: Modifier = Modifier,
     showSuccessOnComplete: Boolean = true,
     heroKey: String? = null,
-    fillMaxWidth: Boolean = false
+    fillMaxWidth: Boolean = false,
+    idleSubtitle: String? = null,
+    freshnessTier: DataFreshnessTier? = null
 ) {
     MaruSyncActionButton(
         idleLabel = "Gather Latest",
@@ -3355,6 +3450,8 @@ private fun CampfireSyncAllPillButton(
         idleIconTag = "campfire_sync_icon_idle",
         syncingIconTag = "campfire_sync_icon_syncing",
         doneIconTag = "campfire_sync_icon_done",
+        idleSubtitle = idleSubtitle,
+        freshnessTier = freshnessTier,
         onClick = onClick,
         modifier = modifier
     )

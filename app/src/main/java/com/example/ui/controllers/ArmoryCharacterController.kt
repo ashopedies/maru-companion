@@ -15,9 +15,12 @@ import com.example.data.parseOfficialForeverArmoryUrl
 import com.example.domain.CharacterPlayIntent
 import com.example.domain.CharacterSourceType
 import com.example.domain.CharacterStats
+import com.example.domain.DataFreshnessPolicy
 import com.example.domain.ForeverCharacter
+import com.example.domain.FreshnessSource
 import com.example.domain.ImportExportCodec
 import com.example.domain.MarketItemSnapshot
+import com.example.domain.PersistedSourceFreshness
 import com.example.domain.WowClass
 import com.example.domain.WowFaction
 import com.example.domain.WowRegion
@@ -27,6 +30,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlin.coroutines.CoroutineContext
+import kotlin.coroutines.EmptyCoroutineContext
 
 internal class ArmoryCharacterController(
     private val scope: CoroutineScope,
@@ -44,7 +50,8 @@ internal class ArmoryCharacterController(
     private val onCharacterMarketChanged: (ForeverCharacter) -> Unit,
     private val onMarketPoolChanged: (WowRegion, WowRuleset, WowFaction) -> Unit,
     private val onRefreshMarketAndNews: (WowRegion, WowRuleset, WowFaction) -> Unit,
-    private val onRefreshInspectedItemHistoryIfOpen: suspend (WowRegion, WowRuleset, WowFaction) -> Unit
+    private val onRefreshInspectedItemHistoryIfOpen: suspend (WowRegion, WowRuleset, WowFaction) -> Unit,
+    private val computationContext: CoroutineContext = EmptyCoroutineContext
 ) {
     fun previewArmoryUrl(rawUrl: String) = requestArmoryPreview(rawUrl, null)
 
@@ -163,6 +170,15 @@ internal class ArmoryCharacterController(
                         lastSuccessfulImportMs = preview.fetchedAtEpochMs
                     )
                 )
+                val nowMs = clockMillis()
+                personalStore.recordSourceFreshness(
+                    PersistedSourceFreshness(
+                        scopeKey = DataFreshnessPolicy.armoryScopeKey(savedId),
+                        sourceId = FreshnessSource.CHARACTER_ARMORY.id,
+                        lastSyncedAtMs = nowMs,
+                        dataObservedAtMs = preview.fetchedAtEpochMs.takeIf { it > 0L } ?: nowMs
+                    )
+                )
                 onSyncRetrievedArmoryProfessions(savedId, preview)
                 localState.update {
                     it.copy(
@@ -216,13 +232,14 @@ internal class ArmoryCharacterController(
     }
 
     fun refreshSavedArmoryProfile() {
+        if (localState.value.isRefreshingSavedArmory) return
         val activeChar = uiStateProvider().activeCharacter
         val launchedActiveId = activeChar?.id
         val saved = personalStore.state.value.armoryProfileFor(activeChar) ?: return
+        localState.update {
+            it.copy(isRefreshingSavedArmory = true, armoryRefreshError = null)
+        }
         scope.launch {
-            localState.update {
-                it.copy(isRefreshingSavedArmory = true, armoryRefreshError = null)
-            }
             when (val result = armoryLinkClient.fetchCharacterPreview(saved.armoryUrl, saved.cachedCharacter)) {
                 is ArmoryFetchResult.Success -> {
                     val preview = result.preview
@@ -294,6 +311,15 @@ internal class ArmoryCharacterController(
                             lastSuccessfulImportMs = preview.fetchedAtEpochMs
                         )
                         personalStore.saveArmoryProfile(updatedRecord)
+                        val refreshedNowMs = clockMillis()
+                        personalStore.recordSourceFreshness(
+                            PersistedSourceFreshness(
+                                scopeKey = DataFreshnessPolicy.armoryScopeKey(savedId),
+                                sourceId = FreshnessSource.CHARACTER_ARMORY.id,
+                                lastSyncedAtMs = refreshedNowMs,
+                                dataObservedAtMs = preview.fetchedAtEpochMs.takeIf { it > 0L } ?: refreshedNowMs
+                            )
+                        )
                         val refreshKey = CampfireMemory.key(savedChar)
                         val priorBaseline = personalStore.state.value.campfire[refreshKey]?.latest
                             ?: personalStore.state.value.syncs[refreshKey]?.gear
@@ -301,38 +327,40 @@ internal class ArmoryCharacterController(
                         val hasCompleteEquipment = savedChar.equippedItems.any { it.itemId > 0 } &&
                             preview.missingFields.none { it.contains("Equipment", ignoreCase = true) }
                         if (priorBaseline != null && hasCompleteEquipment && !isPartialEquipmentSnapshot(priorBaseline, savedChar)) {
-                            val observedMs = preview.fetchedAtEpochMs.takeIf { it > 0L } ?: clockMillis()
-                            val deltaMemory = CampfireMemory(savedChar, priorBaseline, observedMs, preview.armoryUrl)
-                            val resolvedDelta = deltaMemory.resolvedChanges()
-                            if (resolvedDelta.isNotEmpty() || deltaMemory.levelGain != null) {
-                                val refreshConfig = uiStateProvider().simConfig.let { cfg ->
-                                    val leveling = cfg.levelingMode ?: (cfg.leveling || savedChar.level < 60)
-                                    cfg.copy(leveling = leveling, levelingMode = leveling, bossLevelDelta = if (leveling) 0 else 3)
-                                }
-                                val personalNow = personalStore.state.value
-                                val refreshIntent = personalNow.playIntents[savedChar.id]
-                                    ?: CharacterPlayIntent.AUTO
-                                val (gearMems, gearKeepsakes) = HearthCompanion.recordMemoryFromGearDelta(
-                                    gearMemory = deltaMemory,
-                                    config = refreshConfig,
-                                    intent = refreshIntent,
-                                    savedProfile = updatedRecord,
-                                    marketItems = marketItemsProvider(),
-                                    poisePackage = personalNow.poisePackage,
-                                    poiseSelection = personalNow.poiseSelectionFor(savedChar.id)
-                                )
-                                personalStore.recordSketchbookMemories(gearMems)
-                                personalStore.recordHearthKeepsakes(gearKeepsakes)
-                                val prevSync = personalStore.state.value.syncs[refreshKey]
-                                personalStore.saveCampfireSync(
-                                    refreshKey,
-                                    (prevSync ?: CampfireSync()).copy(
-                                        gear = savedChar,
-                                        previousGear = priorBaseline,
-                                        gearObserved = observedMs,
-                                        checked = maxOf(prevSync?.checked ?: 0L, observedMs)
+                            val observedMs = preview.fetchedAtEpochMs.takeIf { it > 0L } ?: refreshedNowMs
+                            withContext(computationContext) {
+                                val deltaMemory = CampfireMemory(savedChar, priorBaseline, observedMs, preview.armoryUrl)
+                                val resolvedDelta = deltaMemory.resolvedChanges()
+                                if (resolvedDelta.isNotEmpty() || deltaMemory.levelGain != null) {
+                                    val refreshConfig = uiStateProvider().simConfig.let { cfg ->
+                                        val leveling = cfg.levelingMode ?: (cfg.leveling || savedChar.level < 60)
+                                        cfg.copy(leveling = leveling, levelingMode = leveling, bossLevelDelta = if (leveling) 0 else 3)
+                                    }
+                                    val personalNow = personalStore.state.value
+                                    val refreshIntent = personalNow.playIntents[savedChar.id]
+                                        ?: CharacterPlayIntent.AUTO
+                                    val (gearMems, gearKeepsakes) = HearthCompanion.recordMemoryFromGearDelta(
+                                        gearMemory = deltaMemory,
+                                        config = refreshConfig,
+                                        intent = refreshIntent,
+                                        savedProfile = updatedRecord,
+                                        marketItems = marketItemsProvider(),
+                                        poisePackage = personalNow.poisePackage,
+                                        poiseSelection = personalNow.poiseSelectionFor(savedChar.id)
                                     )
-                                )
+                                    personalStore.recordSketchbookMemories(gearMems)
+                                    personalStore.recordHearthKeepsakes(gearKeepsakes)
+                                    val prevSync = personalStore.state.value.syncs[refreshKey]
+                                    personalStore.saveCampfireSync(
+                                        refreshKey,
+                                        (prevSync ?: CampfireSync()).copy(
+                                            gear = savedChar,
+                                            previousGear = priorBaseline,
+                                            gearObserved = observedMs,
+                                            checked = maxOf(prevSync?.checked ?: 0L, observedMs)
+                                        )
+                                    )
+                                }
                             }
                         }
                         onSyncRetrievedArmoryProfessions(savedId, preview)
@@ -441,7 +469,7 @@ internal class ArmoryCharacterController(
                 return@launch
             }
             onMarketPoolChanged(region, ruleset, faction)
-            if (!autoFetchOnInit) onRefreshMarketAndNews(region, ruleset, faction)
+            if (autoFetchOnInit) onRefreshMarketAndNews(region, ruleset, faction)
             onRefreshInspectedItemHistoryIfOpen(region, ruleset, faction)
             localState.update {
                 it.copy(statusMessage = "Switched to ${region.code} ${ruleset.apiName} (${faction.label})")

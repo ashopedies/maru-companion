@@ -27,6 +27,7 @@ import com.example.domain.MakeGoldFilterState
 import com.example.domain.MarketAlertSummary
 import com.example.domain.MarketItemSnapshot
 import com.example.domain.MarketRadarPreferences
+import com.example.domain.PersistedSourceFreshness
 import com.example.domain.PinnedGoldPlan
 import com.example.domain.CharacterPoiseSelection
 import com.example.domain.PoisePackageDiff
@@ -98,8 +99,9 @@ data class MaruUiState(
     val simResult: SimResult? = null,
     val downrankRows: List<DownrankSpellRow> = emptyList(),
     val marketItems: Map<Int, MarketItemSnapshot> = emptyMap(),
-    val marketSourceSummary: String = "Loading Forever AH…",
+    val marketSourceSummary: String = "Awaiting scan",
     val marketLastSyncedMs: Long = 0L,
+    val marketLastCheckedAtMs: Long = 0L,
     val isLiveMarketApi: Boolean = false,
     val isRefreshingMarket: Boolean = false,
     val marketDiagnostics: MarketRefreshDiagnostics? = null,
@@ -167,6 +169,8 @@ data class MaruUiState(
     val isImportingAttuneZip: Boolean = false,
     val ahUpgradeScan: com.example.data.UpgradeScanResult? = null,
     val isAhUpgradeScanFromFullIndex: Boolean = false,
+    val hasExactGearScanForCurrentScoring: Boolean = false,
+    val currentGearScoringProfileKey: String? = null,
     val isScanningAhUpgrades: Boolean = false,
     val ahUpgradeScanError: String? = null,
     val poisePackage: PoiseWeightPackage? = null,
@@ -217,6 +221,8 @@ data class MaruUiState(
     val maruGreetingHistory: com.example.data.MaruGreetingMemory = com.example.data.MaruGreetingMemory(),
     val deliberateQuietSyncToken: String? = null,
     val pinnedCampfireGreeting: CampfirePinnedGreeting? = null,
+    val sourceFreshness: Map<String, PersistedSourceFreshness> = emptyMap(),
+    val linkedLuaSourceModifiedMsByUri: Map<String, Long> = emptyMap(),
     val statusMessage: String? = null,
     val errorBanner: String? = null
 ) {

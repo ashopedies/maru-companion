@@ -96,15 +96,17 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlin.coroutines.CoroutineContext
+import kotlin.coroutines.EmptyCoroutineContext
 
 class MaruViewModel(
     private val repository: MaruRepository,
@@ -124,7 +126,7 @@ class MaruViewModel(
     ) -> SimResult = { char, cfg, market, slot, item -> SimEngine.simulate(char, cfg, market, slot, item) },
     private val clockMillis: () -> Long = System::currentTimeMillis,
     private val tickIntervalMs: Long = 30_000L,
-    private val autoFetchOnInit: Boolean = true,
+    private val autoFetchOnInit: Boolean = false,
     private val ledger: AhLedgerMarket? = null,
     private val marketLoader: (suspend (WowRegion, WowRuleset, WowFaction, Boolean) -> MarketFetchBundle)? = null,
     private val upgradeScanner: AuctionUpgradeScan? = null,
@@ -137,7 +139,9 @@ class MaruViewModel(
     private val wowheadReagentLookupClient: WowheadReagentLookupClient = WowheadReagentLookupClient(),
     private val savedVariablesReader: SavedVariablesDocumentReader? = null,
     private val savedVariablesParser: (String) -> SavedVariablesImportResult = SavedVariablesImportRouter::parse,
-    private val enableAutoItemIconLookup: Boolean = false
+    private val enableAutoItemIconLookup: Boolean = false,
+    private val computationContext: CoroutineContext = EmptyCoroutineContext,
+    private val ioContext: CoroutineContext = EmptyCoroutineContext
 ) : ViewModel() {
 
     internal fun currentClockMillis(): Long = clockMillis()
@@ -185,7 +189,9 @@ class MaruViewModel(
         },
         savedVariablesReader = savedVariablesReader,
         savedVariablesParser = savedVariablesParser,
-        enableAutoItemIconLookup = enableAutoItemIconLookup
+        enableAutoItemIconLookup = enableAutoItemIconLookup,
+        computationContext = computationContext,
+        ioContext = ioContext
     )
 
     private val gearSimController: GearSimController = GearSimController(
@@ -200,6 +206,21 @@ class MaruViewModel(
             { itemIds -> goldController.resolveMissingItemIcons(itemIds) }
         } else {
             {}
+        },
+        onAhMarketRefreshedFromGear = { region, ruleset, faction, observedMs ->
+            goldController.recordAhMarketFreshnessSuccess(
+                region = region,
+                ruleset = ruleset,
+                faction = faction,
+                observedAtEpochMs = observedMs,
+                syncedAtEpochMs = clockMillis()
+            )
+            goldController.hydrateCachedMarketForPool(
+                region = region,
+                ruleset = ruleset,
+                faction = faction,
+                forceReloadDisk = true
+            )
         }
     )
 
@@ -231,7 +252,9 @@ class MaruViewModel(
         uiStateProvider = { uiState.value },
         goldController = goldController,
         gearSimController = gearSimController,
-        guildController = guildController
+        guildController = guildController,
+        computationContext = computationContext,
+        ioContext = ioContext
     )
 
     private val armoryCharacterController: ArmoryCharacterController = ArmoryCharacterController(
@@ -262,7 +285,8 @@ class MaruViewModel(
         },
         onRefreshInspectedItemHistoryIfOpen = { region, ruleset, faction ->
             goldController.refreshInspectedItemHistoryIfOpen(region, ruleset, faction)
-        }
+        },
+        computationContext = computationContext
     )
 
     private val backupTransferController: BackupTransferController = BackupTransferController(
@@ -311,9 +335,7 @@ class MaruViewModel(
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
-    private val autoFetchSideEffectFlow: Flow<Unit> = if (!autoFetchOnInit) {
-        emptyFlow()
-    } else {
+    private val resolvedPoolFlow: Flow<Triple<WowRegion, WowRuleset, WowFaction>?> =
         combine(preferencesFlow, savedArmoryProfilesFlow) { prefs, savedPair ->
             val known = savedPair.second.values.firstOrNull { it.cachedCharacter != null }?.cachedCharacter
                 ?: savedPair.first?.cachedCharacter
@@ -324,10 +346,22 @@ class MaruViewModel(
             val faction = WowFaction.entries.find { it.name.equals(prefs?.defaultFaction, true) }
             if (region != null && ruleset != null && faction != null) Triple(region, ruleset, faction)
             else if (prefs == null && known != null) Triple(known.region, known.ruleset, known.faction) else null
-        }.distinctUntilChanged().onEach { pool ->
+        }.distinctUntilChanged()
+
+    private val autoFetchSideEffectFlow: Flow<Unit> = if (autoFetchOnInit) {
+        resolvedPoolFlow.onEach { pool ->
             if (pool != null && pool != lastAutoFetchedPool) {
                 lastAutoFetchedPool = pool
                 goldController.refreshMarketAndNews(pool.first, pool.second, pool.third)
+            }
+        }.map {}
+    } else {
+        // Offline-first startup and pool switching: hydrate saved local disk/Room market caches only,
+        // never triggering automatic external network refreshes.
+        resolvedPoolFlow.onEach { pool ->
+            if (pool != null && pool != lastAutoFetchedPool) {
+                lastAutoFetchedPool = pool
+                goldController.hydrateCachedMarketForPool(pool.first, pool.second, pool.third)
             }
         }.map {}
     }
@@ -350,15 +384,42 @@ class MaruViewModel(
         SyncedWorkspaceBundle(prefs, chars, sims, activeOverride)
     }
 
-    // Expensive workspace computation intentionally excludes resetTimersFlow and appearance/filter
-    // overlays so 1-second ticks and UI-only settings toggles never rerun SimEngine.simulate.
+    private data class WorkspaceDomainLocalInputs(
+        val characterConfigs: Map<String, SimConfig>,
+        val selectedProfession: String,
+        val profFromSkill: Int,
+        val profToSkill: Int
+    )
+
+    private data class MarketDomainInputs(
+        val pool: Triple<WowRegion, WowRuleset, WowFaction>?,
+        val items: Map<Int, MarketItemSnapshot>
+    )
+
+    private val workspaceDomainLocalInputsFlow: Flow<WorkspaceDomainLocalInputs> = localState
+        .map {
+            WorkspaceDomainLocalInputs(
+                characterConfigs = it.characterConfigs,
+                selectedProfession = it.selectedProfession,
+                profFromSkill = it.profFromSkill,
+                profToSkill = it.profToSkill
+            )
+        }
+        .distinctUntilChanged()
+
+    private val marketDomainInputsFlow: Flow<MarketDomainInputs> = goldController.marketAndNews
+        .map { MarketDomainInputs(pool = it.pool, items = it.items) }
+        .distinctUntilChanged()
+
+    // Expensive workspace computation excludes resetTimers, UI-only localState fields (tabs,
+    // snackbars, sync step labels, open sheets), and market isRefreshing toggles so navigation and
+    // scan progress updates never re-run SimEngine.simulate or MakeGoldEngine.
     private val workspaceStateFlow: Flow<MaruUiState> = combine(
         syncedWorkspaceFlow,
         savedArmoryProfilesFlow,
-        localState,
-        goldController.marketAndNews,
-        firestoreError
-    ) { workspaceData, savedArmoryTriple, local, received, repoError ->
+        workspaceDomainLocalInputsFlow,
+        marketDomainInputsFlow
+    ) { workspaceData, savedArmoryTriple, local, received ->
         val (legacySavedArmory, savedArmoryMap, rosterOrderMeta) = savedArmoryTriple
         val (pinnedMainId, savedOrder) = rosterOrderMeta
         val fallbackSavedChar = savedArmoryMap.values.firstOrNull { it.cachedCharacter != null }?.cachedCharacter
@@ -367,7 +428,11 @@ class MaruViewModel(
         val ruleset = workspaceData.prefs?.let { WowRuleset.fromApiName(it.defaultRuleset) } ?: fallbackSavedChar?.ruleset ?: WowRuleset.Normal
         val faction = workspaceData.prefs?.let { WowFaction.fromRaw(it.defaultFaction) } ?: fallbackSavedChar?.faction ?: WowFaction.HORDE
 
-        val market = if (received.pool == null || received.pool == Triple(region, ruleset, faction)) received else MarketAndNewsState()
+        val marketItems = if (received.pool == null || received.pool == Triple(region, ruleset, faction)) {
+            received.items
+        } else {
+            emptyMap()
+        }
 
         // Include offline Armory cached characters when repository does not yet hold them
         val existingIds = workspaceData.characters.map { it.id }.toSet()
@@ -394,11 +459,11 @@ class MaruViewModel(
         val config = local.characterConfigs[activeChar?.id] ?: defaultSimPreset(activeChar != null && activeChar.level < 60)
 
         val simResult = activeChar?.let { char ->
-            simulateFn(char, config, market.items, null, null)
+            simulateFn(char, config, marketItems, null, null)
         }
 
         val craftMargins = ProactiveSynthesizer.computeCraftVsBuyMargins(
-            marketMap = market.items,
+            marketMap = marketItems,
             region = region,
             ruleset = ruleset
         )
@@ -406,13 +471,12 @@ class MaruViewModel(
             professionName = local.selectedProfession,
             fromSkill = local.profFromSkill,
             toSkill = local.profToSkill,
-            marketMap = market.items,
+            marketMap = marketItems,
             region = region,
             ruleset = ruleset
         )
 
         MaruUiState(
-            selectedTab = local.selectedTab,
             region = region,
             ruleset = ruleset,
             faction = faction,
@@ -423,44 +487,16 @@ class MaruViewModel(
             simConfig = config,
             simResult = simResult,
             downrankRows = emptyList(),
-            marketItems = market.items,
-            marketSourceSummary = market.sourceSummary,
-            marketLastSyncedMs = market.lastSyncedMs,
-            isLiveMarketApi = market.isLiveApi,
-            isRefreshingMarket = market.isRefreshing,
-            marketDiagnostics = market.diagnostics,
+            marketItems = marketItems,
             craftVsBuyMargins = craftMargins,
             selectedProfession = local.selectedProfession,
             profFromSkill = local.profFromSkill,
             profToSkill = local.profToSkill,
             professionCost = profCost,
             resetTimers = emptyList(),
-            savedArmoryProfile = null,
-            armoryPreview = local.armoryPreview,
-            isPreviewingArmoryUrl = local.isPreviewingArmoryUrl,
-            armoryPreviewError = local.armoryPreviewError,
-            armoryPreviewErrorUrl = local.armoryPreviewErrorUrl,
-            syncKey = activeChar?.let { CampfireMemory.key(it) }?.takeIf { it in local.syncingKeys },
-            syncingKeys = local.syncingKeys,
-            activeSyncStep = activeChar?.let { local.syncStepByKey[CampfireMemory.key(it)] },
-            isRefreshingSavedArmory = local.isRefreshingSavedArmory,
-            armoryRefreshError = local.armoryRefreshError,
-            quickPriceSheetOpen = local.quickPriceSheetOpen,
-            inspectingMarketItemId = local.inspectingMarketItemId,
-            pendingCraftJump = local.pendingCraftJump,
-            isSyncingLinkedLuaFiles = local.isSyncingLinkedLuaFiles,
-            linkedLuaSyncSummary = local.linkedLuaSyncSummary,
-            pendingAttuneImport = local.pendingAttuneImport,
-            attuneImportState = local.attuneImportState,
-            attuneImportStatus = (local.attuneImportState as? AttuneImportState.Success)?.summary,
-            attuneImportError = local.attuneImportError
-                ?: (local.attuneImportState as? AttuneImportState.Error)?.message,
-            isImportingAttuneZip = local.isImportingAttuneZip ||
-                local.attuneImportState is AttuneImportState.Importing,
-            statusMessage = local.statusMessage,
-            errorBanner = local.errorBanner ?: repoError
+            savedArmoryProfile = null
         )
-    }
+    }.flowOn(computationContext)
 
     // Heavy domain computation (Make Gold + downrank table) runs only when workspace/market/
     // professions/armory/play-intent inputs actually change — NOT on filter, sheet, or appearance toggles.
@@ -566,18 +602,45 @@ class MaruViewModel(
             farmOpps = farmOpps,
             eligibleCrafts = eligibleCrafts
         )
-    }
+    }.flowOn(computationContext)
 
-    // Lightweight UI overlay layer (Make Gold filter, Settings sheet, Appearance, Cloud Backup UI)
-    // sits downstream of personalDomainFlow so UI toggles never re-run MakeGoldEngine or SimEngine.
+    private data class UiOverlayMeta(
+        val local: LocalWorkspaceState,
+        val market: MarketAndNewsState,
+        val repoError: String?,
+        val settingsOpen: Boolean,
+        val backupUi: com.example.ui.controllers.CloudBackupUiState
+    )
+
+    // Lightweight UI overlay layer (tabs, sync steps, Make Gold filter, Settings sheet, Appearance,
+    // market status metadata, Cloud Backup UI) sits downstream of personalDomainFlow so UI toggles
+    // and scan progress steps never re-run MakeGoldEngine or SimEngine.
     private val personalLayerFlow: Flow<MaruUiState> = combine(
         personalDomainFlow,
         personalStore.state,
         goldController.makeGoldFilterFlow,
-        settingsSheetOpenFlow,
-        backupTransferController.cloudBackupUiFlow
-    ) { computed, personal, goldFilter, settingsOpen, backupUi ->
+        combine(
+            localState,
+            goldController.marketAndNews,
+            firestoreError,
+            settingsSheetOpenFlow,
+            backupTransferController.cloudBackupUiFlow
+        ) { local, market, repoError, settingsOpen, backupUi ->
+            UiOverlayMeta(local, market, repoError, settingsOpen, backupUi)
+        }
+    ) { computed, personal, goldFilter, overlay ->
+        val local = overlay.local
+        val repoError = overlay.repoError
+        val settingsOpen = overlay.settingsOpen
+        val backupUi = overlay.backupUi
         val workspace = computed.workspace
+        val market = if (overlay.market.pool == null ||
+            overlay.market.pool == Triple(workspace.region, workspace.ruleset, workspace.faction)
+        ) {
+            overlay.market
+        } else {
+            MarketAndNewsState()
+        }
         val followedGuildList = personal.followedGuilds.values.toList()
         val savedArmoryMap = personal.savedArmoryProfiles
         val reconciledCharacters = workspace.characters.map { char ->
@@ -589,8 +652,38 @@ class MaruViewModel(
         val activeProfile = computed.activeProfile
         val ignoredFinds = personal.ignoredFindsFor(activeChar?.id)
         workspace.copy(
+            selectedTab = local.selectedTab,
             characters = reconciledCharacters,
             activeCharacter = activeChar,
+            marketSourceSummary = market.sourceSummary,
+            marketLastSyncedMs = market.lastSyncedMs,
+            marketLastCheckedAtMs = market.lastCheckedAtMs,
+            isLiveMarketApi = market.isLiveApi,
+            isRefreshingMarket = market.isRefreshing,
+            marketDiagnostics = market.diagnostics,
+            armoryPreview = local.armoryPreview,
+            isPreviewingArmoryUrl = local.isPreviewingArmoryUrl,
+            armoryPreviewError = local.armoryPreviewError,
+            armoryPreviewErrorUrl = local.armoryPreviewErrorUrl,
+            syncKey = activeChar?.let { CampfireMemory.key(it) }?.takeIf { it in local.syncingKeys },
+            syncingKeys = local.syncingKeys,
+            activeSyncStep = activeChar?.let { local.syncStepByKey[CampfireMemory.key(it)] },
+            isRefreshingSavedArmory = local.isRefreshingSavedArmory,
+            armoryRefreshError = local.armoryRefreshError,
+            quickPriceSheetOpen = local.quickPriceSheetOpen,
+            inspectingMarketItemId = local.inspectingMarketItemId,
+            pendingCraftJump = local.pendingCraftJump,
+            isSyncingLinkedLuaFiles = local.isSyncingLinkedLuaFiles,
+            linkedLuaSyncSummary = local.linkedLuaSyncSummary,
+            pendingAttuneImport = local.pendingAttuneImport,
+            attuneImportState = local.attuneImportState,
+            attuneImportStatus = (local.attuneImportState as? AttuneImportState.Success)?.summary,
+            attuneImportError = local.attuneImportError
+                ?: (local.attuneImportState as? AttuneImportState.Error)?.message,
+            isImportingAttuneZip = local.isImportingAttuneZip ||
+                local.attuneImportState is AttuneImportState.Importing,
+            statusMessage = local.statusMessage,
+            errorBanner = local.errorBanner ?: repoError,
             selectedProfession = computed.selectedProfession,
             professionCost = computed.professionCost,
             activePlayIntent = computed.activePlayIntent,
@@ -676,7 +769,8 @@ class MaruViewModel(
             marketRadarPrefs = personal.marketRadar,
             watchedItems = personal.watchedItems,
             poisePackage = personal.poisePackage,
-            activePoiseSelection = personal.poiseSelectionFor(activeChar?.id)
+            activePoiseSelection = personal.poiseSelectionFor(activeChar?.id),
+            sourceFreshness = personal.sourceFreshness
         )
     }
 
@@ -684,7 +778,8 @@ class MaruViewModel(
         val historyRevision: Long,
         val inspectedHistory: ItemPriceHistoryRecord?,
         val historyWindow: Pair<String, Map<Int, ItemPriceHistoryRecord>>,
-        val greetingSession: com.example.ui.controllers.CampfireGreetingSessionState
+        val greetingSession: com.example.ui.controllers.CampfireGreetingSessionState,
+        val linkedLuaModifiedByUri: Map<String, Long>
     )
 
     val uiState: StateFlow<MaruUiState> = combine(
@@ -695,9 +790,10 @@ class MaruViewModel(
             goldController.marketHistoryRevisionFlow,
             goldController.inspectedItemHistoryFlow,
             goldController.marketHistoryWindowFlow,
-            campfireController.campfireGreetingSessionFlow
-        ) { rev, hist, histWindow, greetingSession ->
-            AuxMarketMeta(rev, hist, histWindow, greetingSession)
+            campfireController.campfireGreetingSessionFlow,
+            goldController.linkedLuaSourceModifiedMsFlow
+        ) { rev, hist, histWindow, greetingSession, luaMod ->
+            AuxMarketMeta(rev, hist, histWindow, greetingSession, luaMod)
         }
     ) { state, scanState, guildUi, auxMeta ->
         val histRevision = auxMeta.historyRevision
@@ -719,6 +815,16 @@ class MaruViewModel(
             nowMs = clockMillis()
         )
         val activeChar = state.activeCharacter
+        val scoringProfileKey = activeChar?.let {
+            gearSimController.scoringProfileKeyFor(
+                character = it,
+                config = state.simConfig,
+                intent = state.activePlayIntent,
+                savedArmoryProfile = state.savedArmoryProfile,
+                poisePackage = state.poisePackage,
+                poiseSelection = state.activePoiseSelection
+            )
+        }
         val scanKey = activeChar?.let {
             gearSimController.upgradeScanKey(
                 character = it,
@@ -730,7 +836,12 @@ class MaruViewModel(
             )
         }
         val fullScan = scanKey?.let { scanState.scansByKey[it] }
-        val fallbackScan = if (fullScan == null && activeChar != null && state.marketItems.isNotEmpty()) {
+        val priorCharacterFullScan = if (fullScan == null && activeChar != null) {
+            scanState.lastScanByCharId[activeChar.id]?.takeIf { (priorKey, _) ->
+                priorKey.contains("|${CampfireMemory.key(activeChar)}|")
+            }?.second
+        } else null
+        val fallbackScan = if (fullScan == null && priorCharacterFullScan == null && activeChar != null && state.marketItems.isNotEmpty()) {
             scoreCatalogAhGearOffers(
                 character = activeChar,
                 config = state.simConfig,
@@ -742,7 +853,7 @@ class MaruViewModel(
                 poiseSelection = state.activePoiseSelection
             )
         } else null
-        val effectiveScan = (fullScan ?: fallbackScan)?.let { scan ->
+        val effectiveScan = (fullScan ?: priorCharacterFullScan ?: fallbackScan)?.let { scan ->
             enrichSuffixScanReferencePrices(
                 scan = scan,
                 marketItems = state.marketItems,
@@ -770,7 +881,9 @@ class MaruViewModel(
         val scopedProgress = scopedGuildKey?.let { guildUi.guildRefreshByKey[it] }
         state.copy(
             ahUpgradeScan = effectiveScan,
-            isAhUpgradeScanFromFullIndex = fullScan != null,
+            isAhUpgradeScanFromFullIndex = fullScan != null || priorCharacterFullScan != null,
+            hasExactGearScanForCurrentScoring = fullScan != null,
+            currentGearScoringProfileKey = scoringProfileKey,
             isScanningAhUpgrades = scanKey != null && scanState.scanningKey == scanKey,
             ahUpgradeScanError = scanKey?.let { scanState.errorByKey[it] },
             pendingPoiseImport = scanState.pendingPoiseImport,
@@ -811,53 +924,83 @@ class MaruViewModel(
             marketRadarSummary = radarSummary,
             watchStatuses = watchStatuses,
             deliberateQuietSyncToken = activeChar?.let { greetingSession.deliberateQuietSyncTokenByKey[CampfireMemory.key(it)] },
-            pinnedCampfireGreeting = activeChar?.let { greetingSession.pinnedByKey[CampfireMemory.key(it)] }
+            pinnedCampfireGreeting = activeChar?.let { greetingSession.pinnedByKey[CampfireMemory.key(it)] },
+            linkedLuaSourceModifiedMsByUri = auxMeta.linkedLuaModifiedByUri
         )
     }
+        .flowOn(computationContext)
         .alsoKeepActive(resetTimers, autoFetchSideEffectFlow)
         .stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(5000),
-            initialValue = MaruUiState(
-                savedArmoryProfile = personalStore.state.value.armoryProfileFor(null),
-                savedArmoryProfiles = personalStore.state.value.savedArmoryProfiles,
-                allProfessionProfiles = personalStore.state.value.professionProfiles,
-                appearance = personalStore.state.value.appearance,
-                pinnedGoldPlans = personalStore.state.value.pinnedPlans,
-                followedGuilds = personalStore.state.value.followedGuilds.values
-                    .sortedWith(compareBy<FollowedGuildRecord> { it.followedAtEpochMs }.thenBy { it.name.lowercase() }),
-                guildMemberPlanningNotes = personalStore.state.value.guildMemberPlanningNotes,
-                guildPairings = personalStore.state.value.guildPairings,
-                cachedGuildMemberProfiles = personalStore.state.value.cachedGuildMemberProfiles,
-                characterHearthBaselines = personalStore.state.value.characterHearthBaselines,
-                sketchbookMemories = personalStore.state.value.sketchbookMemories,
-                hearthKeepsakes = personalStore.state.value.hearthKeepsakes,
-                acknowledgedArrivalKeys = personalStore.state.value.acknowledgedArrivalKeys,
-                lastSeenGuildEventKey = personalStore.state.value.lastSeenGuildEventKey,
-                lastAppOpenEpochMs = personalStore.state.value.lastAppOpenEpochMs,
-                previousSessionOpenEpochMs = previousAppOpenEpochMs,
-                hearthVisitDays = personalStore.state.value.hearthVisitDays,
-                maruGreetingHistory = personalStore.state.value.maruGreetingHistory,
-                signedInGoogleUid = initialSignedInUid?.takeIf { it.isNotBlank() },
-                cloudBackupMetadata = personalStore.state.value.cloudBackup,
-                linkedLuaFiles = personalStore.state.value.linkedLuaFiles,
-                unresolvedLuaRelinkHints = personalStore.state.value.unresolvedLuaRelinkHints(),
-                journalatorStatsSnapshot = personalStore.state.value.journalatorStatsSnapshot,
-                attuneSnapshot = personalStore.state.value.attuneSnapshot,
-                attunePackage = personalStore.state.value.attunePackage,
-                marketRadarPrefs = personalStore.state.value.marketRadar,
-                watchedItems = personalStore.state.value.watchedItems,
-                poisePackage = personalStore.state.value.poisePackage
-            )
+            initialValue = run {
+                val snap = personalStore.state.value
+                val cachedChars = (snap.savedArmoryProfiles.values + listOfNotNull(snap.savedArmoryProfile))
+                    .mapNotNull { it.cachedCharacter }
+                    .distinctBy { it.id }
+                    .filter { it.id.isNotBlank() }
+                val orderedInitial = orderRosterCharacters(
+                    characters = cachedChars,
+                    mainCharacterId = snap.mainCharacterId,
+                    characterOrder = snap.characterOrder
+                )
+                val initialActive = orderedInitial.firstOrNull()
+                MaruUiState(
+                    region = initialActive?.region ?: WowRegion.EU,
+                    ruleset = initialActive?.ruleset ?: WowRuleset.Normal,
+                    faction = initialActive?.faction ?: WowFaction.HORDE,
+                    characters = orderedInitial,
+                    activeCharacter = initialActive,
+                    mainCharacterId = effectiveRosterMainId(
+                        characters = orderedInitial,
+                        mainCharacterId = snap.mainCharacterId,
+                        characterOrder = snap.characterOrder
+                    ),
+                    savedArmoryProfile = snap.armoryProfileFor(initialActive),
+                    savedArmoryProfiles = snap.savedArmoryProfiles,
+                    allProfessionProfiles = snap.professionProfiles,
+                    appearance = snap.appearance,
+                    pinnedGoldPlans = snap.pinnedPlans,
+                    followedGuilds = snap.followedGuilds.values
+                        .sortedWith(compareBy<FollowedGuildRecord> { it.followedAtEpochMs }.thenBy { it.name.lowercase() }),
+                    guildMemberPlanningNotes = snap.guildMemberPlanningNotes,
+                    guildPairings = snap.guildPairings,
+                    cachedGuildMemberProfiles = snap.cachedGuildMemberProfiles,
+                    characterHearthBaselines = snap.characterHearthBaselines,
+                    sketchbookMemories = snap.sketchbookMemories,
+                    hearthKeepsakes = snap.hearthKeepsakes,
+                    acknowledgedArrivalKeys = snap.acknowledgedArrivalKeys,
+                    lastSeenGuildEventKey = snap.lastSeenGuildEventKey,
+                    lastAppOpenEpochMs = snap.lastAppOpenEpochMs,
+                    previousSessionOpenEpochMs = previousAppOpenEpochMs,
+                    hearthVisitDays = snap.hearthVisitDays,
+                    maruGreetingHistory = snap.maruGreetingHistory,
+                    signedInGoogleUid = initialSignedInUid?.takeIf { it.isNotBlank() },
+                    cloudBackupMetadata = snap.cloudBackup,
+                    linkedLuaFiles = snap.linkedLuaFiles,
+                    unresolvedLuaRelinkHints = snap.unresolvedLuaRelinkHints(),
+                    journalatorStatsSnapshot = snap.journalatorStatsSnapshot,
+                    attuneSnapshot = snap.attuneSnapshot,
+                    attunePackage = snap.attunePackage,
+                    marketRadarPrefs = snap.marketRadar,
+                    watchedItems = snap.watchedItems,
+                    poisePackage = snap.poisePackage,
+                    sourceFreshness = snap.sourceFreshness
+                )
+            }
         )
 
     init {
-        personalStore.markAppOpened(clockMillis())
+        viewModelScope.launch(ioContext) {
+            personalStore.markAppOpened(clockMillis())
+        }
         val existingUid = initialSignedInUid?.takeIf { it.isNotBlank() }
         if (existingUid != null && cloudBackupManager != null) {
             backupTransferController.runCloudMigration(existingUid, userInitiated = false)
         }
     }
+
+    fun probeLinkedLuaModifiedTimestamps() = goldController.probeLinkedLuaModifiedTimestamps()
 
     // -------------------------------------------------------------------------
     // Navigation, Appearance & Settings

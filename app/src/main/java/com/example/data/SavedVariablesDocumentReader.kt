@@ -21,7 +21,9 @@ data class LinkedLuaFile(
     val detectedKind: String? = null,
     val lastSyncedAtMs: Long? = null,
     val lastError: String? = null,
-    val syncNote: String? = null
+    val syncNote: String? = null,
+    val lastSyncedSourceModifiedMs: Long? = null,
+    val lastSyncedContentSha256: String? = null
 )
 
 data class SavedVariablesDocumentSnapshot(
@@ -53,6 +55,12 @@ interface SavedVariablesDocumentReader {
      * Resolves a human-readable filename for [uriString] (e.g. via `OpenableColumns.DISPLAY_NAME`).
      */
     fun resolveDisplayName(uriString: String): String? = null
+
+    /**
+     * Queries only the provider's last-modified timestamp (in epoch ms) for [uriString] without
+     * opening or reading the document contents. Returns null when unsupported or unavailable.
+     */
+    suspend fun queryLastModifiedEpochMs(uriString: String): Long? = null
 
     /**
      * Queries display metadata and reads the UTF-8 contents of [uriString] along with its
@@ -129,6 +137,27 @@ class ContentResolverSavedVariablesReader(
         return queried
             ?: uri.lastPathSegment?.substringAfterLast('/')?.takeIf { it.isNotBlank() }
     }
+
+    override suspend fun queryLastModifiedEpochMs(uriString: String): Long? =
+        withContext(Dispatchers.IO) {
+            val uri = runCatching { Uri.parse(uriString) }.getOrNull() ?: return@withContext null
+            runCatching {
+                appContext.contentResolver.query(
+                    uri,
+                    arrayOf(DocumentsContract.Document.COLUMN_LAST_MODIFIED),
+                    null,
+                    null,
+                    null
+                )?.use { cursor ->
+                    if (cursor.moveToFirst()) {
+                        val modIdx = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_LAST_MODIFIED)
+                        if (modIdx >= 0 && !cursor.isNull(modIdx)) {
+                            cursor.getLong(modIdx).takeIf { it > 0L }
+                        } else null
+                    } else null
+                }
+            }.getOrNull()
+        }
 
     override suspend fun readDocument(uriString: String): SavedVariablesReadResult =
         withContext(Dispatchers.IO) {

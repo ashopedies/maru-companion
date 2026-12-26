@@ -16,7 +16,10 @@ import com.example.data.GuildPlanning
 import com.example.data.GuildPlanningRole
 import com.example.data.GuildRosterMemberSnapshot
 import com.example.data.PersonalStore
+import com.example.domain.DataFreshnessPolicy
 import com.example.domain.ForeverCharacter
+import com.example.domain.FreshnessSource
+import com.example.domain.PersistedSourceFreshness
 import com.example.domain.WowRegion
 import com.example.ui.GuildRosterRefreshProgress
 import com.example.ui.GuildmateInspectionState
@@ -298,6 +301,14 @@ internal class GuildController(
                     GuildLedger.milestoneEventKey(updatedGuild.guildKey, it) !in priorKeys
                 }
                 personalStore.saveFollowedGuild(updatedGuild)
+                personalStore.recordSourceFreshness(
+                    PersistedSourceFreshness(
+                        scopeKey = DataFreshnessPolicy.guildScopeKey(updatedGuild.guildKey),
+                        sourceId = FreshnessSource.GUILD_ROSTER.id,
+                        lastSyncedAtMs = nowGuildMs,
+                        dataObservedAtMs = snapshot.observedAtEpochMs.takeIf { it > 0L } ?: nowGuildMs
+                    )
+                )
             } else {
                 guildFailed = true
             }
@@ -324,15 +335,15 @@ internal class GuildController(
         }
         val key = GuildLedger.guildKey(region, slug)
         if (key in armorySearchAndGuildFlow.value.syncingGuildKeys) return
+        armorySearchAndGuildFlow.update { current ->
+            val prior = current.guildRefreshByKey[key] ?: GuildRosterRefreshProgress()
+            current.copy(
+                syncingGuildKeys = current.syncingGuildKeys + key,
+                fallbackGuildSyncError = null,
+                guildRefreshByKey = current.guildRefreshByKey + (key to prior.copy(syncError = null))
+            )
+        }
         scope.launch {
-            armorySearchAndGuildFlow.update { current ->
-                val prior = current.guildRefreshByKey[key] ?: GuildRosterRefreshProgress()
-                current.copy(
-                    syncingGuildKeys = current.syncingGuildKeys + key,
-                    fallbackGuildSyncError = null,
-                    guildRefreshByKey = current.guildRefreshByKey + (key to prior.copy(syncError = null))
-                )
-            }
             val existing = personalStore.state.value.followedGuilds[key]
             val result = guildFetcher?.invoke(region, slug, fallbackName ?: existing?.name ?: guildSlugOrName)
                 ?: armorySearchAndGuildClient.fetchGuildSnapshot(region, slug, fallbackName ?: existing?.name ?: guildSlugOrName)
@@ -344,6 +355,14 @@ internal class GuildController(
                     val latestExisting = personalStore.state.value.followedGuilds[key] ?: existing
                     val updated = GuildLedger.recordSync(latestExisting, snapshot)
                     personalStore.saveFollowedGuild(updated)
+                    personalStore.recordSourceFreshness(
+                        PersistedSourceFreshness(
+                            scopeKey = DataFreshnessPolicy.guildScopeKey(updated.guildKey),
+                            sourceId = FreshnessSource.GUILD_ROSTER.id,
+                            lastSyncedAtMs = now,
+                            dataObservedAtMs = snapshot.observedAtEpochMs.takeIf { it > 0L } ?: now
+                        )
+                    )
                     armorySearchAndGuildFlow.update { current ->
                         val prior = current.guildRefreshByKey[key] ?: GuildRosterRefreshProgress()
                         current.copy(
@@ -572,6 +591,14 @@ internal class GuildController(
                         }
                         val updatedGuild = GuildLedger.recordSync(guild, snapshot)
                         personalStore.saveFollowedGuild(updatedGuild)
+                        personalStore.recordSourceFreshness(
+                            PersistedSourceFreshness(
+                                scopeKey = DataFreshnessPolicy.guildScopeKey(updatedGuild.guildKey),
+                                sourceId = FreshnessSource.GUILD_ROSTER.id,
+                                lastSyncedAtMs = now,
+                                dataObservedAtMs = snapshot.observedAtEpochMs.takeIf { it > 0L } ?: now
+                            )
+                        )
                         guild = updatedGuild
                     }
                     is GuildFetchResult.Failure -> {

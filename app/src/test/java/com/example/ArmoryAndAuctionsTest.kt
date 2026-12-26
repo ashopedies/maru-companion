@@ -526,8 +526,10 @@ class ArmoryAndAuctionsTest {
             vm.refreshMarketAndNews(WowRegion.EU, WowRuleset.PvP)
             runCurrent()
 
-            // Switch to EU Normal -> receives verified EU Normal quote at t0
+            // Switch to EU Normal and explicitly refresh -> receives verified EU Normal quote at t0
             vm.updateRegionRulesetFaction(WowRegion.EU, WowRuleset.Normal, WowFaction.HORDE)
+            runCurrent()
+            vm.refreshMarketAndNews(WowRegion.EU, WowRuleset.Normal, WowFaction.HORDE)
             runCurrent()
             assertEquals(820000L, vm.uiState.value.marketItems[13468]?.minBuyoutCopper)
             assertEquals(1_796_555_000_000L, vm.uiState.value.marketItems[13468]?.observedAtEpochMs)

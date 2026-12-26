@@ -94,9 +94,13 @@ import com.example.domain.CharacterProfessionEntry
 import com.example.domain.CharacterProfessionProfile
 import com.example.domain.CraftGoldOpportunity
 import com.example.domain.CraftSelfUseVerdict
+import com.example.domain.DataFreshnessPolicy
+import com.example.domain.DataFreshnessTier
 import com.example.domain.DemandStatus
 import com.example.domain.FarmGoldOpportunity
 import com.example.domain.ForeverCatalog
+import com.example.domain.FreshnessSource
+import com.example.ui.components.MaruFreshnessScanButton
 import com.example.domain.MakeGoldEngine
 import com.example.domain.MakeGoldFilterState
 import com.example.domain.MakeGoldSegment
@@ -602,7 +606,8 @@ fun MakeGoldScreen(
                         ActiveHeroInventorySyncCard(
                             characterName = activeChar.name,
                             syndicatorSnapshot = uiState.activeSyndicatorSnapshot,
-                            linkedFileCount = uiState.linkedLuaFiles.size,
+                            linkedFiles = uiState.linkedLuaFiles,
+                            sourceModifiedMsByUri = uiState.linkedLuaSourceModifiedMsByUri,
                             isSyncing = uiState.isSyncingLinkedLuaFiles,
                             lastSyncSummary = uiState.linkedLuaSyncSummary,
                             nowMs = nowMs,
@@ -2366,7 +2371,8 @@ private fun GoldTrendStrip(
 private fun ActiveHeroInventorySyncCard(
     characterName: String,
     syndicatorSnapshot: com.example.data.SyndicatorCharacterSnapshot?,
-    linkedFileCount: Int,
+    linkedFiles: List<com.example.data.LinkedLuaFile>,
+    sourceModifiedMsByUri: Map<String, Long>,
     isSyncing: Boolean,
     lastSyncSummary: String?,
     nowMs: Long,
@@ -2374,6 +2380,7 @@ private fun ActiveHeroInventorySyncCard(
     onSyncAllLinkedLuaFiles: (() -> Unit)?,
     onEditMaterials: () -> Unit
 ) {
+    val linkedFileCount = linkedFiles.size
     Surface(
         shape = RoundedCornerShape(14.dp),
         color = MaterialTheme.colorScheme.surfaceVariant,
@@ -2459,15 +2466,40 @@ private fun ActiveHeroInventorySyncCard(
                     }
                 }
                 if (linkedFileCount > 0 && onSyncAllLinkedLuaFiles != null) {
-                    Button(
-                        onClick = onSyncAllLinkedLuaFiles,
-                        enabled = !isSyncing,
-                        modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("gold_sync_all_lua_button")
-                    ) {
-                        Text(if (isSyncing) "Syncing Lua…" else "Sync all ($linkedFileCount)")
+                    val anyMod = linkedFiles.any { file ->
+                        val cur = sourceModifiedMsByUri[file.uriString]
+                        val prev = file.lastSyncedSourceModifiedMs
+                        cur != null && prev != null && cur > prev
                     }
+                    val anyErr = linkedFiles.any { !it.lastError.isNullOrBlank() }
+                    val oldestSyncedMs = linkedFiles.mapNotNull { it.lastSyncedAtMs }.minOrNull()
+                    val anyUnsynced = linkedFiles.any { it.lastSyncedAtMs == null }
+                    val luaEval = DataFreshnessPolicy.evaluate(
+                        source = FreshnessSource.LINKED_SAVED_VARIABLES,
+                        nowMs = nowMs,
+                        lastSyncedAtMs = if (anyUnsynced && !anyErr) null else oldestSyncedMs,
+                        dataObservedAtMs = if (anyUnsynced && !anyErr) null else oldestSyncedMs,
+                        isScanning = isSyncing,
+                        lastAttemptFailed = anyErr,
+                        isSourceFileModified = anyMod,
+                        scanNoun = "sync"
+                    )
+                    val label = when {
+                        isSyncing -> "Syncing Lua…"
+                        anyErr -> "Retry Lua ($linkedFileCount)"
+                        anyMod -> "Updated · Sync ($linkedFileCount)"
+                        luaEval.tier == DataFreshnessTier.FRESH -> "✓ Synced ${luaEval.relativeAgeLabel}"
+                        luaEval.tier == DataFreshnessTier.NEVER_SCANNED -> "Sync all ($linkedFileCount)"
+                        else -> "Sync ($linkedFileCount) · ${luaEval.relativeAgeLabel ?: "now"}"
+                    }
+                    MaruFreshnessScanButton(
+                        evaluation = luaEval,
+                        labelOverride = label,
+                        showSecondaryInline = false,
+                        enabled = !isSyncing,
+                        onClick = onSyncAllLinkedLuaFiles,
+                        modifier = Modifier.testTag("gold_sync_all_lua_button")
+                    )
                 }
                 TextButton(
                     onClick = onEditMaterials,

@@ -13,14 +13,20 @@ import com.example.data.scoreCatalogAhGearOffers
 import com.example.data.talentFingerprintOf
 import com.example.domain.CharacterPlayIntent
 import com.example.domain.CharacterPoiseSelection
+import com.example.domain.DataFreshnessPolicy
 import com.example.domain.FightStyle
 import com.example.domain.ForeverCharacter
+import com.example.domain.FreshnessSource
 import com.example.domain.GearScore
 import com.example.domain.MarketItemSnapshot
+import com.example.domain.PersistedSourceFreshness
 import com.example.domain.PoisePackageDiff
 import com.example.domain.PoiseWeightPackage
 import com.example.domain.SimConfig
 import com.example.domain.UpgradeActivity
+import com.example.domain.WowFaction
+import com.example.domain.WowRegion
+import com.example.domain.WowRuleset
 import com.example.ui.MaruUiState
 import com.example.ui.PendingPoiseImport
 import com.example.ui.PoiseImportState
@@ -39,12 +45,14 @@ internal class GearSimController(
     private val clockMillis: () -> Long,
     private val localState: MutableStateFlow<LocalWorkspaceState>,
     private val uiStateProvider: () -> MaruUiState,
-    private val onResolveMissingItemIcons: (Collection<Int>) -> Unit = {}
+    private val onResolveMissingItemIcons: (Collection<Int>) -> Unit = {},
+    private val onAhMarketRefreshedFromGear: ((WowRegion, WowRuleset, WowFaction, Long) -> Unit)? = null
 ) {
     val ahUpgradeScanFlow = MutableStateFlow(AhUpgradeScanState())
     private var upgradeScanJob: Job? = null
+    private var scanningWasRefresh: Boolean = false
 
-    fun upgradeScanKey(
+    fun scoringProfileKeyFor(
         character: ForeverCharacter,
         config: SimConfig,
         intent: CharacterPlayIntent,
@@ -52,9 +60,6 @@ internal class GearSimController(
         poisePackage: PoiseWeightPackage? = personalStore.state.value.poisePackage,
         poiseSelection: CharacterPoiseSelection = personalStore.state.value.poiseSelectionFor(character.id)
     ): String = listOf(
-        "v${AuctionUpgradeScan.CLASSIFICATION_VERSION}",
-        (upgradeScanner?.databaseLastModifiedMillis() ?: 0L).toString(),
-        CampfireMemory.key(character),
         character.level.toString(),
         GearScore.scoringProfileKey(
             hero = character,
@@ -67,6 +72,27 @@ internal class GearSimController(
             dualWielding = characterIsDualWielding(character)
         ),
         character.equippedItems.joinToString(",") { "${it.slot.name}:${it.itemId}" }
+    ).joinToString("|")
+
+    fun upgradeScanKey(
+        character: ForeverCharacter,
+        config: SimConfig,
+        intent: CharacterPlayIntent,
+        savedArmoryProfile: SavedArmoryProfileRecord? = null,
+        poisePackage: PoiseWeightPackage? = personalStore.state.value.poisePackage,
+        poiseSelection: CharacterPoiseSelection = personalStore.state.value.poiseSelectionFor(character.id)
+    ): String = listOf(
+        "v${AuctionUpgradeScan.CLASSIFICATION_VERSION}",
+        (upgradeScanner?.databaseLastModifiedMillis() ?: 0L).toString(),
+        CampfireMemory.key(character),
+        scoringProfileKeyFor(
+            character = character,
+            config = config,
+            intent = intent,
+            savedArmoryProfile = savedArmoryProfile,
+            poisePackage = poisePackage,
+            poiseSelection = poiseSelection
+        )
     ).joinToString("|")
 
     fun recordPostSyncAhUpgradeOffers(
@@ -162,12 +188,30 @@ internal class GearSimController(
             activePoisePackage,
             activePoiseSelection
         )
+        val scoringKey = scoringProfileKeyFor(
+            activeChar,
+            state.simConfig,
+            state.activePlayIntent,
+            state.savedArmoryProfile,
+            activePoisePackage,
+            activePoiseSelection
+        )
         if (!refresh && ahUpgradeScanFlow.value.scansByKey.containsKey(key)) return
+        if (!refresh && upgradeScanRunner == null && upgradeScanner != null && !upgradeScanner.hasCachedDatabase()) {
+            return
+        }
+        if (ahUpgradeScanFlow.value.scanningKey == key &&
+            upgradeScanJob?.isActive == true &&
+            (!refresh || scanningWasRefresh)
+        ) {
+            return
+        }
         upgradeScanJob?.cancel()
+        scanningWasRefresh = refresh
+        ahUpgradeScanFlow.update {
+            it.copy(scanningKey = key, errorByKey = it.errorByKey - key)
+        }
         upgradeScanJob = scope.launch {
-            ahUpgradeScanFlow.update {
-                it.copy(scanningKey = key, errorByKey = it.errorByKey - key)
-            }
             try {
                 val result = runner(
                     activeChar,
@@ -184,8 +228,62 @@ internal class GearSimController(
                     activePoisePackage,
                     activePoiseSelection
                 )
+                val nowMs = clockMillis()
+                val dbModMs = upgradeScanner?.databaseLastModifiedMillis()?.takeIf { it > 0L }
+                val succeeded = result != null && !result.refreshFailed
+                if (succeeded) {
+                    val observedMs = result.observed.takeIf { it > 0L } ?: nowMs
+                    personalStore.recordSourceFreshness(
+                        PersistedSourceFreshness(
+                            scopeKey = DataFreshnessPolicy.gearScanScopeKey(
+                                activeChar.id,
+                                activeChar.region,
+                                activeChar.ruleset,
+                                activeChar.faction
+                            ),
+                            sourceId = FreshnessSource.GEAR_AH_UPGRADES.id,
+                            lastSyncedAtMs = nowMs,
+                            dataObservedAtMs = observedMs,
+                            scoringProfileKey = scoringKey,
+                            marketObservedAtMs = observedMs,
+                            itemDbModifiedAtMs = dbModMs
+                        )
+                    )
+                    if (refresh) {
+                        if (dbModMs != null) {
+                            personalStore.recordSourceFreshness(
+                                PersistedSourceFreshness(
+                                    scopeKey = DataFreshnessPolicy.itemDatabaseScopeKey(),
+                                    sourceId = FreshnessSource.ITEM_DATABASE.id,
+                                    lastSyncedAtMs = nowMs,
+                                    dataObservedAtMs = dbModMs,
+                                    itemDbModifiedAtMs = dbModMs
+                                )
+                            )
+                        }
+                        onAhMarketRefreshedFromGear?.invoke(
+                            activeChar.region,
+                            activeChar.ruleset,
+                            activeChar.faction,
+                            observedMs
+                        )
+                    }
+                }
                 ahUpgradeScanFlow.update { current ->
-                    val nextScans = if (result != null) current.scansByKey + (resolvedKey to result) else current.scansByKey
+                    val existingForResolved = current.scansByKey[resolvedKey]
+                    val shouldStoreScan = result != null && (
+                        !result.refreshFailed || existingForResolved == null
+                    )
+                    val nextScans = if (shouldStoreScan && result != null) {
+                        current.scansByKey + (resolvedKey to result)
+                    } else {
+                        current.scansByKey
+                    }
+                    val nextLastByChar = if (succeeded && result != null) {
+                        current.lastScanByCharId + (activeChar.id to (resolvedKey to result))
+                    } else {
+                        current.lastScanByCharId
+                    }
                     val nextIds = result?.takeIf { !it.refreshFailed }?.offers?.map { it.item.itemId }?.toSet()
                     val prevIds = current.lastUpgradeItemIdsByCharId[activeChar.id]
                     val foundNewUpgrade = refresh && nextIds != null && prevIds != null && (nextIds - prevIds).isNotEmpty()
@@ -195,7 +293,7 @@ internal class GearSimController(
                         current.lastUpgradeItemIdsByCharId
                     }
                     val nextNewUpgradeMs = if (foundNewUpgrade) {
-                        val observedAt = result.observed.takeIf { it > 0L } ?: clockMillis()
+                        val observedAt = result.observed.takeIf { it > 0L } ?: nowMs
                         current.latestNewUpgradeMsByCharId + (activeChar.id to observedAt)
                     } else {
                         current.latestNewUpgradeMsByCharId
@@ -203,8 +301,13 @@ internal class GearSimController(
                     val completedPoiseSuccess = current.pendingAppliedPoiseSuccessMessage
                     current.copy(
                         scansByKey = nextScans,
+                        lastScanByCharId = nextLastByChar,
                         scanningKey = if (current.scanningKey == key) null else current.scanningKey,
-                        errorByKey = current.errorByKey - key - resolvedKey,
+                        errorByKey = if (result != null && result.refreshFailed && refresh) {
+                            current.errorByKey + (resolvedKey to "Refresh failed · keeping saved scan")
+                        } else {
+                            current.errorByKey - key - resolvedKey
+                        },
                         lastUpgradeItemIdsByCharId = nextLastIds,
                         latestNewUpgradeMsByCharId = nextNewUpgradeMs,
                         isImportingPoiseZip = if (completedPoiseSuccess != null) false else current.isImportingPoiseZip,
@@ -216,7 +319,7 @@ internal class GearSimController(
                         pendingAppliedPoiseSuccessMessage = null
                     )
                 }
-                if (result != null && !result.refreshFailed) {
+                if (refresh && succeeded && result != null) {
                     val candidateIds = buildList {
                         result.offers.forEach { add(it.item.itemId) }
                         result.allRankedOffers.forEach { add(it.item.itemId) }

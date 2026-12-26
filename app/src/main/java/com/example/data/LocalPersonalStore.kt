@@ -20,6 +20,7 @@ import com.example.domain.ItemRarity
 import com.example.domain.MarketAlertSensitivity
 import com.example.domain.MarketRadarPreferences
 import com.example.domain.MaruFontChoice
+import com.example.domain.PersistedSourceFreshness
 import com.example.domain.PinnedGoldPlan
 import com.example.domain.CharacterPoiseSelection
 import com.example.domain.PoiseScaleDefinition
@@ -160,7 +161,8 @@ data class PersonalLocalState(
     val watchedItems: List<WatchedItemRecord> = emptyList(),
     val poisePackage: PoiseWeightPackage? = null,
     val poiseSelectionsByCharId: Map<String, CharacterPoiseSelection> = emptyMap(),
-    val linkedLuaRelinkHints: List<LinkedLuaRelinkHint> = emptyList()
+    val linkedLuaRelinkHints: List<LinkedLuaRelinkHint> = emptyList(),
+    val sourceFreshness: Map<String, PersistedSourceFreshness> = emptyMap()
 ) {
     /**
      * Hints (from a restored backup) for addon files that are not currently linked on this phone.
@@ -333,6 +335,7 @@ interface PersonalStore {
     fun updateWatchedItems(transform: (List<WatchedItemRecord>) -> List<WatchedItemRecord>) {}
     fun savePoisePackage(pkg: PoiseWeightPackage?) {}
     fun setCharacterPoiseSelection(characterId: String, selection: CharacterPoiseSelection) {}
+    fun recordSourceFreshness(entry: PersistedSourceFreshness) {}
 }
 
 internal fun migrateLegacyPinsToWatchedItems(
@@ -866,6 +869,14 @@ class InMemoryPersonalStore(
             cur.copy(poiseSelectionsByCharId = cur.poiseSelectionsByCharId + (characterId to selection))
         }
     }
+
+    override fun recordSourceFreshness(entry: PersistedSourceFreshness) {
+        if (entry.scopeKey.isBlank() || entry.sourceId.isBlank()) return
+        _state.update { cur ->
+            val merged = mergePersistedSourceFreshness(cur.sourceFreshness[entry.scopeKey], entry)
+            cur.copy(sourceFreshness = cur.sourceFreshness + (entry.scopeKey to merged))
+        }
+    }
 }
 
 /**
@@ -1384,6 +1395,9 @@ class SharedPreferencesPersonalStore(
         editor.putString(KEY_MARKET_RADAR_PREFS, encodeMarketRadarPreferences(state.marketRadar))
         editor.putString(KEY_WATCHED_ITEMS, encodeWatchedItemsJson(state.watchedItems))
         editor.putBoolean(KEY_WATCH_MIGRATION_DONE, true)
+        if (state.sourceFreshness.isNotEmpty()) {
+            editor.putString(KEY_SOURCE_FRESHNESS, encodeSourceFreshnessJson(state.sourceFreshness))
+        }
         persistTransferredAddonState(editor, state)
         editor.apply()
     }
@@ -1618,6 +1632,18 @@ class SharedPreferencesPersonalStore(
         _state.update { cur -> cur.copy(poiseSelectionsByCharId = updated) }
         prefs.edit()
             .putString(KEY_POISE_SELECTIONS, encodePoiseSelectionsJson(updated))
+            .apply()
+    }
+
+    override fun recordSourceFreshness(entry: PersistedSourceFreshness) {
+        if (entry.scopeKey.isBlank() || entry.sourceId.isBlank()) return
+        val existing = _state.value.sourceFreshness[entry.scopeKey]
+        val merged = mergePersistedSourceFreshness(existing, entry)
+        if (merged == existing) return
+        val updated = _state.value.sourceFreshness + (entry.scopeKey to merged)
+        _state.update { cur -> cur.copy(sourceFreshness = updated) }
+        prefs.edit()
+            .putString(KEY_SOURCE_FRESHNESS, encodeSourceFreshnessJson(updated))
             .apply()
     }
 
@@ -1928,7 +1954,8 @@ class SharedPreferencesPersonalStore(
             watchedItems = resolvedWatched,
             poisePackage = decodePoisePackageJson(prefs.getString(KEY_POISE_PACKAGE, null)),
             poiseSelectionsByCharId = decodePoiseSelectionsJson(prefs.getString(KEY_POISE_SELECTIONS, null)),
-            linkedLuaRelinkHints = decodeLuaRelinkHintsJson(prefs.getString(KEY_LUA_RELINK_HINTS, null))
+            linkedLuaRelinkHints = decodeLuaRelinkHintsJson(prefs.getString(KEY_LUA_RELINK_HINTS, null)),
+            sourceFreshness = decodeSourceFreshnessJson(prefs.getString(KEY_SOURCE_FRESHNESS, null))
         )
     }
 
@@ -2671,7 +2698,52 @@ class SharedPreferencesPersonalStore(
         private const val KEY_MARU_GREETING_HISTORY = "hearth_maru_greeting_history_json"
         private const val KEY_POISE_PACKAGE = "poise_weight_package_v1_json"
         private const val KEY_POISE_SELECTIONS = "poise_character_selections_v1_json"
+        private const val KEY_SOURCE_FRESHNESS = "source_freshness_v1_json"
     }
+}
+
+internal fun mergePersistedSourceFreshness(
+    existing: PersistedSourceFreshness?,
+    incoming: PersistedSourceFreshness
+): PersistedSourceFreshness {
+    if (existing == null) return incoming
+    val mergedSynced = listOfNotNull(
+        existing.lastSyncedAtMs?.takeIf { it > 0L },
+        incoming.lastSyncedAtMs?.takeIf { it > 0L }
+    ).maxOrNull()
+    val mergedObserved = listOfNotNull(
+        existing.dataObservedAtMs?.takeIf { it > 0L },
+        incoming.dataObservedAtMs?.takeIf { it > 0L }
+    ).maxOrNull()
+    val mergedMarketObserved = listOfNotNull(
+        existing.marketObservedAtMs?.takeIf { it > 0L },
+        incoming.marketObservedAtMs?.takeIf { it > 0L }
+    ).maxOrNull()
+    val mergedSourceMod = listOfNotNull(
+        existing.sourceModifiedAtMs?.takeIf { it > 0L },
+        incoming.sourceModifiedAtMs?.takeIf { it > 0L }
+    ).maxOrNull()
+    val mergedDbMod = listOfNotNull(
+        existing.itemDbModifiedAtMs?.takeIf { it > 0L },
+        incoming.itemDbModifiedAtMs?.takeIf { it > 0L }
+    ).maxOrNull()
+    val incomingIsAtLeastAsNew = (incoming.lastSyncedAtMs ?: 0L) >= (existing.lastSyncedAtMs ?: 0L) &&
+        (incoming.dataObservedAtMs ?: 0L) >= (existing.dataObservedAtMs ?: 0L)
+    val mergedScoringKey = if (incomingIsAtLeastAsNew && incoming.scoringProfileKey != null) {
+        incoming.scoringProfileKey
+    } else {
+        existing.scoringProfileKey ?: incoming.scoringProfileKey
+    }
+    return PersistedSourceFreshness(
+        scopeKey = incoming.scopeKey,
+        sourceId = incoming.sourceId,
+        lastSyncedAtMs = mergedSynced,
+        dataObservedAtMs = mergedObserved,
+        scoringProfileKey = mergedScoringKey,
+        sourceModifiedAtMs = mergedSourceMod,
+        marketObservedAtMs = mergedMarketObserved,
+        itemDbModifiedAtMs = mergedDbMod
+    )
 }
 
 internal fun encodeCampfireSyncJson(

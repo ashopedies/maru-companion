@@ -644,9 +644,12 @@ class AuctionUpgradeScan(
     internal fun databaseLastModifiedMillis(): Long =
         File(context.filesDir, "forever-upgrade-items.db").takeIf { it.exists() }?.lastModified() ?: 0L
 
+    internal fun hasCachedDatabase(): Boolean =
+        File(context.filesDir, "forever-upgrade-items.db").let { it.isFile && it.length() > 0L }
+
     internal suspend fun database(refresh: Boolean): File = downloadLock.withLock {
         val file = File(context.filesDir, "forever-upgrade-items.db")
-        if (file.exists() && (!refresh || System.currentTimeMillis() - file.lastModified() < TimeUnit.DAYS.toMillis(7))) return@withLock file
+        if (file.exists() && (!refresh || System.currentTimeMillis() - file.lastModified() < FreshnessSource.ITEM_DATABASE.freshThresholdMs)) return@withLock file
         if (!refresh) throw IOException("Tap Scan to download item stats.")
         val temp = File.createTempFile("item-data-", ".db", context.filesDir)
         try {

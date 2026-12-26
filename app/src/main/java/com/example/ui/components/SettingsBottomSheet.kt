@@ -154,6 +154,7 @@ fun SettingsBottomSheet(
     guildSearchHasRun: Boolean = false,
     syncingGuildKey: String? = null,
     linkedLuaFiles: List<LinkedLuaFile> = emptyList(),
+    linkedLuaSourceModifiedMsByUri: Map<String, Long> = emptyMap(),
     unresolvedLuaRelinkHints: List<com.example.data.LinkedLuaRelinkHint> = emptyList(),
     isSyncingLinkedLuaFiles: Boolean = false,
     linkedLuaSyncSummary: String? = null,
@@ -1800,7 +1801,8 @@ fun SettingsBottomSheet(
                     onSyncAllNow = { onSyncAllLinkedLuaFiles?.invoke() },
                     onRemoveFile = { uri -> onRemoveLinkedLuaFile?.invoke(uri) },
                     testTagPrefix = "settings_linked_lua",
-                    relinkHints = unresolvedLuaRelinkHints
+                    relinkHints = unresolvedLuaRelinkHints,
+                    sourceModifiedMsByUri = linkedLuaSourceModifiedMsByUri
                 )
                 HorizontalDivider(color = MaterialTheme.maruColors.cardBorder)
             }

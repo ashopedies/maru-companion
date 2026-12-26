@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -87,6 +88,8 @@ import com.example.data.FollowedGuildRecord
 import com.example.data.GuildLedger
 import com.example.data.SavedArmoryProfileRecord
 import com.example.data.parseOfficialForeverArmoryUrl
+import com.example.domain.DataFreshnessPolicy
+import com.example.domain.FreshnessSource
 import com.example.domain.GearSlot
 import com.example.domain.ImportExportCodec
 import com.example.domain.WowClass
@@ -99,7 +102,9 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import com.example.ui.components.MaruCard
+import com.example.ui.components.MaruFreshnessScanButton
 import com.example.ui.components.MaruGuideBanner
+import com.example.ui.components.rememberFreshnessClockMs
 import com.example.ui.components.SectionHeader
 import com.example.ui.components.isGearSlotRecentlyUpdated
 import com.example.ui.components.rarityUpgradeGleam
@@ -323,6 +328,9 @@ fun ArmoryScreen(
                         saved = saved,
                         isRefreshing = uiState.isRefreshingSavedArmory,
                         refreshError = uiState.armoryRefreshError,
+                        persistedFreshness = (saved.characterId ?: saved.cachedCharacter?.id)?.let {
+                            uiState.sourceFreshness[DataFreshnessPolicy.armoryScopeKey(it)]
+                        },
                         onRefresh = onRefreshSavedArmory,
                         onOpenOnBlizzard = { openOfficialArmoryInBrowser(context, saved.armoryUrl) },
                         onToggleLinkEditor = {
@@ -761,6 +769,9 @@ fun ArmoryScreen(
                         saved = saved,
                         isRefreshing = uiState.isRefreshingSavedArmory,
                         refreshError = uiState.armoryRefreshError,
+                        persistedFreshness = (saved.characterId ?: saved.cachedCharacter?.id)?.let {
+                            uiState.sourceFreshness[DataFreshnessPolicy.armoryScopeKey(it)]
+                        },
                         onRefresh = onRefreshSavedArmory,
                         onOpenOnBlizzard = { openOfficialArmoryInBrowser(context, saved.armoryUrl) },
                         onToggleLinkEditor = {
@@ -1309,7 +1320,8 @@ private fun SavedArmoryCard(
     isLinkEditorOpen: Boolean,
     followedGuild: FollowedGuildRecord? = null,
     isSyncingGuild: Boolean = false,
-    onFollowOrSyncCharacterGuild: (() -> Unit)? = null
+    onFollowOrSyncCharacterGuild: (() -> Unit)? = null,
+    persistedFreshness: com.example.domain.PersistedSourceFreshness? = null
 ) {
     val ch = saved.cachedCharacter
     MaruCard(
@@ -1419,38 +1431,42 @@ private fun SavedArmoryCard(
                 )
             }
 
-            // Primary action buttons side by side: Refresh + Open on Blizzard
+            // Primary action buttons side by side: Freshness-aware Refresh + Open on Blizzard
+            val armoryClockNowMs = rememberFreshnessClockMs()
+            val armoryObservedMs = maxOf(
+                saved.lastSuccessfulImportMs ?: 0L,
+                persistedFreshness?.dataObservedAtMs ?: 0L
+            ).takeIf { it > 0L }
+            val armorySyncedMs = maxOf(
+                persistedFreshness?.lastSyncedAtMs ?: 0L,
+                armoryObservedMs ?: 0L
+            ).takeIf { it > 0L }
+            val armoryEval = DataFreshnessPolicy.evaluate(
+                source = FreshnessSource.CHARACTER_ARMORY,
+                nowMs = armoryClockNowMs,
+                lastSyncedAtMs = armorySyncedMs,
+                dataObservedAtMs = armoryObservedMs,
+                isScanning = isRefreshing,
+                lastAttemptFailed = !refreshError.isNullOrBlank()
+            )
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Button(
+                MaruFreshnessScanButton(
+                    evaluation = armoryEval,
+                    showSecondaryInline = armoryEval.isFailed,
                     onClick = onRefresh,
-                    enabled = !isRefreshing,
                     modifier = Modifier
                         .weight(1f)
-                        .height(48.dp)
                         .testTag("armory_refresh_button")
-                ) {
-                    if (isRefreshing) {
-                        CircularProgressIndicator(
-                            strokeWidth = 2.dp,
-                            color = MaterialTheme.colorScheme.onPrimary,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Refreshing…")
-                    } else {
-                        Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Refresh")
-                    }
-                }
+                )
                 OutlinedButton(
                     onClick = onOpenOnBlizzard,
                     modifier = Modifier
                         .weight(1f)
-                        .height(48.dp)
+                        .heightIn(min = 48.dp)
                         .testTag("armory_open_blizzard_button")
                 ) {
                     Icon(Icons.AutoMirrored.Filled.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))

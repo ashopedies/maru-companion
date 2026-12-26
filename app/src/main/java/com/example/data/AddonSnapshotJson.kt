@@ -1,11 +1,63 @@
 package com.example.data
 
+import com.example.domain.PersistedSourceFreshness
 import com.example.domain.WowClass
 import org.json.JSONArray
 import org.json.JSONObject
 
 // Addon snapshot (SavedVariables-derived) JSON codecs. Shared by SharedPreferencesPersonalStore and PhoneTransferCodec
 // so that phone transfer reuses exactly the same validated serialization as local persistence.
+
+internal fun encodeSourceFreshnessJson(entries: Map<String, PersistedSourceFreshness>): String {
+    val root = JSONObject()
+    entries.values.forEach { entry ->
+        if (entry.scopeKey.isBlank() || entry.sourceId.isBlank()) return@forEach
+        root.put(
+            entry.scopeKey,
+            JSONObject()
+                .put("sourceId", entry.sourceId)
+                .put("lastSyncedAtMs", entry.lastSyncedAtMs ?: JSONObject.NULL)
+                .put("dataObservedAtMs", entry.dataObservedAtMs ?: JSONObject.NULL)
+                .put("scoringProfileKey", entry.scoringProfileKey ?: JSONObject.NULL)
+                .put("sourceModifiedAtMs", entry.sourceModifiedAtMs ?: JSONObject.NULL)
+                .put("marketObservedAtMs", entry.marketObservedAtMs ?: JSONObject.NULL)
+                .put("itemDbModifiedAtMs", entry.itemDbModifiedAtMs ?: JSONObject.NULL)
+        )
+    }
+    return root.toString()
+}
+
+internal fun decodeSourceFreshnessJson(raw: String?): Map<String, PersistedSourceFreshness> {
+    if (raw.isNullOrBlank()) return emptyMap()
+    return runCatching {
+        val root = JSONObject(raw)
+        val out = LinkedHashMap<String, PersistedSourceFreshness>()
+        val keys = root.keys()
+        while (keys.hasNext()) {
+            val scopeKey = keys.next().trim()
+            if (scopeKey.isBlank()) continue
+            val obj = root.optJSONObject(scopeKey) ?: continue
+            val sourceId = obj.optString("sourceId").trim().takeIf { it.isNotBlank() && it != "null" } ?: continue
+            fun optPositiveLong(name: String): Long? =
+                if (!obj.has(name) || obj.isNull(name)) null
+                else obj.optLong(name, 0L).takeIf { it > 0L }
+            fun optCleanString(name: String): String? =
+                if (!obj.has(name) || obj.isNull(name)) null
+                else obj.optString(name).trim().takeIf { it.isNotBlank() && it != "null" }
+            out[scopeKey] = PersistedSourceFreshness(
+                scopeKey = scopeKey,
+                sourceId = sourceId,
+                lastSyncedAtMs = optPositiveLong("lastSyncedAtMs"),
+                dataObservedAtMs = optPositiveLong("dataObservedAtMs"),
+                scoringProfileKey = optCleanString("scoringProfileKey"),
+                sourceModifiedAtMs = optPositiveLong("sourceModifiedAtMs"),
+                marketObservedAtMs = optPositiveLong("marketObservedAtMs"),
+                itemDbModifiedAtMs = optPositiveLong("itemDbModifiedAtMs")
+            )
+        }
+        out
+    }.getOrDefault(emptyMap())
+}
 
 internal fun encodeLinkedLuaFilesJson(files: List<LinkedLuaFile>): String {
     val arr = JSONArray()
@@ -19,6 +71,8 @@ internal fun encodeLinkedLuaFilesJson(files: List<LinkedLuaFile>): String {
                 .put("lastSyncedAtMs", file.lastSyncedAtMs ?: JSONObject.NULL)
                 .put("lastError", file.lastError ?: JSONObject.NULL)
                 .put("syncNote", file.syncNote ?: JSONObject.NULL)
+                .put("lastSyncedSourceModifiedMs", file.lastSyncedSourceModifiedMs ?: JSONObject.NULL)
+                .put("lastSyncedContentSha256", file.lastSyncedContentSha256 ?: JSONObject.NULL)
         )
     }
     return arr.toString()
@@ -43,13 +97,19 @@ internal fun decodeLinkedLuaFilesJson(raw: String?): List<LinkedLuaFile> {
             else obj.optString("lastError").trim().takeIf { it.isNotBlank() && it != "null" }
             val syncNote = if (!obj.has("syncNote") || obj.isNull("syncNote")) null
             else obj.optString("syncNote").trim().takeIf { it.isNotBlank() && it != "null" }
+            val sourceMod = if (!obj.has("lastSyncedSourceModifiedMs") || obj.isNull("lastSyncedSourceModifiedMs")) null
+            else obj.optLong("lastSyncedSourceModifiedMs", 0L).takeIf { it > 0L }
+            val sha = if (!obj.has("lastSyncedContentSha256") || obj.isNull("lastSyncedContentSha256")) null
+            else obj.optString("lastSyncedContentSha256").trim().takeIf { it.isNotBlank() && it != "null" }
             list += LinkedLuaFile(
                 uriString = uri,
                 displayName = display,
                 detectedKind = kind,
                 lastSyncedAtMs = syncedAt,
                 lastError = error,
-                syncNote = syncNote
+                syncNote = syncNote,
+                lastSyncedSourceModifiedMs = sourceMod,
+                lastSyncedContentSha256 = sha
             )
         }
         normalizeLinkedLuaFiles(list)

@@ -32,9 +32,11 @@ import com.example.data.mergeScannedRecipes
 import com.example.domain.CharacterProfessionEntry
 import com.example.domain.CharacterProfessionProfile
 import com.example.domain.CraftGoldOpportunity
+import com.example.domain.DataFreshnessPolicy
 import com.example.domain.FarmGoldOpportunity
 import com.example.domain.ForeverCatalog
 import com.example.domain.ForeverCharacter
+import com.example.domain.FreshnessSource
 import com.example.domain.GoldPlanKind
 import com.example.domain.ItemDisplayResolver
 import com.example.domain.ItemPriceHistoryRecord
@@ -46,6 +48,7 @@ import com.example.domain.MarketAlertEngine
 import com.example.domain.MarketAlertSensitivity
 import com.example.domain.MarketAlertSummary
 import com.example.domain.MarketItemSnapshot
+import com.example.domain.PersistedSourceFreshness
 import com.example.domain.PinnedGoldPlan
 import com.example.domain.PriceHistoryPeriod
 import com.example.domain.PriceMeasure
@@ -77,6 +80,9 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
+import kotlin.coroutines.CoroutineContext
+import kotlin.coroutines.EmptyCoroutineContext
 import java.util.Collections
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
@@ -96,9 +102,12 @@ internal class GoldController(
     private val onObserveHeroProfessionsAndBank: (ForeverCharacter, List<CharacterProfessionEntry>, Map<Int, Int>, Long) -> Unit,
     private val savedVariablesReader: SavedVariablesDocumentReader? = null,
     private val savedVariablesParser: (String) -> SavedVariablesImportResult = SavedVariablesImportRouter::parse,
-    private val enableAutoItemIconLookup: Boolean = false
+    private val enableAutoItemIconLookup: Boolean = false,
+    private val computationContext: CoroutineContext = EmptyCoroutineContext,
+    private val ioContext: CoroutineContext = EmptyCoroutineContext
 ) {
     val marketAndNews = MutableStateFlow(MarketAndNewsState())
+    val linkedLuaSourceModifiedMsFlow = MutableStateFlow<Map<String, Long>>(emptyMap())
     val hasSavedVariablesReader: Boolean
         get() = savedVariablesReader != null
     val makeGoldFilterFlow = MutableStateFlow<Pair<Pair<String?, Set<String>>, MakeGoldFilterState>?>(null)
@@ -108,10 +117,11 @@ internal class GoldController(
         MutableStateFlow<Pair<String, Map<Int, ItemPriceHistoryRecord>>>("" to emptyMap())
 
     private val cachedMarketItemsByPool =
-        mutableMapOf<Triple<WowRegion, WowRuleset, WowFaction>, Map<Int, MarketItemSnapshot>>()
+        java.util.concurrent.ConcurrentHashMap<Triple<WowRegion, WowRuleset, WowFaction>, Map<Int, MarketItemSnapshot>>()
     private val inFlightWowheadLookups = Collections.synchronizedSet(mutableSetOf<Int>())
     private val iconLookupSemaphore = Semaphore(2)
     private var marketRequestId = 0L
+    private var cacheHydrationJob: Job? = null
     private val inspectedHistoryRequestId = AtomicLong(0L)
     @Volatile
     private var inspectedHistoryJob: Job? = null
@@ -230,6 +240,11 @@ internal class GoldController(
         ruleset: WowRuleset,
         faction: WowFaction
     ) {
+        val newPool = Triple(region, ruleset, faction)
+        val currentMarket = marketAndNews.value
+        if (currentMarket.pool == newPool && currentMarket.isRefreshing) {
+            return
+        }
         val newMarketKey = marketHistoryKey(region, ruleset, faction)
         marketHistoryWindowRequestId.incrementAndGet()
         marketHistoryWindowJob?.cancel()
@@ -238,6 +253,171 @@ internal class GoldController(
         if (marketHistoryWindowFlow.value.first != newMarketKey) {
             marketHistoryWindowFlow.value = "" to emptyMap()
         }
+        val cachedItems = cachedMarketItemsByPool[newPool]
+        if (cachedItems != null) {
+            val scopeKey = DataFreshnessPolicy.ahMarketScopeKey(region, ruleset, faction)
+            val persisted = personalStore.state.value.sourceFreshness[scopeKey]
+            val observedMs = cachedItems.values.mapNotNull { it.observedAtEpochMs }.maxOrNull()
+                ?: persisted?.dataObservedAtMs
+                ?: 0L
+            marketAndNews.update {
+                MarketAndNewsState(
+                    pool = newPool,
+                    items = cachedItems,
+                    sourceSummary = "${region.code} ${ruleset.apiName} · ${faction.label} · cached",
+                    lastSyncedMs = observedMs,
+                    lastCheckedAtMs = persisted?.lastSyncedAtMs ?: observedMs,
+                    isLiveApi = cachedItems.values.any { it.hasObservedQuote && !it.isStale && !it.isCarriedForward },
+                    isRefreshing = false
+                )
+            }
+        }
+        hydrateCachedMarketForPool(region, ruleset, faction)
+    }
+
+    /**
+     * Purely offline cache hydration for [region]/[ruleset]/[faction].
+     * Reads saved local AHledger scan files and Room price history off the main thread without
+     * ever performing network calls or displaying a scanning spinner.
+     */
+    fun hydrateCachedMarketForPool(
+        region: WowRegion,
+        ruleset: WowRuleset,
+        faction: WowFaction,
+        forceReloadDisk: Boolean = false
+    ) {
+        val pool = Triple(region, ruleset, faction)
+        val current = marketAndNews.value
+        if (current.isRefreshing && current.pool == pool) return
+        if (!forceReloadDisk && current.pool == pool && current.items.isNotEmpty() && current.lastSyncedMs > 0L) {
+            val targetKey = marketHistoryKey(region, ruleset, faction)
+            if (marketHistoryWindowFlow.value.first != targetKey) {
+                val windowTicket = marketHistoryWindowRequestId.incrementAndGet()
+                marketHistoryWindowJob?.cancel()
+                activeMarketHistoryWindowKey = targetKey
+                marketHistoryWindowJob = scope.launch {
+                    loadAndPublishMarketHistoryWindow(ticket = windowTicket, key = targetKey)
+                }
+            }
+            return
+        }
+        val ticket = ++marketRequestId
+        val targetMarketKey = marketHistoryKey(region, ruleset, faction)
+        val windowTicket = marketHistoryWindowRequestId.incrementAndGet()
+        marketHistoryWindowJob?.cancel()
+        marketHistoryWindowJob = null
+        activeMarketHistoryWindowKey = targetMarketKey
+        cacheHydrationJob?.cancel()
+        cacheHydrationJob = scope.launch {
+            try {
+                val cachedBundle = if (ledger != null) {
+                    runCatching { ledger.load(region, ruleset, faction, false) }.getOrNull()
+                } else {
+                    null
+                }
+                if (ticket != marketRequestId) return@launch
+                val baseItems = withContext(computationContext) {
+                    val existingForPool = existingMarketItemsForPool(pool, marketAndNews.value)
+                    if (cachedBundle != null) {
+                        mergeMarketItems(existingForPool, cachedBundle.items, markRetainedStale = false)
+                    } else {
+                        existingForPool
+                    }
+                }
+                val hydrated = withContext(ioContext) {
+                    hydrateMissingQuotesWithFallbacks(region, ruleset, faction, baseItems)
+                }
+                if (ticket != marketRequestId) return@launch
+                if (hydrated.isNotEmpty()) {
+                    cachedMarketItemsByPool[pool] = hydrated
+                }
+                val scopeKey = DataFreshnessPolicy.ahMarketScopeKey(region, ruleset, faction)
+                val persisted = personalStore.state.value.sourceFreshness[scopeKey]
+                val observedFromItems = hydrated.values.mapNotNull { it.observedAtEpochMs }.maxOrNull() ?: 0L
+                val resolvedObservedMs = maxOf(
+                    cachedBundle?.lastSyncedEpochMs ?: 0L,
+                    observedFromItems,
+                    persisted?.dataObservedAtMs ?: 0L
+                )
+                val resolvedCheckedMs = maxOf(
+                    persisted?.lastSyncedAtMs ?: 0L,
+                    resolvedObservedMs
+                )
+                val hasLiveNonCachedQuote = hydrated.values.any {
+                    it.hasObservedQuote && !it.isStale && !it.isCarriedForward
+                }
+                val label = "${region.code} ${ruleset.apiName} · ${faction.label}"
+                val summary = cachedBundle?.sourceSummary
+                    ?.takeIf { cachedBundle.lastSyncedEpochMs > 0L }
+                    ?: if (hydrated.values.any { it.hasObservedQuote }) "$label · saved cache" else "$label · awaiting scan"
+                marketAndNews.update { old ->
+                    if (old.isRefreshing && old.pool == pool) old
+                    else {
+                        val samePool = old.pool == pool
+                        val nextObserved = if (samePool) maxOf(old.lastSyncedMs, resolvedObservedMs) else resolvedObservedMs
+                        val nextChecked = if (samePool) maxOf(old.lastCheckedAtMs, resolvedCheckedMs) else resolvedCheckedMs
+                        old.copy(
+                            pool = pool,
+                            items = if (hydrated.isNotEmpty() || !samePool) hydrated else old.items,
+                            sourceSummary = summary,
+                            lastSyncedMs = nextObserved,
+                            lastCheckedAtMs = nextChecked,
+                            isLiveApi = (cachedBundle?.isLiveApi == true) || hasLiveNonCachedQuote,
+                            isRefreshing = false,
+                            diagnostics = cachedBundle?.diagnostics ?: if (samePool) old.diagnostics else null
+                        )
+                    }
+                }
+                if (ticket == marketRequestId) {
+                    loadAndPublishMarketHistoryWindow(ticket = windowTicket, key = targetMarketKey)
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                // Local offline hydration is best-effort; preserve existing state untouched.
+            }
+        }
+    }
+
+    /**
+     * Lightweight metadata-only check for linked SavedVariables `.lua` files.
+     * Queries only document last-modified timestamps without reading or parsing file contents.
+     */
+    fun probeLinkedLuaModifiedTimestamps() {
+        val reader = savedVariablesReader ?: return
+        val files = personalStore.state.value.linkedLuaFiles
+        if (files.isEmpty()) return
+        scope.launch(ioContext) {
+            val probed = LinkedHashMap<String, Long>()
+            for (file in files) {
+                val modMs = runCatching { reader.queryLastModifiedEpochMs(file.uriString) }.getOrNull()
+                if (modMs != null && modMs > 0L) {
+                    probed[file.uriString] = modMs
+                }
+            }
+            if (probed.isNotEmpty()) {
+                linkedLuaSourceModifiedMsFlow.value = probed
+            }
+        }
+    }
+
+    fun recordAhMarketFreshnessSuccess(
+        region: WowRegion,
+        ruleset: WowRuleset,
+        faction: WowFaction,
+        observedAtEpochMs: Long,
+        syncedAtEpochMs: Long = clockMillis()
+    ) {
+        if (observedAtEpochMs <= 0L) return
+        val scopeKey = DataFreshnessPolicy.ahMarketScopeKey(region, ruleset, faction)
+        personalStore.recordSourceFreshness(
+            PersistedSourceFreshness(
+                scopeKey = scopeKey,
+                sourceId = FreshnessSource.AH_MARKET.id,
+                lastSyncedAtMs = syncedAtEpochMs.takeIf { it > 0L } ?: observedAtEpochMs,
+                dataObservedAtMs = observedAtEpochMs
+            )
+        )
     }
 
     suspend fun refreshMarketHistoryWindow(
@@ -1025,6 +1205,9 @@ internal class GoldController(
             if (!silent) localState.update { it.copy(errorBanner = msg) }
             return Result.failure(IllegalStateException(msg))
         }
+        if (localState.value.isSyncingLinkedLuaFiles) {
+            return Result.success("Lua sync already in progress.")
+        }
         localState.update { it.copy(isSyncingLinkedLuaFiles = true) }
         return try {
             val state = uiStateProvider()
@@ -1051,7 +1234,7 @@ internal class GoldController(
                     is SavedVariablesReadResult.Success -> {
                         val snap = read.snapshot
                         val name = snap.displayName.takeIf { it.isNotBlank() } ?: file.displayName
-                        val routed = savedVariablesParser(snap.content)
+                        val routed = withContext(computationContext) { savedVariablesParser(snap.content) }
                         val detectedFormat = routed.format
                         val (imported, syncNote) = importParsedSavedVariables(routed, silent = true)
                         val resolvedKind = if (detectedFormat != SavedVariablesFormat.UNKNOWN) {
@@ -1067,8 +1250,22 @@ internal class GoldController(
                                     detectedKind = resolvedKind,
                                     lastSyncedAtMs = syncedAt,
                                     lastError = null,
-                                    syncNote = syncNote
+                                    syncNote = syncNote,
+                                    lastSyncedSourceModifiedMs = snap.lastModifiedEpochMs ?: cur.lastSyncedSourceModifiedMs,
+                                    lastSyncedContentSha256 = snap.contentSha256
                                 )
+                            }
+                            personalStore.recordSourceFreshness(
+                                PersistedSourceFreshness(
+                                    scopeKey = DataFreshnessPolicy.linkedLuaScopeKey(file.uriString),
+                                    sourceId = FreshnessSource.LINKED_SAVED_VARIABLES.id,
+                                    lastSyncedAtMs = syncedAt,
+                                    dataObservedAtMs = snap.lastModifiedEpochMs ?: syncedAt,
+                                    sourceModifiedAtMs = snap.lastModifiedEpochMs
+                                )
+                            )
+                            snap.lastModifiedEpochMs?.let { modMs ->
+                                linkedLuaSourceModifiedMsFlow.update { it + (file.uriString to modMs) }
                             }
                             successCount += 1
                             if (!resolvedKind.isNullOrBlank()) {
@@ -1403,6 +1600,19 @@ internal class GoldController(
         market: MarketFetchBundle,
         mergedMarketItems: Map<Int, MarketItemSnapshot>
     ) {
+        val syncedNowMs = clockMillis()
+        if (!market.refreshFailed &&
+            market.diagnostics.outcome == MarketRefreshOutcome.VERIFIED_QUOTES &&
+            market.lastSyncedEpochMs > 0L
+        ) {
+            recordAhMarketFreshnessSuccess(
+                region = pool.first,
+                ruleset = pool.second,
+                faction = pool.third,
+                observedAtEpochMs = market.lastSyncedEpochMs,
+                syncedAtEpochMs = syncedNowMs
+            )
+        }
         marketAndNews.update { old ->
             val samePool = old.pool == pool
             val mergedItems = mergeMarketItems(
@@ -1415,6 +1625,12 @@ internal class GoldController(
                 market.lastSyncedEpochMs > 0L -> maxOf(old.lastSyncedMs, market.lastSyncedEpochMs)
                 else -> old.lastSyncedMs
             }
+            val mergedCheckedMs = when {
+                !market.refreshFailed && market.diagnostics.outcome == MarketRefreshOutcome.VERIFIED_QUOTES ->
+                    maxOf(if (samePool) old.lastCheckedAtMs else 0L, syncedNowMs)
+                samePool -> old.lastCheckedAtMs
+                else -> mergedSyncedMs
+            }
             val mergedIsLive = if (samePool) {
                 market.isLiveApi || (old.isLiveApi && mergedItems.values.any { it.hasObservedQuote && !it.isStale && !it.isCarriedForward })
             } else {
@@ -1425,6 +1641,7 @@ internal class GoldController(
                     items = mergedItems,
                     sourceSummary = market.sourceSummary,
                     lastSyncedMs = mergedSyncedMs,
+                    lastCheckedAtMs = mergedCheckedMs,
                     isLiveApi = mergedIsLive,
                     isRefreshing = false,
                     diagnostics = market.diagnostics
@@ -1445,6 +1662,7 @@ internal class GoldController(
 
     fun onCharacterMarketChanged(selected: ForeverCharacter) {
         ++marketRequestId
+        cacheHydrationJob?.cancel()
         val newPool = Triple(selected.region, selected.ruleset, selected.faction)
         val newMarketKey = marketHistoryKey(selected.region, selected.ruleset, selected.faction)
         val windowTicket = marketHistoryWindowRequestId.incrementAndGet()
@@ -1463,13 +1681,19 @@ internal class GoldController(
             inspectedItemHistoryFlow.value = null
         }
         val cachedItems = cachedMarketItemsByPool[newPool]
+        val scopeKey = DataFreshnessPolicy.ahMarketScopeKey(selected.region, selected.ruleset, selected.faction)
+        val persisted = personalStore.state.value.sourceFreshness[scopeKey]
         marketAndNews.update { old ->
             if (cachedItems != null) {
+                val observedMs = cachedItems.values.mapNotNull { it.observedAtEpochMs }.maxOrNull()
+                    ?: persisted?.dataObservedAtMs
+                    ?: 0L
                 MarketAndNewsState(
                     pool = newPool,
                     items = cachedItems,
                     sourceSummary = "${selected.region.code} ${selected.ruleset.apiName} · ${selected.faction.label} · cached",
-                    lastSyncedMs = cachedItems.values.mapNotNull { it.observedAtEpochMs }.maxOrNull() ?: 0L,
+                    lastSyncedMs = observedMs,
+                    lastCheckedAtMs = persisted?.lastSyncedAtMs ?: observedMs,
                     isLiveApi = cachedItems.values.any { it.hasObservedQuote && !it.isStale && !it.isCarriedForward },
                     isRefreshing = false
                 )
@@ -1479,8 +1703,12 @@ internal class GoldController(
                 old
             }
         }
-        marketHistoryWindowJob = scope.launch {
-            loadAndPublishMarketHistoryWindow(ticket = windowTicket, key = newMarketKey)
+        if (cachedItems == null) {
+            hydrateCachedMarketForPool(selected.region, selected.ruleset, selected.faction)
+        } else {
+            marketHistoryWindowJob = scope.launch {
+                loadAndPublishMarketHistoryWindow(ticket = windowTicket, key = newMarketKey)
+            }
         }
     }
 
@@ -1648,6 +1876,7 @@ internal class GoldController(
             return
         }
         val ticket = ++marketRequestId
+        cacheHydrationJob?.cancel()
         val targetMarketKey = marketHistoryKey(region, ruleset, faction)
         marketHistoryWindowRequestId.incrementAndGet()
         marketHistoryWindowJob?.cancel()
@@ -1658,7 +1887,32 @@ internal class GoldController(
             itemsOverride: Map<Int, MarketItemSnapshot> = bundle.items,
             refreshing: Boolean
         ) {
-            if (ticket != marketRequestId) return
+            val isVerifiedRefresh = !refreshing &&
+                !bundle.refreshFailed &&
+                bundle.diagnostics.outcome == MarketRefreshOutcome.VERIFIED_QUOTES &&
+                bundle.lastSyncedEpochMs > 0L
+            val checkedNowMs = clockMillis()
+            if (isVerifiedRefresh) {
+                recordAhMarketFreshnessSuccess(
+                    region = region,
+                    ruleset = ruleset,
+                    faction = faction,
+                    observedAtEpochMs = bundle.lastSyncedEpochMs,
+                    syncedAtEpochMs = checkedNowMs
+                )
+            }
+            if (ticket != marketRequestId) {
+                // Late result for another pool/request: retain verified cache for that pool
+                // without overwriting the active pool's UI state.
+                if (itemsOverride.isNotEmpty() && !bundle.refreshFailed) {
+                    cachedMarketItemsByPool[pool] = mergeMarketItems(
+                        cachedMarketItemsByPool[pool].orEmpty(),
+                        itemsOverride,
+                        markRetainedStale = false
+                    )
+                }
+                return
+            }
             marketAndNews.update { old ->
                 val samePool = old.pool == pool
                 val mergedItems = mergeMarketItems(
@@ -1670,6 +1924,11 @@ internal class GoldController(
                     !samePool -> bundle.lastSyncedEpochMs
                     bundle.lastSyncedEpochMs > 0L -> maxOf(old.lastSyncedMs, bundle.lastSyncedEpochMs)
                     else -> old.lastSyncedMs
+                }
+                val mergedCheckedMs = when {
+                    isVerifiedRefresh -> maxOf(if (samePool) old.lastCheckedAtMs else 0L, checkedNowMs)
+                    samePool -> old.lastCheckedAtMs
+                    else -> mergedSyncedMs
                 }
                 val hasLiveNonCachedQuote = mergedItems.values.any {
                     it.hasObservedQuote && !it.isStale && !it.isCarriedForward
@@ -1684,23 +1943,32 @@ internal class GoldController(
                     items = mergedItems,
                     sourceSummary = bundle.sourceSummary,
                     lastSyncedMs = mergedSyncedMs,
+                    lastCheckedAtMs = mergedCheckedMs,
                     isLiveApi = mergedIsLive,
                     isRefreshing = refreshing,
                     diagnostics = bundle.diagnostics
                 )
             }
         }
+        marketAndNews.update { old ->
+            if (old.pool == pool) old.copy(isRefreshing = true)
+            else MarketAndNewsState(pool = pool, isRefreshing = true)
+        }
         scope.launch {
-            marketAndNews.update { old ->
-                if (old.pool == pool) old.copy(isRefreshing = true)
-                else MarketAndNewsState(pool = pool, isRefreshing = true)
-            }
             try {
                 if (marketLoader != null) {
                     val bundle = marketLoader.invoke(region, ruleset, faction, true)
-                    recordMarketHistory(bundle, faction)
-                    val merged = mergeMarketItems(existingMarketItemsForPool(pool, marketAndNews.value), bundle.items, markRetainedStale = bundle.refreshFailed)
-                    val hydrated = hydrateMissingQuotesWithFallbacks(region, ruleset, faction, merged)
+                    withContext(ioContext) { recordMarketHistory(bundle, faction) }
+                    val merged = withContext(computationContext) {
+                        mergeMarketItems(
+                            existingMarketItemsForPool(pool, marketAndNews.value),
+                            bundle.items,
+                            markRetainedStale = bundle.refreshFailed
+                        )
+                    }
+                    val hydrated = withContext(ioContext) {
+                        hydrateMissingQuotesWithFallbacks(region, ruleset, faction, merged)
+                    }
                     publish(bundle, hydrated, false)
                     if (ticket == marketRequestId) {
                         refreshMarketHistoryWindow(region, ruleset, faction)
@@ -1710,9 +1978,17 @@ internal class GoldController(
                     publish(cachedBundle, cachedBundle.items, true)
                     if (ticket == marketRequestId) {
                         val fresh = ledger.load(region, ruleset, faction, true)
-                        recordMarketHistory(fresh, faction)
-                        val merged = mergeMarketItems(existingMarketItemsForPool(pool, marketAndNews.value), fresh.items, markRetainedStale = fresh.refreshFailed)
-                        val hydrated = hydrateMissingQuotesWithFallbacks(region, ruleset, faction, merged)
+                        withContext(ioContext) { recordMarketHistory(fresh, faction) }
+                        val merged = withContext(computationContext) {
+                            mergeMarketItems(
+                                existingMarketItemsForPool(pool, marketAndNews.value),
+                                fresh.items,
+                                markRetainedStale = fresh.refreshFailed
+                            )
+                        }
+                        val hydrated = withContext(ioContext) {
+                            hydrateMissingQuotesWithFallbacks(region, ruleset, faction, merged)
+                        }
                         publish(fresh, hydrated, false)
                         if (ticket == marketRequestId) {
                             refreshMarketHistoryWindow(region, ruleset, faction)
@@ -1720,9 +1996,17 @@ internal class GoldController(
                     }
                 } else {
                     val bundle = marketClient.fetchMarketSnapshot(region, ruleset)
-                    recordMarketHistory(bundle, faction)
-                    val merged = mergeMarketItems(existingMarketItemsForPool(pool, marketAndNews.value), bundle.items, markRetainedStale = bundle.refreshFailed)
-                    val hydrated = hydrateMissingQuotesWithFallbacks(region, ruleset, faction, merged)
+                    withContext(ioContext) { recordMarketHistory(bundle, faction) }
+                    val merged = withContext(computationContext) {
+                        mergeMarketItems(
+                            existingMarketItemsForPool(pool, marketAndNews.value),
+                            bundle.items,
+                            markRetainedStale = bundle.refreshFailed
+                        )
+                    }
+                    val hydrated = withContext(ioContext) {
+                        hydrateMissingQuotesWithFallbacks(region, ruleset, faction, merged)
+                    }
                     publish(bundle, hydrated, false)
                     if (ticket == marketRequestId) {
                         refreshMarketHistoryWindow(region, ruleset, faction)
