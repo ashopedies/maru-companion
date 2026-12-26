@@ -91,8 +91,8 @@ class GoldSheetAndCraftPolishTest {
         spec = "Holy",
         level = 60,
         averageItemLevel = 58,
-        sourceType = CharacterSourceType.MANUAL,
-        stats = CharacterStats(),
+        sourceType = CharacterSourceType.WOWSIMS_IMPORT,
+        baseStats = CharacterStats(),
         equippedItems = emptyList()
     )
 
@@ -587,7 +587,7 @@ class GoldSheetAndCraftPolishTest {
                         craftGoldOpportunities = listOf(opp)
                     ),
                     listState = LazyListState(),
-                    onUpdateFilter = { filterState = it },
+                    onUpdateFilter = { transform -> filterState = transform(filterState) },
                     onRefreshMarket = {},
                     onSaveProfessions = { _, _, _, _ -> },
                     onPinFarm = {},
