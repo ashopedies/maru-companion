@@ -653,7 +653,7 @@ class MaruGoldGearRenderTest {
         composeRule.onNodeWithTag("sim_lazy_column").performScrollToNode(hasTestTag("downrank_section"))
         composeRule.onNodeWithTag("downrank_section").assertIsDisplayed()
 
-        // 5. Gear - AH upgrades (single-item top Maru callout, clean AHledger alignment, Pawn % badges, 1-tap comparison sheet)
+        // 5. Gear - AH upgrades (single-item top Maru callout, clean AHledger alignment, +pts delta badges, 1-tap comparison sheet)
         composeRule.onNodeWithTag("sim_lazy_column").performScrollToNode(hasTestTag("gear_source_toggle"))
         composeRule.onNodeWithTag("gear_source_ah").performClick()
         composeRule.waitForIdle()
@@ -663,19 +663,25 @@ class MaruGoldGearRenderTest {
         composeRule.onNodeWithTag("sim_lazy_column").performScrollToNode(hasTestTag("gear_upgrade_card_${ringOffer.itemId}"))
         assertTrue(composeRule.onAllNodes(hasTestTag("gear_upgrade_maru_why_${ringOffer.itemId}"), useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
         assertTrue(composeRule.onAllNodes(hasTestTag("gear_upgrade_compare_${ringOffer.itemId}"), useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
-        composeRule.onAllNodes(hasText("+5%"), useUnmergedTree = true).onFirst().assertIsDisplayed()
         assertTrue(
-            "AH upgrade card should show Pawn % badge rather than +14.60 pts",
-            composeRule.onAllNodes(hasText("+14.60 pts"), useUnmergedTree = true).fetchSemanticsNodes().isEmpty()
+            "Relative percentage should be moved out of collapsed AH Gear cards into expanded details",
+            composeRule.onAllNodes(hasTestTag("gear_gain_pct_${ringOffer.itemId}"), useUnmergedTree = true).fetchSemanticsNodes().isEmpty()
         )
+        composeRule.onAllNodes(
+            hasText("+14.6 pts") and hasAnyAncestor(hasTestTag("gear_delta_pts_${ringOffer.itemId}")),
+            useUnmergedTree = true
+        ).onFirst().assertIsDisplayed()
         capturePng("${prefix}_gear_ah_upgrades_360dp.png")
 
         composeRule.onNodeWithTag("sim_lazy_column").performScrollToNode(hasTestTag("gear_upgrade_card_${helmOffer.itemId}"))
-        composeRule.onAllNodes(hasText("+40%"), useUnmergedTree = true).onFirst().assertIsDisplayed()
         assertTrue(
-            "AH upgrade card should show Pawn % badge rather than +201.30 pts",
-            composeRule.onAllNodes(hasText("+201.30 pts"), useUnmergedTree = true).fetchSemanticsNodes().isEmpty()
+            "Relative percentage should be moved out of collapsed AH Gear cards into expanded details",
+            composeRule.onAllNodes(hasTestTag("gear_gain_pct_${helmOffer.itemId}"), useUnmergedTree = true).fetchSemanticsNodes().isEmpty()
         )
+        composeRule.onAllNodes(
+            hasText("+201.3 pts") and hasAnyAncestor(hasTestTag("gear_delta_pts_${helmOffer.itemId}")),
+            useUnmergedTree = true
+        ).onFirst().assertIsDisplayed()
         composeRule.onNodeWithTag("gear_upgrade_card_${helmOffer.itemId}").performClick()
         composeRule.onNodeWithTag("item_sheet_compare_view", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithTag("compare_score_headline", useUnmergedTree = true).assertIsDisplayed()

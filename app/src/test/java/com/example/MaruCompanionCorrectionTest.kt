@@ -755,31 +755,21 @@ class MaruCompanionCorrectionTest {
         composeRule.onNodeWithTag("gear_mode_leveling").assertIsSelected()
         composeRule.onNodeWithTag("gear_cap_summary").assertIsDisplayed()
 
-        // 3. AH Upgrades prominent with Leveling mode and Pawn % badge (AH tab defaults to Best value)
+        // 3. AH Upgrades prominent with Leveling mode and +pts delta badge (AH tab defaults to Best value)
         composeRule.onNodeWithTag("sim_lazy_column").performScrollToNode(hasTestTag("gear_source_toggle"))
         composeRule.onNodeWithTag("gear_source_ah").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("sim_lazy_column").performScrollToNode(hasTestTag("gear_upgrade_card_${staffItem.itemId}"))
         composeRule.onNodeWithTag("gear_upgrade_card_${staffItem.itemId}").assertIsDisplayed()
+        assertTrue(
+            "Relative percentage should be moved out of collapsed AH Gear cards into expanded details",
+            composeRule.onAllNodes(hasTestTag("gear_gain_pct_${staffItem.itemId}"), useUnmergedTree = true)
+                .fetchSemanticsNodes().isEmpty()
+        )
         composeRule.onAllNodes(
-            hasText("+10%") and hasAnyAncestor(hasTestTag("gear_upgrade_card_${staffItem.itemId}")),
+            hasText("+30.0 pts") and hasAnyAncestor(hasTestTag("gear_delta_pts_${staffItem.itemId}")),
             useUnmergedTree = true
         ).onFirst().assertIsDisplayed()
-        val rawPtsBadgeMatcher = SemanticsMatcher("has +X.XX pts badge") { node ->
-            val texts = if (node.config.contains(SemanticsProperties.Text)) {
-                node.config[SemanticsProperties.Text]
-            } else {
-                emptyList()
-            }
-            texts.any { Regex("""[+-]\d+(\.\d+)?\s+pts\b""").containsMatchIn(it.text) }
-        }
-        assertTrue(
-            "AH upgrade card should not display raw +pts badge",
-            composeRule.onAllNodes(
-                rawPtsBadgeMatcher and hasAnyAncestor(hasTestTag("gear_upgrade_card_${staffItem.itemId}")),
-                useUnmergedTree = true
-            ).fetchSemanticsNodes().isEmpty()
-        )
 
         // Toggle to Endgame -> Weights & Upgrades switch to Endgame profile immediately
         composeRule.onNodeWithTag("sim_lazy_column").performScrollToNode(hasTestTag("gear_mode_toggle"))
