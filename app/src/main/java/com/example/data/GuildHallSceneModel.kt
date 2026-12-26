@@ -1263,10 +1263,12 @@ object GuildHallSceneResolver {
             detailText = when {
                 chronicleFirst60 != null ->
                     "${chronicleFirst60.characterName} was the first Level 60 recorded by Maru, mounting crossed blades in the hall."
+                hasTrailblazer && guildChronicle?.firstRecordedLevel60Ambiguous == true ->
+                    "Level 60 reached in the guild (first order unconfirmed), mounting crossed blades in the hall."
                 hasTrailblazer && chronicleAny60?.evidence == GuildChronicleEvidenceKind.BASELINE_OBSERVED ->
                     "Level 60 observed when first recorded by Maru, mounting crossed blades in the hall."
                 hasTrailblazer ->
-                    "First Level 60 guildmate reached max level, mounting crossed blades in the hall."
+                    "Level 60 guildmate reached max level, mounting crossed blades in the hall."
                 else ->
                     "Celebrate your guild's first Level 60 member to mount crossed blades on the archway pillar."
             }

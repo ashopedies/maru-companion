@@ -339,9 +339,228 @@ object GuildChronicle {
         snapshot.checkedMemberCount >= snapshot.memberCount
 
     /**
+     * Shared eligibility check for attributing Armory, Campfire, Guild profile, or TrainerSpells
+     * Lua member observations to a followed guild.
+     *
+     * Rules:
+     * - Strictly matches region, and any present ruleset/faction.
+     * - Any explicit non-blank guild name pointing to another guild blocks attribution (even on
+     *   targeted refreshes).
+     * - Historical membership via baseline or Chronicle alone never establishes current membership
+     *   after a confirmed departure or omission from a complete latest roster.
+     * - Missing guild metadata never silently reactivates a confirmed former member.
+     * - Observations timestamped inside a known absence window [lastLeftEpochMs, lastJoinedEpochMs)
+     *   are blocked.
+     */
+    fun isEligibleForGuildAttribution(
+        guild: FollowedGuildRecord,
+        chronicleRecord: GuildChronicleGuildRecord?,
+        characterSlug: String,
+        region: WowRegion,
+        ruleset: WowRuleset?,
+        faction: WowFaction?,
+        observedGuildName: String?,
+        observedAtEpochMs: Long = 0L
+    ): Boolean {
+        if (guild.region != region) return false
+        if (guild.ruleset != null && ruleset != null && guild.ruleset != ruleset) return false
+        if (guild.faction != null && faction != null && guild.faction != faction) return false
+
+        val slug = characterSlug.trim().lowercase(Locale.ROOT)
+        if (!isValidSlug(slug)) return false
+
+        val hasExplicitGuild = !observedGuildName.isNullOrBlank()
+        val observedGuildSlug = observedGuildName?.takeIf { it.isNotBlank() }?.let(GuildLedger::slugify)
+        val explicitGuildMatches = !observedGuildSlug.isNullOrBlank() && observedGuildSlug == guild.slug
+        if (hasExplicitGuild && !explicitGuildMatches) return false
+
+        val chronicleMember = chronicleRecord?.members?.get(slug)
+        val latest = guild.latest
+        val inLatestRoster = latest?.members?.any { it.normalizedSlug == slug } == true
+        val latestIsComplete = latest?.isComplete == true && latest.isPartialRoster == false
+        val latestObservedAt = latest?.observedAtEpochMs ?: 0L
+        val lastLeftAt = chronicleMember?.lastLeftEpochMs ?: 0L
+        val lastJoinedAt = chronicleMember?.lastJoinedEpochMs ?: 0L
+        val chronicleSaysDeparted = chronicleMember != null && !chronicleMember.isCurrentlyInRoster
+        val hasNewerCompleteRejoin = inLatestRoster &&
+            latestIsComplete &&
+            latestObservedAt > 0L &&
+            lastLeftAt > 0L &&
+            latestObservedAt > lastLeftAt
+
+        if (chronicleSaysDeparted && !hasNewerCompleteRejoin) return false
+
+        if (chronicleMember != null &&
+            chronicleMember.leaveCount > 0 &&
+            lastLeftAt > 0L &&
+            lastJoinedAt > lastLeftAt &&
+            observedAtEpochMs > 0L &&
+            observedAtEpochMs in lastLeftAt until lastJoinedAt
+        ) {
+            return false
+        }
+
+        if (inLatestRoster) return true
+        if (latestIsComplete) return false
+        if (chronicleMember != null && chronicleMember.isCurrentlyInRoster) return true
+        return explicitGuildMatches && chronicleMember == null
+    }
+
+    private data class ReconciledFirst60(
+        val slug: String?,
+        val name: String?,
+        val observedAtMs: Long?,
+        val ambiguous: Boolean,
+        val eventsChanged: Boolean
+    )
+
+    private fun demoteFirst60Event(
+        ev: GuildChronicleEvent,
+        ambiguous: Boolean
+    ): GuildChronicleEvent {
+        val nextEvidence = when {
+            ev.evidence == GuildChronicleEvidenceKind.BASELINE_OBSERVED -> GuildChronicleEvidenceKind.BASELINE_OBSERVED
+            ambiguous -> GuildChronicleEvidenceKind.DISCOVERED_LATER
+            else -> ev.evidence
+        }
+        val nextDetail = when {
+            ev.evidence == GuildChronicleEvidenceKind.BASELINE_OBSERVED ->
+                "Already Level 60 when first recorded by Maru"
+            ambiguous && ev.fromLevel != null ->
+                "Reached Level 60 between observations · Lv ${ev.fromLevel} → 60"
+            ev.fromLevel != null ->
+                "Confirmed Level 60 · Lv ${ev.fromLevel} → 60"
+            else -> "Reached Level 60"
+        }
+        return ev.copy(
+            kind = GuildChronicleEventKind.LEVEL_60_ACHIEVED,
+            evidence = nextEvidence,
+            detail = nextDetail
+        )
+    }
+
+    /**
+     * Reconciles all Level 60 events and first-Level-60 metadata deterministically without ever
+     * deleting legitimate Level 60 achievements or resurrecting unsupported exclusive first-place awards.
+     */
+    private fun reconcileFirstLevel60State(
+        hadLevel60AtFirstObservation: Boolean,
+        existingAmbiguous: Boolean,
+        eventsById: MutableMap<String, GuildChronicleEvent>
+    ): ReconciledFirst60 {
+        val level60Events = eventsById.values.filter {
+            it.kind == GuildChronicleEventKind.FIRST_RECORDED_LEVEL_60 ||
+                it.kind == GuildChronicleEventKind.LEVEL_60_ACHIEVED
+        }
+        if (level60Events.isEmpty()) {
+            return ReconciledFirst60(
+                slug = null,
+                name = null,
+                observedAtMs = null,
+                ambiguous = existingAmbiguous,
+                eventsChanged = false
+            )
+        }
+
+        var eventsChanged = false
+        fun replaceEvent(updated: GuildChronicleEvent) {
+            val prev = eventsById[updated.id]
+            if (prev != updated) {
+                eventsById[updated.id] = updated
+                eventsChanged = true
+            }
+        }
+
+        val baseline = level60Events.filter { it.evidence == GuildChronicleEvidenceKind.BASELINE_OBSERVED }
+        val nonBaseline = level60Events.filter { it.evidence != GuildChronicleEvidenceKind.BASELINE_OBSERVED }
+        val claimedFirst = level60Events.filter { it.kind == GuildChronicleEventKind.FIRST_RECORDED_LEVEL_60 }
+
+        if (hadLevel60AtFirstObservation || nonBaseline.isEmpty()) {
+            claimedFirst.forEach { replaceEvent(demoteFirst60Event(it, ambiguous = false)) }
+            return ReconciledFirst60(
+                slug = null,
+                name = null,
+                observedAtMs = null,
+                ambiguous = existingAmbiguous || (!hadLevel60AtFirstObservation && baseline.isNotEmpty()),
+                eventsChanged = eventsChanged
+            )
+        }
+
+        val hasUnreliableTs = level60Events.any { it.observedAtEpochMs <= 0L }
+        val earliestNonBaselineTs = nonBaseline
+            .filter { it.observedAtEpochMs > 0L }
+            .minOfOrNull { it.observedAtEpochMs }
+        val hasEarlierOrEqualBaseline = earliestNonBaselineTs != null &&
+            baseline.any { it.observedAtEpochMs in 1..earliestNonBaselineTs }
+        val atEarliest = if (earliestNonBaselineTs != null) {
+            nonBaseline.filter { it.observedAtEpochMs == earliestNonBaselineTs }
+        } else {
+            emptyList()
+        }
+        val uniqueWinner = atEarliest.singleOrNull()
+        val hasInvalidClaimedFirst = claimedFirst.any {
+            it.evidence != GuildChronicleEvidenceKind.CONFIRMED_PROGRESSION || it.observedAtEpochMs <= 0L
+        }
+
+        val winnerIsValidExclusiveFirst = !existingAmbiguous &&
+            !hasUnreliableTs &&
+            !hasEarlierOrEqualBaseline &&
+            !hasInvalidClaimedFirst &&
+            uniqueWinner != null &&
+            uniqueWinner.kind == GuildChronicleEventKind.FIRST_RECORDED_LEVEL_60 &&
+            uniqueWinner.evidence == GuildChronicleEvidenceKind.CONFIRMED_PROGRESSION &&
+            !uniqueWinner.characterSlug.isNullOrBlank() &&
+            !uniqueWinner.characterName.isNullOrBlank()
+
+        if (winnerIsValidExclusiveFirst) {
+            val winner = uniqueWinner!!
+            val fromText = winner.fromLevel?.let { " · Lv $it → 60" }.orEmpty()
+            replaceEvent(
+                winner.copy(
+                    kind = GuildChronicleEventKind.FIRST_RECORDED_LEVEL_60,
+                    detail = "First level 60 recorded by Maru$fromText"
+                )
+            )
+            nonBaseline.filter { it.id != winner.id }.forEach { other ->
+                if (other.kind == GuildChronicleEventKind.FIRST_RECORDED_LEVEL_60) {
+                    replaceEvent(demoteFirst60Event(other, ambiguous = false))
+                }
+            }
+            return ReconciledFirst60(
+                slug = winner.characterSlug,
+                name = winner.characterName,
+                observedAtMs = winner.observedAtEpochMs,
+                ambiguous = false,
+                eventsChanged = eventsChanged
+            )
+        }
+
+        val shouldMarkAmbiguous = existingAmbiguous ||
+            hasUnreliableTs ||
+            hasEarlierOrEqualBaseline ||
+            hasInvalidClaimedFirst ||
+            atEarliest.size > 1 ||
+            claimedFirst.isNotEmpty() ||
+            (uniqueWinner != null && uniqueWinner.evidence == GuildChronicleEvidenceKind.DISCOVERED_LATER)
+
+        nonBaseline.forEach { ev ->
+            if (ev.kind == GuildChronicleEventKind.FIRST_RECORDED_LEVEL_60) {
+                replaceEvent(demoteFirst60Event(ev, ambiguous = shouldMarkAmbiguous))
+            }
+        }
+        return ReconciledFirst60(
+            slug = null,
+            name = null,
+            observedAtMs = null,
+            ambiguous = shouldMarkAmbiguous,
+            eventsChanged = eventsChanged
+        )
+    }
+
+    /**
      * Records a verified guild roster snapshot into [state].
      * First observation records only the guild baseline (never fabricating levels 10..55 or joins).
-     * Departures and joins are recorded strictly between complete, reliable snapshots.
+     * Departures and joins are recorded strictly between complete, chronologically advancing snapshots.
      */
     fun observeRosterSnapshot(
         state: GuildChronicleState,
@@ -453,6 +672,34 @@ object GuildChronicle {
         var eventsAddedOrChanged = false
         var membersChanged = false
 
+        val hasPriorComplete = existing.lastCompleteMemberSlugs.isNotEmpty()
+        val lastCompleteTs = existing.lastCompleteObservedAtMs ?: 0L
+        val isStaleComplete = isStrictlyComplete && hasPriorComplete && lastCompleteTs > 0L &&
+            (observedAt <= 0L || observedAt < lastCompleteTs)
+        val isEqualTimestampConflictingComplete = isStrictlyComplete && hasPriorComplete &&
+            lastCompleteTs > 0L && observedAt == lastCompleteTs &&
+            incomingSlugs != existing.lastCompleteMemberSlugs
+        val isUntimestampedConflictingComplete = isStrictlyComplete && hasPriorComplete &&
+            lastCompleteTs <= 0L && observedAt <= 0L &&
+            incomingSlugs != existing.lastCompleteMemberSlugs
+        val canDiffCompleteMembership = isStrictlyComplete && (
+            !hasPriorComplete ||
+                (lastCompleteTs <= 0L && observedAt > 0L && incomingSlugs != existing.lastCompleteMemberSlugs) ||
+                (lastCompleteTs > 0L && observedAt > lastCompleteTs)
+            )
+        val rejoiningSlugs = if (canDiffCompleteMembership && hasPriorComplete) {
+            (incomingSlugs - existing.lastCompleteMemberSlugs)
+                .filter { slug -> existing.members[slug]?.let { !it.isCurrentlyInRoster } == true }
+                .toSet()
+        } else {
+            emptySet()
+        }
+        val hasUnreliableTimeForFirst60 = observedAt <= 0L ||
+            isStaleComplete ||
+            isEqualTimestampConflictingComplete ||
+            isUntimestampedConflictingComplete ||
+            (existing.lastObservedEpochMs > 0L && observedAt < existing.lastObservedEpochMs)
+
         val hasAnyRecorded60 = eventsById.values.any {
             it.kind == GuildChronicleEventKind.LEVEL_60_ACHIEVED ||
                 it.kind == GuildChronicleEventKind.FIRST_RECORDED_LEVEL_60
@@ -466,29 +713,59 @@ object GuildChronicle {
             .filter { m ->
                 val slug = m.normalizedSlug
                 val prev = existing.members[slug]?.highestObservedLevel
-                prev != null && prev in 1..59 && m.hasVerifiedLevel && m.level >= 60 &&
+                slug !in rejoiningSlugs &&
+                    prev != null && prev in 1..59 && m.hasVerifiedLevel && m.level >= 60 &&
                     level60EventId(guildKey, slug) !in eventsById
             }
             .map { it.normalizedSlug }
             .sorted()
 
-        val awardSingleFirst60Slug = if (eligibleForFirst60 && newSixtySlugs.size == 1) {
+        val newlyObservedSixtySlugs = validMembers.values
+            .filter { m ->
+                val slug = m.normalizedSlug
+                val prev = existing.members[slug]?.highestObservedLevel
+                m.hasVerifiedLevel && m.level >= 60 &&
+                    level60EventId(guildKey, slug) !in eventsById &&
+                    (prev == null || slug in rejoiningSlugs)
+            }
+            .map { it.normalizedSlug }
+            .sorted()
+
+        val awardSingleFirst60Slug = if (
+            eligibleForFirst60 &&
+            newSixtySlugs.size == 1 &&
+            newlyObservedSixtySlugs.isEmpty() &&
+            !hasUnreliableTimeForFirst60
+        ) {
             newSixtySlugs.first()
         } else {
             null
         }
-        val simultaneousSixtyAmbiguous = eligibleForFirst60 && newSixtySlugs.size > 1
-        if (simultaneousSixtyAmbiguous) {
+        val concurrentSixtyAmbiguous = eligibleForFirst60 && (
+            newSixtySlugs.size > 1 ||
+                (newSixtySlugs.isNotEmpty() && newlyObservedSixtySlugs.isNotEmpty()) ||
+                (newSixtySlugs.size == 1 && hasUnreliableTimeForFirst60)
+            )
+        if (concurrentSixtyAmbiguous || (eligibleForFirst60 && newlyObservedSixtySlugs.isNotEmpty())) {
             first60Ambiguous = true
         }
+
+        val blockNewActiveMemberFlag = isStaleComplete ||
+            isEqualTimestampConflictingComplete ||
+            isUntimestampedConflictingComplete
 
         validMembers.values.forEach { member ->
             val slug = member.normalizedSlug
             val verifiedLevel = member.level.takeIf { it in 1..60 }
             val prev = nextMembers[slug]
+            val isRejoiningNow = slug in rejoiningSlugs
 
             if (prev == null) {
                 val memberName = member.name.ifBlank { slug }
+                val initiallyInRoster = when {
+                    blockNewActiveMemberFlag -> slug in existing.lastCompleteMemberSlugs
+                    else -> true
+                }
                 nextMembers[slug] = GuildChronicleMemberState(
                     characterSlug = slug,
                     characterName = memberName,
@@ -497,7 +774,7 @@ object GuildChronicle {
                     lastObservedEpochMs = observedAt,
                     firstSeenLevel = verifiedLevel,
                     highestObservedLevel = verifiedLevel,
-                    isCurrentlyInRoster = true
+                    isCurrentlyInRoster = initiallyInRoster
                 )
                 membersChanged = true
                 if (verifiedLevel != null && verifiedLevel >= 60) {
@@ -565,39 +842,68 @@ object GuildChronicle {
                         }
                     } else if (verifiedLevel > prevHighest) {
                         nextHighestLevel = verifiedLevel
-                        val isAwardedFirst = slug == awardSingleFirst60Slug
-                        val newEvents = buildLevelTransitionEvents(
-                            guildKey = guildKey,
-                            guildName = resolvedName,
-                            region = snapshot.region,
-                            ruleset = resolvedRuleset,
-                            faction = resolvedFaction,
-                            slug = slug,
-                            memberName = resolvedMemberName,
-                            wowClass = resolvedClass,
-                            fromLevel = prevHighest,
-                            toLevel = verifiedLevel,
-                            observedAtEpochMs = observedAt,
-                            previousObservedAtEpochMs = prev.lastObservedEpochMs.takeIf { it > 0L },
-                            source = source,
-                            awardFirstRecorded60 = isAwardedFirst,
-                            ambiguousFirst60 = simultaneousSixtyAmbiguous && slug in newSixtySlugs
-                        )
-                        newEvents.forEach { ev ->
-                            val existingEv = eventsById[ev.id]
-                            if (existingEv == null) {
-                                eventsById[ev.id] = ev
-                                eventsAddedOrChanged = true
-                                if (ev.kind == GuildChronicleEventKind.FIRST_RECORDED_LEVEL_60) {
-                                    first60Slug = slug
-                                    first60Name = resolvedMemberName
-                                    first60ObservedAt = observedAt
-                                }
-                            } else {
-                                val mergedEv = mergeSingleEvent(existingEv, ev)
-                                if (mergedEv != existingEv) {
-                                    eventsById[ev.id] = mergedEv
+                        if (isRejoiningNow) {
+                            // Do not attribute progression across a confirmed absence as continuous guild membership.
+                            if (prevHighest < 60 && verifiedLevel >= 60) {
+                                val eventId = level60EventId(guildKey, slug)
+                                if (eventId !in eventsById) {
+                                    eventsById[eventId] = GuildChronicleEvent(
+                                        id = eventId,
+                                        guildKey = guildKey,
+                                        guildName = resolvedName,
+                                        region = snapshot.region,
+                                        ruleset = resolvedRuleset,
+                                        faction = resolvedFaction,
+                                        kind = GuildChronicleEventKind.LEVEL_60_ACHIEVED,
+                                        evidence = GuildChronicleEvidenceKind.BASELINE_OBSERVED,
+                                        source = source,
+                                        observedAtEpochMs = observedAt,
+                                        characterSlug = slug,
+                                        characterName = resolvedMemberName,
+                                        wowClass = resolvedClass,
+                                        toLevel = 60,
+                                        milestoneLevel = 60,
+                                        headline = "$resolvedMemberName already at Level 60",
+                                        detail = "Already Level 60 on rejoin to $resolvedName"
+                                    )
                                     eventsAddedOrChanged = true
+                                }
+                            }
+                        } else {
+                            val isAwardedFirst = slug == awardSingleFirst60Slug
+                            val newEvents = buildLevelTransitionEvents(
+                                guildKey = guildKey,
+                                guildName = resolvedName,
+                                region = snapshot.region,
+                                ruleset = resolvedRuleset,
+                                faction = resolvedFaction,
+                                slug = slug,
+                                memberName = resolvedMemberName,
+                                wowClass = resolvedClass,
+                                fromLevel = prevHighest,
+                                toLevel = verifiedLevel,
+                                observedAtEpochMs = observedAt,
+                                previousObservedAtEpochMs = prev.lastObservedEpochMs.takeIf { it > 0L },
+                                source = source,
+                                awardFirstRecorded60 = isAwardedFirst,
+                                ambiguousFirst60 = concurrentSixtyAmbiguous && slug in newSixtySlugs
+                            )
+                            newEvents.forEach { ev ->
+                                val existingEv = eventsById[ev.id]
+                                if (existingEv == null) {
+                                    eventsById[ev.id] = ev
+                                    eventsAddedOrChanged = true
+                                    if (ev.kind == GuildChronicleEventKind.FIRST_RECORDED_LEVEL_60) {
+                                        first60Slug = slug
+                                        first60Name = resolvedMemberName
+                                        first60ObservedAt = observedAt
+                                    }
+                                } else {
+                                    val mergedEv = mergeSingleEvent(existingEv, ev)
+                                    if (mergedEv != existingEv) {
+                                        eventsById[ev.id] = mergedEv
+                                        eventsAddedOrChanged = true
+                                    }
                                 }
                             }
                         }
@@ -619,11 +925,11 @@ object GuildChronicle {
             }
         }
 
-        // Membership changes strictly ONLY between complete, reliable snapshots
+        // Membership changes strictly ONLY between complete, chronologically advancing snapshots
         var nextLastCompleteSlugs = existing.lastCompleteMemberSlugs
         var nextLastCompleteObservedAt = existing.lastCompleteObservedAtMs
-        if (isStrictlyComplete) {
-            if (existing.lastCompleteMemberSlugs.isNotEmpty()) {
+        if (canDiffCompleteMembership) {
+            if (hasPriorComplete) {
                 val joinedSlugs = (incomingSlugs - existing.lastCompleteMemberSlugs).sorted()
                 val leftSlugs = (existing.lastCompleteMemberSlugs - incomingSlugs).sorted()
 
@@ -704,6 +1010,17 @@ object GuildChronicle {
             nextLastCompleteObservedAt = maxOf(existing.lastCompleteObservedAtMs ?: 0L, observedAt)
         }
 
+        val reconciled60 = reconcileFirstLevel60State(
+            hadLevel60AtFirstObservation = existing.hadLevel60AtFirstObservation,
+            existingAmbiguous = first60Ambiguous,
+            eventsById = eventsById
+        )
+        first60Slug = reconciled60.slug
+        first60Name = reconciled60.name
+        first60ObservedAt = reconciled60.observedAtMs
+        first60Ambiguous = reconciled60.ambiguous
+        if (reconciled60.eventsChanged) eventsAddedOrChanged = true
+
         val nextLastObserved = maxOf(existing.lastObservedEpochMs, observedAt)
         val nextFirstObserved = if (existing.firstObservedEpochMs <= 0L && observedAt > 0L) {
             observedAt
@@ -717,6 +1034,8 @@ object GuildChronicle {
             nextFirstObserved == existing.firstObservedEpochMs &&
             nextLastObserved == existing.lastObservedEpochMs &&
             first60Slug == existing.firstRecordedLevel60Slug &&
+            first60Name == existing.firstRecordedLevel60Name &&
+            first60ObservedAt == existing.firstRecordedLevel60ObservedAtMs &&
             first60Ambiguous == existing.firstRecordedLevel60Ambiguous &&
             nextLastCompleteSlugs == existing.lastCompleteMemberSlugs &&
             nextLastCompleteObservedAt == existing.lastCompleteObservedAtMs
@@ -785,6 +1104,22 @@ object GuildChronicle {
         val resolvedFaction = existing.faction ?: faction
         val eventsById = existing.events.associateByTo(LinkedHashMap()) { it.id }
         val prevMember = existing.members[slug]
+
+        // Defense-in-depth: never attribute profile progression to a confirmed former member,
+        // inside a known absence window, or for someone omitted by the guild's complete roster.
+        if (prevMember != null) {
+            if (!prevMember.isCurrentlyInRoster) return state
+            val lastLeft = prevMember.lastLeftEpochMs ?: 0L
+            val lastJoined = prevMember.lastJoinedEpochMs ?: 0L
+            if (prevMember.leaveCount > 0 && lastLeft > 0L && lastJoined > lastLeft &&
+                observedAt > 0L && observedAt in lastLeft until lastJoined
+            ) {
+                return state
+            }
+        } else if (existing.lastCompleteMemberSlugs.isNotEmpty() && slug !in existing.lastCompleteMemberSlugs) {
+            return state
+        }
+
         val resolvedMemberName = prevMember?.characterName?.takeIf { it.isNotBlank() }
             ?: characterName.ifBlank { slug }
         val resolvedClass = prevMember?.wowClass ?: wowClass
@@ -792,6 +1127,7 @@ object GuildChronicle {
         var first60Slug = existing.firstRecordedLevel60Slug
         var first60Name = existing.firstRecordedLevel60Name
         var first60ObservedAt = existing.firstRecordedLevel60ObservedAtMs
+        var first60Ambiguous = existing.firstRecordedLevel60Ambiguous
         var eventsChanged = false
 
         val memberFirstSeen = prevMember?.firstSeenEpochMs?.takeIf { it > 0L } ?: observedAt
@@ -804,14 +1140,19 @@ object GuildChronicle {
         }
         val eligibleForFirst60 = !existing.hadLevel60AtFirstObservation &&
             first60Slug == null &&
-            !existing.firstRecordedLevel60Ambiguous &&
+            !first60Ambiguous &&
             !hasAnyRecorded60
+        val hasReliableTimeForFirst60 = observedAt > 0L &&
+            (existing.lastObservedEpochMs <= 0L || observedAt >= existing.lastObservedEpochMs)
 
         if (validLevel != null) {
             if (nextHighestLevel == null) {
                 nextFirstLevel = validLevel
                 nextHighestLevel = validLevel
                 if (validLevel >= 60) {
+                    if (eligibleForFirst60) {
+                        first60Ambiguous = true
+                    }
                     val eventId = level60EventId(cleanGuildKey, slug)
                     if (eventId !in eventsById) {
                         eventsById[eventId] = GuildChronicleEvent(
@@ -839,7 +1180,12 @@ object GuildChronicle {
             } else if (validLevel > nextHighestLevel) {
                 val fromLevel = nextHighestLevel
                 nextHighestLevel = validLevel
-                val awardFirst = eligibleForFirst60 && fromLevel < 60 && validLevel >= 60
+                val isFirst60Transition = fromLevel < 60 && validLevel >= 60
+                val ambiguousFirst = eligibleForFirst60 && isFirst60Transition && !hasReliableTimeForFirst60
+                val awardFirst = eligibleForFirst60 && isFirst60Transition && hasReliableTimeForFirst60
+                if (ambiguousFirst) {
+                    first60Ambiguous = true
+                }
                 val newEvents = buildLevelTransitionEvents(
                     guildKey = cleanGuildKey,
                     guildName = resolvedGuildName,
@@ -855,7 +1201,7 @@ object GuildChronicle {
                     previousObservedAtEpochMs = prevMember?.lastObservedEpochMs?.takeIf { it > 0L },
                     source = source,
                     awardFirstRecorded60 = awardFirst,
-                    ambiguousFirst60 = false
+                    ambiguousFirst60 = ambiguousFirst
                 )
                 newEvents.forEach { ev ->
                     val existingEv = eventsById[ev.id]
@@ -1047,6 +1393,17 @@ object GuildChronicle {
             }
         }
 
+        val reconciled60 = reconcileFirstLevel60State(
+            hadLevel60AtFirstObservation = existing.hadLevel60AtFirstObservation,
+            existingAmbiguous = first60Ambiguous,
+            eventsById = eventsById
+        )
+        first60Slug = reconciled60.slug
+        first60Name = reconciled60.name
+        first60ObservedAt = reconciled60.observedAtMs
+        first60Ambiguous = reconciled60.ambiguous
+        if (reconciled60.eventsChanged) eventsChanged = true
+
         val updatedMember = (prevMember ?: GuildChronicleMemberState(
             characterSlug = slug,
             characterName = resolvedMemberName,
@@ -1069,7 +1426,10 @@ object GuildChronicle {
         )
 
         if (updatedMember == prevMember && !eventsChanged &&
-            first60Slug == existing.firstRecordedLevel60Slug
+            first60Slug == existing.firstRecordedLevel60Slug &&
+            first60Name == existing.firstRecordedLevel60Name &&
+            first60ObservedAt == existing.firstRecordedLevel60ObservedAtMs &&
+            first60Ambiguous == existing.firstRecordedLevel60Ambiguous
         ) {
             return state
         }
@@ -1081,6 +1441,7 @@ object GuildChronicle {
             firstRecordedLevel60Slug = first60Slug,
             firstRecordedLevel60Name = first60Name,
             firstRecordedLevel60ObservedAtMs = first60ObservedAt,
+            firstRecordedLevel60Ambiguous = first60Ambiguous,
             members = existing.members + (slug to updatedMember),
             events = if (eventsChanged) sortEventsNewestFirst(eventsById.values) else existing.events
         )
@@ -1235,12 +1596,26 @@ object GuildChronicle {
             }
 
             val guildAfterRoster = acc.guilds[followed.guildKey] ?: return@forEach
-            val knownSlugs = guildAfterRoster.members.keys
 
             cachedMemberProfiles.values.forEach { profile ->
                 if (profile.region != followed.region) return@forEach
                 val slug = profile.normalizedSlug
-                if (slug !in knownSlugs || profile.professions.isEmpty()) return@forEach
+                if (profile.professions.isEmpty()) return@forEach
+                val profileObservedAt = profile.lastCheckedAtEpochMs.takeIf { it > 0L }
+                    ?: guildAfterRoster.lastObservedEpochMs
+                if (!isEligibleForGuildAttribution(
+                        guild = followed,
+                        chronicleRecord = acc.guilds[followed.guildKey],
+                        characterSlug = slug,
+                        region = profile.region,
+                        ruleset = followed.ruleset,
+                        faction = followed.faction,
+                        observedGuildName = null,
+                        observedAtEpochMs = profileObservedAt
+                    )
+                ) {
+                    return@forEach
+                }
                 acc = observeMemberProfile(
                     state = acc,
                     guildKey = followed.guildKey,
@@ -1253,26 +1628,34 @@ object GuildChronicle {
                     wowClass = profile.wowClass,
                     verifiedLevel = null,
                     professions = profile.professions,
-                    observedAtEpochMs = profile.lastCheckedAtEpochMs.takeIf { it > 0L }
-                        ?: guildAfterRoster.lastObservedEpochMs,
+                    observedAtEpochMs = profileObservedAt,
                     source = GuildChronicleObservationSource.LEGACY_MIGRATION
                 )
             }
 
             savedArmoryProfiles.values.forEach { saved ->
                 val ch = saved.cachedCharacter ?: return@forEach
-                if (ch.region != followed.region) return@forEach
-                if (followed.ruleset != null && ch.ruleset != followed.ruleset) return@forEach
-                if (followed.faction != null && ch.faction != followed.faction) return@forEach
                 if (saved.professions.isEmpty()) return@forEach
                 val slug = GuildLedger.extractCharacterSlug(
                     rawUrl = saved.armoryUrl,
                     fallbackName = ch.name,
                     region = ch.region
                 ).lowercase(Locale.ROOT)
-                val guildMatches = !saved.guildName.isNullOrBlank() &&
-                    GuildLedger.slugify(saved.guildName) == followed.slug
-                if (slug !in knownSlugs && !guildMatches) return@forEach
+                val savedObservedAt = saved.lastSuccessfulImportMs?.takeIf { it > 0L }
+                    ?: guildAfterRoster.lastObservedEpochMs
+                if (!isEligibleForGuildAttribution(
+                        guild = followed,
+                        chronicleRecord = acc.guilds[followed.guildKey],
+                        characterSlug = slug,
+                        region = ch.region,
+                        ruleset = ch.ruleset,
+                        faction = ch.faction,
+                        observedGuildName = saved.guildName,
+                        observedAtEpochMs = savedObservedAt
+                    )
+                ) {
+                    return@forEach
+                }
                 acc = observeMemberProfile(
                     state = acc,
                     guildKey = followed.guildKey,
@@ -1285,8 +1668,7 @@ object GuildChronicle {
                     wowClass = ch.wowClass,
                     verifiedLevel = null,
                     professions = saved.professions,
-                    observedAtEpochMs = saved.lastSuccessfulImportMs?.takeIf { it > 0L }
-                        ?: guildAfterRoster.lastObservedEpochMs,
+                    observedAtEpochMs = savedObservedAt,
                     source = GuildChronicleObservationSource.LEGACY_MIGRATION
                 )
             }
@@ -1304,6 +1686,10 @@ object GuildChronicle {
             incoming.evidence.strength < existing.evidence.strength -> existing
             existing.observedAtEpochMs <= 0L && incoming.observedAtEpochMs > 0L -> incoming
             incoming.observedAtEpochMs > 0L && incoming.observedAtEpochMs < existing.observedAtEpochMs -> incoming
+            existing.kind == GuildChronicleEventKind.FIRST_RECORDED_LEVEL_60 &&
+                incoming.kind == GuildChronicleEventKind.LEVEL_60_ACHIEVED -> incoming
+            incoming.kind == GuildChronicleEventKind.FIRST_RECORDED_LEVEL_60 &&
+                existing.kind == GuildChronicleEventKind.LEVEL_60_ACHIEVED -> existing
             else -> existing
         }
         val other = if (preferred === existing) incoming else existing
@@ -1345,6 +1731,18 @@ object GuildChronicle {
         val profNames = a.professionNamesByKey + b.professionNamesByKey
         val firstLevel = listOfNotNull(a.firstSeenLevel, b.firstSeenLevel).minOrNull()
         val highestLevel = listOfNotNull(a.highestObservedLevel, b.highestObservedLevel).maxOrNull()
+        val lastJoined = maxOfNotNull(a.lastJoinedEpochMs, b.lastJoinedEpochMs)
+        val lastLeft = maxOfNotNull(a.lastLeftEpochMs, b.lastLeftEpochMs)
+        val mergedInRoster = when {
+            lastLeft != null && (lastJoined == null || lastLeft > lastJoined) -> false
+            lastJoined != null && lastLeft != null && lastJoined > lastLeft -> true
+            lastJoined != null && lastLeft == null -> true
+            a.isCurrentlyInRoster != b.isCurrentlyInRoster -> {
+                if (a.lastObservedEpochMs == b.lastObservedEpochMs) false
+                else latest.isCurrentlyInRoster
+            }
+            else -> latest.isCurrentlyInRoster
+        }
         return latest.copy(
             characterName = latest.characterName.ifBlank { a.characterName.ifBlank { b.characterName } },
             wowClass = a.wowClass ?: b.wowClass,
@@ -1356,10 +1754,11 @@ object GuildChronicle {
             highestObservedProfessionSkills = highestProfs,
             professionNamesByKey = profNames,
             hasEverObservedProfessions = a.hasEverObservedProfessions || b.hasEverObservedProfessions,
+            isCurrentlyInRoster = mergedInRoster,
             joinCount = maxOf(a.joinCount, b.joinCount),
             leaveCount = maxOf(a.leaveCount, b.leaveCount),
-            lastJoinedEpochMs = maxOfNotNull(a.lastJoinedEpochMs, b.lastJoinedEpochMs),
-            lastLeftEpochMs = maxOfNotNull(a.lastLeftEpochMs, b.lastLeftEpochMs)
+            lastJoinedEpochMs = lastJoined,
+            lastLeftEpochMs = lastLeft
         )
     }
 
@@ -1399,72 +1798,11 @@ object GuildChronicle {
             else -> current.hadLevel60AtFirstObservation || incoming.hadLevel60AtFirstObservation
         }
 
-        val level60Events = mergedEventsById.values.filter {
-            it.kind == GuildChronicleEventKind.FIRST_RECORDED_LEVEL_60 ||
-                it.kind == GuildChronicleEventKind.LEVEL_60_ACHIEVED
-        }
-
-        var first60Slug: String? = null
-        var first60Name: String? = null
-        var first60ObservedAt: Long? = null
-        var first60Ambiguous = current.firstRecordedLevel60Ambiguous || incoming.firstRecordedLevel60Ambiguous
-
-        if (had60AtFirst) {
-            level60Events.filter { it.kind == GuildChronicleEventKind.FIRST_RECORDED_LEVEL_60 }.forEach { ev ->
-                mergedEventsById[ev.id] = ev.copy(
-                    kind = GuildChronicleEventKind.LEVEL_60_ACHIEVED,
-                    detail = if (ev.fromLevel != null) {
-                        "Confirmed Level 60 · Lv ${ev.fromLevel} → 60"
-                    } else {
-                        "Already Level 60 when first recorded by Maru"
-                    }
-                )
-            }
-        } else if (level60Events.isNotEmpty()) {
-            val nonBaseline = level60Events.filter { it.evidence != GuildChronicleEvidenceKind.BASELINE_OBSERVED }
-            val baseline = level60Events.filter { it.evidence == GuildChronicleEvidenceKind.BASELINE_OBSERVED }
-            val earliestNonBaselineTs = nonBaseline.minOfOrNull { it.observedAtEpochMs }
-            val hasEarlierOrEqualBaseline = earliestNonBaselineTs != null &&
-                baseline.any { it.observedAtEpochMs in 1..earliestNonBaselineTs }
-            if (nonBaseline.isNotEmpty() && !hasEarlierOrEqualBaseline) {
-                val atEarliest = nonBaseline.filter { it.observedAtEpochMs == earliestNonBaselineTs }
-                if (atEarliest.size == 1 && !first60Ambiguous) {
-                    val winner = atEarliest.first()
-                    val fromText = winner.fromLevel?.let { " · Lv $it → 60" }.orEmpty()
-                    mergedEventsById[winner.id] = winner.copy(
-                        kind = GuildChronicleEventKind.FIRST_RECORDED_LEVEL_60,
-                        detail = "First level 60 recorded by Maru$fromText"
-                    )
-                    first60Slug = winner.characterSlug
-                    first60Name = winner.characterName
-                    first60ObservedAt = winner.observedAtEpochMs
-                    nonBaseline.filter { it.id != winner.id }.forEach { other ->
-                        mergedEventsById[other.id] = other.copy(
-                            kind = GuildChronicleEventKind.LEVEL_60_ACHIEVED,
-                            detail = if (other.fromLevel != null) {
-                                "Confirmed Level 60 · Lv ${other.fromLevel} → 60"
-                            } else {
-                                "Reached Level 60"
-                            }
-                        )
-                    }
-                } else {
-                    first60Ambiguous = true
-                    nonBaseline.forEach { ev ->
-                        if (ev.kind == GuildChronicleEventKind.FIRST_RECORDED_LEVEL_60) {
-                            mergedEventsById[ev.id] = ev.copy(
-                                kind = GuildChronicleEventKind.LEVEL_60_ACHIEVED,
-                                detail = if (ev.fromLevel != null) {
-                                    "Reached Level 60 between observations · Lv ${ev.fromLevel} → 60"
-                                } else {
-                                    "Reached Level 60"
-                                }
-                            )
-                        }
-                    }
-                }
-            }
-        }
+        val reconciled60 = reconcileFirstLevel60State(
+            hadLevel60AtFirstObservation = had60AtFirst,
+            existingAmbiguous = current.firstRecordedLevel60Ambiguous || incoming.firstRecordedLevel60Ambiguous,
+            eventsById = mergedEventsById
+        )
 
         val currentCompleteTs = current.lastCompleteObservedAtMs ?: 0L
         val incomingCompleteTs = incoming.lastCompleteObservedAtMs ?: 0L
@@ -1482,10 +1820,10 @@ object GuildChronicle {
             firstObservedEpochMs = firstObserved,
             lastObservedEpochMs = lastObserved,
             hadLevel60AtFirstObservation = had60AtFirst,
-            firstRecordedLevel60Slug = first60Slug,
-            firstRecordedLevel60Name = first60Name,
-            firstRecordedLevel60ObservedAtMs = first60ObservedAt,
-            firstRecordedLevel60Ambiguous = first60Ambiguous,
+            firstRecordedLevel60Slug = reconciled60.slug,
+            firstRecordedLevel60Name = reconciled60.name,
+            firstRecordedLevel60ObservedAtMs = reconciled60.observedAtMs,
+            firstRecordedLevel60Ambiguous = reconciled60.ambiguous,
             lastCompleteMemberSlugs = if (useIncomingComplete) incoming.lastCompleteMemberSlugs else current.lastCompleteMemberSlugs,
             lastCompleteObservedAtMs = if (useIncomingComplete) incoming.lastCompleteObservedAtMs else current.lastCompleteObservedAtMs,
             members = mergedMembers,
@@ -1746,8 +2084,40 @@ object GuildChronicle {
             }
             .minByOrNull { if (it.observedAtEpochMs > 0L) it.observedAtEpochMs else Long.MAX_VALUE }
 
-    fun firstRecordedLevel60Event(record: GuildChronicleGuildRecord): GuildChronicleEvent? =
-        record.events.firstOrNull { it.kind == GuildChronicleEventKind.FIRST_RECORDED_LEVEL_60 }
+    fun firstRecordedLevel60Event(record: GuildChronicleGuildRecord): GuildChronicleEvent? {
+        if (record.hadLevel60AtFirstObservation || record.firstRecordedLevel60Ambiguous) return null
+        val expectedSlug = record.firstRecordedLevel60Slug?.takeIf { it.isNotBlank() } ?: return null
+        val matches = record.events.filter { it.kind == GuildChronicleEventKind.FIRST_RECORDED_LEVEL_60 }
+        if (matches.size != 1) return null
+        val candidate = matches.single()
+        if (candidate.characterSlug != expectedSlug) return null
+        if (candidate.characterName.isNullOrBlank()) return null
+        if (candidate.evidence != GuildChronicleEvidenceKind.CONFIRMED_PROGRESSION) return null
+        if (candidate.observedAtEpochMs <= 0L) return null
+        val hasConflictingBaseline = record.events.any {
+            it.kind == GuildChronicleEventKind.LEVEL_60_ACHIEVED &&
+                it.evidence == GuildChronicleEvidenceKind.BASELINE_OBSERVED &&
+                (it.observedAtEpochMs <= 0L || it.observedAtEpochMs <= candidate.observedAtEpochMs)
+        }
+        if (hasConflictingBaseline) return null
+        return candidate
+    }
+
+    internal fun normalizeDecodedGuildRecord(record: GuildChronicleGuildRecord): GuildChronicleGuildRecord {
+        val eventsById = record.events.associateByTo(LinkedHashMap()) { it.id }
+        val reconciled = reconcileFirstLevel60State(
+            hadLevel60AtFirstObservation = record.hadLevel60AtFirstObservation,
+            existingAmbiguous = record.firstRecordedLevel60Ambiguous,
+            eventsById = eventsById
+        )
+        return record.copy(
+            firstRecordedLevel60Slug = reconciled.slug,
+            firstRecordedLevel60Name = reconciled.name,
+            firstRecordedLevel60ObservedAtMs = reconciled.observedAtMs,
+            firstRecordedLevel60Ambiguous = reconciled.ambiguous,
+            events = if (reconciled.eventsChanged) sortEventsNewestFirst(eventsById.values) else record.events
+        )
+    }
 
     fun earliestAnyLevel60Event(record: GuildChronicleGuildRecord): GuildChronicleEvent? =
         record.events
@@ -1988,7 +2358,7 @@ internal fun decodeGuildChronicleGuildRecordJson(obj: JSONObject?): GuildChronic
             }
             .thenBy { it.id }
     )
-    return GuildChronicleGuildRecord(
+    val decoded = GuildChronicleGuildRecord(
         guildKey = guildKey,
         slug = slug,
         name = name,
@@ -2009,6 +2379,7 @@ internal fun decodeGuildChronicleGuildRecordJson(obj: JSONObject?): GuildChronic
         members = members,
         events = sortedEvents
     )
+    return GuildChronicle.normalizeDecodedGuildRecord(decoded)
 }
 
 internal fun encodeGuildChronicleStateJson(state: GuildChronicleState): JSONObject {

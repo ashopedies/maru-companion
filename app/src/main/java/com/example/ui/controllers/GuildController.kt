@@ -9,6 +9,7 @@ import com.example.data.ArmoryProfilePreview
 import com.example.data.ForeverArmoryLinkClient
 import com.example.data.ForeverArmorySearchAndGuildClient
 import com.example.data.GuildCharacterPairing
+import com.example.data.GuildChronicle
 import com.example.data.GuildChronicleObservationSource
 import com.example.data.GuildFetchResult
 import com.example.data.GuildLedger
@@ -215,19 +216,20 @@ internal class GuildController(
             val personalNow = personalStore.state.value
             val guilds = personalNow.followedGuilds
             guilds.values.forEach { guild ->
-                if (guild.region != region) return@forEach
                 if (targetGuildKey != null && guild.guildKey != targetGuildKey) return@forEach
-                if (guild.ruleset != null && guild.ruleset != preview.character.ruleset) return@forEach
-                if (guild.faction != null && guild.faction != preview.character.faction) return@forEach
-                val explicitGuildMatch = !preview.guildName.isNullOrBlank() &&
-                    GuildLedger.slugify(preview.guildName) == guild.slug
-                if (targetGuildKey == null && !preview.guildName.isNullOrBlank() && !explicitGuildMatch) {
+                if (!GuildChronicle.isEligibleForGuildAttribution(
+                        guild = guild,
+                        chronicleRecord = personalNow.guildChronicle.guild(guild.guildKey),
+                        characterSlug = slug,
+                        region = region,
+                        ruleset = preview.character.ruleset,
+                        faction = preview.character.faction,
+                        observedGuildName = preview.guildName,
+                        observedAtEpochMs = observedAtEpochMs
+                    )
+                ) {
                     return@forEach
                 }
-                val isKnownMember = guild.latest?.members?.any { it.normalizedSlug == slug } == true ||
-                    guild.baseline?.members?.any { it.normalizedSlug == slug } == true ||
-                    personalNow.guildChronicle.guild(guild.guildKey)?.members?.containsKey(slug) == true
-                if (!isKnownMember && !explicitGuildMatch) return@forEach
 
                 val updatedGuild = if (verifiedLevel != null) {
                     GuildLedger.recordMemberArmoryLevelUpdate(
@@ -286,17 +288,21 @@ internal class GuildController(
             region = hero.region
         ).lowercase(Locale.ROOT)
         if (slug.isBlank()) return
-        val savedGuildSlug = savedArmory?.guildName?.takeIf { it.isNotBlank() }?.let(GuildLedger::slugify)
 
         personalNow.followedGuilds.values.forEach { guild ->
-            if (guild.region != hero.region) return@forEach
-            if (guild.ruleset != null && guild.ruleset != hero.ruleset) return@forEach
-            if (guild.faction != null && guild.faction != hero.faction) return@forEach
-            if (!savedGuildSlug.isNullOrBlank() && savedGuildSlug != guild.slug) return@forEach
-            val isKnownMember = guild.latest?.members?.any { it.normalizedSlug == slug } == true ||
-                guild.baseline?.members?.any { it.normalizedSlug == slug } == true ||
-                personalNow.guildChronicle.guild(guild.guildKey)?.members?.containsKey(slug) == true
-            if (!isKnownMember) return@forEach
+            if (!GuildChronicle.isEligibleForGuildAttribution(
+                    guild = guild,
+                    chronicleRecord = personalNow.guildChronicle.guild(guild.guildKey),
+                    characterSlug = slug,
+                    region = hero.region,
+                    ruleset = hero.ruleset,
+                    faction = hero.faction,
+                    observedGuildName = savedArmory?.guildName,
+                    observedAtEpochMs = observedAtEpochMs
+                )
+            ) {
+                return@forEach
+            }
             personalStore.recordGuildMemberObservation(
                 guild = guild,
                 characterSlug = slug,
