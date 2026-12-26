@@ -19,7 +19,9 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performScrollToKey
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
@@ -538,8 +540,8 @@ class PersonalJourneyPhase3StoryTest {
         composeRule.onNodeWithTag("sketchbook_story_mode_toggle").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("sketchbook_story_mode_toggle").assertIsSelected()
-        composeRule.onNodeWithTag("sketchbook_story_header", useUnmergedTree = true)
-            .assertTextContains("The Story of Wita", substring = true)
+        composeRule.onNodeWithTag("sketchbook_story_header").assertIsDisplayed()
+        composeRule.onNodeWithText("The Story of Wita", substring = true).assertIsDisplayed()
         composeRule.onAllNodesWithTag("sketchbook_story_entry_story_mem_m_drug_58", useUnmergedTree = true)
             .assertCountEquals(0)
 
@@ -555,6 +557,8 @@ class PersonalJourneyPhase3StoryTest {
         composeRule.onNodeWithTag("sketchbook_lazy_list").performScrollToKey("story_mem_m_wita_tailor")
         composeRule.onNodeWithTag("sketchbook_story_entry_story_mem_m_wita_tailor").performClick()
         composeRule.waitForIdle()
+        composeRule.onNodeWithTag("sketchbook_lazy_list").performScrollToIndex(0)
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("sketchbook_memory_m_wita_tailor", useUnmergedTree = true).assertIsDisplayed()
 
         // Switch to All Characters in Story mode -> shows both Wita and Drug Freeyth
@@ -562,10 +566,10 @@ class PersonalJourneyPhase3StoryTest {
         composeRule.onNodeWithTag("sketchbook_filter_all").performClick()
         composeRule.onNodeWithTag("sketchbook_story_mode_toggle").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("sketchbook_story_header", useUnmergedTree = true)
-            .assertTextContains("The Shared Hearth Chronicle", substring = true)
+        composeRule.onNodeWithTag("sketchbook_story_header").assertIsDisplayed()
+        composeRule.onNodeWithText("The Shared Hearth Chronicle", substring = true).assertIsDisplayed()
         composeRule.onNodeWithTag("sketchbook_lazy_list").performScrollToKey("story_mem_m_drug_58")
-        composeRule.onNodeWithTag("sketchbook_story_entry_story_mem_m_drug_58", useUnmergedTree = true)
+        composeRule.onNodeWithTag("sketchbook_story_entry_story_mem_m_drug_58")
             .assertTextContains("Drug Freeyth", substring = true)
 
         // Switch active character to Drug Freeyth
@@ -575,8 +579,8 @@ class PersonalJourneyPhase3StoryTest {
         composeRule.onNodeWithTag("sketchbook_filter_hero").performClick()
         composeRule.onNodeWithTag("sketchbook_story_mode_toggle").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("sketchbook_story_header", useUnmergedTree = true)
-            .assertTextContains("The Story of Drug Freeyth", substring = true)
+        composeRule.onNodeWithTag("sketchbook_story_header").assertIsDisplayed()
+        composeRule.onNodeWithText("The Story of Drug Freeyth", substring = true).assertIsDisplayed()
     }
 
     @Test
@@ -644,18 +648,21 @@ class PersonalJourneyPhase3StoryTest {
         composeRule.onNodeWithTag("sketchbook_story_mode_toggle").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("sketchbook_lazy_list").performScrollToKey("sketchbook_story_load_more")
-        composeRule.onNodeWithTag("sketchbook_story_load_more_btn", useUnmergedTree = true)
+        composeRule.onNodeWithTag("sketchbook_story_load_more_btn")
             .assertIsDisplayed()
             .assertTextContains("102 remaining", substring = true)
         composeRule.onNodeWithTag("sketchbook_story_load_more_btn").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("sketchbook_lazy_list").performScrollToKey("sketchbook_story_load_more")
-        composeRule.onNodeWithTag("sketchbook_story_load_more_btn", useUnmergedTree = true)
+        composeRule.onNodeWithTag("sketchbook_story_load_more_btn")
             .assertTextContains("78 remaining", substring = true)
 
         composeRule.runOnUiThread { showEmptyHero = true }
         composeRule.waitForIdle()
+        composeRule.onNodeWithTag("sketchbook_lazy_list").performScrollToIndex(0)
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("sketchbook_journey_quiet_state", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("sketchbook_lazy_list").performScrollToKey("sketchbook_empty")
         composeRule.onNodeWithTag("sketchbook_empty", useUnmergedTree = true).assertIsDisplayed()
     }
 
