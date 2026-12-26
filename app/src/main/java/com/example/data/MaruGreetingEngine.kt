@@ -22,14 +22,16 @@ data class MaruGreetingMemory(
     val recentLineIds: List<String> = emptyList(),
     val recentIdeaGroups: List<String> = emptyList(),
     val lastShownEpochByLineId: Map<String, Long> = emptyMap(),
-    val quietVisitsSinceSilence: Int = 0
+    val quietVisitsSinceSilence: Int = 0,
+    val recentEventKeys: List<String> = emptyList()
 ) {
     fun recordShown(
         lineId: String?,
         ideaGroup: String?,
         isSilence: Boolean,
         epochMs: Long,
-        countsTowardAmbientSilence: Boolean = true
+        countsTowardAmbientSilence: Boolean = true,
+        eventKey: String? = null
     ): MaruGreetingMemory {
         if (isSilence) {
             return copy(quietVisitsSinceSilence = 0)
@@ -40,6 +42,14 @@ data class MaruGreetingMemory(
             .takeLast(MAX_RECENT_LINE_IDS)
         val nextRecentIdeas = (recentIdeaGroups + ideaGroup)
             .takeLast(MAX_RECENT_IDEA_GROUPS)
+        val resolvedEventKey = eventKey?.takeIf { it.isNotBlank() }
+            ?: MaruRemembersEngine.canonicalEventKeyForLineId(lineId)
+        val nextRecentEvents = if (resolvedEventKey != null) {
+            (recentEventKeys.filterNot { it == resolvedEventKey } + resolvedEventKey)
+                .takeLast(MAX_RECENT_EVENT_KEYS)
+        } else {
+            recentEventKeys
+        }
         val normalizedTs = epochMs.coerceAtLeast(1L)
         val nextLastShown = (lastShownEpochByLineId + (lineId to normalizedTs))
             .entries
@@ -56,13 +66,15 @@ data class MaruGreetingMemory(
             recentLineIds = nextRecentLines,
             recentIdeaGroups = nextRecentIdeas,
             lastShownEpochByLineId = nextLastShown,
-            quietVisitsSinceSilence = nextVisitsSinceSilence
+            quietVisitsSinceSilence = nextVisitsSinceSilence,
+            recentEventKeys = nextRecentEvents
         )
     }
 
     companion object {
         const val MAX_RECENT_LINE_IDS = 24
         const val MAX_RECENT_IDEA_GROUPS = 10
+        const val MAX_RECENT_EVENT_KEYS = 12
         const val MAX_LAST_SHOWN_ENTRIES = 32
         const val AMBIENT_VISITS_BEFORE_SILENCE = 4
     }
@@ -411,6 +423,92 @@ object MaruGreetingCatalog {
             isEligible = { it.isVerifiedUnchangedLua }
         )
     )
+
+    private const val ONE_HOUR_MS: Long = 3_600_000L
+    private const val OVERNIGHT_GAP_MS: Long = 18L * ONE_HOUR_MS
+    private const val MULTI_DAY_GAP_MS: Long = 3L * 24L * ONE_HOUR_MS
+    private const val LONG_ABSENCE_GAP_MS: Long = 14L * 24L * ONE_HOUR_MS
+
+    internal fun visitGapMs(ctx: MaruGreetingContext): Long {
+        val prev = ctx.previousVisitEpochMs ?: return 0L
+        return if (prev > 0L && ctx.nowMs > prev) ctx.nowMs - prev else 0L
+    }
+
+    /**
+     * Separate absence-return pool used strictly when [MaruGreetingContext.previousVisitEpochMs]
+     * confirms an overnight (>=18h), multi-day (>=3d), or long (>=14d) gap between Hearth visits.
+     * Kept separate from [ambientLines] so ordinary visit variety and catalog contracts stay exact.
+     * Warm, dry Shiba humor with zero guilt and no assumption the player stopped playing WoW.
+     */
+    val absenceReturnLines: List<MaruPhrase> = listOf(
+        // Overnight (>= 18h)
+        MaruPhrase(
+            id = "ambient.return.spot_warm",
+            trigger = MaruGreetingTrigger.QUIET_AMBIENT,
+            ideaGroup = "return_warmth",
+            text = "Ah, there you are. I've kept your spot warm.",
+            specificity = 1,
+            isEligible = { visitGapMs(it) >= OVERNIGHT_GAP_MS }
+        ),
+        MaruPhrase(
+            id = "ambient.return.boots_step",
+            trigger = MaruGreetingTrigger.QUIET_AMBIENT,
+            ideaGroup = "return_sound",
+            text = "Thought I heard boots on the step. One ear was right.",
+            specificity = 1,
+            isEligible = { visitGapMs(it) >= OVERNIGHT_GAP_MS }
+        ),
+        // Multi-day (>= 3d)
+        MaruPhrase(
+            id = "ambient.return.barely_moved",
+            trigger = MaruGreetingTrigger.QUIET_AMBIENT,
+            ideaGroup = "return_warmth",
+            text = "Back by the fire? I barely moved.",
+            specificity = 2,
+            isEligible = { visitGapMs(it) >= MULTI_DAY_GAP_MS }
+        ),
+        MaruPhrase(
+            id = "ambient.return.rug_warm",
+            trigger = MaruGreetingTrigger.QUIET_AMBIENT,
+            ideaGroup = "return_rug",
+            text = "Good timing—the best rug corner just warmed up.",
+            specificity = 2,
+            isEligible = { visitGapMs(it) >= MULTI_DAY_GAP_MS }
+        ),
+        MaruPhrase(
+            id = "ambient.return.hearth_steady",
+            trigger = MaruGreetingTrigger.QUIET_AMBIENT,
+            ideaGroup = "return_hearth",
+            text = "Been keeping the hearth steady while you were off.",
+            specificity = 2,
+            isEligible = { visitGapMs(it) >= MULTI_DAY_GAP_MS }
+        ),
+        MaruPhrase(
+            id = "ambient.return.nap_count",
+            trigger = MaruGreetingTrigger.QUIET_AMBIENT,
+            ideaGroup = "return_nap",
+            text = "A few quiet days. Caught up on three naps. Roughly.",
+            specificity = 2,
+            isEligible = { visitGapMs(it) >= MULTI_DAY_GAP_MS }
+        ),
+        // Long absence (>= 14d)
+        MaruPhrase(
+            id = "ambient.return.dust_embers",
+            trigger = MaruGreetingTrigger.QUIET_AMBIENT,
+            ideaGroup = "return_long",
+            text = "Good to see your face by the embers again.",
+            specificity = 3,
+            isEligible = { visitGapMs(it) >= LONG_ABSENCE_GAP_MS }
+        ),
+        MaruPhrase(
+            id = "ambient.return.saved_stool",
+            trigger = MaruGreetingTrigger.QUIET_AMBIENT,
+            ideaGroup = "return_long",
+            text = "Still saved your stool by the fire. Didn't even let the kettle take it.",
+            specificity = 3,
+            isEligible = { visitGapMs(it) >= LONG_ABSENCE_GAP_MS }
+        )
+    )
 }
 
 object MaruGreetingSelector {
@@ -448,13 +546,38 @@ object MaruGreetingSelector {
                 suggestEarPeek = true
             )
         }
-        val eligible = MaruGreetingCatalog.ambientLines.filter { it.isEligible(ctx) }
-        val chosen = pickFromPool(
-            eligible = eligible,
-            memory = ctx.memory,
-            seed = ctx.visitSeed,
-            ideaCooldownWindow = AMBIENT_IDEA_COOLDOWN_WINDOW
-        ) ?: return MaruGreetingSelection(
+        val eligibleReturns = MaruGreetingCatalog.absenceReturnLines.filter { it.isEligible(ctx) }
+        val chosen = if (eligibleReturns.isNotEmpty()) {
+            val recentLines = ctx.memory.recentLineIds.toSet()
+            val spacedIdeas = ctx.memory.recentIdeaGroups.takeLast(AMBIENT_IDEA_COOLDOWN_WINDOW).toSet()
+            val topReturnSpec = eligibleReturns
+                .filter { it.id !in recentLines && it.ideaGroup !in spacedIdeas }
+                .maxOfOrNull { it.specificity }
+            val freshReturnPool = if (topReturnSpec != null) {
+                eligibleReturns.filter {
+                    it.id !in recentLines && it.ideaGroup !in spacedIdeas && it.specificity == topReturnSpec
+                }
+            } else {
+                eligibleReturns.filter { it.id !in recentLines && it.ideaGroup !in spacedIdeas }
+            }
+            if (freshReturnPool.isNotEmpty()) {
+                deterministicPick(freshReturnPool, ctx.visitSeed)
+            } else {
+                pickFromPool(
+                    eligible = MaruGreetingCatalog.ambientLines.filter { it.isEligible(ctx) },
+                    memory = ctx.memory,
+                    seed = ctx.visitSeed,
+                    ideaCooldownWindow = AMBIENT_IDEA_COOLDOWN_WINDOW
+                )
+            }
+        } else {
+            pickFromPool(
+                eligible = MaruGreetingCatalog.ambientLines.filter { it.isEligible(ctx) },
+                memory = ctx.memory,
+                seed = ctx.visitSeed,
+                ideaCooldownWindow = AMBIENT_IDEA_COOLDOWN_WINDOW
+            )
+        } ?: return MaruGreetingSelection(
             trigger = MaruGreetingTrigger.QUIET_AMBIENT,
             lineId = null,
             ideaGroup = null,
@@ -466,7 +589,7 @@ object MaruGreetingSelector {
             trigger = MaruGreetingTrigger.QUIET_AMBIENT,
             lineId = chosen.id,
             ideaGroup = chosen.ideaGroup,
-            text = chosen.text,
+            text = chosen.renderText(ctx),
             isSilence = false,
             suggestEarPeek = false
         )
@@ -600,6 +723,7 @@ internal fun encodeMaruGreetingMemoryJson(memory: MaruGreetingMemory): JSONObjec
     return JSONObject()
         .put("recentLineIds", JSONArray(memory.recentLineIds.takeLast(MaruGreetingMemory.MAX_RECENT_LINE_IDS)))
         .put("recentIdeaGroups", JSONArray(memory.recentIdeaGroups.takeLast(MaruGreetingMemory.MAX_RECENT_IDEA_GROUPS)))
+        .put("recentEventKeys", JSONArray(memory.recentEventKeys.takeLast(MaruGreetingMemory.MAX_RECENT_EVENT_KEYS)))
         .put("lastShownEpochByLineId", epochsObj)
         .put("quietVisitsSinceSilence", memory.quietVisitsSinceSilence.coerceAtLeast(0))
 }
@@ -618,6 +742,12 @@ internal fun decodeMaruGreetingMemoryJson(json: JSONObject?): MaruGreetingMemory
             arr.optString(i).takeIf { it.isNotBlank() }?.let { ideas += it }
         }
     }
+    val events = mutableListOf<String>()
+    json.optJSONArray("recentEventKeys")?.let { arr ->
+        for (i in 0 until arr.length()) {
+            arr.optString(i).takeIf { it.isNotBlank() }?.let { events += it }
+        }
+    }
     val epochs = mutableMapOf<String, Long>()
     json.optJSONObject("lastShownEpochByLineId")?.let { obj ->
         obj.keys().forEach { key ->
@@ -633,7 +763,8 @@ internal fun decodeMaruGreetingMemoryJson(json: JSONObject?): MaruGreetingMemory
             .sortedByDescending { it.value }
             .take(MaruGreetingMemory.MAX_LAST_SHOWN_ENTRIES)
             .associate { it.key to it.value },
-        quietVisitsSinceSilence = visits
+        quietVisitsSinceSilence = visits,
+        recentEventKeys = events.takeLast(MaruGreetingMemory.MAX_RECENT_EVENT_KEYS)
     )
 }
 
@@ -672,10 +803,20 @@ internal fun mergeMaruGreetingMemory(
         .filter { it.isNotBlank() }
         .takeLast(MaruGreetingMemory.MAX_RECENT_IDEA_GROUPS)
 
+    val mergedEvents = (older.recentEventKeys + newer.recentEventKeys)
+        .filter { it.isNotBlank() }
+        .fold(mutableListOf<String>()) { acc, key ->
+            acc.remove(key)
+            acc.add(key)
+            acc
+        }
+        .takeLast(MaruGreetingMemory.MAX_RECENT_EVENT_KEYS)
+
     return MaruGreetingMemory(
         recentLineIds = mergedLines,
         recentIdeaGroups = mergedIdeas,
         lastShownEpochByLineId = mergedEpochs,
-        quietVisitsSinceSilence = newer.quietVisitsSinceSilence
+        quietVisitsSinceSilence = newer.quietVisitsSinceSilence,
+        recentEventKeys = mergedEvents
     )
 }

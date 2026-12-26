@@ -20,11 +20,15 @@ object MaruRemembersEngine {
     private const val ONE_DAY_MS: Long = 24L * ONE_HOUR_MS
     private const val MULTI_GEAR_WINDOW_MS: Long = 12L * ONE_HOUR_MS
     private const val RECENT_MEMORY_WINDOW_MS: Long = 3L * ONE_DAY_MS
+    private const val MODERATE_SERVING_SPAN_MS: Long = 7L * ONE_DAY_MS
     private const val OLDER_MEMORY_WINDOW_MS: Long = 14L * ONE_DAY_MS
+    private const val LONG_SERVING_SPAN_MS: Long = 14L * ONE_DAY_MS
     private const val LONG_VISIT_GAP_MS: Long = 18L * ONE_HOUR_MS
     private const val MULTI_DAY_VISIT_GAP_MS: Long = 3L * ONE_DAY_MS
+    private const val LONG_ABSENCE_VISIT_GAP_MS: Long = 14L * ONE_DAY_MS
     private const val MEMORY_IDEA_PREFIX = "memory."
     private const val MEMORY_IDEA_COOLDOWN_WINDOW = 6
+    private const val MEMORY_EVENT_COOLDOWN_WINDOW = 6
 
     private val WAND_CLASSES = setOf(WowClass.PRIEST, WowClass.MAGE, WowClass.WARLOCK)
     private val MILESTONE_LEVELS = setOf(10, 20, 30, 40, 50, 55, 60)
@@ -36,14 +40,78 @@ object MaruRemembersEngine {
         val linkedMemoryId: String? = null,
         val linkedKeepsakeId: String? = null,
         val observedAtEpochMs: Long = 0L,
-        val priorityWeight: Int = 0
+        val priorityWeight: Int = 0,
+        val eventKey: String? = null,
+        val isResurfacing: Boolean = false
     )
+
+    internal data class EquipmentTenure(
+        val firstSeenMs: Long?,
+        val spanMs: Long,
+        val priorObservationCount: Int,
+        val levelsGainedDuring: Int,
+        val professionsGainedDuring: Int
+    ) {
+        val isMemorableLongServing: Boolean
+            get() = firstSeenMs != null && (
+                spanMs >= LONG_SERVING_SPAN_MS ||
+                    (priorObservationCount >= 2 && spanMs >= MODERATE_SERVING_SPAN_MS) ||
+                    levelsGainedDuring >= 5
+                )
+    }
+
+    private enum class AbsenceBucket {
+        NONE,
+        OVERNIGHT,
+        MULTI_DAY,
+        LONG_ABSENCE
+    }
 
     private enum class EventAgeBucket {
         RECENT,
         WHILE_BACK,
         LONG_AGO
     }
+
+    /**
+     * Derives a canonical underlying event key from a [MaruRemembersEngine] line ID so callers
+     * (including existing persisted saves and UI screens) automatically prevent discussing the
+     * same underlying event back-to-back under slightly different phrasing or idea groups.
+     * Returns `null` for non-memory lines so ambient remarks do not flush memory event cooldowns.
+     */
+    internal fun canonicalEventKeyForLineId(lineId: String?): String? {
+        if (lineId.isNullOrBlank() || !lineId.startsWith("mem.")) return null
+        return when {
+            lineId.startsWith("mem.gear_day.") -> {
+                val afterDay = lineId.removePrefix("mem.gear_day.").substringAfter('.', "")
+                afterDay.substringBeforeLast('.', "").takeIf { it.isNotBlank() }?.let { "mem:$it" }
+            }
+            lineId.startsWith("mem.wand.") -> extractMemEventKey(lineId, "mem.wand.")
+            lineId.startsWith("mem.staff.") -> extractMemEventKey(lineId, "mem.staff.")
+            lineId.startsWith("mem.weapon.") -> extractMemEventKey(lineId, "mem.weapon.")
+            lineId.startsWith("mem.gear.") -> extractMemEventKey(lineId, "mem.gear.")
+            lineId.startsWith("mem.level.") -> extractMemEventKey(lineId, "mem.level.")
+            lineId.startsWith("mem.prof.") -> extractMemEventKey(lineId, "mem.prof.")
+            lineId.startsWith("mem.return_page.") -> extractMemEventKey(lineId, "mem.return_page.")
+            lineId.startsWith("mem.sketchbook_habit.") -> extractMemEventKey(lineId, "mem.sketchbook_habit.")
+            lineId.startsWith("mem.shared_keepsake.") ->
+                lineId.removePrefix("mem.shared_keepsake.").takeIf { it.isNotBlank() }?.let { "ks:$it" }
+            lineId.startsWith("mem.keepsake.") ->
+                lineId.removePrefix("mem.keepsake.").removeSuffix(".shiba").takeIf { it.isNotBlank() }?.let { "ks:$it" }
+            lineId.startsWith("mem.horizon.60.") ->
+                lineId.removePrefix("mem.horizon.60.").substringBeforeLast('.', "").takeIf { it.isNotBlank() }?.let { "horizon:60:$it" }
+            lineId.startsWith("mem.retro.60.") ->
+                lineId.removePrefix("mem.retro.60.").substringBeforeLast('.', "").takeIf { it.isNotBlank() }?.let { "retro:60:$it" }
+            lineId.startsWith("mem.climb.") ->
+                lineId.removePrefix("mem.climb.").substringBefore('.', "").takeIf { it.isNotBlank() }?.let { "climb:$it" }
+            lineId.startsWith("mem.collection.") ->
+                lineId.removePrefix("mem.collection.").substringBefore('.', "").takeIf { it.isNotBlank() }?.let { "collection:$it" }
+            else -> null
+        }
+    }
+
+    private fun extractMemEventKey(lineId: String, prefix: String): String? =
+        lineId.removePrefix(prefix).substringBeforeLast('.', "").takeIf { it.isNotBlank() }?.let { "mem:$it" }
 
     /**
      * Evaluates whether Maru should share a grounded historical memory during a quiet Campfire
@@ -85,7 +153,17 @@ object MaruRemembersEngine {
             return null
         }
 
-        val picked = pickCandidate(candidates, ctx.memory, ctx.visitSeed) ?: return null
+        val visitGapMs = ctx.previousVisitEpochMs
+            ?.takeIf { it > 0L && ctx.nowMs > it }
+            ?.let { ctx.nowMs - it }
+            ?: 0L
+        val preferResurfacing = visitGapMs >= MULTI_DAY_VISIT_GAP_MS || hero.level >= 55
+        val picked = pickCandidate(
+            candidates = candidates,
+            memory = ctx.memory,
+            seed = ctx.visitSeed,
+            preferResurfacing = preferResurfacing
+        ) ?: return null
         return MaruGreetingSelection(
             trigger = MaruGreetingTrigger.QUIET_MEMORY,
             lineId = picked.lineId,
@@ -125,8 +203,10 @@ object MaruRemembersEngine {
             ?.takeIf { it > 0L && nowMs > it }
             ?.let { nowMs - it }
             ?: 0L
-        val isReturningAfterGap = visitGapMs >= LONG_VISIT_GAP_MS
-        val isMultiDayReturn = visitGapMs >= MULTI_DAY_VISIT_GAP_MS
+        val absence = resolveAbsenceBucket(visitGapMs)
+        val isReturningAfterGap = absence != AbsenceBucket.NONE
+        val isMultiDayReturn = absence == AbsenceBucket.MULTI_DAY || absence == AbsenceBucket.LONG_ABSENCE
+        val isLongAbsence = absence == AbsenceBucket.LONG_ABSENCE
         val approaching60 = hero.level in 55..59
         val isMaxLevel = hero.level >= 60
 
@@ -186,7 +266,8 @@ object MaruRemembersEngine {
                     text = text,
                     linkedMemoryId = anchorMem.id,
                     observedAtEpochMs = anchorMem.observedAtEpochMs,
-                    priorityWeight = 3
+                    priorityWeight = 3,
+                    eventKey = "mem:${anchorMem.id}"
                 )
             }
         }
@@ -196,12 +277,26 @@ object MaruRemembersEngine {
             if (firstWandId != null && none { it.first.id == firstWandId }) {
                 namedGearMemories.firstOrNull { it.first.id == firstWandId }?.let { add(it) }
             }
+            val topLongServing = namedGearMemories
+                .firstOrNull { (mem, _, _) ->
+                    val out = mem.outgoingItem ?: return@firstOrNull false
+                    analyzeEquipmentTenure(mem, out, heroMemories).isMemorableLongServing
+                }
+            if (topLongServing != null && none { it.first.id == topLongServing.first.id }) {
+                add(topLongServing)
+            }
         }
 
         featuredGearMemories.forEach { (mem, incoming, incomingName) ->
-            val outgoingName = mem.outgoingItem
+            val outgoingItem = mem.outgoingItem
+            val outgoingName = outgoingItem
                 ?.let { ItemDisplayResolver.displayName(it, ctx.marketItems) }
                 ?.takeIf { it.isNotBlank() && !it.startsWith("Item #") }
+            val tenure = if (outgoingItem != null) {
+                analyzeEquipmentTenure(mem, outgoingItem, heroMemories)
+            } else {
+                EquipmentTenure(null, 0L, 0, 0, 0)
+            }
             val age = resolveAgeBucket(mem.observedAtEpochMs, nowMs)
             val isWand = isWandMemory(mem, hero)
             val isFirstWand = isWand && mem.id == firstWandId
@@ -210,6 +305,7 @@ object MaruRemembersEngine {
                 incomingName.contains("staff", ignoreCase = true)
             val isPositiveUpgrade = (mem.scoreDeltaPoints ?: 0.0) > 0.05
             val isCurrentlyEquipped = isItemVerifiedCurrentlyEquipped(hero, mem, gearMemories)
+            val memEventKey = "mem:${mem.id}"
 
             when {
                 isWand -> {
@@ -236,6 +332,20 @@ object MaruRemembersEngine {
                                 }
                             }
                         )
+                        if (wandMemories.size >= 2 && !isFirstWand) {
+                            add("v4" to "Another wand, $shortName? I'll need a bigger page.")
+                        }
+                        if (outgoingName != null && tenure.isMemorableLongServing) {
+                            add(
+                                "v5" to longServingReplacementText(
+                                    slot = incoming.slot,
+                                    outgoingName = outgoingName,
+                                    incomingName = incomingName,
+                                    shortName = shortName,
+                                    tenure = tenure
+                                )
+                            )
+                        }
                     }
                     variants.forEach { (suffix, text) ->
                         result += MemoryCandidate(
@@ -244,24 +354,39 @@ object MaruRemembersEngine {
                             text = text,
                             linkedMemoryId = mem.id,
                             observedAtEpochMs = mem.observedAtEpochMs,
-                            priorityWeight = 3
+                            priorityWeight = if (tenure.isMemorableLongServing) 4 else 3,
+                            eventKey = memEventKey,
+                            isResurfacing = age == EventAgeBucket.LONG_AGO
                         )
                     }
                 }
 
                 isStaff && outgoingName != null -> {
                     val idea = "${MEMORY_IDEA_PREFIX}staff.${mem.id}"
-                    val variants = listOf(
-                        "v1" to "That old $outgoingName served us well.",
-                        "v2" to when (age) {
-                            EventAgeBucket.LONG_AGO -> if (isPositiveUpgrade) {
-                                "$shortName traded $outgoingName for $incomingName a while back—good call."
-                            } else {
-                                "$shortName traded $outgoingName for $incomingName a while back."
+                    val variants = buildList {
+                        add("v1" to "That old $outgoingName served us well.")
+                        add(
+                            "v2" to when (age) {
+                                EventAgeBucket.LONG_AGO -> if (isPositiveUpgrade) {
+                                    "$shortName traded $outgoingName for $incomingName a while back—good call."
+                                } else {
+                                    "$shortName traded $outgoingName for $incomingName a while back."
+                                }
+                                else -> "Remember swapping $outgoingName for $incomingName?"
                             }
-                            else -> "Remember swapping $outgoingName for $incomingName?"
+                        )
+                        if (tenure.isMemorableLongServing) {
+                            add(
+                                "v3" to longServingReplacementText(
+                                    slot = incoming.slot,
+                                    outgoingName = outgoingName,
+                                    incomingName = incomingName,
+                                    shortName = shortName,
+                                    tenure = tenure
+                                )
+                            )
                         }
-                    )
+                    }
                     variants.forEach { (suffix, text) ->
                         result += MemoryCandidate(
                             lineId = "mem.staff.${mem.id}.$suffix",
@@ -269,7 +394,9 @@ object MaruRemembersEngine {
                             text = text,
                             linkedMemoryId = mem.id,
                             observedAtEpochMs = mem.observedAtEpochMs,
-                            priorityWeight = 2
+                            priorityWeight = if (tenure.isMemorableLongServing) 3 else 2,
+                            eventKey = memEventKey,
+                            isResurfacing = age == EventAgeBucket.LONG_AGO
                         )
                     }
                 }
@@ -290,6 +417,17 @@ object MaruRemembersEngine {
                                 else -> "Still fond of that swap to $incomingName."
                             }
                         )
+                        if (outgoingName != null && tenure.isMemorableLongServing) {
+                            add(
+                                "v3" to longServingReplacementText(
+                                    slot = incoming.slot,
+                                    outgoingName = outgoingName,
+                                    incomingName = incomingName,
+                                    shortName = shortName,
+                                    tenure = tenure
+                                )
+                            )
+                        }
                     }
                     variants.forEach { (suffix, text) ->
                         result += MemoryCandidate(
@@ -298,7 +436,9 @@ object MaruRemembersEngine {
                             text = text,
                             linkedMemoryId = mem.id,
                             observedAtEpochMs = mem.observedAtEpochMs,
-                            priorityWeight = 2
+                            priorityWeight = if (tenure.isMemorableLongServing) 3 else 2,
+                            eventKey = memEventKey,
+                            isResurfacing = age == EventAgeBucket.LONG_AGO
                         )
                     }
                 }
@@ -327,6 +467,17 @@ object MaruRemembersEngine {
                                 else -> "Remember when $shortName picked up $incomingName?"
                             }
                         )
+                        if (outgoingName != null && tenure.isMemorableLongServing) {
+                            add(
+                                "v3" to longServingReplacementText(
+                                    slot = incoming.slot,
+                                    outgoingName = outgoingName,
+                                    incomingName = incomingName,
+                                    shortName = shortName,
+                                    tenure = tenure
+                                )
+                            )
+                        }
                     }
                     variants.forEach { (suffix, text) ->
                         result += MemoryCandidate(
@@ -335,7 +486,9 @@ object MaruRemembersEngine {
                             text = text,
                             linkedMemoryId = mem.id,
                             observedAtEpochMs = mem.observedAtEpochMs,
-                            priorityWeight = 1
+                            priorityWeight = if (tenure.isMemorableLongServing) 3 else 1,
+                            eventKey = memEventKey,
+                            isResurfacing = age == EventAgeBucket.LONG_AGO
                         )
                     }
                 }
@@ -360,10 +513,11 @@ object MaruRemembersEngine {
             }
             val variants = buildList {
                 if (isMilestone) {
-                    if (newLv == 60) {
-                        add("v1" to "Sixty looked good on $shortName that day.")
-                    } else {
-                        add("v1" to "I still remember that trip to level $newLv.")
+                    when (newLv) {
+                        60 -> add("v1" to "Sixty looked good on $shortName that day.")
+                        20 -> add("v1" to "Twenty looks cozy by the fire, $shortName. Worth a proper page.")
+                        10, 30 -> add("v1" to "Level $newLv earned its own page for $shortName.")
+                        else -> add("v1" to "I still remember that trip to level $newLv.")
                     }
                     if (hero.level > newLv) {
                         add("v2" to "Level $newLv feels like a few campfires ago for $shortName.")
@@ -385,7 +539,9 @@ object MaruRemembersEngine {
                     text = text,
                     linkedMemoryId = mem.id,
                     observedAtEpochMs = mem.observedAtEpochMs,
-                    priorityWeight = if (isMilestone) 3 else 2
+                    priorityWeight = if (isMilestone) 3 else 2,
+                    eventKey = "mem:${mem.id}",
+                    isResurfacing = age == EventAgeBucket.LONG_AGO
                 )
             }
         }
@@ -394,7 +550,8 @@ object MaruRemembersEngine {
         val baseline = ctx.baseline?.takeIf {
             it.characterId == hero.id || it.characterKey == charKey
         }
-        if (baseline != null && baseline.firstSeenLevel > 0 && hero.level >= baseline.firstSeenLevel + 2) {
+        val hasVerifiedLevelClimb = baseline != null && baseline.firstSeenLevel > 0 && hero.level >= baseline.firstSeenLevel + 2
+        if (hasVerifiedLevelClimb && baseline != null) {
             val startLv = baseline.firstSeenLevel
             val linkedLatestLevelMem = levelMemories.firstOrNull()?.id
             val idea = "${MEMORY_IDEA_PREFIX}climb.$charKey"
@@ -419,7 +576,8 @@ object MaruRemembersEngine {
                     text = text,
                     linkedMemoryId = linkedLatestLevelMem,
                     observedAtEpochMs = baseline.firstSeenEpochMs,
-                    priorityWeight = 2
+                    priorityWeight = 2,
+                    eventKey = "climb:$charKey"
                 )
             }
         }
@@ -457,7 +615,8 @@ object MaruRemembersEngine {
                     text = text,
                     linkedMemoryId = best.id,
                     observedAtEpochMs = best.observedAtEpochMs,
-                    priorityWeight = if (isMastered || best.isMilestoneCrossing) 3 else 2
+                    priorityWeight = if (isMastered || best.isMilestoneCrossing) 3 else 2,
+                    eventKey = "mem:${best.id}"
                 )
             }
         }
@@ -465,11 +624,16 @@ object MaruRemembersEngine {
         // 5. Observed keepsakes (STRICTLY !isBaselineSighting — never treat a baseline sighting as witnessed!)
         observedKeepsakes.sortedByDescending { it.earnedAtEpochMs }.take(4).forEach { ks ->
             val idea = keepsakeIdeaGroup(ks)
+            val ksEventKey = "ks:${ks.id}"
             val text = when {
                 ks.kind == HearthKeepsakeKind.LEVEL_40_BRIDLE ->
                     "I still remember that trip to level 40."
                 ks.kind == HearthKeepsakeKind.LEVEL_20_SATCHEL ->
                     "Remember packing $shortName's satchel at level 20?"
+                ks.kind == HearthKeepsakeKind.LEVEL_10_SIGNPOST ->
+                    "Still fond of that level 10 signpost for $shortName."
+                ks.kind == HearthKeepsakeKind.LEVEL_30_LANTERN ->
+                    "That level 30 lantern still gives the hearth a nice glow."
                 ks.kind == HearthKeepsakeKind.LEVEL_60_CREST && isMultiDayReturn ->
                     "Good to see you back—that level 60 crest still gleams on the mantel."
                 ks.kind == HearthKeepsakeKind.LEVEL_60_CREST ->
@@ -491,7 +655,23 @@ object MaruRemembersEngine {
                 text = text,
                 linkedKeepsakeId = ks.id,
                 observedAtEpochMs = ks.earnedAtEpochMs,
-                priorityWeight = 2
+                priorityWeight = 2,
+                eventKey = ksEventKey
+            )
+            // Occasional understated Shiba observation tied to the same real keepsake & ideaGroup
+            val shibaText = if (ks.professionName != null) {
+                "Still haven't chewed the ${ks.professionName} keepsake. Mostly."
+            } else {
+                "Napped near that ${ks.title.lowercase(Locale.ROOT)} earlier. Looked important."
+            }
+            result += MemoryCandidate(
+                lineId = "mem.keepsake.${ks.id}.shiba",
+                ideaGroup = idea,
+                text = shibaText,
+                linkedKeepsakeId = ks.id,
+                observedAtEpochMs = ks.earnedAtEpochMs,
+                priorityWeight = 1,
+                eventKey = ksEventKey
             )
         }
 
@@ -510,7 +690,136 @@ object MaruRemembersEngine {
                     text = text,
                     linkedKeepsakeId = newestObserved?.id,
                     observedAtEpochMs = newestObserved?.earnedAtEpochMs ?: 0L,
-                    priorityWeight = 1
+                    priorityWeight = 1,
+                    eventKey = "collection:$charKey"
+                )
+            }
+        }
+
+        // 7. Past-to-present connections (strictly gated on real witnessed history!)
+        val hasVerifiedHistory = heroMemories.isNotEmpty() || observedKeepsakes.isNotEmpty() || hasVerifiedLevelClimb
+        val earliestMem = heroMemories.minByOrNull { it.observedAtEpochMs }
+        val earliestGearTriple = namedGearMemories.minByOrNull { it.first.observedAtEpochMs }
+        val earliestAnchorLabel = earliestGearTriple?.third
+            ?: earliestMem?.let { memoryShortLabel(it, ctx.marketItems) }
+
+        if (hasVerifiedHistory && approaching60) {
+            val idea = "${MEMORY_IDEA_PREFIX}horizon.60.$charKey"
+            val eventKey = "horizon:60:$charKey"
+            val anchorMem = earliestGearTriple?.first ?: earliestMem
+            val anchorKs = observedKeepsakes.maxByOrNull { it.earnedAtEpochMs }
+            val text = when {
+                earliestGearTriple != null ->
+                    "Hard to believe we've come this far since ${earliestGearTriple.third}—sixty is right around the bend."
+                earliestMem != null ->
+                    "Almost sixty, $shortName. I'm sharpening a pencil for the big page."
+                else ->
+                    "Almost sixty, $shortName. Making room on the mantel for the next crest."
+            }
+            result += MemoryCandidate(
+                lineId = "mem.horizon.60.$charKey.v1",
+                ideaGroup = idea,
+                text = text,
+                linkedMemoryId = anchorMem?.id,
+                linkedKeepsakeId = if (anchorMem == null) anchorKs?.id else null,
+                observedAtEpochMs = anchorMem?.observedAtEpochMs ?: anchorKs?.earnedAtEpochMs ?: 0L,
+                priorityWeight = 2,
+                eventKey = eventKey,
+                isResurfacing = true
+            )
+        }
+
+        if (hasVerifiedHistory && isMaxLevel && earliestAnchorLabel != null && earliestMem != null) {
+            val idea = "${MEMORY_IDEA_PREFIX}retro.60.$charKey"
+            val eventKey = "retro:60:$charKey"
+            val variants = listOf(
+                "v1" to "From $earliestAnchorLabel all the way to sixty—I'm glad I kept the early pages.",
+                "v2" to "Sixty suits $shortName. Every now and then I flip back to $earliestAnchorLabel."
+            )
+            variants.forEach { (suffix, text) ->
+                result += MemoryCandidate(
+                    lineId = "mem.retro.60.$charKey.$suffix",
+                    ideaGroup = idea,
+                    text = text,
+                    linkedMemoryId = earliestMem.id,
+                    observedAtEpochMs = earliestMem.observedAtEpochMs,
+                    priorityWeight = 2,
+                    eventKey = eventKey,
+                    isResurfacing = true
+                )
+            }
+        }
+
+        // 8. Resurfacing an older saved page on returns after an absence (zero guilt!)
+        if (isReturningAfterGap && heroMemories.isNotEmpty()) {
+            val resurfaced = heroMemories
+                .sortedBy { it.observedAtEpochMs }
+                .firstOrNull { resolveAgeBucket(it.observedAtEpochMs, nowMs) == EventAgeBucket.LONG_AGO }
+                ?: heroMemories
+                    .sortedBy { it.observedAtEpochMs }
+                    .firstOrNull { resolveAgeBucket(it.observedAtEpochMs, nowMs) == EventAgeBucket.WHILE_BACK }
+                ?: earliestMem
+            if (resurfaced != null) {
+                val label = memoryShortLabel(resurfaced, ctx.marketItems)
+                val idea = "${MEMORY_IDEA_PREFIX}return_page.${resurfaced.id}"
+                val eventKey = "mem:${resurfaced.id}"
+                result += MemoryCandidate(
+                    lineId = "mem.return_page.${resurfaced.id}.v1",
+                    ideaGroup = idea,
+                    text = "I found an older page in the Sketchbook while you were away.",
+                    linkedMemoryId = resurfaced.id,
+                    observedAtEpochMs = resurfaced.observedAtEpochMs,
+                    priorityWeight = 3,
+                    eventKey = eventKey,
+                    isResurfacing = true
+                )
+                if (isMultiDayReturn && label != null) {
+                    val returnText = if (isLongAbsence) {
+                        "Been leafing through older pages while you were away. $label still makes me smile."
+                    } else {
+                        "Ah, there you are. I've kept your spot warm—was just looking back at $shortName's $label."
+                    }
+                    result += MemoryCandidate(
+                        lineId = "mem.return_page.${resurfaced.id}.v2",
+                        ideaGroup = idea,
+                        text = returnText,
+                        linkedMemoryId = resurfaced.id,
+                        observedAtEpochMs = resurfaced.observedAtEpochMs,
+                        priorityWeight = 3,
+                        eventKey = eventKey,
+                        isResurfacing = true
+                    )
+                }
+            }
+        }
+
+        // 9. Quiet Sketchbook habit reflection (only when hero has >= 2 saved memories so single-memory heroes stay on-topic)
+        if (heroMemories.size >= 2 && earliestMem != null) {
+            result += MemoryCandidate(
+                lineId = "mem.sketchbook_habit.${earliestMem.id}.v1",
+                ideaGroup = "${MEMORY_IDEA_PREFIX}sketchbook_habit.$charKey",
+                text = "Kept $shortName's Sketchbook flat by the fire—the older pages stay crisp that way.",
+                linkedMemoryId = earliestMem.id,
+                observedAtEpochMs = earliestMem.observedAtEpochMs,
+                priorityWeight = 1,
+                eventKey = "mem:${earliestMem.id}"
+            )
+        }
+
+        // 10. Optional shared Hearth keepsake note (strictly neutral Hearth-wide wording, never attributed to hero.name)
+        if (hasVerifiedHistory) {
+            val sharedKs = ctx.hearthKeepsakes
+                .filter { it.isSharedHearthOwner && !it.isBaselineSighting && it.earnedAtEpochMs > 0L }
+                .maxByOrNull { it.earnedAtEpochMs }
+            if (sharedKs != null) {
+                result += MemoryCandidate(
+                    lineId = "mem.shared_keepsake.${sharedKs.id}",
+                    ideaGroup = "${MEMORY_IDEA_PREFIX}shared.${sharedKs.kind.name.lowercase(Locale.ROOT)}",
+                    text = "Shared Hearth mantel's holding up nicely—still got that ${sharedKs.title.lowercase(Locale.ROOT)}.",
+                    linkedKeepsakeId = sharedKs.id,
+                    observedAtEpochMs = sharedKs.earnedAtEpochMs,
+                    priorityWeight = 1,
+                    eventKey = "ks:${sharedKs.id}"
                 )
             }
         }
@@ -562,28 +871,48 @@ object MaruRemembersEngine {
     private fun pickCandidate(
         candidates: List<MemoryCandidate>,
         memory: MaruGreetingMemory,
-        seed: String
+        seed: String,
+        preferResurfacing: Boolean = false
     ): MemoryCandidate? {
         if (candidates.isEmpty()) return null
         val recentLines = memory.recentLineIds.toSet()
         val spacedIdeas = memory.recentIdeaGroups.takeLast(MEMORY_IDEA_COOLDOWN_WINDOW).toSet()
         val lastIdea = memory.recentIdeaGroups.lastOrNull()
+        val spacedEvents = memory.recentEventKeys.takeLast(MEMORY_EVENT_COOLDOWN_WINDOW).toSet()
+        val lastEvent = memory.recentEventKeys.lastOrNull()
 
-        // Tier 1: Unseen line AND idea outside cooldown window
-        val tier1 = candidates.filter { it.lineId !in recentLines && it.ideaGroup !in spacedIdeas }
+        fun eventAllowed(cand: MemoryCandidate, blocked: Set<String>): Boolean =
+            cand.eventKey == null || cand.eventKey !in blocked
+
+        fun eventNotLast(cand: MemoryCandidate): Boolean =
+            cand.eventKey == null || cand.eventKey != lastEvent
+
+        // Tier 1: Unseen line, idea outside cooldown window, AND underlying event outside cooldown window
+        val tier1 = candidates.filter {
+            it.lineId !in recentLines &&
+                it.ideaGroup !in spacedIdeas &&
+                eventAllowed(it, spacedEvents)
+        }
         if (tier1.isNotEmpty()) {
-            return deterministicPick(tier1, seed)
+            // Gently prefer resurfaced/older-page memories on meaningful returns or late-journey visits.
+            val resurfacedTier1 = if (preferResurfacing) tier1.filter { it.isResurfacing } else emptyList()
+            val pickPool = if (resurfacedTier1.isNotEmpty()) resurfacedTier1 else tier1
+            return deterministicPick(pickPool, seed)
         }
 
-        // Tier 2: Unseen line AND different idea from immediately previous spoken visit
-        val tier2 = candidates.filter { it.lineId !in recentLines && it.ideaGroup != lastIdea }
+        // Tier 2: Unseen line, different idea AND different underlying event from immediately previous spoken memory
+        val tier2 = candidates.filter {
+            it.lineId !in recentLines &&
+                it.ideaGroup != lastIdea &&
+                eventNotLast(it)
+        }
         if (tier2.isNotEmpty()) {
             return deterministicPick(tier2, seed)
         }
 
-        // Tier 3: Least-recently-used line with a different idea from immediately previous spoken visit
+        // Tier 3: Least-recently-used line with different idea AND different underlying event from last spoken memory
         val tier3 = candidates
-            .filter { it.ideaGroup != lastIdea }
+            .filter { it.ideaGroup != lastIdea && eventNotLast(it) }
             .sortedWith(
                 compareBy<MemoryCandidate> { memory.lastShownEpochByLineId[it.lineId] ?: 0L }
                     .thenByDescending { it.priorityWeight }
@@ -595,7 +924,7 @@ object MaruRemembersEngine {
             return deterministicPick(oldestTie, seed)
         }
 
-        // If only a single memory idea exists and it was just shown, avoid repeating it consecutively.
+        // If only a single underlying memory event exists and it was just discussed, stay quiet instead of rewording it.
         return null
     }
 
@@ -614,6 +943,13 @@ object MaruRemembersEngine {
             mem.headline.contains("wand", ignoreCase = true)
     }
 
+    private fun resolveAbsenceBucket(visitGapMs: Long): AbsenceBucket = when {
+        visitGapMs >= LONG_ABSENCE_VISIT_GAP_MS -> AbsenceBucket.LONG_ABSENCE
+        visitGapMs >= MULTI_DAY_VISIT_GAP_MS -> AbsenceBucket.MULTI_DAY
+        visitGapMs >= LONG_VISIT_GAP_MS -> AbsenceBucket.OVERNIGHT
+        else -> AbsenceBucket.NONE
+    }
+
     private fun resolveAgeBucket(observedAtMs: Long, nowMs: Long): EventAgeBucket {
         if (observedAtMs <= 0L || nowMs <= observedAtMs) return EventAgeBucket.RECENT
         val ageMs = nowMs - observedAtMs
@@ -622,6 +958,131 @@ object MaruRemembersEngine {
             ageMs >= RECENT_MEMORY_WINDOW_MS -> EventAgeBucket.WHILE_BACK
             else -> EventAgeBucket.RECENT
         }
+    }
+
+    /**
+     * Computes verified tenure strictly from earlier saved observations for [replacementMem].
+     * Never infers continuous ownership before the earliest verified observation or from an
+     * isolated single swap snapshot.
+     */
+    internal fun analyzeEquipmentTenure(
+        replacementMem: SketchbookMemoryRecord,
+        outgoingItem: EquippedSlotItem,
+        heroMemories: List<SketchbookMemoryRecord>
+    ): EquipmentTenure {
+        val slotGroup = matchingSlotsFor(outgoingItem.slot)
+        val earlierGear = heroMemories
+            .filter { it.kind == SketchbookMemoryKind.GEAR_CHANGE && it.observedAtEpochMs < replacementMem.observedAtEpochMs }
+            .sortedBy { it.observedAtEpochMs }
+
+        var firstSeenMs: Long? = null
+        var priorObsCount = 0
+        for (earlier in earlierGear) {
+            val eIn = earlier.incomingItem
+            val eOut = earlier.outgoingItem
+            val equippedOutgoing = eIn != null && eIn.slot in slotGroup && itemsMatch(eIn, outgoingItem)
+            val replacedOutgoing = (eOut != null && eOut.slot in slotGroup && itemsMatch(eOut, outgoingItem)) ||
+                (slotGroup.size == 1 && eIn != null && eIn.slot == outgoingItem.slot && !itemsMatch(eIn, outgoingItem))
+
+            if (equippedOutgoing && firstSeenMs == null) {
+                firstSeenMs = earlier.observedAtEpochMs
+                priorObsCount = 1
+            } else if (firstSeenMs != null) {
+                if (replacedOutgoing) {
+                    // Restart tracking from any subsequent verified re-equip; never invent continuous span across gaps.
+                    firstSeenMs = null
+                    priorObsCount = 0
+                } else {
+                    priorObsCount++
+                }
+            }
+        }
+
+        val verifiedStartMs = firstSeenMs ?: return EquipmentTenure(null, 0L, 0, 0, 0)
+        val spanMs = (replacementMem.observedAtEpochMs - verifiedStartMs).coerceAtLeast(0L)
+
+        val levelMemsInSpan = heroMemories.filter {
+            it.kind == SketchbookMemoryKind.LEVEL_UP &&
+                it.observedAtEpochMs > verifiedStartMs &&
+                it.observedAtEpochMs <= replacementMem.observedAtEpochMs &&
+                (it.newLevel ?: 0) > (it.oldLevel ?: 0)
+        }
+        val levelsGained = if (levelMemsInSpan.isNotEmpty()) {
+            val minOld = levelMemsInSpan.mapNotNull { it.oldLevel }.minOrNull()
+            val maxNew = levelMemsInSpan.mapNotNull { it.newLevel }.maxOrNull()
+            if (minOld != null && maxNew != null) {
+                (maxNew - minOld).coerceAtLeast(0)
+            } else {
+                0
+            }
+        } else {
+            0
+        }
+
+        val professionsGained = heroMemories
+            .filter {
+                (it.kind == SketchbookMemoryKind.PROFESSION_MILESTONE || it.kind == SketchbookMemoryKind.PROFESSION_GAIN) &&
+                    it.observedAtEpochMs > verifiedStartMs &&
+                    it.observedAtEpochMs <= replacementMem.observedAtEpochMs &&
+                    !it.professionName.isNullOrBlank()
+            }
+            .map { it.professionName!!.lowercase(Locale.ROOT) }
+            .distinct()
+            .size
+
+        return EquipmentTenure(
+            firstSeenMs = verifiedStartMs,
+            spanMs = spanMs,
+            priorObservationCount = priorObsCount,
+            levelsGainedDuring = levelsGained,
+            professionsGainedDuring = professionsGained
+        )
+    }
+
+    private fun longServingReplacementText(
+        slot: GearSlot,
+        outgoingName: String,
+        incomingName: String,
+        shortName: String,
+        tenure: EquipmentTenure
+    ): String {
+        val lower = outgoingName.lowercase(Locale.ROOT)
+        val isAxeOrMeleeWeapon = slot == GearSlot.MAIN_HAND || slot == GearSlot.OFF_HAND ||
+            lower.contains("axe") || lower.contains("sword") || lower.contains("mace") ||
+            lower.contains("blade") || lower.contains("hammer") || lower.contains("dagger") ||
+            lower.contains("halberd") || lower.contains("reaper") || lower.contains("cleaver")
+        return when {
+            slot == GearSlot.FEET ->
+                "Those $outgoingName appeared in quite a few of my sketches."
+            isAxeOrMeleeWeapon && tenure.levelsGainedDuring >= 5 ->
+                "$outgoingName stayed in $shortName's sketches through quite a few levels before $incomingName."
+            isAxeOrMeleeWeapon ->
+                "I was getting rather good at drawing that old $outgoingName."
+            slot == GearSlot.BACK ->
+                "$outgoingName hung in quite a few sketches before $incomingName."
+            slot == GearSlot.FINGER1 || slot == GearSlot.FINGER2 ||
+                slot == GearSlot.TRINKET1 || slot == GearSlot.TRINKET2 ||
+                slot == GearSlot.NECK ->
+                "I'd almost memorized every scratch on $outgoingName before $incomingName."
+            tenure.levelsGainedDuring >= 5 ->
+                "$outgoingName stayed in my sketches through quite a few levels before $incomingName."
+            else ->
+                "$outgoingName made it into plenty of sketches before $incomingName."
+        }
+    }
+
+    private fun memoryShortLabel(
+        mem: SketchbookMemoryRecord,
+        marketItems: Map<Int, com.example.domain.MarketItemSnapshot>
+    ): String? = when (mem.kind) {
+        SketchbookMemoryKind.GEAR_CHANGE -> mem.incomingItem
+            ?.let { ItemDisplayResolver.displayName(it, marketItems) }
+            ?.takeIf { it.isNotBlank() && !it.startsWith("Item #") }
+        SketchbookMemoryKind.LEVEL_UP -> mem.newLevel?.let { "level $it" }
+        SketchbookMemoryKind.PROFESSION_MILESTONE, SketchbookMemoryKind.PROFESSION_GAIN ->
+            mem.professionName?.takeIf { it.isNotBlank() }?.let { prof ->
+                if ((mem.newSkill ?: 0) >= 300) "$prof mastery" else prof
+            }
     }
 
     /**
