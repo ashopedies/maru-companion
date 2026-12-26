@@ -56,6 +56,8 @@ import com.example.ui.components.ItemMarketQuoteFacts
 import com.example.ui.components.ItemRecipeContext
 import com.example.ui.components.MaruItemDetailSheetContent
 import com.example.ui.components.MaruItemSheetData
+import com.example.ui.components.buildUnifiedItemSheetData
+import com.example.ui.components.filterNonRedundantAcquisitionSource
 import com.example.ui.components.formatMarketQuoteSubtitle
 import com.example.ui.components.normalizeTooltipDurationGrammar
 import com.example.ui.components.partitionSourceSummary
@@ -360,14 +362,18 @@ class GoldSheetAndCraftPolishTest {
         }
         composeRule.waitForIdle()
 
-        // Priority order: Market value appears before Material crafting verdict, which precedes Where to find & Additional item info
+        // Priority order: Market value appears before Material crafting verdict, which precedes Where to find & subtle Item ID footer
         val marketBounds = composeRule.onNodeWithTag("item_sheet_market_quote").fetchSemanticsNode().boundsInRoot
         val recipeBounds = composeRule.onNodeWithTag("item_sheet_recipe_context").fetchSemanticsNode().boundsInRoot
         val whereBounds = composeRule.onNodeWithTag("item_sheet_where_to_find").fetchSemanticsNode().boundsInRoot
-        val extraBounds = composeRule.onNodeWithTag("item_sheet_base_facts").fetchSemanticsNode().boundsInRoot
+        val idFooterBounds = composeRule.onNodeWithTag("item_sheet_item_id_footer", useUnmergedTree = true)
+            .performScrollTo()
+            .assertIsDisplayed()
+            .fetchSemanticsNode()
+            .boundsInRoot
         assertTrue(marketBounds.top < recipeBounds.top)
         assertTrue(recipeBounds.top < whereBounds.top)
-        assertTrue(whereBounds.top < extraBounds.top)
+        assertTrue(whereBounds.top < idFooterBounds.top)
 
         // Acquisition paragraph starts collapsed (not dumped twice before market value)
         composeRule.onAllNodesWithText("Bloodpetal Thresher", substring = true, useUnmergedTree = true)
@@ -375,7 +381,13 @@ class GoldSheetAndCraftPolishTest {
         // Duplicate market pool string must not appear in market quote card
         composeRule.onAllNodesWithText("EU Normal · Horde · AHledger · EU Normal", substring = true, useUnmergedTree = true)
             .assertCountEquals(0)
-        // Redundant "Common · Trade Goods" line omitted in Additional item info
+        // Boilerplate "Additional item info" card & header-repeat copy are removed
+        composeRule.onAllNodesWithTag("item_sheet_base_facts", useUnmergedTree = true)
+            .assertCountEquals(0)
+        composeRule.onAllNodesWithText("Additional item info", substring = false, useUnmergedTree = true)
+            .assertCountEquals(0)
+        composeRule.onAllNodesWithText("Rarity, category, and level details", substring = true, useUnmergedTree = true)
+            .assertCountEquals(0)
         composeRule.onAllNodesWithText("Common · Trade Goods", substring = false, useUnmergedTree = true)
             .assertCountEquals(0)
 
@@ -766,6 +778,228 @@ class GoldSheetAndCraftPolishTest {
         composeRule.waitForIdle()
 
         composeRule.onAllNodesWithTag("item_sheet_effect_fallback", useUnmergedTree = true)
+            .assertCountEquals(0)
+        composeRule.onAllNodesWithTag("item_sheet_where_to_find", useUnmergedTree = true)
+            .assertCountEquals(0)
+        composeRule.onAllNodesWithTag("item_sheet_base_facts", useUnmergedTree = true)
+            .assertCountEquals(0)
+        composeRule.onAllNodesWithText("Additional item info", substring = false, useUnmergedTree = true)
+            .assertCountEquals(0)
+        composeRule.onAllNodesWithText("Rarity, category, and level details", substring = true, useUnmergedTree = true)
+            .assertCountEquals(0)
+        composeRule.onNodeWithTag("item_sheet_item_id_footer", useUnmergedTree = true)
+            .performScrollTo()
+            .assertIsDisplayed()
+            .assertTextContains("Item ID #12360", substring = false)
+    }
+
+    @Test
+    fun filterNonRedundantAcquisitionSource_omitsCraftingRepeats_andKeepsDropVendorQuestSources() {
+        val transmuteOpp = elixirOpp().copy(
+            spec = GoldCraftSpec(
+                finishedItemId = 12360,
+                name = "Transmute: Arcanite",
+                profession = "Alchemy",
+                requiredSkill = 275,
+                reagents = listOf(12359 to 1, 12363 to 1),
+                cooldownMinutes = 2880,
+                confirmedOutputQuantity = 1
+            )
+        )
+        val recipeCtx = ItemRecipeContext(
+            heading = "Crafting recipe",
+            recipes = listOf(transmuteOpp)
+        )
+
+        assertNull(filterNonRedundantAcquisitionSource("Crafted · Alchemy 275", recipeCtx))
+        assertNull(filterNonRedundantAcquisitionSource("Crafted: Alchemy", recipeCtx))
+        assertNull(filterNonRedundantAcquisitionSource("Recipe: Transmute: Arcanite", recipeCtx))
+        assertNull(filterNonRedundantAcquisitionSource("Transmute: Arcanite", recipeCtx))
+        assertNull(filterNonRedundantAcquisitionSource("Trade Goods · Forever catalog", recipeCtx))
+        assertNull(filterNonRedundantAcquisitionSource("Offline catalog", recipeCtx))
+
+        assertEquals(
+            "Drop: Darkmaster Gandling (4.2%)",
+            filterNonRedundantAcquisitionSource(
+                "Crafted · Alchemy 275 | Drop: Darkmaster Gandling (4.2%)",
+                recipeCtx
+            )
+        )
+        assertEquals(
+            "Vendor: Qia (Winterspring)",
+            filterNonRedundantAcquisitionSource(
+                "Crafted: Alchemy\nVendor: Qia (Winterspring)",
+                recipeCtx
+            )
+        )
+        assertEquals(
+            "Quest: Arcanite Transmutation",
+            filterNonRedundantAcquisitionSource(
+                "Quest: Arcanite Transmutation",
+                recipeCtx
+            )
+        )
+    }
+
+    @Test
+    fun transmuteArcaniteBuiltSheet_hidesRedundantWhereToFind_additionalInfo_andDeadFindFarm_whilePreservingActions() {
+        val hero = testHero()
+        val transmuteOpp = elixirOpp().copy(
+            spec = GoldCraftSpec(
+                finishedItemId = 12360,
+                name = "Transmute: Arcanite",
+                profession = "Alchemy",
+                requiredSkill = 275,
+                reagents = listOf(12359 to 1, 12363 to 1),
+                cooldownMinutes = 2880,
+                confirmedOutputQuantity = 1
+            ),
+            reagents = listOf(
+                CraftReagentBreakdown(12359, "Thorium Bar", 1, 0, 1, 5_000L, 5_000L, 5_000L),
+                CraftReagentBreakdown(12363, "Arcane Crystal", 1, 0, 1, 180_000L, 180_000L, 180_000L)
+            ),
+            crossProfessionNote = null
+        )
+        val sheetData = buildUnifiedItemSheetData(
+            itemId = 12360,
+            uiState = MaruUiState(
+                activeCharacter = hero,
+                characters = listOf(hero),
+                activeProfessionProfile = CharacterProfessionProfile(
+                    characterId = hero.id,
+                    professions = listOf(CharacterProfessionEntry("Alchemy", 300)),
+                    knownRecipeIds = setOf(12360)
+                ),
+                craftGoldOpportunities = listOf(transmuteOpp)
+            ),
+            fallbackName = "Arcanite Bar",
+            focusCraft = transmuteOpp,
+            onTogglePinCraft = {},
+            onOpenCraft = {},
+            onFindFarm = {},
+            onToggleKnownRecipe = { _, _ -> }
+        )
+
+        composeRule.setContent {
+            MaruTheme(darkTheme = true) {
+                MaruItemDetailSheetContent(
+                    data = sheetData,
+                    showCompare = false,
+                    onToggleCompare = {},
+                    onClose = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        // Core crafting section, Known/Undo, and Watch actions stay intact
+        composeRule.onNodeWithTag("item_sheet_recipe_context", useUnmergedTree = true)
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule.onNodeWithTag("known_by_label_12360", useUnmergedTree = true)
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule.onNodeWithTag("undo_known_recipe_btn_12360", useUnmergedTree = true)
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule.onNodeWithTag("item_sheet_pin_craft_12360", useUnmergedTree = true)
+            .performScrollTo()
+            .assertIsDisplayed()
+
+        // Redundant bottom cards and dead "Find a farm" action are omitted
+        composeRule.onAllNodesWithTag("item_sheet_where_to_find", useUnmergedTree = true)
+            .assertCountEquals(0)
+        composeRule.onAllNodesWithTag("item_sheet_base_facts", useUnmergedTree = true)
+            .assertCountEquals(0)
+        composeRule.onAllNodesWithText("Where to find", substring = false, useUnmergedTree = true)
+            .assertCountEquals(0)
+        composeRule.onAllNodesWithText("Additional item info", substring = false, useUnmergedTree = true)
+            .assertCountEquals(0)
+        composeRule.onAllNodesWithText("Rarity, category, and level details", substring = true, useUnmergedTree = true)
+            .assertCountEquals(0)
+        composeRule.onAllNodesWithTag("item_sheet_find_farm_button", useUnmergedTree = true)
+            .assertCountEquals(0)
+        composeRule.onAllNodesWithText("Find a farm", substring = false, useUnmergedTree = true)
+            .assertCountEquals(0)
+
+        composeRule.onNodeWithTag("item_sheet_close_button", useUnmergedTree = true)
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule.onNodeWithTag("item_sheet_item_id_footer", useUnmergedTree = true)
+            .performScrollTo()
+            .assertIsDisplayed()
+            .assertTextContains("Item ID #12360", substring = false)
+    }
+
+    @Test
+    fun craftedItemWithVendorAndDropSources_retainsNonRedundantWhereToFind_withoutBoilerplate() {
+        val transmuteOpp = elixirOpp().copy(
+            spec = GoldCraftSpec(
+                finishedItemId = 12360,
+                name = "Transmute: Arcanite",
+                profession = "Alchemy",
+                requiredSkill = 275,
+                reagents = listOf(12359 to 1, 12363 to 1),
+                cooldownMinutes = 2880,
+                confirmedOutputQuantity = 1
+            )
+        )
+        val data = MaruItemSheetData(
+            baseItem = BaseItemFacts(
+                itemId = 12360,
+                name = "Arcanite Bar",
+                slot = null,
+                rarity = ItemRarity.UNCOMMON,
+                itemLevel = 0,
+                requiredLevel = 0,
+                categoryLabel = "Trade Goods",
+                sourceLabel = "Crafted · Alchemy 275 | Vendor: Argent Quartermaster Hasana (15g) | Drop: Darkmaster Gandling (4.2%)",
+                stats = CharacterStats()
+            ),
+            equippedInstance = null,
+            marketQuote = null,
+            swapComparison = null,
+            recipeContext = ItemRecipeContext(
+                heading = "Crafting recipe",
+                recipes = listOf(transmuteOpp)
+            )
+        )
+
+        composeRule.setContent {
+            MaruTheme(darkTheme = true) {
+                MaruItemDetailSheetContent(
+                    data = data,
+                    showCompare = false,
+                    onToggleCompare = {},
+                    onClose = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("item_sheet_where_to_find", useUnmergedTree = true)
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeRule.onNodeWithTag("item_sheet_where_to_find_toggle", useUnmergedTree = true)
+            .performScrollTo()
+            .performClick()
+        composeRule.waitForIdle()
+
+        composeRule.onNode(
+            hasText("Vendor: Argent Quartermaster Hasana", substring = true) and
+                hasAnyAncestor(hasTestTag("item_sheet_where_to_find")),
+            useUnmergedTree = true
+        ).assertIsDisplayed()
+        composeRule.onNode(
+            hasText("Drop: Darkmaster Gandling", substring = true) and
+                hasAnyAncestor(hasTestTag("item_sheet_where_to_find")),
+            useUnmergedTree = true
+        ).assertIsDisplayed()
+        composeRule.onAllNodesWithText("Crafted · Alchemy 275", substring = true, useUnmergedTree = true)
+            .assertCountEquals(0)
+        composeRule.onAllNodesWithTag("item_sheet_base_facts", useUnmergedTree = true)
+            .assertCountEquals(0)
+        composeRule.onAllNodesWithText("Additional item info", substring = false, useUnmergedTree = true)
             .assertCountEquals(0)
     }
 }

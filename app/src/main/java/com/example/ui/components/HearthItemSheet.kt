@@ -79,6 +79,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -1025,14 +1026,21 @@ fun MaruItemDetailSheetContent(
                         context = recipeCtx,
                         itemId = data.baseItem.itemId,
                         itemName = data.baseItem.name,
+                        hasFarmSource = data.farmContext != null,
                         onCloseSheet = onClose
                     )
                 }
 
-                // 3. Expandable "Where to find" acquisition details (preserving all source text/rates)
-                if (data.baseItem.sourceLabel.isNotBlank()) {
-                    ExpandableWhereToFindCard(
+                // 3. Expandable "Where to find" acquisition details (only when non-redundant)
+                val nonRedundantSource = remember(data.baseItem.sourceLabel, data.recipeContext) {
+                    filterNonRedundantAcquisitionSource(
                         rawSource = data.baseItem.sourceLabel,
+                        recipeContext = data.recipeContext
+                    )
+                }
+                if (nonRedundantSource != null) {
+                    ExpandableWhereToFindCard(
+                        rawSource = nonRedundantSource,
                         itemId = data.baseItem.itemId
                     )
                 }
@@ -1042,8 +1050,8 @@ fun MaruItemDetailSheetContent(
                     FarmContextCard(context = farmCtx)
                 }
 
-                // 5. Additional item information (only non-redundant facts; keeps item_sheet_base_facts tag)
-                MaterialAdditionalInfoCard(data = data)
+                // 5. Genuine item effects/stats/bonding details (omits boilerplate card when none exist)
+                MaterialItemDetailsCardIfPresent(data = data)
             } else {
             // 1. Base Item Facts (strictly static item properties, never mixed with enchants or quotes)
             LedgerFactCard(
@@ -1230,6 +1238,18 @@ fun MaruItemDetailSheetContent(
                 ) {
                     Text("Close")
                 }
+            }
+
+            if (isMaterialSheet && data.baseItem.itemId > 0) {
+                Text(
+                    text = "Item ID #${data.baseItem.itemId}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.maruColors.mutedText,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("item_sheet_item_id_footer")
+                )
             }
 
             // 6. Compact Slot history beneath current item stats and primary actions
@@ -1584,6 +1604,111 @@ internal fun partitionSourceSummary(raw: String): StructuredSourceGroups {
     )
 }
 
+private val NON_CRAFTING_ACQUISITION_KEYWORDS = listOf(
+    "drop", "drops", "dropped", "vendor", "vendors", "merchant", "quest", "quests",
+    "container", "containers", "chest", "chests", "crate", "crates", "lockbox",
+    "treasure", "gather", "gathered", "gathering", "herb", "herbs", "herbalism",
+    "mining", "mined", "vein", "veins", "skinning", "skinned", "fishing", "fished",
+    "pool", "pools", "sold by", "reward", "reputation", "dungeon", "raid", "boss",
+    "disenchant", "disenchanted", "salvage", "pickpocket", "zone", "world"
+)
+
+internal fun filterNonRedundantAcquisitionSource(
+    rawSource: String,
+    recipeContext: ItemRecipeContext?
+): String? {
+    val trimmed = rawSource.trim()
+    if (trimmed.isEmpty()) return null
+
+    val segments = trimmed
+        .split('|', '\n')
+        .map { it.trim() }
+        .filter { it.isNotEmpty() }
+    if (segments.isEmpty()) return null
+
+    val displayedRecipes = recipeContext?.recipes.orEmpty()
+    val recipeProfessions = displayedRecipes
+        .mapNotNull { it.spec.profession.trim().lowercase(Locale.US).takeIf { p -> p.isNotEmpty() } }
+        .toSet()
+    val recipeNames = displayedRecipes
+        .mapNotNull { it.spec.name.trim().lowercase(Locale.US).takeIf { n -> n.isNotEmpty() } }
+        .toSet()
+
+    val kept = segments.filterNot { segment ->
+        isRedundantCraftOrCatalogSource(
+            segment = segment,
+            recipeProfessions = recipeProfessions,
+            recipeNames = recipeNames
+        )
+    }
+    return kept.joinToString(" | ").takeIf { it.isNotBlank() }
+}
+
+private fun isRedundantCraftOrCatalogSource(
+    segment: String,
+    recipeProfessions: Set<String>,
+    recipeNames: Set<String>
+): Boolean {
+    val normalized = segment
+        .trim()
+        .lowercase(Locale.US)
+        .replace('’', '\'')
+    if (normalized.isEmpty()) return true
+
+    if (NON_CRAFTING_ACQUISITION_KEYWORDS.any { kw ->
+            Regex("""\b${Regex.escape(kw)}\b""").containsMatchIn(normalized)
+        }
+    ) {
+        return false
+    }
+
+    if (normalized == "offline catalog" ||
+        normalized == "forever catalog" ||
+        normalized.endsWith("· forever catalog") ||
+        normalized == "ahledger" ||
+        normalized == "seeded quote"
+    ) {
+        return true
+    }
+
+    if (recipeProfessions.isEmpty() && recipeNames.isEmpty()) {
+        return false
+    }
+
+    val stripped = normalized
+        .removePrefix("crafted by")
+        .removePrefix("created by")
+        .removePrefix("taught by")
+        .removePrefix("crafted")
+        .removePrefix("craft")
+        .removePrefix("recipe")
+        .trim()
+        .trimStart(':', '·', '-', '–', '—')
+        .trim()
+        .removeSurrounding("(", ")")
+        .trim()
+
+    if (stripped.isEmpty()) {
+        return normalized.startsWith("craft")
+    }
+    if (recipeNames.any { name ->
+            stripped == name ||
+                stripped.startsWith("$name ") ||
+                stripped.startsWith("$name ·") ||
+                stripped.startsWith("$name (") ||
+                normalized == name
+        }
+    ) {
+        return true
+    }
+    return recipeProfessions.any { prof ->
+        stripped == prof ||
+            Regex("""^${Regex.escape(prof)}(\s*\(?\s*\d+\s*\)?)?$""").matches(stripped) ||
+            stripped.startsWith("$prof ·") ||
+            stripped.startsWith("$prof:")
+    }
+}
+
 @Composable
 private fun ExpandableWhereToFindCard(
     rawSource: String,
@@ -1698,14 +1823,14 @@ internal fun shouldShowMissingUseEffectWarning(baseItem: BaseItemFacts): Boolean
 }
 
 @Composable
-private fun MaterialAdditionalInfoCard(data: MaruItemSheetData) {
+private fun MaterialItemDetailsCardIfPresent(data: MaruItemSheetData) {
     val statLines = remember(data.baseItem.stats, data.baseItem.slot) {
         formatItemStatLines(data.baseItem.stats, data.baseItem.slot)
     }
     val effectLines = remember(data.baseItem.effectLines) {
         data.baseItem.effectLines.map { normalizeTooltipDurationGrammar(it) }
     }
-    val needsEffectFallback = remember(data.baseItem) {
+    val needsEffectFallback = remember(data.baseItem, statLines, effectLines) {
         statLines.isEmpty() && effectLines.isEmpty() && shouldShowMissingUseEffectWarning(data.baseItem)
     }
     val hasExtras = statLines.isNotEmpty() ||
@@ -1714,9 +1839,11 @@ private fun MaterialAdditionalInfoCard(data: MaruItemSheetData) {
         !data.baseItem.bondingLabel.isNullOrBlank() ||
         (data.baseItem.weaponSpeedSec ?: 0.0) > 0.0
 
+    if (!hasExtras) return
+
     LedgerFactCard(
-        title = "Additional item info",
-        subtitle = if (data.baseItem.itemId > 0) "Item ID #${data.baseItem.itemId}" else null,
+        title = "Item details",
+        subtitle = null,
         modifier = Modifier.testTag("item_sheet_base_facts")
     ) {
         if (statLines.isNotEmpty()) {
@@ -1744,6 +1871,13 @@ private fun MaterialAdditionalInfoCard(data: MaruItemSheetData) {
                 }
             }
         }
+        data.baseItem.weaponSpeedSec?.takeIf { it > 0.0 }?.let { speed ->
+            Text(
+                text = "Attack speed ${String.format(Locale.US, "%.2f", speed)} sec",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
         data.baseItem.bondingLabel?.takeIf { it.isNotBlank() }?.let { bonding ->
             Text(
                 text = bonding,
@@ -1757,12 +1891,6 @@ private fun MaterialAdditionalInfoCard(data: MaruItemSheetData) {
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.testTag("item_sheet_effect_fallback")
-            )
-        } else if (!hasExtras) {
-            Text(
-                text = "Rarity, category, and level details are shown in the header above.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
     }
@@ -2058,6 +2186,7 @@ private fun RecipeContextCard(
     context: ItemRecipeContext,
     itemId: Int,
     itemName: String,
+    hasFarmSource: Boolean = false,
     onCloseSheet: () -> Unit
 ) {
     val sub = listOfNotNull(
@@ -2431,7 +2560,8 @@ private fun RecipeContextCard(
             }
         }
 
-        if (context.onFindFarm != null) {
+        val isCraftedOutputSheet = context.recipes.any { it.spec.finishedItemId == itemId }
+        if (context.onFindFarm != null && (!isCraftedOutputSheet || hasFarmSource)) {
             TextButton(
                 onClick = {
                     onCloseSheet()
@@ -3298,34 +3428,6 @@ fun buildUnifiedItemSheetData(
         hasActiveDealOrSpike = hasActiveDealOrSpike(marketItem)
     )
 
-    val watchedIds = uiState.watchedItemIds + uiState.marketRadarPrefs.pinnedItemIds
-    val relatedRecipes = rememberOrComputeRelatedRecipes(itemId, focusCraft, uiState.craftGoldOpportunities)
-    val rawRecipeCtx = recipeContextOverride ?: if (relatedRecipes.isNotEmpty()) {
-        val isCraftedOutput = relatedRecipes.any { it.spec.finishedItemId == itemId }
-        ItemRecipeContext(
-            heading = if (isCraftedOutput) "Crafting recipe" else "Used in crafting",
-            recipes = relatedRecipes,
-            pinnedRecipeIds = watchedIds,
-            activeCharacterName = activeHero?.name,
-            knownRecipeIds = uiState.activeProfessionProfile?.knownRecipeIds.orEmpty(),
-            onToggleKnownRecipe = onToggleKnownRecipe,
-            onTogglePinCraft = onTogglePinCraft,
-            onOpenCraft = onOpenCraft,
-            onFindFarm = onFindFarm,
-            onInspectReagent = onInspectReagent
-        )
-    } else null
-    val recipeCtx = rawRecipeCtx?.copy(
-        recipes = rawRecipeCtx.recipes.map { recipe ->
-            val resolvedEffect = resolveCraftRecipeEffectText(recipe)
-            if (resolvedEffect != null && resolvedEffect != recipe.effectSummary) {
-                recipe.copy(effectSummary = resolvedEffect)
-            } else {
-                recipe
-            }
-        }
-    )
-
     val resolvedFarm = focusFarm
         ?: uiState.farmGoldOpportunities.firstOrNull { it.spec.primaryItemId == itemId }
         ?: MakeGoldEngine.defaultFarmSpecs
@@ -3350,6 +3452,34 @@ fun buildUnifiedItemSheetData(
             onTogglePinFarm = onTogglePinFarm?.let { cb -> { cb(farmOpp) } }
         )
     }
+
+    val watchedIds = uiState.watchedItemIds + uiState.marketRadarPrefs.pinnedItemIds
+    val relatedRecipes = rememberOrComputeRelatedRecipes(itemId, focusCraft, uiState.craftGoldOpportunities)
+    val rawRecipeCtx = recipeContextOverride ?: if (relatedRecipes.isNotEmpty()) {
+        val isCraftedOutput = relatedRecipes.any { it.spec.finishedItemId == itemId }
+        ItemRecipeContext(
+            heading = if (isCraftedOutput) "Crafting recipe" else "Used in crafting",
+            recipes = relatedRecipes,
+            pinnedRecipeIds = watchedIds,
+            activeCharacterName = activeHero?.name,
+            knownRecipeIds = uiState.activeProfessionProfile?.knownRecipeIds.orEmpty(),
+            onToggleKnownRecipe = onToggleKnownRecipe,
+            onTogglePinCraft = onTogglePinCraft,
+            onOpenCraft = onOpenCraft,
+            onFindFarm = onFindFarm?.takeIf { !isCraftedOutput || resolvedFarm != null },
+            onInspectReagent = onInspectReagent
+        )
+    } else null
+    val recipeCtx = rawRecipeCtx?.copy(
+        recipes = rawRecipeCtx.recipes.map { recipe ->
+            val resolvedEffect = resolveCraftRecipeEffectText(recipe)
+            if (resolvedEffect != null && resolvedEffect != recipe.effectSummary) {
+                recipe.copy(effectSummary = resolvedEffect)
+            } else {
+                recipe
+            }
+        }
+    )
 
     val swapComparison = matchingUpgrade?.let { offer ->
         buildUpgradeOfferSheetData(

@@ -3,11 +3,13 @@ package com.example
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -330,7 +332,8 @@ class UnifiedItemJourneyTest {
                 useUnmergedTree = true
             ).assertIsDisplayed()
             composeRule.onNodeWithTag("item_sheet_farm_context").performScrollTo().assertIsDisplayed()
-            composeRule.onNodeWithTag("item_sheet_base_facts").performScrollTo().assertIsDisplayed()
+            composeRule.onAllNodesWithTag("item_sheet_base_facts", useUnmergedTree = true).assertCountEquals(0)
+            composeRule.onNodeWithTag("item_sheet_item_id_footer", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
 
             // Close sheet and confirm list stays at exact same scroll index
             composeRule.onNodeWithTag("item_sheet_close_button").performScrollTo().performClick()
@@ -382,9 +385,10 @@ class UnifiedItemJourneyTest {
             composeRule.onNodeWithTag("market_item_card_7067").performClick()
             composeRule.waitForIdle()
 
-            composeRule.onNodeWithTag("item_sheet_base_facts").performScrollTo().assertIsDisplayed()
+            composeRule.onAllNodesWithTag("item_sheet_base_facts", useUnmergedTree = true).assertCountEquals(0)
             composeRule.onNodeWithTag("item_sheet_market_quote").performScrollTo().assertIsDisplayed()
             composeRule.onNodeWithTag("item_price_history_section").performScrollTo().assertIsDisplayed()
+            composeRule.onNodeWithTag("item_sheet_item_id_footer", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
 
             composeRule.onNodeWithTag("item_sheet_close_button").performScrollTo().performClick()
             composeRule.waitForIdle()
@@ -508,7 +512,8 @@ class UnifiedItemJourneyTest {
                 useUnmergedTree = true
             ).assertIsDisplayed()
             composeRule.onNodeWithTag("item_sheet_recipe_context").performScrollTo().assertIsDisplayed()
-            composeRule.onNodeWithTag("item_sheet_base_facts").performScrollTo().assertIsDisplayed()
+            composeRule.onAllNodesWithTag("item_sheet_base_facts", useUnmergedTree = true).assertCountEquals(0)
+            composeRule.onNodeWithTag("item_sheet_item_id_footer", useUnmergedTree = true).performScrollTo().assertIsDisplayed()
         } finally {
             vmStore.clear()
         }
