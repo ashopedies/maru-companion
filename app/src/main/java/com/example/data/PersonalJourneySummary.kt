@@ -2,6 +2,11 @@ package com.example.data
 
 import com.example.domain.CharacterProfessionEntry
 import com.example.domain.ForeverCharacter
+import com.example.domain.GearSlot
+import com.example.domain.ItemDisplayResolver
+import com.example.domain.ItemRarity
+import com.example.domain.MarketItemSnapshot
+import com.example.domain.WowClass
 import java.util.Locale
 
 data class PersonalJourneyMetric(
@@ -43,7 +48,11 @@ data class PersonalJourneySummary(
     val compactHighlights: List<String> = emptyList(),
     val expandedDetails: List<PersonalJourneyMetric> = emptyList(),
     val scopeNote: String? = null,
-    val activeHeroProgressionNote: String? = null
+    val activeHeroProgressionNote: String? = null,
+    val storyLead: String? = null,
+    val earliestObservationLine: String? = null,
+    val recentProgressionLine: String? = null,
+    val maruReflection: String? = null
 ) {
     val hasExpandableDetails: Boolean
         get() = !isQuietNewJourney && expandedDetails.isNotEmpty()
@@ -275,8 +284,20 @@ object PersonalJourneyResolver {
         val shortName = hero.name.trim().ifBlank { "Hero" }
         val title = "$shortName's Journey"
         val subtitle = "Lv ${hero.level} ${hero.wowClass.displayName}"
+        val earliestObsLine = firstRecordedEpochMs?.let { ts ->
+            val shortDate = HearthCompanion.formatHearthShortDate(ts)
+            "First met at level $firstRecordedLevel · $shortDate"
+        }
 
         if (isQuietNew) {
+            val quietLead = when {
+                isMaxLevelEndgame ->
+                    "Met $shortName at level 60—Maru's keeping the fire warm for endgame pages."
+                hero.level >= 40 ->
+                    "Met $shortName at level ${hero.level}—Maru's keeping the fire warm for what comes next."
+                else ->
+                    "Fresh parchment for $shortName's ${hero.wowClass.displayName} chapters."
+            }
             return PersonalJourneySummary(
                 isAllCharactersMode = false,
                 title = title,
@@ -294,7 +315,9 @@ object PersonalJourneyResolver {
                 calendarDaysTracked = calendarDaysTracked,
                 travellingLine = firstRecordedEpochMs?.let {
                     "Since we met · ${HearthCompanion.formatHearthShortDate(it)}"
-                }
+                },
+                storyLead = quietLead,
+                earliestObservationLine = earliestObsLine
             )
         }
 
@@ -435,6 +458,33 @@ object PersonalJourneyResolver {
             "From saved memories"
         }
 
+        val storyLead = buildCharacterStoryLead(
+            hero = hero,
+            shortName = shortName,
+            firstRecordedLevel = firstRecordedLevel,
+            levelsGained = levelsGained,
+            isMaxLevelEndgame = isMaxLevelEndgame,
+            gearChangesCount = gearChanges.size,
+            masteredProfessions = masteredProfessions,
+            completedAttunementsCount = completedAttunementsCount,
+            observedKeepsakesCount = observedKeepsakesCount,
+            baselineKeepsakesCount = baselineKeepsakesCount
+        )
+
+        val recentProgressionLine = resolveRecentProgressionLine(
+            heroMemories = heroMemories,
+            observedKeepsakes = heroKeepsakesByKind.values.filterNot { it.isBaselineSighting }
+        )
+
+        val maruReflection = resolveGroundedStoryReflection(
+            hero = hero,
+            shortName = shortName,
+            heroMemories = heroMemories,
+            observedKeepsakes = heroKeepsakesByKind.values.filterNot { it.isBaselineSighting },
+            baseline = baseline,
+            nowMs = nowMs
+        )
+
         return PersonalJourneySummary(
             isAllCharactersMode = false,
             title = title,
@@ -466,8 +516,100 @@ object PersonalJourneyResolver {
             travellingLine = travellingLine,
             compactHighlights = compactHighlights,
             expandedDetails = expandedDetails,
-            scopeNote = scopeNote
+            scopeNote = scopeNote,
+            storyLead = storyLead,
+            earliestObservationLine = earliestObsLine,
+            recentProgressionLine = recentProgressionLine,
+            maruReflection = maruReflection
         )
+    }
+
+    private fun buildCharacterStoryLead(
+        hero: ForeverCharacter,
+        shortName: String,
+        firstRecordedLevel: Int,
+        levelsGained: Int,
+        isMaxLevelEndgame: Boolean,
+        gearChangesCount: Int,
+        masteredProfessions: List<String>,
+        completedAttunementsCount: Int,
+        observedKeepsakesCount: Int,
+        baselineKeepsakesCount: Int
+    ): String {
+        val classLabel = hero.wowClass.displayName
+        val specPrefix = hero.spec.trim().takeIf { it.isNotEmpty() && !it.equals("Unknown", ignoreCase = true) }
+            ?.let { "$it $classLabel" }
+            ?: classLabel
+        return when {
+            isMaxLevelEndgame && levelsGained > 0 ->
+                "From level $firstRecordedLevel all the way to sixty—$shortName's $specPrefix chronicle is well underway."
+            isMaxLevelEndgame && (gearChangesCount > 0 || completedAttunementsCount > 0 || masteredProfessions.isNotEmpty()) ->
+                "Already sixty when Maru met $shortName—the endgame chapters are filling in nicely."
+            isMaxLevelEndgame ->
+                "Met $shortName at level 60—ready to sketch what comes next."
+            hero.level in 55..59 && (levelsGained > 0 || gearChangesCount > 0 || observedKeepsakesCount > 0) ->
+                "Sixty is right around the bend for $shortName, with plenty already inked along the way."
+            levelsGained > 0 && hero.level <= 30 ->
+                "From level $firstRecordedLevel to ${hero.level}—$shortName's early $specPrefix pages are already taking shape."
+            levelsGained > 0 ->
+                "Followed $shortName from level $firstRecordedLevel to ${hero.level}, one quiet campfire at a time."
+            gearChangesCount > 0 || observedKeepsakesCount > 0 ->
+                "Settled in by the fire with $shortName—first chapters already sketched."
+            baselineKeepsakesCount > 0 ->
+                "Met $shortName at level ${hero.level}—prior milestones noted, with fresh pages ready ahead."
+            else ->
+                "Keeping a quiet chronicle for $shortName."
+        }
+    }
+
+    private fun resolveRecentProgressionLine(
+        heroMemories: List<SketchbookMemoryRecord>,
+        observedKeepsakes: List<HearthKeepsakeRecord>
+    ): String? {
+        val latestMem = heroMemories
+            .filter { it.observedAtEpochMs > 0L && it.headline.isNotBlank() }
+            .maxWithOrNull(compareBy<SketchbookMemoryRecord> { it.observedAtEpochMs }.thenBy { it.id })
+        val latestKs = observedKeepsakes
+            .filter { it.earnedAtEpochMs > 0L }
+            .maxWithOrNull(compareBy<HearthKeepsakeRecord> { it.earnedAtEpochMs }.thenBy { it.id })
+        return when {
+            latestMem != null && (latestKs == null || latestMem.observedAtEpochMs >= latestKs.earnedAtEpochMs) ->
+                "Recent · ${latestMem.headline.trim()} (${HearthCompanion.formatHearthShortDate(latestMem.observedAtEpochMs)})"
+            latestKs != null ->
+                "Recent · ${latestKs.title} (${HearthCompanion.formatHearthShortDate(latestKs.earnedAtEpochMs)})"
+            else -> null
+        }
+    }
+
+    private fun resolveGroundedStoryReflection(
+        hero: ForeverCharacter,
+        shortName: String,
+        heroMemories: List<SketchbookMemoryRecord>,
+        observedKeepsakes: List<HearthKeepsakeRecord>,
+        baseline: CharacterHearthBaseline?,
+        nowMs: Long
+    ): String? {
+        if (heroMemories.isEmpty() && observedKeepsakes.isEmpty()) return null
+        val candidates = MaruRemembersEngine.buildCandidates(
+            ctx = MaruGreetingContext(
+                activeHero = hero,
+                hasExistingBaseline = baseline != null,
+                sketchbookMemories = heroMemories,
+                hearthKeepsakes = observedKeepsakes,
+                baseline = baseline,
+                nowMs = nowMs,
+                visitSeed = "story-intro-${hero.id}"
+            ),
+            hero = hero
+        )
+        if (candidates.isEmpty()) return null
+        val preferred = candidates.maxWithOrNull(
+            compareBy<MaruRemembersEngine.MemoryCandidate> { it.priorityWeight }
+                .thenBy { it.isResurfacing }
+                .thenBy { it.observedAtEpochMs }
+                .thenBy { it.lineId }
+        )
+        return preferred?.text?.takeIf { it.isNotBlank() && !it.contains("Baseline", ignoreCase = true) }
     }
 
     private fun resolveAllCharacters(
@@ -564,6 +706,12 @@ object PersonalJourneyResolver {
             }
         }
 
+        val allStoryLead = if (recordedCharIds.size <= 1) {
+            "Saved pages and keepsakes gathered around one hearth."
+        } else {
+            "${recordedCharIds.size} characters sharing one hearth, each on their own trail."
+        }
+
         return PersonalJourneySummary(
             isAllCharactersMode = true,
             title = "All characters",
@@ -579,7 +727,918 @@ object PersonalJourneyResolver {
             compactHighlights = compactHighlights,
             expandedDetails = expandedDetails,
             scopeNote = "Shared collection totals are shown separately from individual character progression.",
-            activeHeroProgressionNote = activeHeroNote
+            activeHeroProgressionNote = activeHeroNote,
+            storyLead = allStoryLead,
+            earliestObservationLine = firstRecordedEpochMs?.let {
+                "Chronicle opened · ${HearthCompanion.formatHearthShortDate(it)}"
+            }
         )
     }
+}
+
+enum class CharacterStoryChapterKind(
+    val title: String,
+    val sortOrder: Int
+) {
+    WHEN_WE_FIRST_MET("When we first met", 0),
+    FINDING_YOUR_FOOTING("Finding your footing", 1),
+    LEARNING_A_TRADE("Learning a trade", 2),
+    THE_ROAD_TO_SIXTY("The road to sixty", 3),
+    BEYOND_SIXTY("Beyond sixty", 4)
+}
+
+enum class CharacterStoryMomentKind {
+    FIRST_SNAPSHOT,
+    PRIOR_ACHIEVEMENTS,
+    LEVEL_MILESTONE,
+    GEAR_REPLACEMENT,
+    LONG_SERVING_GEAR,
+    SYNC_GEAR_BUNDLE,
+    PROFESSION_MILESTONE,
+    KEEPSAKE_EARNED,
+    ATTUNEMENT_COMPLETED,
+    MEMORY_PAGE
+}
+
+data class CharacterStoryEntry(
+    val id: String,
+    val chapter: CharacterStoryChapterKind,
+    val kind: CharacterStoryMomentKind,
+    val observedAtEpochMs: Long,
+    val dateLabel: String,
+    val title: String,
+    val subtitle: String,
+    val characterId: String? = null,
+    val characterName: String? = null,
+    val wowClass: WowClass? = null,
+    val isMemorableHighlight: Boolean = false,
+    val isPriorToFirstMeeting: Boolean = false,
+    val maruNote: String? = null,
+    val primaryMemoryId: String? = null,
+    val groupedMemoryIds: List<String> = emptyList(),
+    val primaryGearMemory: SketchbookMemoryRecord? = null,
+    val groupedGearMemories: List<SketchbookMemoryRecord> = emptyList(),
+    val linkedKeepsake: HearthKeepsakeRecord? = null,
+    val professionName: String? = null,
+    val attunementNames: List<String> = emptyList()
+)
+
+data class CharacterStoryChapter(
+    val kind: CharacterStoryChapterKind,
+    val title: String,
+    val subtitle: String,
+    val maruReflection: String? = null,
+    val entries: List<CharacterStoryEntry>
+)
+
+data class CharacterStoryTimeline(
+    val isAllCharactersMode: Boolean,
+    val headline: String,
+    val introLine: String,
+    val maruNote: String? = null,
+    val chapters: List<CharacterStoryChapter>,
+    val totalEntryCount: Int
+) {
+    val isEmpty: Boolean
+        get() = chapters.isEmpty()
+}
+
+/**
+ * Pure, deterministic chronological character biography builder derived strictly from verified
+ * stored baselines, immutable Sketchbook memories, Hearth keepsakes, professions, and verified
+ * Attune progress.
+ *
+ * Guarantees:
+ * - Only emits chapters supported by real observations (zero empty sections).
+ * - Clearly separates achievements already present at first import from subsequently witnessed progress.
+ * - Groups closely-timed gear swaps from the same sync while keeping every individual historical
+ *   comparison accessible.
+ * - Deduplicates duplicate syncs and re-imports deterministically.
+ * - Never invents dates, locations, dungeon runs, acquisition methods, or unrecorded tenure.
+ */
+object CharacterStoryResolver {
+
+    private const val SYNC_GROUP_WINDOW_MS: Long = 120_000L // 2 minutes
+    private val SIGNIFICANT_LEVELS = setOf(10, 20, 30, 40, 50, 55, 60)
+
+    fun resolve(
+        activeCharacter: ForeverCharacter?,
+        filterByActiveHero: Boolean,
+        baselines: Map<String, CharacterHearthBaseline> = emptyMap(),
+        memories: List<SketchbookMemoryRecord> = emptyList(),
+        keepsakes: List<HearthKeepsakeRecord> = emptyList(),
+        campfireMemoriesByKey: Map<String, CampfireMemory> = emptyMap(),
+        savedArmoryProfiles: Map<String, SavedArmoryProfileRecord> = emptyMap(),
+        marketItems: Map<Int, MarketItemSnapshot> = emptyMap(),
+        attuneSnapshot: AttuneSnapshot? = null,
+        attunePackage: AttuneDefinitionPackage? = null,
+        nowMs: Long = System.currentTimeMillis()
+    ): CharacterStoryTimeline {
+        val isIndividual = filterByActiveHero && activeCharacter != null
+        val heroKey = activeCharacter?.let { CampfireMemory.key(it) }
+
+        val scopedMemories = deduplicateMemories(
+            if (isIndividual && activeCharacter != null) {
+                memories.filter {
+                    it.characterId == activeCharacter.id ||
+                        (it.characterKey.isNotBlank() && it.characterKey == heroKey)
+                }
+            } else {
+                memories
+            }
+        )
+
+        val scopedKeepsakes = deduplicateKeepsakes(
+            if (isIndividual && activeCharacter != null) {
+                keepsakes.filter { it.characterId == activeCharacter.id }
+            } else {
+                keepsakes
+            }
+        )
+
+        val baselineForHero = if (isIndividual && activeCharacter != null) {
+            baselines[heroKey] ?: baselines.values.firstOrNull { it.characterId == activeCharacter.id }
+        } else {
+            null
+        }
+        val campfireForHero = if (isIndividual && heroKey != null) campfireMemoriesByKey[heroKey] else null
+        val savedArmoryForHero = if (isIndividual && activeCharacter != null && heroKey != null) {
+            savedArmoryProfiles.values.firstOrNull { rec ->
+                rec.characterId == activeCharacter.id ||
+                    rec.cachedCharacter?.let { CampfireMemory.key(it) == heroKey } == true
+            }
+        } else {
+            null
+        }
+
+        val entriesByChapter = LinkedHashMap<CharacterStoryChapterKind, MutableList<CharacterStoryEntry>>()
+        fun addEntry(entry: CharacterStoryEntry) {
+            entriesByChapter.getOrPut(entry.chapter) { mutableListOf() }.add(entry)
+        }
+
+        // Index verified level timelines per character to route events chronologically without guessing
+        val levelMemsByChar = scopedMemories
+            .filter { it.kind == SketchbookMemoryKind.LEVEL_UP && (it.newLevel ?: 0) > 0 }
+            .groupBy { it.characterId }
+            .mapValues { (_, list) -> list.sortedBy { it.observedAtEpochMs } }
+
+        val baselinesByCharId = baselines.values.associateBy { it.characterId }
+
+        fun inferredStageLevelAt(charId: String, timestampMs: Long, gearItemLevel: Int? = null): Int {
+            val charLevels = levelMemsByChar[charId].orEmpty()
+            val latestPrior = charLevels.lastOrNull { it.observedAtEpochMs <= timestampMs }?.newLevel
+            if (latestPrior != null && latestPrior > 0) return latestPrior
+
+            val firstLaterOld = charLevels.firstOrNull { it.observedAtEpochMs > timestampMs }?.oldLevel
+            if (firstLaterOld != null && firstLaterOld > 0) return firstLaterOld
+
+            val base = baselinesByCharId[charId]
+                ?: if (activeCharacter?.id == charId) baselineForHero else null
+            if (base != null && base.firstSeenLevel > 0) return base.firstSeenLevel
+
+            if (activeCharacter?.id == charId && activeCharacter.level > 0) {
+                return activeCharacter.level
+            }
+            if (gearItemLevel != null && gearItemLevel >= 58) return 60
+            if (gearItemLevel != null && gearItemLevel >= 40) return 40
+            return 20
+        }
+
+        fun chapterForStageLevel(stageLevel: Int): CharacterStoryChapterKind = when {
+            stageLevel >= 60 -> CharacterStoryChapterKind.BEYOND_SIXTY
+            stageLevel >= 40 -> CharacterStoryChapterKind.THE_ROAD_TO_SIXTY
+            else -> CharacterStoryChapterKind.FINDING_YOUR_FOOTING
+        }
+
+        // 1. "When we first met" — first recorded snapshot + prior achievements noted on import
+        if (isIndividual && activeCharacter != null) {
+            val shortName = activeCharacter.name.trim().ifBlank { "Hero" }
+            val startLevel = buildList {
+                baselineForHero?.firstSeenLevel?.takeIf { it > 0 }?.let(::add)
+                levelMemsByChar[activeCharacter.id].orEmpty().mapNotNull { it.oldLevel?.takeIf { lv -> lv > 0 } }.minOrNull()?.let(::add)
+                campfireForHero?.previous?.level?.takeIf { it > 0 }?.let(::add)
+            }.minOrNull()?.coerceAtMost(activeCharacter.level) ?: activeCharacter.level
+
+            val firstTs = buildList {
+                baselineForHero?.firstSeenEpochMs?.takeIf { it > 0L }?.let(::add)
+                scopedMemories.mapNotNull { it.observedAtEpochMs.takeIf { ts -> ts > 0L } }.minOrNull()?.let(::add)
+                scopedKeepsakes.mapNotNull { it.earnedAtEpochMs.takeIf { ts -> ts > 0L } }.minOrNull()?.let(::add)
+                campfireForHero?.observed?.takeIf { it > 0L }?.let(::add)
+                savedArmoryForHero?.lastSuccessfulImportMs?.takeIf { it > 0L }?.let(::add)
+            }.minOrNull()
+
+            if (firstTs != null) {
+                val specLabel = activeCharacter.spec.trim()
+                    .takeIf { it.isNotEmpty() && !it.equals("Unknown", ignoreCase = true) }
+                    ?.let { "$it ${activeCharacter.wowClass.displayName}" }
+                    ?: activeCharacter.wowClass.displayName
+                addEntry(
+                    CharacterStoryEntry(
+                        id = "story_first_met_${activeCharacter.id}",
+                        chapter = CharacterStoryChapterKind.WHEN_WE_FIRST_MET,
+                        kind = CharacterStoryMomentKind.FIRST_SNAPSHOT,
+                        observedAtEpochMs = firstTs,
+                        dateLabel = HearthCompanion.formatHearthDate(firstTs),
+                        title = "First met $shortName at level $startLevel",
+                        subtitle = "$specLabel · First recorded campfire snapshot.",
+                        characterId = activeCharacter.id,
+                        characterName = activeCharacter.name,
+                        wowClass = activeCharacter.wowClass,
+                        isMemorableHighlight = true,
+                        maruNote = when {
+                            startLevel >= 60 -> "Already seasoned at sixty when you pulled up a stool."
+                            startLevel >= 40 -> "Already had some road under those boots when we met."
+                            else -> "Opened a fresh page in the Sketchbook for $shortName."
+                        }
+                    )
+                )
+
+                val priorKeepsakes = scopedKeepsakes.filter { it.isBaselineSighting }
+                if (priorKeepsakes.isNotEmpty()) {
+                    val priorSummary = summarizePriorKeepsakes(priorKeepsakes)
+                    val priorTs = priorKeepsakes.minOf { it.earnedAtEpochMs }.coerceAtLeast(firstTs)
+                    addEntry(
+                        CharacterStoryEntry(
+                            id = "story_prior_${activeCharacter.id}",
+                            chapter = CharacterStoryChapterKind.WHEN_WE_FIRST_MET,
+                            kind = CharacterStoryMomentKind.PRIOR_ACHIEVEMENTS,
+                            observedAtEpochMs = priorTs,
+                            dateLabel = "Noted ${HearthCompanion.formatHearthShortDate(priorTs)}",
+                            title = "Already achieved before we met",
+                            subtitle = priorSummary,
+                            characterId = activeCharacter.id,
+                            characterName = activeCharacter.name,
+                            wowClass = activeCharacter.wowClass,
+                            isMemorableHighlight = false,
+                            isPriorToFirstMeeting = true,
+                            linkedKeepsake = priorKeepsakes.maxByOrNull { it.observedValue ?: 0 }
+                        )
+                    )
+                }
+            }
+        } else {
+            // All characters mode: list each character's earliest recorded snapshot cleanly
+            val earliestCharIds = buildSet {
+                baselines.values.forEach { if (it.characterId.isNotBlank()) add(it.characterId) }
+                scopedMemories.forEach { if (it.characterId.isNotBlank()) add(it.characterId) }
+                scopedKeepsakes.forEach { if (it.characterId.isNotBlank() && !it.isSharedHearthOwner) add(it.characterId) }
+            }
+            earliestCharIds.forEach { cid ->
+                val base = baselinesByCharId[cid]
+                val firstMem = scopedMemories.filter { it.characterId == cid }.minByOrNull { it.observedAtEpochMs }
+                val firstKs = scopedKeepsakes.filter { it.characterId == cid }.minByOrNull { it.earnedAtEpochMs }
+                val firstTs = listOfNotNull(
+                    base?.firstSeenEpochMs?.takeIf { it > 0L },
+                    firstMem?.observedAtEpochMs?.takeIf { it > 0L },
+                    firstKs?.earnedAtEpochMs?.takeIf { it > 0L }
+                ).minOrNull() ?: return@forEach
+                val charName = (if (activeCharacter?.id == cid) activeCharacter.name else null)
+                    ?: firstMem?.characterName?.takeIf { it.isNotBlank() }
+                    ?: firstKs?.characterName?.takeIf { it.isNotBlank() }
+                    ?: return@forEach
+                val charClass = (if (activeCharacter?.id == cid) activeCharacter.wowClass else null)
+                    ?: firstMem?.wowClass
+                val startLv = base?.firstSeenLevel?.takeIf { it > 0 }
+                    ?: firstMem?.oldLevel?.takeIf { it > 0 }
+                    ?: firstKs?.observedValue?.takeIf { it in 1..60 }
+                val title = if (startLv != null) {
+                    "First met $charName at level $startLv"
+                } else {
+                    "First recorded $charName"
+                }
+                addEntry(
+                    CharacterStoryEntry(
+                        id = "story_first_met_$cid",
+                        chapter = CharacterStoryChapterKind.WHEN_WE_FIRST_MET,
+                        kind = CharacterStoryMomentKind.FIRST_SNAPSHOT,
+                        observedAtEpochMs = firstTs,
+                        dateLabel = HearthCompanion.formatHearthDate(firstTs),
+                        title = title,
+                        subtitle = charClass?.let { "${it.displayName} · First recorded snapshot." }
+                            ?: "First recorded campfire snapshot.",
+                        characterId = cid,
+                        characterName = charName,
+                        wowClass = charClass,
+                        isMemorableHighlight = true
+                    )
+                )
+            }
+        }
+
+        // Track observed keepsakes that get merged directly into level/profession memory entries
+        val mergedKeepsakeIds = hashSetOf<String>()
+        val observedKeepsakes = scopedKeepsakes.filterNot { it.isBaselineSighting }
+
+        // 2. Level-up memories (merging matching observed level keepsakes to avoid duplicate cards)
+        scopedMemories
+            .filter { it.kind == SketchbookMemoryKind.LEVEL_UP && (it.newLevel ?: 0) > (it.oldLevel ?: 0) }
+            .forEach { mem ->
+                val newLv = mem.newLevel ?: return@forEach
+                val oldLv = mem.oldLevel ?: return@forEach
+                val isSignificant = mem.isMilestoneCrossing || newLv in SIGNIFICANT_LEVELS
+                val matchingKs = observedKeepsakes.firstOrNull { ks ->
+                    ks.characterId == mem.characterId &&
+                        levelThresholdForKeepsake(ks.kind) == newLv &&
+                        ks.id !in mergedKeepsakeIds
+                }
+                if (matchingKs != null) mergedKeepsakeIds += matchingKs.id
+
+                val shortName = firstWord(mem.characterName)
+                val note = when {
+                    newLv == 60 -> "Sixty looked good on $shortName that day."
+                    newLv == 40 -> "I still remember that trip to level 40."
+                    newLv == 20 -> "Twenty looks cozy by the fire, $shortName. Worth a proper page."
+                    newLv == 10 || newLv == 30 -> "Level $newLv earned its own page for $shortName."
+                    else -> null
+                }
+                addEntry(
+                    CharacterStoryEntry(
+                        id = "story_mem_${mem.id}",
+                        chapter = chapterForStageLevel(newLv),
+                        kind = if (isSignificant) CharacterStoryMomentKind.LEVEL_MILESTONE else CharacterStoryMomentKind.MEMORY_PAGE,
+                        observedAtEpochMs = mem.observedAtEpochMs,
+                        dateLabel = HearthCompanion.formatHearthDate(mem.observedAtEpochMs),
+                        title = if (isSignificant) "Reached level $newLv" else "Climbed from $oldLv to $newLv",
+                        subtitle = matchingKs?.let { "Level $oldLv → $newLv · Earned ${it.title}." }
+                            ?: "Level $oldLv → $newLv.",
+                        characterId = mem.characterId,
+                        characterName = mem.characterName,
+                        wowClass = mem.wowClass,
+                        isMemorableHighlight = isSignificant,
+                        maruNote = note,
+                        primaryMemoryId = mem.id,
+                        groupedMemoryIds = listOf(mem.id),
+                        linkedKeepsake = matchingKs
+                    )
+                )
+            }
+
+        // 3. Profession memories -> "Learning a trade" (grouping same-sync non-milestone gains)
+        val profMemories = scopedMemories
+            .filter { it.kind == SketchbookMemoryKind.PROFESSION_MILESTONE || it.kind == SketchbookMemoryKind.PROFESSION_GAIN }
+            .sortedBy { it.observedAtEpochMs }
+        val groupedProfRuns = groupBySyncWindow(profMemories) { a, b ->
+            a.characterId == b.characterId &&
+                !a.isMilestoneCrossing &&
+                !b.isMilestoneCrossing &&
+                (a.newSkill ?: 0) < 300 &&
+                (b.newSkill ?: 0) < 300
+        }
+        groupedProfRuns.forEach { run ->
+            val lead = run.first()
+            if (run.size == 1) {
+                val prof = lead.professionName?.takeIf { it.isNotBlank() } ?: "Profession"
+                val newSkill = lead.newSkill
+                val oldSkill = lead.oldSkill
+                val isMastery = (newSkill ?: 0) >= 300
+                val isMilestone = isMastery || lead.isMilestoneCrossing
+                val matchingKs = if (isMastery) {
+                    observedKeepsakes.firstOrNull { ks ->
+                        ks.characterId == lead.characterId &&
+                            ks.kind.name.endsWith("_300") &&
+                            ks.professionName.equals(prof, ignoreCase = true) &&
+                            ks.id !in mergedKeepsakeIds
+                    }
+                } else {
+                    null
+                }
+                if (matchingKs != null) mergedKeepsakeIds += matchingKs.id
+
+                val shortName = firstWord(lead.characterName)
+                val title = when {
+                    isMastery -> "Mastered $prof (300)"
+                    newSkill != null && isMilestone -> "$prof reached $newSkill"
+                    else -> lead.headline.ifBlank { "$prof progress" }
+                }
+                val subtitle = when {
+                    oldSkill != null && newSkill != null && matchingKs != null ->
+                        "$prof $oldSkill → $newSkill · Earned ${matchingKs.title}."
+                    oldSkill != null && newSkill != null ->
+                        "$prof $oldSkill → $newSkill."
+                    else -> lead.caption.ifBlank { prof }
+                }
+                addEntry(
+                    CharacterStoryEntry(
+                        id = "story_mem_${lead.id}",
+                        chapter = CharacterStoryChapterKind.LEARNING_A_TRADE,
+                        kind = if (isMilestone) CharacterStoryMomentKind.PROFESSION_MILESTONE else CharacterStoryMomentKind.MEMORY_PAGE,
+                        observedAtEpochMs = lead.observedAtEpochMs,
+                        dateLabel = HearthCompanion.formatHearthDate(lead.observedAtEpochMs),
+                        title = title,
+                        subtitle = subtitle,
+                        characterId = lead.characterId,
+                        characterName = lead.characterName,
+                        wowClass = lead.wowClass,
+                        isMemorableHighlight = isMilestone,
+                        maruNote = if (isMastery) "I still remember when $shortName mastered $prof." else null,
+                        primaryMemoryId = lead.id,
+                        groupedMemoryIds = listOf(lead.id),
+                        linkedKeepsake = matchingKs,
+                        professionName = prof
+                    )
+                )
+            } else {
+                val profLabels = run.mapNotNull { m ->
+                    val p = m.professionName?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                    val sk = m.newSkill
+                    if (sk != null) "$p $sk" else p
+                }.distinct()
+                addEntry(
+                    CharacterStoryEntry(
+                        id = "story_prof_group_${lead.id}",
+                        chapter = CharacterStoryChapterKind.LEARNING_A_TRADE,
+                        kind = CharacterStoryMomentKind.MEMORY_PAGE,
+                        observedAtEpochMs = lead.observedAtEpochMs,
+                        dateLabel = HearthCompanion.formatHearthDate(lead.observedAtEpochMs),
+                        title = "Craft bench session (${run.size} gains)",
+                        subtitle = profLabels.joinToString(" · ").ifBlank { "Profession training recorded together." },
+                        characterId = lead.characterId,
+                        characterName = lead.characterName,
+                        wowClass = lead.wowClass,
+                        isMemorableHighlight = false,
+                        primaryMemoryId = lead.id,
+                        groupedMemoryIds = run.map { it.id },
+                        professionName = lead.professionName
+                    )
+                )
+            }
+        }
+
+        // 4. Equipment replacements (grouped when from the same sync; highlights long-serving gear!)
+        val memoriesByChar = scopedMemories.groupBy { it.characterId }
+        val gearMemories = scopedMemories
+            .filter { it.kind == SketchbookMemoryKind.GEAR_CHANGE && it.incomingItem != null }
+            .sortedBy { it.observedAtEpochMs }
+        val wandCountByChar = mutableMapOf<String, Int>()
+        val gearGroups = groupBySyncWindow(gearMemories) { a, b -> a.characterId == b.characterId }
+
+        gearGroups.forEach { group ->
+            val anchor = group.maxWithOrNull(
+                compareBy<SketchbookMemoryRecord> {
+                    val out = it.outgoingItem
+                    if (out != null && MaruRemembersEngine.analyzeEquipmentTenure(
+                            it,
+                            out,
+                            memoriesByChar[it.characterId].orEmpty()
+                        ).isMemorableLongServing
+                    ) 1 else 0
+                }.thenBy { it.scoreDeltaPoints ?: Double.NEGATIVE_INFINITY }
+                    .thenBy { it.observedAtEpochMs }
+            ) ?: group.first()
+
+            val charMems = memoriesByChar[anchor.characterId].orEmpty()
+            val incoming = anchor.incomingItem!!
+            val incomingName = ItemDisplayResolver.displayName(incoming, marketItems)
+                .ifBlank { incoming.name.ifBlank { "New ${incoming.slot.label}" } }
+            val outgoing = anchor.outgoingItem
+            val outgoingName = outgoing?.let { ItemDisplayResolver.displayName(it, marketItems) }
+                ?.takeIf { it.isNotBlank() && !it.startsWith("Item #") }
+            val tenure = if (outgoing != null) {
+                MaruRemembersEngine.analyzeEquipmentTenure(anchor, outgoing, charMems)
+            } else {
+                MaruRemembersEngine.EquipmentTenure(null, 0L, 0, 0, 0)
+            }
+
+            val isWandSwap = incoming.slot == GearSlot.RANGED && (
+                anchor.wowClass in setOf(WowClass.PRIEST, WowClass.MAGE, WowClass.WARLOCK) ||
+                    incomingName.contains("wand", ignoreCase = true)
+                )
+            if (isWandSwap) {
+                wandCountByChar[anchor.characterId] = (wandCountByChar[anchor.characterId] ?: 0) + 1
+            }
+            val wandOrdinal = wandCountByChar[anchor.characterId] ?: 0
+
+            val stageLevel = inferredStageLevelAt(anchor.characterId, anchor.observedAtEpochMs, incoming.itemLevel)
+            val chapter = chapterForStageLevel(stageLevel)
+            val shortName = firstWord(anchor.characterName)
+
+            val maruNote = when {
+                outgoingName != null && tenure.isMemorableLongServing -> {
+                    val lower = outgoingName.lowercase(Locale.ROOT)
+                    when {
+                        incoming.slot == GearSlot.FEET ->
+                            "Those $outgoingName appeared in quite a few of my sketches."
+                        incoming.slot == GearSlot.MAIN_HAND || incoming.slot == GearSlot.OFF_HAND ||
+                            lower.contains("axe") || lower.contains("sword") || lower.contains("mace") ->
+                            "I was getting rather good at drawing that old $outgoingName."
+                        else ->
+                            "$outgoingName made it into plenty of sketches before $incomingName."
+                    }
+                }
+                isWandSwap && wandOrdinal >= 2 ->
+                    "Another wand, $shortName? I'll need a bigger page."
+                else -> null
+            }
+
+            if (group.size == 1) {
+                val isLongServing = tenure.isMemorableLongServing
+                val isEpicOrNotable = isLongServing ||
+                    incoming.rarity == ItemRarity.EPIC ||
+                    incoming.rarity == ItemRarity.LEGENDARY ||
+                    isWandSwap ||
+                    incoming.slot == GearSlot.MAIN_HAND ||
+                    (anchor.scoreDeltaPoints ?: 0.0) >= 6.0
+                val transition = if (outgoingName != null) {
+                    "$outgoingName → $incomingName"
+                } else {
+                    "Equipped $incomingName (${incoming.slot.label})"
+                }
+                addEntry(
+                    CharacterStoryEntry(
+                        id = "story_mem_${anchor.id}",
+                        chapter = chapter,
+                        kind = if (isLongServing) CharacterStoryMomentKind.LONG_SERVING_GEAR else CharacterStoryMomentKind.GEAR_REPLACEMENT,
+                        observedAtEpochMs = anchor.observedAtEpochMs,
+                        dateLabel = HearthCompanion.formatHearthDate(anchor.observedAtEpochMs),
+                        title = if (isLongServing && outgoingName != null) {
+                            "Retired $outgoingName for $incomingName"
+                        } else {
+                            "Equipped $incomingName"
+                        },
+                        subtitle = transition,
+                        characterId = anchor.characterId,
+                        characterName = anchor.characterName,
+                        wowClass = anchor.wowClass,
+                        isMemorableHighlight = isEpicOrNotable,
+                        maruNote = maruNote,
+                        primaryMemoryId = anchor.id,
+                        groupedMemoryIds = listOf(anchor.id),
+                        primaryGearMemory = anchor,
+                        groupedGearMemories = listOf(anchor)
+                    )
+                )
+            } else {
+                val namesPreview = group.take(3).mapNotNull { m ->
+                    m.incomingItem?.let { ItemDisplayResolver.displayName(it, marketItems).ifBlank { it.name } }
+                }
+                val extraSuffix = if (group.size > 3) " +${group.size - 3} more" else ""
+                addEntry(
+                    CharacterStoryEntry(
+                        id = "story_sync_gear_${anchor.id}",
+                        chapter = chapter,
+                        kind = CharacterStoryMomentKind.SYNC_GEAR_BUNDLE,
+                        observedAtEpochMs = anchor.observedAtEpochMs,
+                        dateLabel = HearthCompanion.formatHearthDate(anchor.observedAtEpochMs),
+                        title = "Busy gear session (${group.size} swaps)",
+                        subtitle = "${namesPreview.joinToString(", ")}$extraSuffix",
+                        characterId = anchor.characterId,
+                        characterName = anchor.characterName,
+                        wowClass = anchor.wowClass,
+                        isMemorableHighlight = true,
+                        maruNote = maruNote ?: "Quite a day for new equipment—${group.size} swaps on one page.",
+                        primaryMemoryId = anchor.id,
+                        groupedMemoryIds = group.map { it.id },
+                        primaryGearMemory = anchor,
+                        groupedGearMemories = group
+                    )
+                )
+            }
+        }
+
+        // 5. Remaining observed Hearth keepsakes (not already merged onto a level or profession memory)
+        observedKeepsakes
+            .filter { it.id !in mergedKeepsakeIds }
+            .forEach { ks ->
+                val chapter = chapterForObservedKeepsake(ks) { cid, ts -> inferredStageLevelAt(cid, ts) }
+                val storyCopy = when (val lv = levelThresholdForKeepsake(ks.kind)) {
+                    null -> ks.story.trim().ifBlank { ks.kind.unlockRequirement }
+                    else -> if (isIndividual) {
+                        "Maru was there for level $lv."
+                    } else {
+                        "Maru was there when ${ks.characterName.ifBlank { "this hero" }} reached level $lv."
+                    }
+                }
+                addEntry(
+                    CharacterStoryEntry(
+                        id = "story_ks_${ks.id}",
+                        chapter = chapter,
+                        kind = CharacterStoryMomentKind.KEEPSAKE_EARNED,
+                        observedAtEpochMs = ks.earnedAtEpochMs,
+                        dateLabel = HearthCompanion.formatHearthDate(ks.earnedAtEpochMs),
+                        title = ks.title,
+                        subtitle = storyCopy,
+                        characterId = ks.characterId.takeIf { it.isNotBlank() && !ks.isSharedHearthOwner },
+                        characterName = ks.characterName.takeIf { it.isNotBlank() },
+                        isMemorableHighlight = true,
+                        linkedKeepsake = ks,
+                        professionName = ks.professionName
+                    )
+                )
+            }
+
+        // 6. Verified Attunement completions (strictly matched via AttuneCampfirePlanner; never invent dates!)
+        if (activeCharacter != null && attuneSnapshot != null && attuneSnapshot.hasUsableData) {
+            val matchedToon = (AttuneCampfirePlanner.matchCharacter(attuneSnapshot, activeCharacter) as? AttuneCharacterMatch.Matched)?.record
+            val completedIds = matchedToon?.attunedPercentages
+                ?.filterValues { it >= 100 }
+                ?.keys
+                ?.map { it.trim() }
+                ?.filter { it.isNotEmpty() }
+                ?.toSet()
+                .orEmpty()
+            if (completedIds.isNotEmpty()) {
+                val names = if (attunePackage != null) {
+                    attunePackage.allChains
+                        .filter { it.chainId.trim() in completedIds }
+                        .map { it.chainName.trim() }
+                        .filter { it.isNotEmpty() }
+                        .distinct()
+                } else {
+                    emptyList()
+                }
+                val observedTs = matchedToon?.surveyEpochSec
+                    ?.takeIf { it > 0L }
+                    ?.times(1000L)
+                    ?: attuneSnapshot.syncedAtMs.takeIf { it > 0L }
+                    ?: nowMs
+                val attuneDateLabel = if ((matchedToon?.surveyEpochSec ?: 0L) > 0L || attuneSnapshot.syncedAtMs > 0L) {
+                    "Verified via Attune · ${HearthCompanion.formatHearthShortDate(observedTs)}"
+                } else {
+                    "Verified via Attune"
+                }
+                val chapter = if (activeCharacter.level >= 60) {
+                    CharacterStoryChapterKind.BEYOND_SIXTY
+                } else {
+                    CharacterStoryChapterKind.THE_ROAD_TO_SIXTY
+                }
+                val subtitle = if (names.isNotEmpty()) {
+                    names.joinToString(" · ")
+                } else {
+                    "${completedIds.size} verified ${if (completedIds.size == 1) "attunement" else "attunements"} completed."
+                }
+                addEntry(
+                    CharacterStoryEntry(
+                        id = "story_attune_${activeCharacter.id}",
+                        chapter = chapter,
+                        kind = CharacterStoryMomentKind.ATTUNEMENT_COMPLETED,
+                        observedAtEpochMs = observedTs,
+                        dateLabel = attuneDateLabel,
+                        title = if (completedIds.size == 1) "Attunement ready" else "${completedIds.size} attunements ready",
+                        subtitle = subtitle,
+                        characterId = activeCharacter.id,
+                        characterName = activeCharacter.name,
+                        wowClass = activeCharacter.wowClass,
+                        isMemorableHighlight = true,
+                        attunementNames = names
+                    )
+                )
+            }
+        }
+
+        // 7. Remaining memories (BANK_INSIGHT / FRIEND_PAIRED) placed chronologically
+        scopedMemories
+            .filter {
+                it.kind == SketchbookMemoryKind.BANK_INSIGHT || it.kind == SketchbookMemoryKind.FRIEND_PAIRED
+            }
+            .forEach { mem ->
+                val stageLevel = inferredStageLevelAt(mem.characterId, mem.observedAtEpochMs)
+                addEntry(
+                    CharacterStoryEntry(
+                        id = "story_mem_${mem.id}",
+                        chapter = chapterForStageLevel(stageLevel),
+                        kind = CharacterStoryMomentKind.MEMORY_PAGE,
+                        observedAtEpochMs = mem.observedAtEpochMs,
+                        dateLabel = HearthCompanion.formatHearthDate(mem.observedAtEpochMs),
+                        title = mem.headline.ifBlank { "Sketchbook note" },
+                        subtitle = mem.caption,
+                        characterId = mem.characterId,
+                        characterName = mem.characterName,
+                        wowClass = mem.wowClass,
+                        isMemorableHighlight = false,
+                        primaryMemoryId = mem.id,
+                        groupedMemoryIds = listOf(mem.id)
+                    )
+                )
+            }
+
+        // Assemble non-empty chapters in chronological order with chronologically sorted entries
+        val shortHeroName = activeCharacter?.name?.trim()?.ifBlank { "Hero" } ?: "Your Hearth"
+        val chapters = CharacterStoryChapterKind.entries
+            .sortedBy { it.sortOrder }
+            .mapNotNull { kind ->
+                val rawEntries = entriesByChapter[kind] ?: return@mapNotNull null
+                if (rawEntries.isEmpty()) return@mapNotNull null
+                val sortedEntries = rawEntries.sortedWith(
+                    compareBy<CharacterStoryEntry> { it.observedAtEpochMs }
+                        .thenBy { it.kind.ordinal }
+                        .thenBy { it.id }
+                )
+                CharacterStoryChapter(
+                    kind = kind,
+                    title = kind.title,
+                    subtitle = chapterSubtitle(kind, sortedEntries, isIndividual, shortHeroName),
+                    maruReflection = chapterReflection(kind, sortedEntries, isIndividual, activeCharacter),
+                    entries = sortedEntries
+                )
+            }
+
+        val totalEntries = chapters.sumOf { it.entries.size }
+        val headline = if (isIndividual && activeCharacter != null) {
+            "The Story of ${activeCharacter.name}"
+        } else {
+            "The Shared Hearth Chronicle"
+        }
+        val introLine = when {
+            chapters.isEmpty() ->
+                "Fresh parchment waiting by the fire. As you adventure and sync, Maru sketches the chapters automatically."
+            isIndividual && activeCharacter != null && activeCharacter.level >= 60 ->
+                "From our earliest page to life at sixty—every verified turn of ${activeCharacter.name}'s road."
+            isIndividual && activeCharacter != null && activeCharacter.level <= 30 ->
+                "Every early step counts. Here is how ${activeCharacter.name}'s ${activeCharacter.wowClass.displayName} story has unfolded so far."
+            isIndividual && activeCharacter != null ->
+                "Chronological pages from ${activeCharacter.name}'s travels, drawn strictly from what Maru has observed."
+            else ->
+                "Chronological moments across your Hearth characters, each credited to the hero who lived it."
+        }
+
+        return CharacterStoryTimeline(
+            isAllCharactersMode = !isIndividual,
+            headline = headline,
+            introLine = introLine,
+            maruNote = chapters.lastOrNull { it.maruReflection != null }?.maruReflection,
+            chapters = chapters,
+            totalEntryCount = totalEntries
+        )
+    }
+
+    private fun deduplicateMemories(memories: List<SketchbookMemoryRecord>): List<SketchbookMemoryRecord> {
+        val sorted = memories.sortedWith(compareBy<SketchbookMemoryRecord> { it.observedAtEpochMs }.thenBy { it.id })
+        val byId = LinkedHashMap<String, SketchbookMemoryRecord>()
+        val seenSemantic = hashSetOf<String>()
+        for (mem in sorted) {
+            if (mem.id in byId) continue
+            val sig = when (mem.kind) {
+                SketchbookMemoryKind.GEAR_CHANGE -> {
+                    val inc = mem.incomingItem
+                    val out = mem.outgoingItem
+                    if (inc != null) {
+                        "gear|${mem.characterId}|${mem.observedAtEpochMs}|${inc.slot.name}|${inc.itemId}|${out?.itemId ?: 0}"
+                    } else {
+                        "gear_raw|${mem.characterId}|${mem.observedAtEpochMs}|${mem.headline}"
+                    }
+                }
+                SketchbookMemoryKind.LEVEL_UP ->
+                    "lv|${mem.characterId}|${mem.oldLevel ?: 0}|${mem.newLevel ?: 0}"
+                SketchbookMemoryKind.PROFESSION_MILESTONE, SketchbookMemoryKind.PROFESSION_GAIN ->
+                    "prof|${mem.characterId}|${mem.professionName?.lowercase(Locale.ROOT).orEmpty()}|${mem.oldSkill ?: 0}|${mem.newSkill ?: 0}"
+                else ->
+                    "other|${mem.characterId}|${mem.kind.name}|${mem.observedAtEpochMs}|${mem.headline}"
+            }
+            if (seenSemantic.add(sig)) {
+                byId[mem.id] = mem
+            }
+        }
+        return byId.values.toList()
+    }
+
+    private fun deduplicateKeepsakes(keepsakes: List<HearthKeepsakeRecord>): List<HearthKeepsakeRecord> {
+        val ordered = keepsakes.sortedWith(
+            compareByDescending<HearthKeepsakeRecord> { !it.isBaselineSighting }
+                .thenBy { it.earnedAtEpochMs }
+                .thenBy { it.id }
+        )
+        val seen = LinkedHashMap<String, HearthKeepsakeRecord>()
+        for (ks in ordered) {
+            val key = "${ks.characterId}|${ks.kind.name}"
+            if (key !in seen) {
+                seen[key] = ks
+            }
+        }
+        return seen.values.toList()
+    }
+
+    private fun groupBySyncWindow(
+        sortedMemories: List<SketchbookMemoryRecord>,
+        canGroup: (SketchbookMemoryRecord, SketchbookMemoryRecord) -> Boolean
+    ): List<List<SketchbookMemoryRecord>> {
+        if (sortedMemories.isEmpty()) return emptyList()
+        val groups = mutableListOf<MutableList<SketchbookMemoryRecord>>()
+        for (mem in sortedMemories) {
+            val current = groups.lastOrNull()
+            val prev = current?.lastOrNull()
+            if (current != null && prev != null &&
+                kotlin.math.abs(mem.observedAtEpochMs - prev.observedAtEpochMs) <= SYNC_GROUP_WINDOW_MS &&
+                canGroup(prev, mem)
+            ) {
+                current += mem
+            } else {
+                groups += mutableListOf(mem)
+            }
+        }
+        return groups
+    }
+
+    private fun levelThresholdForKeepsake(kind: HearthKeepsakeKind): Int? = when (kind) {
+        HearthKeepsakeKind.LEVEL_10_SIGNPOST -> 10
+        HearthKeepsakeKind.LEVEL_20_SATCHEL -> 20
+        HearthKeepsakeKind.LEVEL_30_LANTERN -> 30
+        HearthKeepsakeKind.LEVEL_40_BRIDLE -> 40
+        HearthKeepsakeKind.LEVEL_50_ASTROLABE -> 50
+        HearthKeepsakeKind.LEVEL_55_PENNANT -> 55
+        HearthKeepsakeKind.LEVEL_60_CREST -> 60
+        else -> null
+    }
+
+    private fun chapterForObservedKeepsake(
+        ks: HearthKeepsakeRecord,
+        stageLevelLookup: (String, Long) -> Int
+    ): CharacterStoryChapterKind {
+        val lv = levelThresholdForKeepsake(ks.kind)
+        if (lv != null) {
+            return when {
+                lv >= 60 -> CharacterStoryChapterKind.BEYOND_SIXTY
+                lv >= 40 -> CharacterStoryChapterKind.THE_ROAD_TO_SIXTY
+                else -> CharacterStoryChapterKind.FINDING_YOUR_FOOTING
+            }
+        }
+        if (ks.kind.category == HearthKeepsakeCategory.PROFESSION_MASTERY) {
+            return CharacterStoryChapterKind.LEARNING_A_TRADE
+        }
+        val stage = stageLevelLookup(ks.characterId, ks.earnedAtEpochMs)
+        return when {
+            stage >= 60 -> CharacterStoryChapterKind.BEYOND_SIXTY
+            ks.kind == HearthKeepsakeKind.EPIC_GEAR_TOME || stage >= 40 -> CharacterStoryChapterKind.THE_ROAD_TO_SIXTY
+            else -> CharacterStoryChapterKind.FINDING_YOUR_FOOTING
+        }
+    }
+
+    private fun summarizePriorKeepsakes(priorKeepsakes: List<HearthKeepsakeRecord>): String {
+        val levelThresholds = priorKeepsakes.mapNotNull { levelThresholdForKeepsake(it.kind) }.sorted()
+        val otherTitles = priorKeepsakes
+            .filter { levelThresholdForKeepsake(it.kind) == null }
+            .map { it.title }
+            .distinct()
+        val parts = buildList {
+            if (levelThresholds.size >= 2) {
+                add("Level ${levelThresholds.first()}–${levelThresholds.last()} milestones")
+            } else if (levelThresholds.size == 1) {
+                add("Level ${levelThresholds.first()} milestone")
+            }
+            if (otherTitles.isNotEmpty()) {
+                val shown = otherTitles.take(2).joinToString(", ")
+                val extra = if (otherTitles.size > 2) " +${otherTitles.size - 2} more" else ""
+                add("$shown$extra")
+            }
+        }
+        return if (parts.isNotEmpty()) {
+            parts.joinToString(" · ") + "."
+        } else {
+            "${priorKeepsakes.size} prior milestones noted at first import."
+        }
+    }
+
+    private fun chapterSubtitle(
+        kind: CharacterStoryChapterKind,
+        entries: List<CharacterStoryEntry>,
+        isIndividual: Boolean,
+        shortHeroName: String
+    ): String = when (kind) {
+        CharacterStoryChapterKind.WHEN_WE_FIRST_MET ->
+            if (isIndividual) "Where $shortHeroName's pages first opened"
+            else "When each hero first sat down by the fire"
+        CharacterStoryChapterKind.FINDING_YOUR_FOOTING ->
+            "Early steps, first gear finds, and leveling milestones"
+        CharacterStoryChapterKind.LEARNING_A_TRADE ->
+            "Skill tiers, benches, and hard-won craft mastery"
+        CharacterStoryChapterKind.THE_ROAD_TO_SIXTY ->
+            "Long-serving kit and the climb toward sixty"
+        CharacterStoryChapterKind.BEYOND_SIXTY ->
+            "Level sixty milestones, endgame relics, and verified attunements"
+    }
+
+    private fun chapterReflection(
+        kind: CharacterStoryChapterKind,
+        entries: List<CharacterStoryEntry>,
+        isIndividual: Boolean,
+        hero: ForeverCharacter?
+    ): String? {
+        if (!isIndividual || hero == null) return null
+        val shortName = firstWord(hero.name)
+        return when (kind) {
+            CharacterStoryChapterKind.WHEN_WE_FIRST_MET -> null
+            CharacterStoryChapterKind.FINDING_YOUR_FOOTING ->
+                if (hero.wowClass in setOf(WowClass.PRIEST, WowClass.MAGE, WowClass.WARLOCK)) {
+                    "Early pages always smell like fresh parchment and wand sparks."
+                } else {
+                    "Always glad I kept $shortName's early sketches."
+                }
+            CharacterStoryChapterKind.LEARNING_A_TRADE ->
+                if (entries.any { it.title.startsWith("Mastered") }) {
+                    "Three hundred on the bench leaves a neat mark in the book."
+                } else {
+                    "Steady work at the craft bench shows up in the margins."
+                }
+            CharacterStoryChapterKind.THE_ROAD_TO_SIXTY ->
+                if (hero.level in 55..59) {
+                    "Almost sixty, $shortName. I'm sharpening a pencil for the big page."
+                } else {
+                    "This stretch always fills the thickest pages."
+                }
+            CharacterStoryChapterKind.BEYOND_SIXTY ->
+                "Sixty suits $shortName—plenty of room left in the book."
+        }
+    }
+
+    private fun firstWord(name: String): String =
+        name.trim().substringBefore(' ').ifBlank { name.trim().ifBlank { "Hero" } }
 }
