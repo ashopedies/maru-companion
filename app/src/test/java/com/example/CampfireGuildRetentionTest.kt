@@ -4,10 +4,13 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import androidx.activity.ComponentActivity
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
@@ -15,7 +18,13 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToKey
+import androidx.compose.ui.test.performScrollToNode
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleRegistry
 import androidx.test.core.app.ApplicationProvider
+import com.example.data.AttuneSnapshot
+import com.example.data.AttuneToonRecord
+import com.example.data.GuildHallSceneResolver
 import com.example.data.GuildLedger
 import com.example.data.GuildMilestoneKind
 import com.example.data.GuildRosterMemberSnapshot
@@ -35,11 +44,13 @@ import com.example.domain.WowRegion
 import com.example.domain.WowRuleset
 import com.example.ui.MaruTab
 import com.example.ui.MaruViewModel
+import com.example.ui.components.GuildHallSemantics
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.update
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -305,5 +316,268 @@ class CampfireGuildRetentionTest {
             .assertIsDisplayed()
         composeRule.onNodeWithTag("guild_milestone_detail_1", useUnmergedTree = true)
             .assertTextEquals("Lv 10 Warlock · Observed 9h ago")
+    }
+
+    @Test
+    fun backgroundResume_advancesClock_expires24hGuildCelebration_updatesAges_andPreservesBookmark() {
+        val t0 = 1_797_700_000_000L
+        val eventTime = t0 + 1 * hourMs
+        var currentNow = eventTime + 23 * hourMs
+
+        val drug = ForeverCharacter(
+            id = "drug_resume",
+            name = "Drug",
+            level = 54,
+            wowClass = WowClass.SHAMAN,
+            faction = WowFaction.HORDE,
+            region = WowRegion.EU,
+            ruleset = WowRuleset.FOREVER,
+            sourceType = CharacterSourceType.ARMORY_LINKED,
+            armoryUrl = GuildLedger.canonicalCharacterUrl(WowRegion.EU, "drug-freeyth")
+        )
+        val snapBefore = GuildSnapshot(
+            region = WowRegion.EU,
+            guildSlug = "people-centered-violence",
+            guildName = "People Centered Violence",
+            guildUrl = GuildLedger.canonicalGuildUrl(WowRegion.EU, "people-centered-violence"),
+            members = listOf(
+                GuildRosterMemberSnapshot(
+                    name = "Drug",
+                    slug = "drug-freeyth",
+                    level = 54,
+                    wowClass = WowClass.SHAMAN,
+                    rankName = "Officer",
+                    rankId = 1
+                ),
+                GuildRosterMemberSnapshot(
+                    name = "Wita",
+                    slug = "wita",
+                    level = 51,
+                    wowClass = WowClass.PRIEST,
+                    rankName = "Member",
+                    rankId = 2
+                )
+            ),
+            fetchedAtMillis = t0
+        )
+        val snapLevelUp = snapBefore.copy(
+            members = listOf(
+                snapBefore.members[0],
+                snapBefore.members[1].copy(level = 52)
+            ),
+            fetchedAtMillis = eventTime
+        )
+        var guild = GuildLedger.recordSync(null, snapBefore)
+        guild = GuildLedger.recordSync(guild, snapLevelUp)
+
+        val store = InMemoryPersonalStore()
+        store.saveArmoryProfile(
+            SavedArmoryProfileRecord(
+                armoryUrl = GuildLedger.canonicalCharacterUrl(WowRegion.EU, "drug-freeyth"),
+                locale = "en-us",
+                characterId = drug.id,
+                cachedCharacter = drug,
+                guildName = "People Centered Violence",
+                lastSuccessfulImportMs = eventTime
+            )
+        )
+        store.saveFollowedGuild(guild)
+        val surveySec = (currentNow - 23 * hourMs) / 1000L
+        store.saveAttuneSnapshot(
+            AttuneSnapshot(
+                syncedAtMs = t0,
+                addonVersion = "16001-52",
+                toons = listOf(
+                    AttuneToonRecord(
+                        tableKey = "Drug",
+                        name = "Drug",
+                        wowClass = WowClass.SHAMAN,
+                        faction = WowFaction.HORDE,
+                        region = WowRegion.EU,
+                        realm = "Freeyth",
+                        surveyEpochSec = surveySec,
+                        addonVersion = "16001-52"
+                    )
+                )
+            )
+        )
+
+        val vm = MaruViewModel(
+            repository = FakeRepo(listOf(drug), drug.id),
+            marketClient = SaddlebagAndNewsClient(),
+            personalStore = store,
+            clockMillis = { currentNow },
+            autoFetchOnInit = false
+        )
+
+        // Start paused/backgrounded while the level-up is 23h old, then open Maru
+        composeRule.setContent {
+            MaruCompanionShell(viewModel = vm)
+        }
+        composeRule.waitForIdle()
+
+        // 1. Before backgrounding (23h old): Campfire surfaces the fresh guild level-up & 24h age
+        composeRule.onNodeWithTag("campfire_guild_moment").assertIsDisplayed()
+        composeRule.onNodeWithTag("campfire_guild_entry_row").assertIsDisplayed()
+        composeRule.onNodeWithTag("campfire_guild_entry_age", useUnmergedTree = true)
+            .assertTextEquals("23h ago")
+        composeRule.onNodeWithTag("campfire_list")
+            .performScrollToNode(hasTestTag("campfire_attune_card"))
+        composeRule.onNodeWithTag("campfire_attune_survey_age")
+            .assertTextContains("Surveyed 23h ago", substring = true)
+
+        // 2. Background for 3 hours (event is now 26h old, past the 24h celebration window)
+        composeRule.runOnIdle {
+            val registry = composeRule.activity.lifecycle as? LifecycleRegistry
+            registry?.handleLifecycleEvent(Lifecycle.Event.ON_STOP)
+            currentNow += 3 * hourMs
+            registry?.handleLifecycleEvent(Lifecycle.Event.ON_START)
+            registry?.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
+        }
+        composeRule.waitForIdle()
+
+        // Campfire drops the now-expired 26h-old level-up and refreshes Attune survey age without any sync/network call
+        composeRule.onAllNodesWithTag("campfire_guild_moment", useUnmergedTree = true)
+            .assertCountEquals(0)
+        composeRule.onAllNodesWithTag("campfire_guild_entry_row", useUnmergedTree = true)
+            .assertCountEquals(0)
+        composeRule.onNodeWithTag("campfire_list")
+            .performScrollToNode(hasTestTag("campfire_attune_card"))
+        composeRule.onNodeWithTag("campfire_attune_survey_age")
+            .assertTextContains("Surveyed 1d ago", substring = true)
+
+        // 3. Open Guild tab: historical ledger bookmark stays preserved, age updates to 1d ago,
+        // and no 24h celebration fires on the stale event.
+        composeRule.runOnIdle { vm.selectTab(MaruTab.GUILD) }
+        composeRule.waitForIdle()
+
+        val diagnosticsMatcher = SemanticsMatcher("guildHallDiagnostics contains bookmark:true|levelUpCelebrations:0") { node ->
+            val diag = node.config.getOrElseNullable(GuildHallSemantics.diagnostics) { null } ?: return@SemanticsMatcher false
+            diag.contains("bookmark:true") && diag.contains("levelUpCelebrations:0")
+        }
+        composeRule.onNodeWithTag("guild_hall_scene_card").assert(diagnosticsMatcher)
+
+        composeRule.onNodeWithTag("guild_screen_list").performScrollToKey("guild_observation_status")
+        composeRule.onNodeWithTag("guild_milestone_detail_0", useUnmergedTree = true)
+            .assertTextContains("Observed 1d ago", substring = true)
+
+        // Verify the historical event was never marked seen as a celebrated 24h event
+        val sceneState26h = GuildHallSceneResolver.resolve(
+            guild = guild,
+            resolvedMembers = emptyList(),
+            nowMs = currentNow,
+            activeCharacterName = drug.name
+        )
+        assertFalse(sceneState26h.isFreshLevelUpForCelebration)
+        assertTrue(sceneState26h.hasLedgerBookmark)
+        assertFalse(
+            sceneState26h.levelUpSeenKey in vm.uiState.value.acknowledgedArrivalKeys
+        )
+    }
+
+    @Test
+    fun guildTab_backgroundedAt23h_resumedAt26h_doesNotCelebrateAndPreservesBookmark() {
+        val t0 = 1_797_700_000_000L
+        val eventTime = t0 + 1 * hourMs
+        var currentNow = eventTime + 23 * hourMs
+
+        val drug = ForeverCharacter(
+            id = "drug_guild_resume",
+            name = "Drug",
+            level = 54,
+            wowClass = WowClass.SHAMAN,
+            faction = WowFaction.HORDE,
+            region = WowRegion.EU,
+            ruleset = WowRuleset.FOREVER,
+            sourceType = CharacterSourceType.ARMORY_LINKED,
+            armoryUrl = GuildLedger.canonicalCharacterUrl(WowRegion.EU, "drug-freeyth")
+        )
+        val snapBefore = GuildSnapshot(
+            region = WowRegion.EU,
+            guildSlug = "people-centered-violence",
+            guildName = "People Centered Violence",
+            guildUrl = GuildLedger.canonicalGuildUrl(WowRegion.EU, "people-centered-violence"),
+            members = listOf(
+                GuildRosterMemberSnapshot(
+                    name = "Drug",
+                    slug = "drug-freeyth",
+                    level = 54,
+                    wowClass = WowClass.SHAMAN,
+                    rankName = "Officer",
+                    rankId = 1
+                ),
+                GuildRosterMemberSnapshot(
+                    name = "Wita",
+                    slug = "wita",
+                    level = 51,
+                    wowClass = WowClass.PRIEST,
+                    rankName = "Member",
+                    rankId = 2
+                )
+            ),
+            fetchedAtMillis = t0
+        )
+        val snapLevelUp = snapBefore.copy(
+            members = listOf(
+                snapBefore.members[0],
+                snapBefore.members[1].copy(level = 52)
+            ),
+            fetchedAtMillis = eventTime
+        )
+        var guild = GuildLedger.recordSync(null, snapBefore)
+        guild = GuildLedger.recordSync(guild, snapLevelUp)
+
+        val store = InMemoryPersonalStore()
+        store.saveArmoryProfile(
+            SavedArmoryProfileRecord(
+                armoryUrl = GuildLedger.canonicalCharacterUrl(WowRegion.EU, "drug-freeyth"),
+                locale = "en-us",
+                characterId = drug.id,
+                cachedCharacter = drug,
+                guildName = "People Centered Violence",
+                lastSuccessfulImportMs = eventTime
+            )
+        )
+        store.saveFollowedGuild(guild)
+
+        val vm = MaruViewModel(
+            repository = FakeRepo(listOf(drug), drug.id),
+            marketClient = SaddlebagAndNewsClient(),
+            personalStore = store,
+            clockMillis = { currentNow },
+            autoFetchOnInit = false
+        )
+
+        // Move lifecycle to STOPPED before switching to Guild so the 23h-old level-up is not yet celebrated
+        composeRule.setContent {
+            MaruCompanionShell(viewModel = vm)
+        }
+        composeRule.waitForIdle()
+
+        composeRule.runOnIdle {
+            val registry = composeRule.activity.lifecycle as? LifecycleRegistry
+            registry?.handleLifecycleEvent(Lifecycle.Event.ON_STOP)
+            vm.selectTab(MaruTab.GUILD)
+        }
+        composeRule.waitForIdle()
+
+        // Advance clock by 3h while backgrounded (now 26h old), then return to foreground
+        composeRule.runOnIdle {
+            currentNow += 3 * hourMs
+            val registry = composeRule.activity.lifecycle as? LifecycleRegistry
+            registry?.handleLifecycleEvent(Lifecycle.Event.ON_START)
+            registry?.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
+        }
+        composeRule.waitForIdle()
+
+        val diagnosticsMatcher = SemanticsMatcher("guildHallDiagnostics contains bookmark:true|levelUpCelebrations:0") { node ->
+            val diag = node.config.getOrElseNullable(GuildHallSemantics.diagnostics) { null } ?: return@SemanticsMatcher false
+            diag.contains("bookmark:true") && diag.contains("levelUpCelebrations:0")
+        }
+        composeRule.onNodeWithTag("guild_hall_scene_card").assert(diagnosticsMatcher)
+
+        composeRule.onNodeWithTag("guild_screen_list").performScrollToKey("guild_observation_status")
+        composeRule.onNodeWithTag("guild_milestone_detail_0", useUnmergedTree = true)
+            .assertTextContains("Observed 1d ago", substring = true)
     }
 }

@@ -83,18 +83,6 @@ data class AttuneChainDiagnostic(
     val reason: String
 )
 
-/**
- * Registry of verified Forever Attune definitions bundled in Maru.
- *
- * Intentionally `null` until Forever's Attune addon data file (e.g. `Attune_Data.lua` or the data
- * Lua file(s) declared in `Attune.toc`) is attached and verified against `Attune_DB` version
- * `16001-52`. SavedVariables (`Attune.lua`) only stores numeric IDs and never supplies quest
- * titles, level/faction gates, or prerequisite edges.
- */
-object AttuneForeverCatalog {
-    val verifiedChain: AttuneChainDefinition? = null
-}
-
 sealed interface AttuneCharacterMatch {
     data class Matched(val record: AttuneToonRecord) : AttuneCharacterMatch
     data class Ambiguous(val reason: String, val candidateCount: Int) : AttuneCharacterMatch
@@ -246,6 +234,7 @@ sealed interface AttuneCampfireEvaluation {
 object AttuneCampfirePlanner {
 
     const val DEFAULT_STALE_SURVEY_THRESHOLD_MS: Long = 7L * 24L * 60L * 60L * 1000L
+    const val MAX_FUTURE_SURVEY_SKEW_MS: Long = 5L * 60L * 1000L
 
     fun surveyEpochMs(record: AttuneToonRecord): Long? =
         record.surveyEpochSec.takeIf { it > 0L }?.times(1000L)
@@ -256,13 +245,14 @@ object AttuneCampfirePlanner {
         staleThresholdMs: Long = DEFAULT_STALE_SURVEY_THRESHOLD_MS
     ): Boolean {
         val surveyMs = surveyEpochMs(record) ?: return true
+        if (surveyMs > nowMs + MAX_FUTURE_SURVEY_SKEW_MS) return true
         val ageMs = nowMs - surveyMs
         return ageMs > staleThresholdMs
     }
 
     fun formatSurveyAge(record: AttuneToonRecord, nowMs: Long): String {
         val surveyMs = surveyEpochMs(record) ?: return "Survey time unknown"
-        if (surveyMs > nowMs + 5L * 60L * 1000L) {
+        if (surveyMs > nowMs + MAX_FUTURE_SURVEY_SKEW_MS) {
             return "Survey timestamp ahead of device clock"
         }
         return "Surveyed ${formatRelativeAge(surveyMs, nowMs)}"
@@ -349,7 +339,7 @@ object AttuneCampfirePlanner {
     fun evaluate(
         snapshot: AttuneSnapshot?,
         character: ForeverCharacter?,
-        chainDefinition: AttuneChainDefinition? = AttuneForeverCatalog.verifiedChain,
+        chainDefinition: AttuneChainDefinition? = null,
         nowMs: Long,
         staleThresholdMs: Long = DEFAULT_STALE_SURVEY_THRESHOLD_MS
     ): AttuneCampfireEvaluation {

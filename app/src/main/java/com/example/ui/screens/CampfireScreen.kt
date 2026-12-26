@@ -114,7 +114,6 @@ import androidx.compose.ui.unit.dp
 import com.example.data.AttuneCampfireEvaluation
 import com.example.data.AttuneCampfirePlanner
 import com.example.data.AttuneChainDefinition
-import com.example.data.AttuneForeverCatalog
 import com.example.data.CampfireDestinationKind
 import com.example.data.CampfireMemory
 import com.example.data.CampfireSync
@@ -187,6 +186,7 @@ import com.example.ui.components.buildEquippedItemSheetData
 import com.example.ui.components.buildImmutableSketchComparisonSheetData
 import com.example.ui.components.buildUpgradeOfferSheetData
 import com.example.ui.components.deriveCampfireMaruMood
+import com.example.ui.components.rememberForegroundResumeTick
 import com.example.ui.components.rememberHearthChroniclePalette
 import com.example.ui.components.rememberHearthFlareStrength
 import com.example.ui.components.rememberReducedMotion
@@ -315,7 +315,9 @@ fun CampfireScreen(
     val memory = uiState.campfireMemory
     val summary = uiState.sessionSummary
     val reducedMotion = rememberReducedMotion(reducedMotionOverride)
+    val foregroundResumeTick = rememberForegroundResumeTick(enabled = nowMs == null)
     val currentNowMs = nowMs ?: remember(
+        foregroundResumeTick,
         activeHero?.id,
         summary?.checked,
         summary?.gearObserved,
@@ -641,7 +643,7 @@ fun CampfireScreen(
         when {
             attuneChainDefinition != null -> listOf(attuneChainDefinition)
             uiState.attunePackage != null -> uiState.attunePackage.allChains
-            else -> listOfNotNull(AttuneForeverCatalog.verifiedChain)
+            else -> emptyList()
         }
     }
     val attuneEvaluation = remember(

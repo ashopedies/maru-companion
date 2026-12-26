@@ -118,6 +118,7 @@ import com.example.ui.MaruUiState
 import com.example.ui.MaruViewModel
 import com.example.ui.components.LocalMaruMascot
 import com.example.ui.components.MaruMascotContext
+import com.example.ui.components.rememberForegroundResumeTick
 import com.example.ui.components.MaruMascotResolver
 import com.example.ui.components.MaruMascotScene
 import com.example.ui.components.QuickPriceCheckSheet
@@ -236,6 +237,7 @@ internal fun MaruCompanionShell(viewModel: MaruViewModel) {
     val context = LocalContext.current
     val coroutineScope = androidx.compose.runtime.rememberCoroutineScope()
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val foregroundResumeTick = rememberForegroundResumeTick()
     val snackbarHostState = remember { SnackbarHostState() }
     var returnTab by rememberSaveable { mutableStateOf(MaruTab.CAMPFIRE) }
     var addAltRequestNonce by rememberSaveable { mutableIntStateOf(0) }
@@ -525,6 +527,7 @@ internal fun MaruCompanionShell(viewModel: MaruViewModel) {
                                         MaruTab.CAMPFIRE -> {
                                             val campfireNowMs = remember(
                                                 viewModel,
+                                                foregroundResumeTick,
                                                 uiState.activeCharacter?.id,
                                                 uiState.sessionSummary?.checked,
                                                 uiState.sessionSummary?.gearObserved,
@@ -654,6 +657,7 @@ internal fun MaruCompanionShell(viewModel: MaruViewModel) {
                                         MaruTab.GUILD -> {
                                             val guildNowMs = remember(
                                                 viewModel,
+                                                foregroundResumeTick,
                                                 uiState.activeCharacter?.id,
                                                 uiState.followedGuilds,
                                                 uiState.cachedGuildMemberProfiles,

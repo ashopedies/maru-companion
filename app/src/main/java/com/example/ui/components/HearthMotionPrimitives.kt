@@ -24,6 +24,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -107,6 +108,40 @@ fun rememberReducedMotion(override: Boolean? = null): Boolean {
 internal fun isAnimatorDurationScaleDisabled(context: Context): Boolean = runCatching {
     Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
 }.getOrDefault(false)
+
+/**
+ * Increments a foreground generation counter when the app returns to the foreground after being
+ * paused or stopped (or when first reaching STARTED/RESUMED from an earlier lifecycle state).
+ * Uses lifecycle callbacks only — no polling, background timers, or network calls.
+ */
+@Composable
+internal fun rememberForegroundResumeTick(enabled: Boolean = true): Int {
+    if (!enabled) return 0
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var resumeTick by remember(lifecycleOwner) { mutableIntStateOf(0) }
+    DisposableEffect(lifecycleOwner) {
+        var wasBackgrounded = !lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> {
+                    wasBackgrounded = true
+                }
+                Lifecycle.Event.ON_START, Lifecycle.Event.ON_RESUME -> {
+                    if (wasBackgrounded) {
+                        wasBackgrounded = false
+                        resumeTick += 1
+                    }
+                }
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
+    return resumeTick
+}
 
 /**
  * Contextual ambient mood state for Maru beside the hearth.

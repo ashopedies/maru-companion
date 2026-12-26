@@ -20,7 +20,6 @@ import com.example.data.AttuneCampfireEvaluation
 import com.example.data.AttuneCampfirePlanner
 import com.example.data.AttuneChainDefinition
 import com.example.data.AttuneDefinitionPackage
-import com.example.data.AttuneForeverCatalog
 import com.example.data.AttuneLuaParser
 import com.example.data.AttunePackageDiff
 import com.example.data.AttuneSnapshot
@@ -802,10 +801,6 @@ class AttuneCampfireTest {
 
     @Test
     fun campfireScreen_defaultCatalogWithoutAddonDefinitions_showsHonestAwaitingDefinitionsCard() {
-        assertNull(
-            "Default AttuneForeverCatalog.verifiedChain must stay null until Forever addon definitions are verified",
-            AttuneForeverCatalog.verifiedChain
-        )
         val surveySec = 1_797_700_000L
         val nowMs = (surveySec + 1_800L) * 1000L // 30m ago
         val parsed = AttuneLuaParser.parse(syntheticAttuneLua(talanSurveyEpochSec = surveySec))
@@ -3152,6 +3147,68 @@ class AttuneCampfireTest {
         val diff = AttunePackageDiff.compute(legacyPkg, pkg)
         assertTrue("Expected re-import of same ZIP to detect newly separated recommended range metadata", diff.hasDefinitionChanges)
         assertTrue(diff.updatedChainCount >= 10)
+    }
+
+    @Test
+    fun isSurveyStale_treatsFutureSkewBeyondFiveMinutesAsStale_andPreservesSevenDayWindow() {
+        val baseEpochSec = 1_797_700_000L
+        val baseNowMs = baseEpochSec * 1000L
+        val record = AttuneToonRecord(
+            tableKey = "Talan",
+            name = "Talan",
+            surveyEpochSec = baseEpochSec,
+            addonVersion = "16001-52"
+        )
+        val snapshot = AttuneSnapshot(
+            syncedAtMs = baseNowMs,
+            addonVersion = "16001-52",
+            toons = listOf(record)
+        )
+
+        // Missing or zero survey timestamp stays stale
+        val missingSurvey = record.copy(surveyEpochSec = 0L)
+        assertTrue(AttuneCampfirePlanner.isSurveyStale(missingSurvey, baseNowMs))
+        assertEquals("Survey time unknown", AttuneCampfirePlanner.formatSurveyAge(missingSurvey, baseNowMs))
+
+        // Exactly 5 minutes ahead of device clock is still tolerated (matches formatSurveyAge)
+        val fiveMinutesAheadNowMs = baseNowMs - AttuneCampfirePlanner.MAX_FUTURE_SURVEY_SKEW_MS
+        assertFalse(AttuneCampfirePlanner.isSurveyStale(record, fiveMinutesAheadNowMs))
+        assertTrue(
+            "Expected normal survey age at exact 5m skew boundary",
+            AttuneCampfirePlanner.formatSurveyAge(record, fiveMinutesAheadNowMs).startsWith("Surveyed ")
+        )
+
+        // More than 5 minutes ahead of device clock is treated as unreliable/stale
+        val sixMinutesAheadNowMs = baseNowMs - (AttuneCampfirePlanner.MAX_FUTURE_SURVEY_SKEW_MS + 60_000L)
+        assertTrue(AttuneCampfirePlanner.isSurveyStale(record, sixMinutesAheadNowMs))
+        assertEquals(
+            "Survey timestamp ahead of device clock",
+            AttuneCampfirePlanner.formatSurveyAge(record, sixMinutesAheadNowMs)
+        )
+        val futureSkewEval = AttuneCampfirePlanner.evaluate(
+            snapshot = snapshot,
+            character = talanHero(),
+            chainDefinition = null,
+            nowMs = sixMinutesAheadNowMs
+        ) as AttuneCampfireEvaluation.AwaitingVerifiedDefinitions
+        assertTrue(futureSkewEval.isStale)
+        assertEquals("Survey timestamp ahead of device clock", futureSkewEval.surveyAgeLabel)
+
+        // 7-day freshness window stays intact as an injected clock advances past the boundary
+        val exactSevenDaysNowMs = baseNowMs + AttuneCampfirePlanner.DEFAULT_STALE_SURVEY_THRESHOLD_MS
+        assertFalse(AttuneCampfirePlanner.isSurveyStale(record, exactSevenDaysNowMs))
+        val justPastSevenDaysNowMs = exactSevenDaysNowMs + 1_000L
+        assertTrue(AttuneCampfirePlanner.isSurveyStale(record, justPastSevenDaysNowMs))
+        assertEquals("Surveyed 7d ago", AttuneCampfirePlanner.formatSurveyAge(record, justPastSevenDaysNowMs))
+
+        val staleEval = AttuneCampfirePlanner.evaluate(
+            snapshot = snapshot,
+            character = talanHero(),
+            chainDefinition = null,
+            nowMs = justPastSevenDaysNowMs
+        ) as AttuneCampfireEvaluation.AwaitingVerifiedDefinitions
+        assertTrue(staleEval.isStale)
+        assertEquals("Surveyed 7d ago", staleEval.surveyAgeLabel)
     }
 }
 

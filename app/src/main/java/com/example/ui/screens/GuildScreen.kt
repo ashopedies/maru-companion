@@ -111,6 +111,7 @@ import com.example.ui.components.HearthInkStampBadge
 import com.example.ui.components.MaruMascotResolver
 import com.example.ui.components.MaruSyncActionButton
 import com.example.ui.components.MaruSyncButtonSize
+import com.example.ui.components.rememberForegroundResumeTick
 import com.example.ui.components.rememberReducedMotion
 import com.example.ui.theme.maruTabularFontFamily
 import com.example.ui.theme.maruColors
@@ -146,7 +147,9 @@ fun GuildScreen(
     val isOffline = isOfflineOverride ?: rememberIsDeviceOffline(context)
     val reducedMotion = rememberReducedMotion()
     val activeHero = uiState.activeCharacter
+    val foregroundResumeTick = rememberForegroundResumeTick(enabled = nowMs == null)
     val currentNowMs = nowMs ?: remember(
+        foregroundResumeTick,
         activeHero?.id,
         uiState.followedGuilds,
         uiState.cachedGuildMemberProfiles,

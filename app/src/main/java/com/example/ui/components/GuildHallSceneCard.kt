@@ -389,14 +389,28 @@ fun GuildHallSceneCard(
     var isLifecycleActive by remember(lifecycleOwner) {
         mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))
     }
+    var foregroundClockTick by remember(lifecycleOwner) {
+        mutableIntStateOf(0)
+    }
     var systemReducedMotion by remember(context) {
         mutableStateOf(isAnimatorDurationScaleDisabled(context))
     }
     DisposableEffect(lifecycleOwner, context) {
+        var wasBackgrounded = !lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
         val observer = LifecycleEventObserver { _, event ->
             isLifecycleActive = lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
-            if (event == Lifecycle.Event.ON_RESUME || event == Lifecycle.Event.ON_START) {
-                systemReducedMotion = isAnimatorDurationScaleDisabled(context)
+            when (event) {
+                Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> {
+                    wasBackgrounded = true
+                }
+                Lifecycle.Event.ON_START, Lifecycle.Event.ON_RESUME -> {
+                    if (wasBackgrounded) {
+                        wasBackgrounded = false
+                        foregroundClockTick += 1
+                    }
+                    systemReducedMotion = isAnimatorDurationScaleDisabled(context)
+                }
+                else -> Unit
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -423,8 +437,11 @@ fun GuildHallSceneCard(
     var celebratedInVisitKey by rememberSaveable { mutableStateOf<String?>(null) }
     val pendingSeenKey = sceneState.levelUpSeenKey
     val event = sceneState.latestConfirmedLevelUp
+    val fallbackNowMs = remember(nowMs == null, pendingSeenKey, event?.observedAtEpochMs, foregroundClockTick) {
+        if (nowMs == null) System.currentTimeMillis() else 0L
+    }
     val isEventFresh = if (event != null && event.observedAtEpochMs > 0L) {
-        val currentMs = nowMs ?: System.currentTimeMillis()
+        val currentMs = nowMs ?: fallbackNowMs
         (currentMs - event.observedAtEpochMs) in 0L..GuildHallSceneResolver.LEVEL_UP_CELEBRATION_WINDOW_MS
     } else {
         sceneState.isFreshLevelUpForCelebration
