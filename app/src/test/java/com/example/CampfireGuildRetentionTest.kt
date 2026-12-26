@@ -380,6 +380,7 @@ class CampfireGuildRetentionTest {
 
         // 1. Before backgrounding (23h old): Campfire surfaces the fresh guild level-up & 24h age
         composeRule.onNodeWithTag("campfire_guild_moment").assertIsDisplayed()
+        composeRule.onNodeWithTag("campfire_list").performScrollToKey("campfire_guild_entry")
         composeRule.onNodeWithTag("campfire_guild_entry_row").assertIsDisplayed()
         composeRule.onNodeWithTag("campfire_guild_entry_age", useUnmergedTree = true)
             .assertTextEquals("23h ago")
@@ -419,9 +420,13 @@ class CampfireGuildRetentionTest {
         }
         composeRule.onNodeWithTag("guild_hall_scene_card").assert(diagnosticsMatcher)
 
-        composeRule.onNodeWithTag("guild_screen_list").performScrollToKey("guild_observation_status")
-        composeRule.onNodeWithTag("guild_milestone_detail_0", useUnmergedTree = true)
-            .assertTextContains("Observed 1d ago", substring = true)
+        composeRule.onNodeWithTag("guild_screen_list").performScrollToKey("guild_header")
+        composeRule.onNodeWithTag("guild_last_checked")
+            .assertTextContains("Last checked 1d ago", substring = true)
+        composeRule.onNodeWithTag("guild_screen_list").performScrollToKey("guild_latest_level_up")
+        composeRule.onNodeWithTag("guild_latest_level_up")
+            .assertIsDisplayed()
+            .assertTextContains("Wita · 51 → 52", substring = true)
 
         // Verify the historical event was never marked seen as a celebrated 24h event
         val sceneState26h = GuildHallSceneResolver.resolve(
@@ -500,8 +505,12 @@ class CampfireGuildRetentionTest {
         }
         composeRule.onNodeWithTag("guild_hall_scene_card").assert(diagnosticsMatcher)
 
-        composeRule.onNodeWithTag("guild_screen_list").performScrollToKey("guild_observation_status")
-        composeRule.onNodeWithTag("guild_milestone_detail_0", useUnmergedTree = true)
-            .assertTextContains("Observed 1d ago", substring = true)
+        composeRule.onNodeWithTag("guild_screen_list").performScrollToKey("guild_header")
+        composeRule.onNodeWithTag("guild_last_checked")
+            .assertTextContains("Last checked 1d ago", substring = true)
+        composeRule.onNodeWithTag("guild_screen_list").performScrollToKey("guild_latest_level_up")
+        composeRule.onNodeWithTag("guild_latest_level_up")
+            .assertIsDisplayed()
+            .assertTextContains("Wita · 51 → 52", substring = true)
     }
 }
