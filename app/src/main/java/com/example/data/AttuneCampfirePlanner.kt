@@ -114,7 +114,9 @@ data class EvaluatedAttuneStep(
     val missingPrereqTitles: List<String> = emptyList(),
     val prerequisiteMode: AttunePrerequisiteMode = step.prerequisiteMode,
     val isAlternativePath: Boolean = false,
-    val pathQualifier: String? = null
+    val pathQualifier: String? = null,
+    val isReputationGoal: Boolean = false,
+    val isRecommended: Boolean = false
 )
 
 sealed interface AttuneCampfireEvaluation {
@@ -158,7 +160,11 @@ sealed interface AttuneCampfireEvaluation {
         val characterLevel: Int = 0,
         val hasAlternativePaths: Boolean = false,
         val alternativePathCount: Int = 0,
-        val readyAlternativeCount: Int = 0
+        val readyAlternativeCount: Int = 0,
+        val readyRepGoalCount: Int = 0,
+        val hasVerifiedLowerCostHigherRep: Boolean = false,
+        val recommendationHeadline: String? = null,
+        val recommendationNote: String? = null
     ) : AttuneCampfireEvaluation {
         override val shouldShowCampfireCard: Boolean = true
 
@@ -825,13 +831,14 @@ object AttuneCampfirePlanner {
             return AttuneCampfireEvaluation.Completed(chainDefinition.chainName)
         }
 
-        // Confirm next candidates against verified eligibility and prerequisites; unfamiliar keys are ignored.
-        val readySteps = evaluatedSteps.filter { it.state == AttuneStepState.READY_NEXT }
-        val readyStep = selectPreferredReadyStep(
-            readySteps = readySteps,
+        val finalized = finalizeAlternativeRecommendations(
+            evaluatedSteps = evaluatedSteps,
+            actionableSteps = actionableSteps,
+            terminalSteps = terminalSteps,
             preferredKeys = record.nextSteps,
             hasAlternativePaths = hasAlternativePaths
         )
+        val readyStep = finalized.selectedStep
         if (readyStep == null) {
             val levelLockedStep = evaluatedSteps.firstOrNull { it.state == AttuneStepState.LOCKED_LEVEL }
             if (levelLockedStep != null) {
@@ -847,18 +854,12 @@ object AttuneCampfirePlanner {
             )
         }
 
-        val readyAlternativeCount = if (hasAlternativePaths) {
-            readySteps.count { it.isAlternativePath }
-        } else {
-            0
-        }
-
         return AttuneCampfireEvaluation.VerifiedStepAvailable(
             chain = chainDefinition,
             nextStep = readyStep.step,
-            steps = evaluatedSteps,
+            steps = finalized.steps,
             completedCount = completedCount,
-            totalCount = evaluatedSteps.size,
+            totalCount = finalized.steps.size,
             surveyAgeLabel = surveyAgeLabel,
             surveyEpochMs = surveyMs,
             isStale = stale,
@@ -867,7 +868,11 @@ object AttuneCampfirePlanner {
             characterLevel = effectiveLevel,
             hasAlternativePaths = hasAlternativePaths,
             alternativePathCount = alternativePathCount,
-            readyAlternativeCount = readyAlternativeCount
+            readyAlternativeCount = finalized.readyAlternativeCount,
+            readyRepGoalCount = finalized.readyRepGoalCount,
+            hasVerifiedLowerCostHigherRep = finalized.hasVerifiedLowerCostHigherRep,
+            recommendationHeadline = finalized.recommendationHeadline,
+            recommendationNote = finalized.recommendationNote
         )
     }
 
@@ -987,12 +992,14 @@ object AttuneCampfirePlanner {
             }
         }
 
-        val readySteps = evaluatedSteps.filter { it.state == AttuneStepState.READY_NEXT }
-        val readyStep = selectPreferredReadyStep(
-            readySteps = readySteps,
+        val finalized = finalizeAlternativeRecommendations(
+            evaluatedSteps = evaluatedSteps,
+            actionableSteps = actionableSteps,
+            terminalSteps = terminalSteps,
             preferredKeys = emptySet(),
             hasAlternativePaths = hasAlternativePaths
         )
+        val readyStep = finalized.selectedStep
         if (readyStep == null) {
             val levelLockedStep = evaluatedSteps.firstOrNull { it.state == AttuneStepState.LOCKED_LEVEL }
             if (levelLockedStep != null) {
@@ -1013,18 +1020,12 @@ object AttuneCampfirePlanner {
             return AttuneCampfireEvaluation.Completed(chainDefinition.chainName)
         }
 
-        val readyAlternativeCount = if (hasAlternativePaths) {
-            readySteps.count { it.isAlternativePath }
-        } else {
-            0
-        }
-
         return AttuneCampfireEvaluation.VerifiedStepAvailable(
             chain = chainDefinition,
             nextStep = readyStep.step,
-            steps = evaluatedSteps,
+            steps = finalized.steps,
             completedCount = completedCount,
-            totalCount = evaluatedSteps.size,
+            totalCount = finalized.steps.size,
             surveyAgeLabel = "No Attune.lua progress synced yet",
             surveyEpochMs = null,
             isStale = false,
@@ -1033,7 +1034,11 @@ object AttuneCampfirePlanner {
             characterLevel = effectiveLevel,
             hasAlternativePaths = hasAlternativePaths,
             alternativePathCount = alternativePathCount,
-            readyAlternativeCount = readyAlternativeCount
+            readyAlternativeCount = finalized.readyAlternativeCount,
+            readyRepGoalCount = finalized.readyRepGoalCount,
+            hasVerifiedLowerCostHigherRep = finalized.hasVerifiedLowerCostHigherRep,
+            recommendationHeadline = finalized.recommendationHeadline,
+            recommendationNote = finalized.recommendationNote
         )
     }
 
@@ -1166,21 +1171,337 @@ object AttuneCampfirePlanner {
         return qualifiers
     }
 
+    private val STANDING_RANK_BY_WORD = mapOf(
+        "hated" to 1,
+        "hostile" to 2,
+        "unfriendly" to 3,
+        "neutral" to 4,
+        "friendly" to 5,
+        "honored" to 6,
+        "honoured" to 6,
+        "revered" to 7,
+        "exalted" to 8
+    )
+
+    private val EXPLICIT_NO_COST_REGEX = Regex(
+        """\b(?:no\s+(?:material\s+|gold\s+|item\s+)?cost|no\s+materials?(?:\s+or\s+gold)?\s+(?:needed|required)|no\s+charge|at\s+no\s+cost|free\s+of\s+charge|for\s+free|free\s+at\b|0\s*(?:g|gold))\b|^\s*free[.!]?\s*$""",
+        RegexOption.IGNORE_CASE
+    )
+
+    private val GOLD_COST_REGEX = Regex("""\b(\d+)\s*(?:g|gold)\b""", RegexOption.IGNORE_CASE)
+
+    private val MATERIAL_QTY_REGEX = Regex(
+        """\b(\d{1,3})\s*x?\s+(?!gold\b|silver\b|copper\b|g\b|s\b|c\b|level\b|lv\b|min\b|minute|hour|day|week|player|man|slot|rep\b|reputation\b|point|yard|sec\b|second)([A-Z][A-Za-z'-]+(?:\s+[A-Za-z'-]+){0,3})"""
+    )
+
+    private val MATERIAL_PREFIX_EXCLUSIONS = Regex(
+        """(?:level|lv|quest|stage|step|rank|tier|#)\s*$""",
+        RegexOption.IGNORE_CASE
+    )
+
+    private val REP_WITH_FACTION_REGEX = Regex(
+        """\bwith\s+([A-Za-z0-9' -]+)""",
+        RegexOption.IGNORE_CASE
+    )
+
+    private data class VerifiedCostEvidence(
+        val explicitlyNoCost: Boolean,
+        val goldCost: Int?,
+        val itemCountSum: Int?
+    )
+
+    private data class RepTierInfo(
+        val step: AttuneStepDefinition,
+        val repStep: AttuneStepDefinition,
+        val factionKey: String,
+        val factionDisplayName: String?,
+        val standingLabel: String,
+        val standingRank: Int,
+        val cost: VerifiedCostEvidence
+    )
+
+    private data class FinalizedRecommendations(
+        val steps: List<EvaluatedAttuneStep>,
+        val selectedStep: EvaluatedAttuneStep?,
+        val readyAlternativeCount: Int,
+        val readyRepGoalCount: Int,
+        val hasVerifiedLowerCostHigherRep: Boolean,
+        val recommendationHeadline: String?,
+        val recommendationNote: String?
+    )
+
+    private fun extractStandingRank(step: AttuneStepDefinition): Int? {
+        val label = extractStandingQualifier(step) ?: return null
+        return STANDING_RANK_BY_WORD[label.lowercase(Locale.ROOT)]
+    }
+
+    private fun extractRepFactionDisplayName(step: AttuneStepDefinition): String? {
+        val fromSummary = REP_WITH_FACTION_REGEX.find(step.actionSummary)?.groupValues?.getOrNull(1)
+        val fromTitle = REP_WITH_FACTION_REGEX.find(step.questTitle)?.groupValues?.getOrNull(1)
+        val candidate = (fromSummary ?: fromTitle)
+            ?.trim()
+            ?.removePrefix("the ")
+            ?.removePrefix("The ")
+            ?.trim()
+            ?.trimEnd('.', ',', ';', ':', ')')
+            ?.takeIf { it.isNotBlank() }
+        if (candidate != null) return candidate
+        return step.zoneName?.trim()?.takeIf { it.isNotBlank() && it.toIntOrNull() == null }
+    }
+
+    private fun extractRepFactionKey(step: AttuneStepDefinition): String? {
+        val id = step.refId?.takeIf { it > 0 }
+        if (id != null) return "id:$id"
+        return extractRepFactionDisplayName(step)?.let { "name:${it.lowercase(Locale.ROOT)}" }
+    }
+
+    private fun extractVerifiedCostEvidence(step: AttuneStepDefinition): VerifiedCostEvidence {
+        val text = listOfNotNull(step.directions, step.actionSummary)
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .joinToString(". ")
+        if (text.isEmpty()) return VerifiedCostEvidence(explicitlyNoCost = false, goldCost = null, itemCountSum = null)
+
+        val noCost = EXPLICIT_NO_COST_REGEX.containsMatchIn(text)
+        val goldCost = if (noCost) {
+            0
+        } else {
+            GOLD_COST_REGEX.find(text)?.groupValues?.getOrNull(1)?.toIntOrNull()
+        }
+        val itemCountSum = if (noCost) {
+            0
+        } else {
+            val counts = MATERIAL_QTY_REGEX.findAll(text).mapNotNull { match ->
+                val prefix = text.substring(0, match.range.first)
+                if (MATERIAL_PREFIX_EXCLUSIONS.containsMatchIn(prefix)) return@mapNotNull null
+                match.groupValues[1].toIntOrNull()?.takeIf { it > 0 }
+            }.toList()
+            counts.takeIf { it.isNotEmpty() }?.sum()
+        }
+        return VerifiedCostEvidence(
+            explicitlyNoCost = noCost,
+            goldCost = goldCost,
+            itemCountSum = itemCountSum
+        )
+    }
+
+    private fun isStrictlyCheaperThan(candidate: VerifiedCostEvidence, baseline: VerifiedCostEvidence): Boolean = when {
+        candidate.explicitlyNoCost && !baseline.explicitlyNoCost -> true
+        candidate.goldCost != null && baseline.goldCost != null && candidate.goldCost < baseline.goldCost -> true
+        candidate.itemCountSum != null && baseline.itemCountSum != null && candidate.itemCountSum < baseline.itemCountSum -> true
+        else -> false
+    }
+
+    private fun detectRepTieredAlternatives(
+        terminalSteps: List<AttuneStepDefinition>,
+        actionableSteps: List<AttuneStepDefinition>
+    ): Pair<Map<String, RepTierInfo>, Boolean> {
+        val stepByKey = actionableSteps.associateBy { it.stepKey }
+        val anyGates = (terminalSteps + actionableSteps).filter {
+            it.prerequisiteMode == AttunePrerequisiteMode.ANY && it.prerequisiteStepKeys.size > 1
+        }
+        for (gate in anyGates) {
+            val branchSteps = gate.prerequisiteStepKeys.distinct().mapNotNull { stepByKey[it] }
+            if (branchSteps.size < 2 || branchSteps.any { it.stepKind == AttuneStepKind.REP }) continue
+
+            val tiers = branchSteps.mapNotNull { branchStep ->
+                val repPrereqs = branchStep.prerequisiteStepKeys
+                    .mapNotNull { stepByKey[it] }
+                    .filter { it.stepKind == AttuneStepKind.REP }
+                val repStep = repPrereqs.singleOrNull() ?: return@mapNotNull null
+                val factionKey = extractRepFactionKey(repStep) ?: return@mapNotNull null
+                val standingLabel = extractStandingQualifier(repStep) ?: return@mapNotNull null
+                val standingRank = STANDING_RANK_BY_WORD[standingLabel.lowercase(Locale.ROOT)] ?: return@mapNotNull null
+                RepTierInfo(
+                    step = branchStep,
+                    repStep = repStep,
+                    factionKey = factionKey,
+                    factionDisplayName = extractRepFactionDisplayName(repStep),
+                    standingLabel = standingLabel,
+                    standingRank = standingRank,
+                    cost = extractVerifiedCostEvidence(branchStep)
+                )
+            }
+            if (tiers.size != branchSteps.size) continue
+            if (tiers.map { it.factionKey }.distinct().size != 1) continue
+            if (tiers.map { it.standingRank }.distinct().size != tiers.size) continue
+
+            val sortedByRank = tiers.sortedBy { it.standingRank }
+            var hasVerifiedLowerCostHigherTier = false
+            var hasContradictoryHigherCost = false
+            for (i in sortedByRank.indices) {
+                for (j in i + 1 until sortedByRank.size) {
+                    val lower = sortedByRank[i]
+                    val higher = sortedByRank[j]
+                    if (isStrictlyCheaperThan(higher.cost, lower.cost)) {
+                        hasVerifiedLowerCostHigherTier = true
+                    }
+                    if (isStrictlyCheaperThan(lower.cost, higher.cost)) {
+                        hasContradictoryHigherCost = true
+                    }
+                }
+            }
+            val verifiedCostLadder = hasVerifiedLowerCostHigherTier && !hasContradictoryHigherCost
+            return tiers.associateBy { it.step.stepKey } to verifiedCostLadder
+        }
+        return emptyMap<String, RepTierInfo>() to false
+    }
+
+    private fun finalizeAlternativeRecommendations(
+        evaluatedSteps: List<EvaluatedAttuneStep>,
+        actionableSteps: List<AttuneStepDefinition>,
+        terminalSteps: List<AttuneStepDefinition>,
+        preferredKeys: Set<String>,
+        hasAlternativePaths: Boolean
+    ): FinalizedRecommendations {
+        val (repTiersByKey, hasVerifiedCostLadder) = if (hasAlternativePaths) {
+            detectRepTieredAlternatives(terminalSteps, actionableSteps)
+        } else {
+            emptyMap<String, RepTierInfo>() to false
+        }
+
+        val readySteps = evaluatedSteps.filter { it.state == AttuneStepState.READY_NEXT }
+        val selectedStep = selectPreferredReadyStep(
+            readySteps = readySteps,
+            preferredKeys = preferredKeys,
+            hasAlternativePaths = hasAlternativePaths,
+            repTiersByKey = repTiersByKey,
+            hasVerifiedRepCostLadder = hasVerifiedCostLadder
+        )
+
+        val readyAlternativeCount = if (hasAlternativePaths) {
+            readySteps.count { it.isAlternativePath && it.step.stepKind != AttuneStepKind.REP }
+        } else {
+            0
+        }
+        val readyRepGoalCount = if (hasAlternativePaths) {
+            readySteps.count { it.isAlternativePath && it.step.stepKind == AttuneStepKind.REP }
+        } else {
+            0
+        }
+
+        val readyNonRepKeys = readySteps
+            .filter { it.step.stepKind != AttuneStepKind.REP }
+            .mapTo(mutableSetOf()) { it.step.stepKey }
+
+        var headline: String? = null
+        var note: String? = null
+        if (hasAlternativePaths && selectedStep != null) {
+            if (readyNonRepKeys.isEmpty() && readyRepGoalCount > 0) {
+                val factionName = repTiersByKey.values.firstNotNullOfOrNull { it.factionDisplayName }
+                    ?: readySteps
+                        .filter { it.step.stepKind == AttuneStepKind.REP }
+                        .firstNotNullOfOrNull { extractRepFactionDisplayName(it.step) }
+                headline = if (!factionName.isNullOrBlank()) {
+                    "Check your $factionName reputation"
+                } else {
+                    "Check your reputation standing"
+                }
+                if (hasVerifiedCostLadder) {
+                    note = "Higher reputation can reduce attunement costs."
+                }
+            } else if (hasVerifiedCostLadder) {
+                val chosenTier = repTiersByKey[selectedStep.step.stepKey]
+                if (chosenTier != null) {
+                    val costSuffix = if (chosenTier.cost.explicitlyNoCost) " · No cost" else ""
+                    headline = "${chosenTier.standingLabel} attunement available$costSuffix"
+                    val hasCheaperHigherGoal = repTiersByKey.values.any { other ->
+                        other.standingRank > chosenTier.standingRank &&
+                            other.step.stepKey !in readyNonRepKeys &&
+                            isStrictlyCheaperThan(other.cost, chosenTier.cost)
+                    }
+                    if (hasCheaperHigherGoal) {
+                        note = "Higher reputation can reduce attunement costs."
+                    }
+                }
+            }
+        }
+
+        val annotatedSteps = evaluatedSteps.map { eval ->
+            val isRepGoal = hasAlternativePaths &&
+                eval.state == AttuneStepState.READY_NEXT &&
+                eval.step.stepKind == AttuneStepKind.REP
+            val isRecommended = hasAlternativePaths &&
+                selectedStep != null &&
+                eval.state == AttuneStepState.READY_NEXT &&
+                eval.step.stepKey == selectedStep.step.stepKey &&
+                eval.step.stepKind != AttuneStepKind.REP
+            eval.copy(
+                isReputationGoal = isRepGoal,
+                isRecommended = isRecommended
+            )
+        }
+
+        val annotatedSelected = selectedStep?.let { sel ->
+            annotatedSteps.firstOrNull { it.step.stepKey == sel.step.stepKey } ?: sel
+        }
+
+        return FinalizedRecommendations(
+            steps = annotatedSteps,
+            selectedStep = annotatedSelected,
+            readyAlternativeCount = readyAlternativeCount,
+            readyRepGoalCount = readyRepGoalCount,
+            hasVerifiedLowerCostHigherRep = hasVerifiedCostLadder,
+            recommendationHeadline = headline,
+            recommendationNote = note
+        )
+    }
+
     private fun selectPreferredReadyStep(
         readySteps: List<EvaluatedAttuneStep>,
         preferredKeys: Set<String>,
-        hasAlternativePaths: Boolean
+        hasAlternativePaths: Boolean,
+        repTiersByKey: Map<String, RepTierInfo>,
+        hasVerifiedRepCostLadder: Boolean
     ): EvaluatedAttuneStep? {
         if (readySteps.isEmpty()) return null
+        val readyNonRep = readySteps.filter { it.step.stepKind != AttuneStepKind.REP }
+
+        // For verified same-faction cumulative reputation ladders (e.g. Naxxramas Honored/Revered/Exalted
+        // with verified decreasing costs), prefer the most favorable satisfied quest tier.
+        // Multiple SavedVariables `next` keys only list available steps and never prove branch choice.
+        if (hasVerifiedRepCostLadder && readyNonRep.isNotEmpty()) {
+            val tieredReady = readyNonRep.mapNotNull { eval ->
+                repTiersByKey[eval.step.stepKey]?.let { eval to it }
+            }
+            if (tieredReady.isNotEmpty()) {
+                return tieredReady.maxWithOrNull(
+                    compareBy<Pair<EvaluatedAttuneStep, RepTierInfo>>(
+                        { it.second.cost.explicitlyNoCost },
+                        { -(it.second.cost.goldCost ?: Int.MAX_VALUE) },
+                        { it.second.standingRank }
+                    )
+                )?.first
+            }
+        }
+
+        // When reputation is unknown on a rep-based branching chain (only REP goals are ready),
+        // point to the lowest achievable standing first rather than jumping straight to Exalted.
+        if (hasAlternativePaths && readyNonRep.isEmpty() && repTiersByKey.isNotEmpty()) {
+            val repGoals = readySteps.mapNotNull { eval ->
+                if (eval.step.stepKind != AttuneStepKind.REP) return@mapNotNull null
+                val rank = extractStandingRank(eval.step) ?: return@mapNotNull null
+                eval to rank
+            }
+            if (repGoals.isNotEmpty()) {
+                return repGoals.minByOrNull { it.second }?.first
+            }
+        }
+
         val preferred = readySteps.filter { it.step.stepKey in preferredKeys }
         if (preferred.isNotEmpty()) {
             if (hasAlternativePaths) {
-                preferred.firstOrNull { it.step.stepKind != AttuneStepKind.REP }?.let { return it }
+                val preferredNonRep = preferred.filter { it.step.stepKind != AttuneStepKind.REP }
+                if (preferredNonRep.size == 1) return preferredNonRep.single()
+                if (preferredNonRep.isEmpty() && readyNonRep.isNotEmpty()) return readyNonRep.first()
+                if (preferred.size == 1 && readyNonRep.isEmpty()) return preferred.single()
+                // Multiple ambiguous `next` keys must not be treated as a chosen branch.
+            } else {
+                return preferred.first()
             }
-            return preferred.first()
         }
-        if (hasAlternativePaths) {
-            readySteps.firstOrNull { it.step.stepKind != AttuneStepKind.REP }?.let { return it }
+        if (hasAlternativePaths && readyNonRep.isNotEmpty()) {
+            return readyNonRep.first()
         }
         return readySteps.first()
     }

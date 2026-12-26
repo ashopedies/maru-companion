@@ -241,7 +241,7 @@ class AttuneAlternativePrereqsTest {
         assertTrue("Expected UnderLeveled for Lv 59, got $lv59Eval", lv59Eval is AttuneCampfireEvaluation.UnderLeveled)
         assertEquals(60, (lv59Eval as AttuneCampfireEvaluation.UnderLeveled).requiredLevel)
 
-        // Unknown / unsynced rep at Lv 60: rep choices are ready, never assumed complete
+        // Unknown / unsynced rep at Lv 60: 0 quest alternatives unlocked, 3 rep goals achievable
         val unsynced = AttuneCampfirePlanner.evaluateAll(
             snapshot = null,
             character = hero(level = 60),
@@ -250,9 +250,15 @@ class AttuneAlternativePrereqsTest {
         ) as AttuneCampfireEvaluation.VerifiedStepAvailable
         assertTrue(unsynced.hasAlternativePaths)
         assertEquals(3, unsynced.alternativePathCount)
-        assertEquals(3, unsynced.readyAlternativeCount)
+        assertEquals(0, unsynced.readyAlternativeCount)
+        assertEquals(3, unsynced.readyRepGoalCount)
+        assertTrue(unsynced.hasVerifiedLowerCostHigherRep)
+        assertEquals("60-10", unsynced.nextStep.stepKey)
+        assertEquals("Check your Argent Dawn reputation", unsynced.recommendationHeadline)
+        assertEquals("Higher reputation can reduce attunement costs.", unsynced.recommendationNote)
         assertEquals(AttuneStepState.DONE, unsynced.steps.first { it.step.stepKey == "60-5" }.state)
         assertEquals(AttuneStepState.READY_NEXT, unsynced.steps.first { it.step.stepKey == "60-10" }.state)
+        assertTrue(unsynced.steps.first { it.step.stepKey == "60-10" }.isReputationGoal)
         assertEquals(AttuneStepState.LOCKED_PREREQ, unsynced.steps.first { it.step.stepKey == "60-40" }.state)
 
         // Step 5 alone, 5+10, 5+10+20, and 5+10+20+30 must NEVER finish the chain
@@ -278,19 +284,55 @@ class AttuneAlternativePrereqsTest {
             assertEquals(3, available.alternativePathCount)
         }
 
-        // With Honored (5+10), planner prefers the unlocked quest (60-40) over higher-rep upgrades
+        // With unknown rep (only level 60 step done), 0 quests are unlocked and 3 rep goals remain
+        val unknownSynced = AttuneCampfirePlanner.evaluate(
+            snapshot = snapshotWith(doneSteps = setOf("60-5")),
+            character = hero(level = 60),
+            chainDefinition = naxx,
+            nowMs = nowMs
+        ) as AttuneCampfireEvaluation.VerifiedStepAvailable
+        assertEquals(0, unknownSynced.readyAlternativeCount)
+        assertEquals(3, unknownSynced.readyRepGoalCount)
+        assertEquals("60-10", unknownSynced.nextStep.stepKey)
+        assertEquals("Check your Argent Dawn reputation", unknownSynced.recommendationHeadline)
+        assertEquals("Higher reputation can reduce attunement costs.", unknownSynced.recommendationNote)
+
+        // With Honored (5+10), only 1 quest (60-40) is unlocked; 2 higher rep goals remain separate
         val honoredEval = AttuneCampfirePlanner.evaluate(
             snapshot = snapshotWith(doneSteps = setOf("60-5", "60-10")),
             character = hero(level = 60),
             chainDefinition = naxx,
             nowMs = nowMs
         ) as AttuneCampfireEvaluation.VerifiedStepAvailable
+        assertEquals(1, honoredEval.readyAlternativeCount)
+        assertEquals(2, honoredEval.readyRepGoalCount)
         assertEquals("60-40", honoredEval.nextStep.stepKey)
+        assertEquals("Honored attunement available", honoredEval.recommendationHeadline)
+        assertEquals("Higher reputation can reduce attunement costs.", honoredEval.recommendationNote)
+        assertTrue(honoredEval.steps.first { it.step.stepKey == "60-40" }.isRecommended)
+        assertTrue(honoredEval.steps.first { it.step.stepKey == "60-20" }.isReputationGoal)
+        assertTrue(honoredEval.steps.first { it.step.stepKey == "60-30" }.isReputationGoal)
         assertEquals("Honored", honoredEval.steps.first { it.step.stepKey == "60-40" }.pathQualifier)
         assertEquals("Revered", honoredEval.steps.first { it.step.stepKey == "60-50" }.pathQualifier)
         assertEquals("Exalted", honoredEval.steps.first { it.step.stepKey == "60-60" }.pathQualifier)
 
-        // With Exalted rep rows only (5+10+20+30), all 3 quest alternatives are ready
+        // With Revered (5+10+20), 2 quests are unlocked, 1 rep goal remains, and Revered (60-50) is preferred
+        val reveredEval = AttuneCampfirePlanner.evaluate(
+            snapshot = snapshotWith(doneSteps = setOf("60-5", "60-10", "60-20")),
+            character = hero(level = 60),
+            chainDefinition = naxx,
+            nowMs = nowMs
+        ) as AttuneCampfireEvaluation.VerifiedStepAvailable
+        assertEquals(2, reveredEval.readyAlternativeCount)
+        assertEquals(1, reveredEval.readyRepGoalCount)
+        assertEquals("60-50", reveredEval.nextStep.stepKey)
+        assertEquals("Revered attunement available", reveredEval.recommendationHeadline)
+        assertEquals("Higher reputation can reduce attunement costs.", reveredEval.recommendationNote)
+        assertTrue(reveredEval.steps.first { it.step.stepKey == "60-50" }.isRecommended)
+        assertFalse(reveredEval.steps.first { it.step.stepKey == "60-40" }.isRecommended)
+        assertTrue(reveredEval.steps.first { it.step.stepKey == "60-30" }.isReputationGoal)
+
+        // With Exalted rep rows only (5+10+20+30), all 3 quest alternatives are unlocked and Exalted (60-60) is preferred
         val exaltedEval = AttuneCampfirePlanner.evaluate(
             snapshot = snapshotWith(doneSteps = setOf("60-5", "60-10", "60-20", "60-30")),
             character = hero(level = 60),
@@ -298,8 +340,256 @@ class AttuneAlternativePrereqsTest {
             nowMs = nowMs
         ) as AttuneCampfireEvaluation.VerifiedStepAvailable
         assertEquals(3, exaltedEval.readyAlternativeCount)
+        assertEquals(0, exaltedEval.readyRepGoalCount)
+        assertEquals("60-60", exaltedEval.nextStep.stepKey)
+        assertEquals("Exalted attunement available · No cost", exaltedEval.recommendationHeadline)
+        assertNull(exaltedEval.recommendationNote)
+        assertTrue(exaltedEval.steps.first { it.step.stepKey == "60-60" }.isRecommended)
         assertTrue(exaltedEval.steps.filter { it.step.stepKey in setOf("60-40", "60-50", "60-60") }
-            .all { it.state == AttuneStepState.READY_NEXT && it.isAlternativePath })
+            .all { it.state == AttuneStepState.READY_NEXT && it.isAlternativePath && !it.isReputationGoal })
+    }
+
+    @Test
+    fun planner_ignoresMultipleNextKeys_andDoesNotBlindlyRankUnrelatedRepChains() {
+        val naxx = importNaxxShaped().allChains.single()
+
+        // Multiple SavedVariables `next` keys must NOT imply the player chose the expensive Honored branch
+        val exaltedMultiNext = AttuneCampfirePlanner.evaluate(
+            snapshot = snapshotWith(
+                doneSteps = setOf("60-5", "60-10", "60-20", "60-30"),
+                nextSteps = setOf("60-40", "60-50", "60-60")
+            ),
+            character = hero(level = 60),
+            chainDefinition = naxx,
+            nowMs = nowMs
+        ) as AttuneCampfireEvaluation.VerifiedStepAvailable
+        assertEquals("60-60", exaltedMultiNext.nextStep.stepKey)
+        assertEquals(3, exaltedMultiNext.readyAlternativeCount)
+
+        val reveredMultiNext = AttuneCampfirePlanner.evaluate(
+            snapshot = snapshotWith(
+                doneSteps = setOf("60-5", "60-10", "60-20"),
+                nextSteps = setOf("60-40", "60-50", "60-30")
+            ),
+            character = hero(level = 60),
+            chainDefinition = naxx,
+            nowMs = nowMs
+        ) as AttuneCampfireEvaluation.VerifiedStepAvailable
+        assertEquals("60-50", reveredMultiNext.nextStep.stepKey)
+        assertEquals(2, reveredMultiNext.readyAlternativeCount)
+        assertEquals(1, reveredMultiNext.readyRepGoalCount)
+
+        val unknownMultiNext = AttuneCampfirePlanner.evaluate(
+            snapshot = snapshotWith(
+                doneSteps = setOf("60-5"),
+                nextSteps = setOf("60-10", "60-20", "60-30")
+            ),
+            character = hero(level = 60),
+            chainDefinition = naxx,
+            nowMs = nowMs
+        ) as AttuneCampfireEvaluation.VerifiedStepAvailable
+        assertEquals("60-10", unknownMultiNext.nextStep.stepKey)
+        assertEquals(0, unknownMultiNext.readyAlternativeCount)
+        assertEquals(3, unknownMultiNext.readyRepGoalCount)
+
+        // Single SavedVariables `next` key on a verified rep-cost ladder still prefers the free Exalted tier
+        val exaltedSingleOldNext = AttuneCampfirePlanner.evaluate(
+            snapshot = snapshotWith(
+                doneSteps = setOf("60-5", "60-10", "60-20", "60-30"),
+                nextSteps = setOf("60-40")
+            ),
+            character = hero(level = 60),
+            chainDefinition = naxx,
+            nowMs = nowMs
+        ) as AttuneCampfireEvaluation.VerifiedStepAvailable
+        assertEquals("60-60", exaltedSingleOldNext.nextStep.stepKey)
+
+        // Unrelated branching chain with DIFFERENT factions must NOT blindly prioritize the higher numeric threshold
+        val differentFactionsLua = """
+            Attune_Data = {
+                attunes = { { ID = "710", NAME = "Cross Faction Trial", GROUP = "DUNGEONS", FACTION = "Both" } },
+                steps = {
+                    { ID_ATTUNE = "710", ID = "5", TYPE = "Level", STEP = "Reach level 55", ID_WOWHEAD = "55", FOLLOWS = "0" },
+                    { ID_ATTUNE = "710", ID = "10", TYPE = "Rep", STEP = "Friendly with Argent Dawn", LOCATION = "529", ID_WOWHEAD = "3000", FOLLOWS = "5", OR = true },
+                    { ID_ATTUNE = "710", ID = "20", TYPE = "Rep", STEP = "Exalted with Cenarion Circle", LOCATION = "609", ID_WOWHEAD = "42000", FOLLOWS = "5", OR = true },
+                    { ID_ATTUNE = "710", ID = "40", TYPE = "Quest", NAME = "Dawn Route", ID_WOWHEAD = "7101", FOLLOWS = "10" },
+                    { ID_ATTUNE = "710", ID = "50", TYPE = "Quest", NAME = "Circle Route", ID_WOWHEAD = "7102", FOLLOWS = "20" },
+                    { ID_ATTUNE = "710", ID = "90", TYPE = "End", STEP = "Complete", ID_WOWHEAD = "0", FOLLOWS = "40|50" },
+                },
+            }
+        """.trimIndent()
+        val diffFactionChain = importNaxxShaped(differentFactionsLua).allChains.single()
+        val diffFactionEval = AttuneCampfirePlanner.evaluate(
+            snapshot = snapshotWith(
+                doneSteps = setOf("710-5", "710-10", "710-20"),
+                nextSteps = setOf("710-40", "710-50"),
+                level = 60
+            ),
+            character = hero(level = 60),
+            chainDefinition = diffFactionChain,
+            nowMs = nowMs
+        ) as AttuneCampfireEvaluation.VerifiedStepAvailable
+        assertFalse(diffFactionEval.hasVerifiedLowerCostHigherRep)
+        assertNull(diffFactionEval.recommendationHeadline)
+        assertNull(diffFactionEval.recommendationNote)
+        assertEquals("710-40", diffFactionEval.nextStep.stepKey)
+        assertEquals(2, diffFactionEval.readyAlternativeCount)
+
+        // Same-faction chain WITHOUT verified cost savings must NOT fabricate cost claims
+        val noCostTextLocale = """
+            local Lang = AttuneLang
+            Lang["Attuned"] = "Complete"
+            Lang["Q1_9121"] = "Path Alpha"
+            Lang["Q1_9122"] = "Path Beta"
+        """.trimIndent()
+        val noCostLua = """
+            Attune_Data = {
+                attunes = { { ID = "720", NAME = "No Cost Metadata", GROUP = "RAIDS", FACTION = "Both" } },
+                steps = {
+                    { ID_ATTUNE = "720", ID = "5", TYPE = "Level", STEP = "Reach level 60", ID_WOWHEAD = "60", FOLLOWS = "0" },
+                    { ID_ATTUNE = "720", ID = "10", TYPE = "Rep", STEP = "Honored with Argent Dawn", LOCATION = "529", ID_WOWHEAD = "9000", FOLLOWS = "5", OR = true },
+                    { ID_ATTUNE = "720", ID = "20", TYPE = "Rep", STEP = "Exalted with Argent Dawn", LOCATION = "529", ID_WOWHEAD = "42000", FOLLOWS = "5", OR = true },
+                    { ID_ATTUNE = "720", ID = "40", TYPE = "Quest", ID_WOWHEAD = "9121", FOLLOWS = "10" },
+                    { ID_ATTUNE = "720", ID = "50", TYPE = "Quest", ID_WOWHEAD = "9122", FOLLOWS = "20" },
+                    { ID_ATTUNE = "720", ID = "90", TYPE = "End", STEP = "Attuned", ID_WOWHEAD = "0", FOLLOWS = "40|50" },
+                },
+            }
+        """.trimIndent()
+        val noCostPkg = (AttuneZipImporter.importFromBytes(
+            buildZipBytes(
+                linkedMapOf(
+                    "Attune/Attune.toc" to defaultToc(),
+                    "Attune/Locales/enUS.lua" to noCostTextLocale,
+                    "Attune/AttuneData.lua" to noCostLua
+                )
+            ),
+            "no-cost-meta.zip"
+        ) as AttuneZipImportResult.Success).pkg
+        val noCostEval = AttuneCampfirePlanner.evaluate(
+            snapshot = snapshotWith(doneSteps = setOf("720-5", "720-10", "720-20")),
+            character = hero(level = 60),
+            chainDefinition = noCostPkg.allChains.single(),
+            nowMs = nowMs
+        ) as AttuneCampfireEvaluation.VerifiedStepAvailable
+        assertFalse(noCostEval.hasVerifiedLowerCostHigherRep)
+        assertNull(noCostEval.recommendationNote)
+        assertEquals("720-40", noCostEval.nextStep.stepKey)
+    }
+
+    @Test
+    fun importer_handlesIndirectXmlLocaleRegistration_andPreservesMissingOrMalformedWarnings() {
+        val xmlToc = """
+            ## Interface: 16001
+            ## Title: Attune
+            ## Version: 16001-52
+            Locales\Locales.xml
+            AttuneData.lua
+        """.trimIndent()
+        val validXml = """
+            <Ui xmlns="http://www.blizzard.com/wow/ui/">
+                <Script file="enUS.lua"/>
+            </Ui>
+        """.trimIndent()
+
+        // 1. Legitimate indirect XML registration suppresses the TOC omission warning cleanly
+        val indirectOk = AttuneZipImporter.importFromBytes(
+            buildZipBytes(
+                linkedMapOf(
+                    "Attune/Attune.toc" to xmlToc,
+                    "Attune/Locales/Locales.xml" to validXml,
+                    "Attune/Locales/enUS.lua" to naxxShapedLocale(),
+                    "Attune/AttuneData.lua" to naxxShapedDataLua()
+                )
+            ),
+            "indirect-xml.zip"
+        ) as AttuneZipImportResult.Success
+        assertTrue("Expected zero warnings for valid indirect XML locale registration, got ${indirectOk.pkg.warnings}", indirectOk.pkg.warnings.isEmpty())
+        assertEquals("The Dread Citadel - Naxxramas", indirectOk.pkg.allChains.single().steps.first { it.stepKey == "60-40" }.questTitle)
+
+        // 2. Commented-out XML Script tag must NOT suppress the TOC warning
+        val commentedXml = """
+            <Ui>
+                <!-- <Script file="enUS.lua"/> -->
+            </Ui>
+        """.trimIndent()
+        val commentedRes = AttuneZipImporter.importFromBytes(
+            buildZipBytes(
+                linkedMapOf(
+                    "Attune/Attune.toc" to xmlToc,
+                    "Attune/Locales/Locales.xml" to commentedXml,
+                    "Attune/Locales/enUS.lua" to naxxShapedLocale(),
+                    "Attune/AttuneData.lua" to naxxShapedDataLua()
+                )
+            ),
+            "commented-xml.zip"
+        ) as AttuneZipImportResult.Success
+        assertTrue(commentedRes.pkg.warnings.any { it.contains("Locales/enUS.lua") && it.contains("Attune.toc") })
+
+        // 3. Path traversal in XML Script tag must be ignored
+        val traversalXml = """
+            <Ui>
+                <Script file="../Locales/enUS.lua"/>
+            </Ui>
+        """.trimIndent()
+        val traversalRes = AttuneZipImporter.importFromBytes(
+            buildZipBytes(
+                linkedMapOf(
+                    "Attune/Attune.toc" to xmlToc,
+                    "Attune/Locales/Locales.xml" to traversalXml,
+                    "Attune/Locales/enUS.lua" to naxxShapedLocale(),
+                    "Attune/AttuneData.lua" to naxxShapedDataLua()
+                )
+            ),
+            "traversal-xml.zip"
+        ) as AttuneZipImportResult.Success
+        assertTrue(traversalRes.pkg.warnings.any { it.contains("Locales/enUS.lua") && it.contains("Attune.toc") })
+
+        // 4. Genuinely missing Locales/enUS.lua still warns even when referenced by XML
+        val missingRes = AttuneZipImporter.importFromBytes(
+            buildZipBytes(
+                linkedMapOf(
+                    "Attune/Attune.toc" to xmlToc,
+                    "Attune/Locales/Locales.xml" to validXml,
+                    "Attune/AttuneData.lua" to naxxShapedDataLua()
+                )
+            ),
+            "missing-locale.zip"
+        ) as AttuneZipImportResult.Success
+        assertTrue(missingRes.pkg.warnings.any { it.contains("not found in the ZIP") })
+
+        // 5. Malformed Locales/enUS.lua (unclosed string) emits parse warning
+        val malformedRes = AttuneZipImporter.importFromBytes(
+            buildZipBytes(
+                linkedMapOf(
+                    "Attune/Attune.toc" to xmlToc,
+                    "Attune/Locales/Locales.xml" to validXml,
+                    "Attune/Locales/enUS.lua" to """local Lang = AttuneLang; Lang["Q1_9121"] = "Unclosed""",
+                    "Attune/AttuneData.lua" to naxxShapedDataLua()
+                )
+            ),
+            "malformed-locale.zip"
+        ) as AttuneZipImportResult.Success
+        assertTrue(
+            "Expected parse warning for malformed locale, got ${malformedRes.pkg.warnings}",
+            malformedRes.pkg.warnings.any { it.contains("could not be parsed cleanly") }
+        )
+
+        // 6. Empty/unusable Locales/enUS.lua emits warning
+        val emptyLocaleRes = AttuneZipImporter.importFromBytes(
+            buildZipBytes(
+                linkedMapOf(
+                    "Attune/Attune.toc" to xmlToc,
+                    "Attune/Locales/Locales.xml" to validXml,
+                    "Attune/Locales/enUS.lua" to "-- comment only\n",
+                    "Attune/AttuneData.lua" to naxxShapedDataLua()
+                )
+            ),
+            "empty-locale.zip"
+        ) as AttuneZipImportResult.Success
+        assertTrue(
+            "Expected unusable warning for empty locale, got ${emptyLocaleRes.pkg.warnings}",
+            emptyLocaleRes.pkg.warnings.any { it.contains("no usable localization entries") }
+        )
     }
 
     @Test
@@ -594,7 +884,75 @@ class AttuneAlternativePrereqsTest {
             .assertTextContains("Choose 1 of 3")
         composeTestRule.onNodeWithTag("campfire_attune_next_action")
             .assertIsDisplayed()
-            .assertTextContains("Choose one path · 3 available")
+            .assertTextContains("Exalted attunement available · No cost")
+    }
+
+    @Test
+    fun ui_campfireAttuneCard_showsReveredCopyAndCostSavingsNote() {
+        val naxx = importNaxxShaped().allChains.single()
+        val reveredEval = AttuneCampfirePlanner.evaluate(
+            snapshot = snapshotWith(doneSteps = setOf("60-5", "60-10", "60-20")),
+            character = hero(level = 60),
+            chainDefinition = naxx,
+            nowMs = nowMs
+        ) as AttuneCampfireEvaluation.VerifiedStepAvailable
+
+        composeTestRule.setContent {
+            MaruTheme {
+                CampfireAttuneCard(
+                    evaluation = reveredEval,
+                    onOpenBreakdown = {},
+                    onSync = {},
+                    busySyncing = false
+                )
+            }
+        }
+        composeTestRule.onNodeWithTag("campfire_attune_progress_count")
+            .assertIsDisplayed()
+            .assertTextContains("Choose 1 of 3")
+        composeTestRule.onNodeWithTag("campfire_attune_next_action")
+            .assertIsDisplayed()
+            .assertTextContains("Revered attunement available")
+        composeTestRule.onNodeWithTag("campfire_attune_recommendation_note")
+            .assertIsDisplayed()
+            .assertTextContains("Higher reputation can reduce attunement costs.")
+    }
+
+    @Test
+    fun ui_campfireAttuneBreakdownSheet_distinguishesRecommendedAlternativeAndRepGoalRows() {
+        val naxx = importNaxxShaped().allChains.single()
+        val reveredEval = AttuneCampfirePlanner.evaluate(
+            snapshot = snapshotWith(doneSteps = setOf("60-5", "60-10", "60-20")),
+            character = hero(level = 60),
+            chainDefinition = naxx,
+            nowMs = nowMs
+        ) as AttuneCampfireEvaluation.VerifiedStepAvailable
+
+        composeTestRule.setContent {
+            MaruTheme {
+                CampfireAttuneBreakdownSheet(
+                    evaluation = reveredEval,
+                    onDismiss = {},
+                    onSync = {},
+                    busySyncing = false
+                )
+            }
+        }
+        composeTestRule.onNodeWithTag("campfire_attune_sheet_recommendation_note")
+            .assertIsDisplayed()
+            .assertTextContains("Higher reputation can reduce attunement costs.")
+        composeTestRule.onNodeWithTag("campfire_attune_step_status_60-30")
+            .performScrollTo()
+            .assertIsDisplayed()
+            .assertTextContains("Reputation goal")
+        composeTestRule.onNodeWithTag("campfire_attune_step_status_60-40")
+            .performScrollTo()
+            .assertIsDisplayed()
+            .assertTextContains("Alternative")
+        composeTestRule.onNodeWithTag("campfire_attune_step_status_60-50")
+            .performScrollTo()
+            .assertIsDisplayed()
+            .assertTextContains("Recommended")
     }
 
     @Test

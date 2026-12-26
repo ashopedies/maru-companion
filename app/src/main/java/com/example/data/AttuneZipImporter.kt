@@ -547,6 +547,7 @@ object AttuneZipImporter {
     const val MAX_ZIP_BYTES: Int = 10 * 1024 * 1024 // 10 MB compressed archive limit
     const val MAX_ENTRIES: Int = 1024
     const val MAX_TOC_BYTES: Int = 64 * 1024 // 64 KB
+    const val MAX_XML_BYTES: Int = 64 * 1024 // 64 KB per TOC-referenced XML manifest
     const val MAX_LUA_ENTRY_BYTES: Int = 2 * 1024 * 1024 // 2 MB per relevant Lua file
     const val MAX_TOTAL_EXTRACTED_BYTES: Int = 4 * 1024 * 1024 // 4 MB cumulative extracted limit
 
@@ -642,6 +643,7 @@ object AttuneZipImporter {
         val dataCandidates = linkedMapOf<String, String>()
         val localeCandidates = linkedMapOf<String, String>()
         val questGiverCandidates = linkedMapOf<String, String>()
+        val xmlCandidates = linkedMapOf<String, String>()
         var entryCount = 0
         var totalExtractedBytes = 0
 
@@ -668,11 +670,16 @@ object AttuneZipImporter {
                         baseName == DATA_FILENAME -> RelevantEntry.DATA
                         lowerPath == ENUS_SUFFIX || lowerPath.endsWith("/$ENUS_SUFFIX") -> RelevantEntry.LOCALE_ENUS
                         baseName == QUEST_GIVERS_FILENAME -> RelevantEntry.QUEST_GIVERS
+                        lowerPath.endsWith(".xml") -> RelevantEntry.XML
                         else -> null
                     }
 
                     if (entryKind != null && !isMacOsJunk(normalizedPath)) {
-                        val entryLimit = if (entryKind == RelevantEntry.TOC) MAX_TOC_BYTES else MAX_LUA_ENTRY_BYTES
+                        val entryLimit = when (entryKind) {
+                            RelevantEntry.TOC -> MAX_TOC_BYTES
+                            RelevantEntry.XML -> MAX_XML_BYTES
+                            else -> MAX_LUA_ENTRY_BYTES
+                        }
                         val remainingTotal = MAX_TOTAL_EXTRACTED_BYTES - totalExtractedBytes
                         if (remainingTotal <= 0) {
                             return AttuneZipImportResult.Error("ZIP extracted content exceeds the 4 MB safety limit.")
@@ -689,6 +696,7 @@ object AttuneZipImporter {
                             RelevantEntry.DATA -> dataCandidates[normalizedPath] = text
                             RelevantEntry.LOCALE_ENUS -> localeCandidates[normalizedPath] = text
                             RelevantEntry.QUEST_GIVERS -> questGiverCandidates[normalizedPath] = text
+                            RelevantEntry.XML -> xmlCandidates[normalizedPath] = text
                         }
                     }
                     zis.closeEntry()
@@ -739,13 +747,20 @@ object AttuneZipImporter {
         if (lowerTocFiles.none { it == DATA_FILENAME || it.endsWith("/$DATA_FILENAME") }) {
             return AttuneZipImportResult.Error("Attune.toc does not list AttuneData.lua.")
         }
-        if (lowerTocFiles.none { it == ENUS_SUFFIX || it.endsWith("/$ENUS_SUFFIX") }) {
-            warnings += "Attune.toc does not list Locales/enUS.lua directly (may be loaded via XML or omitted)."
-        }
-
         val dataPath = resolveCompanionEntry(dataCandidates, rootPrefix, "AttuneData.lua")
             ?: return AttuneZipImportResult.Error("Missing AttuneData.lua alongside Attune.toc in the selected ZIP.")
         val localePath = resolveCompanionEntry(localeCandidates, rootPrefix, "Locales/enUS.lua")
+        val expectedLocalePath = localePath ?: if (rootPrefix.isEmpty()) "Locales/enUS.lua" else "$rootPrefix/Locales/enUS.lua"
+        val localeListedDirectly = lowerTocFiles.any { it == ENUS_SUFFIX || it.endsWith("/$ENUS_SUFFIX") }
+        val localeRegisteredViaXml = !localeListedDirectly && isLocaleRegisteredViaTocXml(
+            tocFileOrder = tocMeta.fileOrder,
+            rootPrefix = rootPrefix,
+            xmlCandidates = xmlCandidates,
+            targetLocalePath = expectedLocalePath
+        )
+        if (!localeListedDirectly && !localeRegisteredViaXml) {
+            warnings += "Attune.toc does not list Locales/enUS.lua directly (may be loaded via XML or omitted)."
+        }
         if (localePath == null) {
             warnings += "Locales/enUS.lua was not found in the ZIP; using inline or fallback text from AttuneData.lua."
         }
@@ -755,7 +770,16 @@ object AttuneZipImporter {
         val localeText = localePath?.let { localeCandidates[it] }
         val questGiversText = questGiversPath?.let { questGiverCandidates[it] }
 
-        val localeStrings = if (localeText != null) parseEnUsLocale(localeText) else emptyMap()
+        val localeOutcome = if (localeText != null) parseEnUsLocaleWithDiagnostics(localeText) else LocaleParseResult(emptyMap())
+        val localeStrings = localeOutcome.strings
+        if (localePath != null) {
+            when {
+                localeOutcome.error != null ->
+                    warnings += "Locales/enUS.lua could not be parsed cleanly (${localeOutcome.error}); using partial or fallback text from AttuneData.lua."
+                localeStrings.isEmpty() ->
+                    warnings += "Locales/enUS.lua was found but contained no usable localization entries; using inline or fallback text from AttuneData.lua."
+            }
+        }
         val questGiverHints = if (questGiversText != null) {
             parseOptionalQuestGivers(questGiversText, localeStrings)
         } else {
@@ -798,7 +822,70 @@ object AttuneZipImporter {
         TOC,
         DATA,
         LOCALE_ENUS,
-        QUEST_GIVERS
+        QUEST_GIVERS,
+        XML
+    }
+
+    private data class LocaleParseResult(
+        val strings: Map<String, String>,
+        val error: String? = null
+    )
+
+    private val XML_COMMENT_REGEX = Regex("""<!--[\s\S]*?-->""")
+    private val XML_SCRIPT_FILE_REGEX = Regex(
+        """<Script\b[^>]*\bfile\s*=\s*["']([^"']+)["'][^>]*>""",
+        setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
+    )
+    private val XML_INCLUDE_FILE_REGEX = Regex(
+        """<Include\b[^>]*\bfile\s*=\s*["']([^"']+)["'][^>]*>""",
+        setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
+    )
+
+    /**
+     * Pure-text, bounded check confirming whether a TOC-listed XML manifest registers
+     * [targetLocalePath] via `<Script file="..."/>` (optionally following up to 2 levels of
+     * `<Include file="..."/>`). Never invokes an XML parser, external entity, or network call.
+     */
+    private fun isLocaleRegisteredViaTocXml(
+        tocFileOrder: List<String>,
+        rootPrefix: String,
+        xmlCandidates: Map<String, String>,
+        targetLocalePath: String
+    ): Boolean {
+        val xmlByLower = xmlCandidates.entries.associate { it.key.lowercase(Locale.ROOT) to (it.key to it.value) }
+        val targetLower = targetLocalePath.lowercase(Locale.ROOT)
+        val visited = mutableSetOf<String>()
+
+        fun scanXml(xmlPath: String, xmlText: String, depth: Int): Boolean {
+            val lowerXml = xmlPath.lowercase(Locale.ROOT)
+            if (depth > 2 || !visited.add(lowerXml)) return false
+            val xmlDir = xmlPath.substringBeforeLast('/', missingDelimiterValue = "")
+            val uncommented = XML_COMMENT_REGEX.replace(xmlText, "")
+
+            for (m in XML_SCRIPT_FILE_REGEX.findAll(uncommented)) {
+                val rel = sanitizeZipPath(m.groupValues[1]) ?: continue
+                val resolved = sanitizeZipPath(if (xmlDir.isEmpty()) rel else "$xmlDir/$rel") ?: continue
+                if (resolved.equals(targetLower, ignoreCase = true)) return true
+            }
+            if (depth < 2) {
+                for (m in XML_INCLUDE_FILE_REGEX.findAll(uncommented)) {
+                    val rel = sanitizeZipPath(m.groupValues[1]) ?: continue
+                    val resolved = sanitizeZipPath(if (xmlDir.isEmpty()) rel else "$xmlDir/$rel") ?: continue
+                    val next = xmlByLower[resolved.lowercase(Locale.ROOT)] ?: continue
+                    if (scanXml(next.first, next.second, depth + 1)) return true
+                }
+            }
+            return false
+        }
+
+        for (rawEntry in tocFileOrder) {
+            val rel = sanitizeZipPath(rawEntry) ?: continue
+            if (!rel.endsWith(".xml", ignoreCase = true)) continue
+            val expectedXml = sanitizeZipPath(if (rootPrefix.isEmpty()) rel else "$rootPrefix/$rel") ?: continue
+            val xml = xmlByLower[expectedXml.lowercase(Locale.ROOT)] ?: continue
+            if (scanXml(xml.first, xml.second, depth = 0)) return true
+        }
+        return false
     }
 
     private fun isMacOsJunk(normalizedPath: String): Boolean =
@@ -1534,8 +1621,9 @@ object AttuneZipImporter {
             lower == "locales"
     }
 
-    private fun parseEnUsLocale(localeText: String): Map<String, String> {
-        val tokens = LuaTokenizer(localeText).tokenize()
+    private fun parseEnUsLocaleWithDiagnostics(localeText: String): LocaleParseResult {
+        val tokenizer = LuaTokenizer(localeText)
+        val tokens = tokenizer.tokenize()
         val result = linkedMapOf<String, String>()
         var i = 0
         while (i < tokens.size - 4) {
@@ -1593,7 +1681,7 @@ object AttuneZipImporter {
             }
             i++
         }
-        return result
+        return LocaleParseResult(strings = result, error = tokenizer.error)
     }
 
     private fun parseOptionalQuestGivers(

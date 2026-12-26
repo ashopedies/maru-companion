@@ -546,20 +546,24 @@ fun CampfireAttuneCard(
                             }
                         }
                     } else {
-                        val nextActionLine = if (current.hasAlternativePaths && current.readyAlternativeCount > 1) {
-                            "Choose one path · ${current.readyAlternativeCount} available"
-                        } else {
-                            val headlinePrefix = if (current.hasSyncedProgress) "Next" else "Start"
-                            val nextEvaluated = current.steps.firstOrNull { it.step.stepKey == current.nextStep.stepKey }
-                            val qualifier = nextEvaluated?.pathQualifier
-                            if (qualifier != null) {
-                                "$headlinePrefix: ${current.nextStep.questTitle} ($qualifier)"
-                            } else {
-                                formatAttuneStepHeadline(
-                                    prefix = headlinePrefix,
-                                    title = current.nextStep.questTitle,
-                                    actionSummary = current.nextStep.actionSummary
-                                )
+                        val nextActionLine = when {
+                            !current.recommendationHeadline.isNullOrBlank() ->
+                                current.recommendationHeadline
+                            current.hasAlternativePaths && current.readyAlternativeCount > 1 ->
+                                "Choose one path · ${current.readyAlternativeCount} available"
+                            else -> {
+                                val headlinePrefix = if (current.hasSyncedProgress) "Next" else "Start"
+                                val nextEvaluated = current.steps.firstOrNull { it.step.stepKey == current.nextStep.stepKey }
+                                val qualifier = nextEvaluated?.pathQualifier
+                                if (qualifier != null) {
+                                    "$headlinePrefix: ${current.nextStep.questTitle} ($qualifier)"
+                                } else {
+                                    formatAttuneStepHeadline(
+                                        prefix = headlinePrefix,
+                                        title = current.nextStep.questTitle,
+                                        actionSummary = current.nextStep.actionSummary
+                                    )
+                                }
                             }
                         }
                         Text(
@@ -568,6 +572,14 @@ fun CampfireAttuneCard(
                             color = MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.testTag("campfire_attune_next_action")
                         )
+                        current.recommendationNote?.takeIf { it.isNotBlank() }?.let { note ->
+                            Text(
+                                text = note,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.testTag("campfire_attune_recommendation_note")
+                            )
+                        }
                         if (!current.hasSyncedProgress) {
                             val who = current.characterName.ifBlank { "this character" }
                             val levelNote = if (current.characterLevel > 0) "Lv ${current.characterLevel} " else ""
@@ -930,6 +942,16 @@ fun CampfireAttuneBreakdownSheet(
                     },
                     modifier = Modifier.testTag("campfire_attune_sheet_meta")
                 )
+                if (!current.isStale) {
+                    current.recommendationNote?.takeIf { it.isNotBlank() }?.let { note ->
+                        Text(
+                            text = note,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.testTag("campfire_attune_sheet_recommendation_note")
+                        )
+                    }
+                }
             }
 
             if (current.isStale) {
@@ -1138,13 +1160,15 @@ private fun AttuneStepBreakdownRow(
     stepIndexByTitle: Map<String, Int>
 ) {
     val step = evaluated.step
-    val isHighlighted = evaluated.state == AttuneStepState.READY_NEXT
+    val isHighlighted = evaluated.state == AttuneStepState.READY_NEXT && !evaluated.isReputationGoal
     val isInlineBadge = evaluated.state == AttuneStepState.DONE ||
-        evaluated.state == AttuneStepState.READY_NEXT
+        (evaluated.state == AttuneStepState.READY_NEXT && !evaluated.isReputationGoal)
     val statusLabel = when (evaluated.state) {
         AttuneStepState.DONE -> "Done"
         AttuneStepState.READY_NEXT -> when {
             isStale -> "Last known step"
+            evaluated.isReputationGoal -> "Reputation goal"
+            evaluated.isRecommended && evaluated.isAlternativePath -> "Recommended"
             evaluated.isAlternativePath -> "Alternative"
             else -> "Next step"
         }
@@ -1158,12 +1182,19 @@ private fun AttuneStepBreakdownRow(
     }
     val statusColor = when (evaluated.state) {
         AttuneStepState.DONE -> MaterialTheme.maruColors.dealGreen
-        AttuneStepState.READY_NEXT -> if (isStale) MaterialTheme.maruColors.volatilityAmber else MaterialTheme.colorScheme.primary
+        AttuneStepState.READY_NEXT -> when {
+            isStale -> MaterialTheme.maruColors.volatilityAmber
+            evaluated.isReputationGoal -> MaterialTheme.maruColors.mutedText
+            else -> MaterialTheme.colorScheme.primary
+        }
         AttuneStepState.LOCKED_LEVEL, AttuneStepState.LOCKED_PREREQ -> MaterialTheme.maruColors.mutedText
     }
     val icon = when (evaluated.state) {
         AttuneStepState.DONE -> Icons.Rounded.CheckCircle
-        AttuneStepState.READY_NEXT -> if (isStale) Icons.Rounded.Schedule else Icons.Rounded.PlayArrow
+        AttuneStepState.READY_NEXT -> when {
+            isStale || evaluated.isReputationGoal -> Icons.Rounded.Schedule
+            else -> Icons.Rounded.PlayArrow
+        }
         AttuneStepState.LOCKED_LEVEL, AttuneStepState.LOCKED_PREREQ -> Icons.Rounded.Lock
     }
     val conciseDescription = buildConciseAttuneStepDescription(step)
