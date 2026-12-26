@@ -1,5 +1,6 @@
 package com.example.data
 
+import com.example.domain.EquippedSlotItem
 import com.example.domain.ForeverCharacter
 import com.example.domain.GearSlot
 import com.example.domain.ItemDisplayResolver
@@ -190,7 +191,14 @@ object MaruRemembersEngine {
             }
         }
 
-        namedGearMemories.take(10).forEach { (mem, incoming, incomingName) ->
+        val featuredGearMemories = buildList {
+            addAll(namedGearMemories.take(10))
+            if (firstWandId != null && none { it.first.id == firstWandId }) {
+                namedGearMemories.firstOrNull { it.first.id == firstWandId }?.let { add(it) }
+            }
+        }
+
+        featuredGearMemories.forEach { (mem, incoming, incomingName) ->
             val outgoingName = mem.outgoingItem
                 ?.let { ItemDisplayResolver.displayName(it, ctx.marketItems) }
                 ?.takeIf { it.isNotBlank() && !it.startsWith("Item #") }
@@ -201,22 +209,31 @@ object MaruRemembersEngine {
             val isStaff = outgoingName?.contains("staff", ignoreCase = true) == true ||
                 incomingName.contains("staff", ignoreCase = true)
             val isPositiveUpgrade = (mem.scoreDeltaPoints ?: 0.0) > 0.05
+            val isCurrentlyEquipped = isItemVerifiedCurrentlyEquipped(hero, mem, gearMemories)
 
             when {
                 isWand -> {
                     val idea = "${MEMORY_IDEA_PREFIX}wand.${mem.id}"
                     val variants = buildList {
                         if (isFirstWand && isPositiveUpgrade) {
-                            add("v1" to "Remember $shortName's first wand upgrade?")
+                            add("v1" to "Remember the first wand upgrade we saw for $shortName?")
                         }
                         if (outgoingName != null) {
                             add("v2" to "That old $outgoingName earned its rest before $incomingName.")
                         }
                         add(
                             "v3" to when (age) {
-                                EventAgeBucket.LONG_AGO -> "$incomingName has been a loyal wand for $shortName."
+                                EventAgeBucket.LONG_AGO -> if (isCurrentlyEquipped) {
+                                    "$incomingName has been a loyal wand for $shortName."
+                                } else {
+                                    "$incomingName was a loyal wand for $shortName."
+                                }
                                 EventAgeBucket.WHILE_BACK -> "Remember picking up $incomingName for $shortName?"
-                                EventAgeBucket.RECENT -> "$shortName's new $incomingName was a tidy swap."
+                                EventAgeBucket.RECENT -> if (isCurrentlyEquipped) {
+                                    "$shortName's new $incomingName was a tidy swap."
+                                } else {
+                                    "Picking up $incomingName was a tidy swap for $shortName."
+                                }
                             }
                         )
                     }
@@ -237,7 +254,11 @@ object MaruRemembersEngine {
                     val variants = listOf(
                         "v1" to "That old $outgoingName served us well.",
                         "v2" to when (age) {
-                            EventAgeBucket.LONG_AGO -> "$shortName traded $outgoingName for $incomingName a while back—good call."
+                            EventAgeBucket.LONG_AGO -> if (isPositiveUpgrade) {
+                                "$shortName traded $outgoingName for $incomingName a while back—good call."
+                            } else {
+                                "$shortName traded $outgoingName for $incomingName a while back."
+                            }
                             else -> "Remember swapping $outgoingName for $incomingName?"
                         }
                     )
@@ -262,7 +283,10 @@ object MaruRemembersEngine {
                         add(
                             "v2" to when {
                                 isMultiDayReturn -> "Good to have $shortName back by the fire—still fond of that $incomingName swap."
-                                age == EventAgeBucket.LONG_AGO -> "$incomingName has seen plenty of road with $shortName."
+                                age == EventAgeBucket.LONG_AGO && isCurrentlyEquipped ->
+                                    "$incomingName has seen plenty of road with $shortName."
+                                age == EventAgeBucket.LONG_AGO ->
+                                    "$incomingName saw plenty of road with $shortName."
                                 else -> "Still fond of that swap to $incomingName."
                             }
                         )
@@ -288,9 +312,18 @@ object MaruRemembersEngine {
                         }
                         add(
                             "v2" to when {
-                                isMultiDayReturn -> "Nice to see you back—$shortName still carries $incomingName well."
-                                isReturningAfterGap -> "Good to see $shortName still carrying $incomingName."
-                                age == EventAgeBucket.LONG_AGO -> "$incomingName has held down that $slotName slot nicely."
+                                isMultiDayReturn && isCurrentlyEquipped ->
+                                    "Nice to see you back—$shortName still carries $incomingName well."
+                                isMultiDayReturn ->
+                                    "Nice to see you back—still remember when $shortName picked up $incomingName."
+                                isReturningAfterGap && isCurrentlyEquipped ->
+                                    "Good to see $shortName still carrying $incomingName."
+                                isReturningAfterGap ->
+                                    "Good to see you—remember when $shortName picked up $incomingName?"
+                                age == EventAgeBucket.LONG_AGO && isCurrentlyEquipped ->
+                                    "$incomingName has held down that $slotName slot nicely."
+                                age == EventAgeBucket.LONG_AGO ->
+                                    "$incomingName held down that $slotName slot nicely for a while."
                                 else -> "Remember when $shortName picked up $incomingName?"
                             }
                         )
@@ -442,7 +475,7 @@ object MaruRemembersEngine {
                 ks.kind == HearthKeepsakeKind.LEVEL_60_CREST ->
                     "Still proud of that level 60 crest on the mantel."
                 ks.kind == HearthKeepsakeKind.EPIC_GEAR_TOME ->
-                    "Still remember $shortName's first purple relic."
+                    "Still remember the first purple relic we saw $shortName equip."
                 ks.kind == HearthKeepsakeKind.COFFERS_100G ||
                     ks.kind == HearthKeepsakeKind.COFFERS_500G ||
                     ks.kind == HearthKeepsakeKind.COFFERS_1000G ->
@@ -589,6 +622,67 @@ object MaruRemembersEngine {
             ageMs >= RECENT_MEMORY_WINDOW_MS -> EventAgeBucket.WHILE_BACK
             else -> EventAgeBucket.RECENT
         }
+    }
+
+    /**
+     * Returns true ONLY when the latest trustworthy equipment snapshot on [hero] confirms that
+     * [memory.incomingItem] is still equipped in a matching slot AND no newer [SketchbookMemoryKind.GEAR_CHANGE]
+     * record for this character replaced it without a subsequent re-equip.
+     * Returns false for replaced items, empty/uncertain snapshots, or missing item identity.
+     */
+    internal fun isItemVerifiedCurrentlyEquipped(
+        hero: ForeverCharacter,
+        memory: SketchbookMemoryRecord,
+        heroGearMemories: List<SketchbookMemoryRecord>
+    ): Boolean {
+        val incoming = memory.incomingItem ?: return false
+        val hasTrustworthyIncomingId = incoming.itemId > 0
+        val normalizedIncomingName = incoming.name.trim().lowercase(Locale.ROOT)
+        if (!hasTrustworthyIncomingId && normalizedIncomingName.isBlank()) return false
+
+        val trustworthyEquipped = hero.equippedItems.filter { it.itemId > 0 || it.name.isNotBlank() }
+        if (trustworthyEquipped.isEmpty()) return false
+
+        val candidateSlots = matchingSlotsFor(incoming.slot)
+        val currentlyInSlot = trustworthyEquipped.any { equipped ->
+            equipped.slot in candidateSlots && itemsMatch(equipped, incoming)
+        }
+        if (!currentlyInSlot) return false
+
+        val newerGear = heroGearMemories
+            .filter { it.kind == SketchbookMemoryKind.GEAR_CHANGE && it.observedAtEpochMs > memory.observedAtEpochMs }
+            .sortedBy { it.observedAtEpochMs }
+        var replaced = false
+        for (later in newerGear) {
+            val laterIn = later.incomingItem
+            val laterOut = later.outgoingItem
+            if (laterIn != null && laterIn.slot in candidateSlots && itemsMatch(laterIn, incoming)) {
+                replaced = false
+            } else if (laterOut != null && laterOut.slot in candidateSlots && itemsMatch(laterOut, incoming)) {
+                replaced = true
+            } else if (
+                candidateSlots.size == 1 &&
+                laterIn != null &&
+                laterIn.slot == incoming.slot &&
+                !itemsMatch(laterIn, incoming)
+            ) {
+                replaced = true
+            }
+        }
+        return !replaced
+    }
+
+    private fun matchingSlotsFor(slot: GearSlot): Set<GearSlot> = when (slot) {
+        GearSlot.FINGER1, GearSlot.FINGER2 -> setOf(GearSlot.FINGER1, GearSlot.FINGER2)
+        GearSlot.TRINKET1, GearSlot.TRINKET2 -> setOf(GearSlot.TRINKET1, GearSlot.TRINKET2)
+        else -> setOf(slot)
+    }
+
+    private fun itemsMatch(a: EquippedSlotItem, b: EquippedSlotItem): Boolean {
+        if (a.itemId > 0 && b.itemId > 0) return a.itemId == b.itemId
+        val nameA = a.name.trim().lowercase(Locale.ROOT)
+        val nameB = b.name.trim().lowercase(Locale.ROOT)
+        return nameA.isNotBlank() && nameA == nameB
     }
 
     private fun firstWordName(name: String): String =

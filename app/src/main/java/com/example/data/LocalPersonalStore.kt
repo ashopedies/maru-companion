@@ -47,6 +47,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
 import java.util.Locale
 
 data class CloudBackupMetadata(
@@ -687,7 +688,7 @@ class InMemoryPersonalStore(
     override fun acknowledgeHearthArrival(arrivalKey: String) {
         if (arrivalKey.isBlank() || arrivalKey in _state.value.acknowledgedArrivalKeys) return
         _state.update { cur -> cur.copy(
-            acknowledgedArrivalKeys = (cur.acknowledgedArrivalKeys + arrivalKey).toList().takeLast(200).toSet()
+            acknowledgedArrivalKeys = mergeAcknowledgedArrivalKeys(cur.acknowledgedArrivalKeys, listOf(arrivalKey))
         ) }
     }
 
@@ -703,7 +704,7 @@ class InMemoryPersonalStore(
             val prev = cur.lastAppOpenEpochMs ?: 0L
             val nextLastOpen = if (epochMs > prev) epochMs else cur.lastAppOpenEpochMs
             val nextDays = if (dayStamp.isNotBlank() && dayStamp !in cur.hearthVisitDays) {
-                (cur.hearthVisitDays + dayStamp).sorted().takeLast(60).toSet()
+                (cur.hearthVisitDays + dayStamp).sorted().toSet()
             } else {
                 cur.hearthVisitDays
             }
@@ -874,12 +875,16 @@ class InMemoryPersonalStore(
  * and offline pinned plans.
  */
 class SharedPreferencesPersonalStore(
-    private val prefs: SharedPreferences
+    private val prefs: SharedPreferences,
+    private val sketchbookArchiveFile: File? = null
 ) : PersonalStore {
 
     constructor(context: Context, prefsName: String = DEFAULT_PREFS_NAME) : this(
-        context.applicationContext.getSharedPreferences(prefsName, Context.MODE_PRIVATE)
+        prefs = context.applicationContext.getSharedPreferences(prefsName, Context.MODE_PRIVATE),
+        sketchbookArchiveFile = sketchbookArchiveFileFor(context, prefsName)
     )
+
+    private val sketchbookIoLock = Any()
 
     private val _state = MutableStateFlow(loadFromPrefs())
     override val state: StateFlow<PersonalLocalState> = _state.asStateFlow()
@@ -1222,7 +1227,7 @@ class SharedPreferencesPersonalStore(
         val merged = mergeSketchbookMemories(_state.value.sketchbookMemories, memories)
         if (merged == _state.value.sketchbookMemories) return
         _state.update { cur -> cur.copy(sketchbookMemories = merged) }
-        prefs.edit().putString(KEY_SKETCHBOOK_MEMORIES, encodeSketchbookMemories(merged)).apply()
+        persistSketchbookMemories(merged)
     }
 
     override fun recordHearthKeepsakes(keepsakes: List<HearthKeepsakeRecord>) {
@@ -1235,7 +1240,7 @@ class SharedPreferencesPersonalStore(
 
     override fun acknowledgeHearthArrival(arrivalKey: String) {
         if (arrivalKey.isBlank() || arrivalKey in _state.value.acknowledgedArrivalKeys) return
-        val next = (_state.value.acknowledgedArrivalKeys + arrivalKey).toList().takeLast(200).toSet()
+        val next = mergeAcknowledgedArrivalKeys(_state.value.acknowledgedArrivalKeys, listOf(arrivalKey))
         _state.update { cur -> cur.copy(acknowledgedArrivalKeys = next) }
         prefs.edit().putString(KEY_ACK_ARRIVALS, JSONArray(next.sorted()).toString()).apply()
     }
@@ -1255,7 +1260,7 @@ class SharedPreferencesPersonalStore(
         val daysChanged = dayStamp.isNotBlank() && dayStamp !in cur.hearthVisitDays
         if (!lastOpenChanged && !daysChanged) return
         val nextDays = if (daysChanged) {
-            (cur.hearthVisitDays + dayStamp).sorted().takeLast(60).toSet()
+            (cur.hearthVisitDays + dayStamp).sorted().toSet()
         } else {
             cur.hearthVisitDays
         }
@@ -1368,7 +1373,7 @@ class SharedPreferencesPersonalStore(
         state.characterHearthBaselines.forEach { (key, base) ->
             editor.putString("$PREFIX_HEARTH_BASELINE$key", encodeCharacterHearthBaselineJson(base).toString())
         }
-        editor.putString(KEY_SKETCHBOOK_MEMORIES, encodeSketchbookMemories(state.sketchbookMemories))
+        persistSketchbookMemories(state.sketchbookMemories, editor)
         editor.putString(KEY_HEARTH_KEEPSAKES, encodeHearthKeepsakes(state.hearthKeepsakes))
         editor.putString(KEY_ACK_ARRIVALS, JSONArray(state.acknowledgedArrivalKeys.sorted()).toString())
         if (state.lastSeenGuildEventKey.isNullOrBlank()) editor.remove(KEY_LAST_SEEN_GUILD_EVENT_KEY)
@@ -1823,7 +1828,7 @@ class SharedPreferencesPersonalStore(
                 val decoded = runCatching { decodeCharacterHearthBaselineJson(JSONObject(raw)) }.getOrNull() ?: return@mapNotNull null
                 decoded.characterKey to decoded
             }.toMap()
-        val sketchbook = decodeSketchbookMemories(prefs.getString(KEY_SKETCHBOOK_MEMORIES, null))
+        val sketchbook = loadSketchbookMemoriesWithMigration()
         val keepsakes = decodeHearthKeepsakes(prefs.getString(KEY_HEARTH_KEEPSAKES, null))
         val ackArrivals = runCatching {
             val raw = prefs.getString(KEY_ACK_ARRIVALS, null)
@@ -1926,6 +1931,73 @@ class SharedPreferencesPersonalStore(
             linkedLuaRelinkHints = decodeLuaRelinkHintsJson(prefs.getString(KEY_LUA_RELINK_HINTS, null))
         )
     }
+
+    /**
+     * Loads Sketchbook memories from both the durable JSON archive file (when available) and any
+     * legacy SharedPreferences payload, merging deterministically without discarding older pages.
+     * When legacy SharedPreferences data is present and the archive file is writable, migrates it
+     * atomically and clears the legacy prefs key so SharedPreferences XML stays compact.
+     */
+    private fun loadSketchbookMemoriesWithMigration(): List<SketchbookMemoryRecord> {
+        val fileMemories = sketchbookArchiveFile?.let { file ->
+            synchronized(sketchbookIoLock) {
+                runCatching {
+                    if (file.isFile) decodeSketchbookMemories(file.readText(Charsets.UTF_8)) else emptyList()
+                }.getOrDefault(emptyList())
+            }
+        }.orEmpty()
+        val legacyRaw = prefs.getString(KEY_SKETCHBOOK_MEMORIES, null)
+        val legacyMemories = decodeSketchbookMemories(legacyRaw)
+        val merged = mergeSketchbookMemories(fileMemories, legacyMemories)
+        if (sketchbookArchiveFile != null && !legacyRaw.isNullOrBlank()) {
+            val wroteArchive = writeSketchbookArchiveAtomically(sketchbookArchiveFile, encodeSketchbookMemories(merged))
+            if (wroteArchive) {
+                prefs.edit().remove(KEY_SKETCHBOOK_MEMORIES).apply()
+            }
+        }
+        return merged
+    }
+
+    private fun persistSketchbookMemories(
+        memories: List<SketchbookMemoryRecord>,
+        editor: SharedPreferences.Editor? = null
+    ) {
+        val encoded = encodeSketchbookMemories(memories)
+        val archiveFile = sketchbookArchiveFile
+        if (archiveFile != null && writeSketchbookArchiveAtomically(archiveFile, encoded)) {
+            if (editor != null) {
+                editor.remove(KEY_SKETCHBOOK_MEMORIES)
+            } else if (prefs.contains(KEY_SKETCHBOOK_MEMORIES)) {
+                prefs.edit().remove(KEY_SKETCHBOOK_MEMORIES).apply()
+            }
+            return
+        }
+        if (editor != null) {
+            editor.putString(KEY_SKETCHBOOK_MEMORIES, encoded)
+        } else {
+            prefs.edit().putString(KEY_SKETCHBOOK_MEMORIES, encoded).apply()
+        }
+    }
+
+    private fun writeSketchbookArchiveAtomically(target: File, encoded: String): Boolean =
+        synchronized(sketchbookIoLock) {
+            runCatching {
+                val parent = target.parentFile
+                if (parent != null && !parent.exists()) {
+                    parent.mkdirs()
+                }
+                val tmp = File(parent ?: target.absoluteFile.parentFile, "${target.name}.tmp")
+                tmp.writeText(encoded, Charsets.UTF_8)
+                if (tmp.renameTo(target)) {
+                    true
+                } else {
+                    // Fallback for filesystems where renameTo does not overwrite an existing target.
+                    target.writeText(encoded, Charsets.UTF_8)
+                    tmp.delete()
+                    true
+                }
+            }.getOrDefault(false)
+        }
 
     private fun encodeProfessionProfiles(map: Map<String, CharacterProfessionProfile>): String {
         val arr = JSONArray()
@@ -2994,9 +3066,9 @@ internal fun mergePersonalStateIdempotent(
     }
     val mergedSketchbook = mergeSketchbookMemories(current.sketchbookMemories, incoming.sketchbookMemories)
     val mergedKeepsakes = mergeHearthKeepsakes(current.hearthKeepsakes, incoming.hearthKeepsakes)
-    val mergedAcks = (current.acknowledgedArrivalKeys + incoming.acknowledgedArrivalKeys).toList().takeLast(200).toSet()
+    val mergedAcks = mergeAcknowledgedArrivalKeys(current.acknowledgedArrivalKeys, incoming.acknowledgedArrivalKeys)
     val mergedLastOpen = maxOfNotNull(current.lastAppOpenEpochMs, incoming.lastAppOpenEpochMs)
-    val mergedVisitDays = (current.hearthVisitDays + incoming.hearthVisitDays).sorted().takeLast(60).toSet()
+    val mergedVisitDays = (current.hearthVisitDays + incoming.hearthVisitDays).sorted().toSet()
     val mergedGreetingHistory = mergeMaruGreetingMemory(current.maruGreetingHistory, incoming.maruGreetingHistory)
 
     val mergedAppearance = AppearanceSettings(
@@ -3883,28 +3955,105 @@ internal fun maxOfNotNull(a: Long?, b: Long?): Long? = when {
     else -> maxOf(a, b)
 }
 
+private const val KEEPSAKE_SEEN_ACK_PREFIX = "keepsake_seen|"
+private const val MAX_TRANSIENT_ARRIVAL_ACKS = 200
+
+private fun sketchbookArchiveFileFor(context: Context, prefsName: String): File {
+    val safeToken = prefsName.replace(Regex("[^A-Za-z0-9._-]"), "_")
+        .ifBlank { SharedPreferencesPersonalStore.DEFAULT_PREFS_NAME }
+    return File(context.applicationContext.filesDir, "maru_sketchbook_$safeToken.json")
+}
+
+/**
+ * Merges acknowledged arrival keys while preserving every `"keepsake_seen|..."` key permanently
+ * so keepsake "New" badges never re-trigger after long-term play, bounding only transient arrival keys.
+ */
+internal fun mergeAcknowledgedArrivalKeys(
+    current: Set<String>,
+    incoming: Iterable<String>
+): Set<String> {
+    val combined = LinkedHashSet<String>(current.size + 16)
+    current.forEach { if (it.isNotBlank()) combined += it }
+    incoming.forEach { if (it.isNotBlank()) combined += it }
+    val keepsakeSeen = combined.filter { it.startsWith(KEEPSAKE_SEEN_ACK_PREFIX) }
+    val transient = combined.filterNot { it.startsWith(KEEPSAKE_SEEN_ACK_PREFIX) }
+        .takeLast(MAX_TRANSIENT_ARRIVAL_ACKS)
+    return (keepsakeSeen + transient).toSet()
+}
+
+private fun semanticSketchbookMemoryKey(record: SketchbookMemoryRecord): String? {
+    GearSlotHistoryResolver.semanticGearMemoryKey(record)?.let { return it }
+    val charScope = record.characterKey.trim().lowercase(Locale.ROOT)
+        .ifBlank { record.characterId.trim().lowercase(Locale.ROOT) }
+    return when (record.kind) {
+        SketchbookMemoryKind.LEVEL_UP -> {
+            val oldLvl = record.oldLevel ?: return null
+            val newLvl = record.newLevel ?: return null
+            "level|$charScope|$oldLvl->$newLvl"
+        }
+        SketchbookMemoryKind.PROFESSION_MILESTONE -> {
+            val prof = record.professionName?.trim()?.lowercase(Locale.ROOT)?.takeIf { it.isNotBlank() } ?: return null
+            val oldSkill = record.oldSkill ?: return null
+            val newSkill = record.newSkill ?: return null
+            "prof_milestone|$charScope|$prof|$oldSkill->$newSkill"
+        }
+        SketchbookMemoryKind.PROFESSION_GAIN -> {
+            val prof = record.professionName?.trim()?.lowercase(Locale.ROOT)?.takeIf { it.isNotBlank() } ?: return null
+            val oldSkill = record.oldSkill ?: return null
+            val newSkill = record.newSkill ?: return null
+            "prof_gain|$charScope|$prof|$oldSkill->$newSkill|${record.observedAtEpochMs}"
+        }
+        else -> null
+    }
+}
+
+private fun preferEarlierMemoryRecord(
+    existing: SketchbookMemoryRecord,
+    incoming: SketchbookMemoryRecord
+): SketchbookMemoryRecord {
+    val chosen = when {
+        existing.observedAtEpochMs <= 0L && incoming.observedAtEpochMs > 0L -> incoming
+        incoming.observedAtEpochMs > 0L && incoming.observedAtEpochMs < existing.observedAtEpochMs -> incoming
+        else -> existing
+    }
+    val fallback = if (chosen === existing) incoming else existing
+    return if (chosen.scoringContextLabel.isNullOrBlank() && !fallback.scoringContextLabel.isNullOrBlank()) {
+        chosen.copy(scoringContextLabel = fallback.scoringContextLabel)
+    } else {
+        chosen
+    }
+}
+
 internal fun mergeSketchbookMemories(
     current: List<SketchbookMemoryRecord>,
     incoming: List<SketchbookMemoryRecord>
 ): List<SketchbookMemoryRecord> {
-    val byId = (current + incoming)
+    val byId = LinkedHashMap<String, SketchbookMemoryRecord>()
+    (current + incoming)
         .filter { it.id.isNotBlank() }
-        .distinctBy { it.id }
-
-    val seenGearKeys = mutableSetOf<String>()
-    val deduped = mutableListOf<SketchbookMemoryRecord>()
-    // Process oldest-first so semantic duplicates keep the earliest observation ("First observed").
-    byId.sortedBy { it.observedAtEpochMs }.forEach { record ->
-        val gearKey = GearSlotHistoryResolver.semanticGearMemoryKey(record)
-        if (gearKey == null) {
-            deduped += record
-        } else if (seenGearKeys.add(gearKey)) {
-            deduped += record
+        .forEach { record ->
+            val existing = byId[record.id]
+            byId[record.id] = if (existing == null) record else preferEarlierMemoryRecord(existing, record)
         }
-    }
-    return deduped
-        .sortedByDescending { it.observedAtEpochMs }
-        .take(120)
+
+    val seenSemanticKeys = mutableSetOf<String>()
+    val deduped = mutableListOf<SketchbookMemoryRecord>()
+    // Process oldest-first so semantic duplicates keep the earliest observation ("First observed")
+    // without discarding older historical pages across characters.
+    byId.values
+        .sortedWith(compareBy<SketchbookMemoryRecord> { it.observedAtEpochMs }.thenBy { it.id })
+        .forEach { record ->
+            val semanticKey = semanticSketchbookMemoryKey(record)
+            if (semanticKey == null) {
+                deduped += record
+            } else if (seenSemanticKeys.add(semanticKey)) {
+                deduped += record
+            }
+        }
+    return deduped.sortedWith(
+        compareByDescending<SketchbookMemoryRecord> { it.observedAtEpochMs }
+            .thenBy { it.id }
+    )
 }
 
 internal fun mergeHearthKeepsakes(

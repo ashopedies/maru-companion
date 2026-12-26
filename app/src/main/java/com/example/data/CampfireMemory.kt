@@ -33,7 +33,9 @@ data class GearChangeEvaluation(
     val alternateVerdict: GearChangeRoleVerdict?,
     val unknownRole: Boolean,
     val rolesDisagree: Boolean,
-    val talentDisclosure: String?
+    val talentDisclosure: String?,
+    val isUsingPoiseWeights: Boolean = false,
+    val scoringContextLabel: String? = null
 )
 
 data class CampfireMemory(
@@ -276,12 +278,19 @@ data class CampfireMemory(
         val disagree = pDelta != null && aDelta != null &&
             ((pDelta > 0.05 && aDelta < -0.05) || (pDelta < -0.05 && aDelta > 0.05))
 
+        val scoringContextLabel = primaryScorer.poiseContext?.let { poise ->
+            val versionSuffix = poise.addonVersion.takeIf { it.isNotBlank() }?.let { " v$it" }.orEmpty()
+            "Poise$versionSuffix · ${poise.scaleName}"
+        } ?: "Built-in · ${primaryVerdict.roleLabel}"
+
         return GearChangeEvaluation(
             primaryVerdict = primaryVerdict,
             alternateVerdict = altVerdict,
             unknownRole = unknownRole,
             rolesDisagree = disagree,
-            talentDisclosure = primaryScorer.talentDisclosure(latest)
+            talentDisclosure = primaryScorer.talentDisclosure(latest),
+            isUsingPoiseWeights = primaryScorer.isUsingPoiseWeights,
+            scoringContextLabel = scoringContextLabel
         )
     }
 

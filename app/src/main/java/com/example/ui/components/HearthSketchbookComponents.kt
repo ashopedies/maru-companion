@@ -89,6 +89,7 @@ import com.example.data.HearthCompanion
 import com.example.data.HearthKeepsakeCategory
 import com.example.data.HearthKeepsakeEvalContext
 import com.example.data.HearthKeepsakeKind
+import com.example.data.HearthKeepsakeOwnershipScope
 import com.example.data.HearthKeepsakeRecord
 import com.example.data.PersonalJourneyResolver
 import com.example.data.PersonalJourneySummary
@@ -107,6 +108,7 @@ import com.example.domain.formatRelativeAge
 import com.example.ui.theme.maruTabularFontFamily
 import com.example.ui.theme.maruColors
 
+private const val SKETCHBOOK_INDEX_PAGE_SIZE = 40
 private val REDUNDANT_STORY_DATE_SUFFIX = Regex("""\s+(?:on|as of|by)\s+[A-Z][a-z]{2}\s+\d{1,2},\s+\d{4}\.$""")
 
 private fun HearthKeepsakeKind.levelMilestoneThresholdOrNull(): Int? = when (this) {
@@ -240,10 +242,10 @@ fun HearthKeepsakeStoryDialog(
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = if (keepsake.isBaselineSighting) {
-                            "Already achieved when first met"
-                        } else {
-                            "Observed milestone"
+                        text = when {
+                            keepsake.isSharedHearthOwner -> "Shared Hearth milestone"
+                            keepsake.isBaselineSighting -> "Already achieved when first met"
+                            else -> "Observed milestone"
                         },
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.primary
@@ -1352,6 +1354,9 @@ fun MaruSketchbookSheet(
         }
     }
     var showAllPages by remember(activeCharacter?.id) { mutableStateOf(false) }
+    var displayedIndexCount by remember(activeCharacter?.id, effectiveFilterByActiveHero, showAllPages) {
+        mutableIntStateOf(SKETCHBOOK_INDEX_PAGE_SIZE)
+    }
     var currentMemoryId by remember(activeCharacter?.id, selectedMemoryId) { mutableStateOf(selectedMemoryId) }
     var pageDirection by remember { mutableIntStateOf(1) }
     var inspectedKeepsake by remember { mutableStateOf<HearthKeepsakeRecord?>(null) }
@@ -1791,6 +1796,14 @@ fun MaruSketchbookSheet(
                                                         fontWeight = FontWeight.SemiBold,
                                                         modifier = Modifier.testTag("sketchbook_page_score_delta")
                                                     )
+                                                    mem.scoringContextLabel?.takeIf { it.isNotBlank() }?.let { contextLabel ->
+                                                        Text(
+                                                            text = "Scored with $contextLabel",
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = MaterialTheme.maruColors.mutedText,
+                                                            modifier = Modifier.testTag("sketchbook_page_scoring_context")
+                                                        )
+                                                    }
                                                     if (mem.alternateRoleLabel != null && mem.alternateDeltaPoints != null) {
                                                         Text(
                                                             text = "${mem.alternateRoleLabel}: ${"%+.2f pts".format(mem.alternateDeltaPoints)}",
@@ -1888,7 +1901,8 @@ fun MaruSketchbookSheet(
                         }
                     }
                 } else if (visibleMemories.isNotEmpty()) {
-                    items(visibleMemories, key = { "index_${it.id}" }) { mem ->
+                    val pagedIndexMemories = visibleMemories.take(displayedIndexCount)
+                    items(pagedIndexMemories, key = { "index_${it.id}" }) { mem ->
                         Surface(
                             onClick = {
                                 currentMemoryId = mem.id
@@ -1946,6 +1960,20 @@ fun MaruSketchbookSheet(
                             }
                         }
                     }
+                    if (visibleMemories.size > displayedIndexCount) {
+                        val remainingPages = visibleMemories.size - displayedIndexCount
+                        item(key = "sketchbook_index_load_more") {
+                            OutlinedButton(
+                                onClick = { displayedIndexCount += SKETCHBOOK_INDEX_PAGE_SIZE },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .testTag("sketchbook_load_more_pages_btn")
+                            ) {
+                                Text("Show more pages ($remainingPages remaining)")
+                            }
+                        }
+                    }
                 }
 
                 item(key = "hearth_table_keepsakes_header") {
@@ -1990,71 +2018,91 @@ fun MaruSketchbookSheet(
                         items = categoryKinds,
                         key = { kind ->
                             val unlocked = unlockedByKind[kind]
+                                ?: if (effectiveFilterByActiveHero && kind.ownershipScope == HearthKeepsakeOwnershipScope.ACCOUNT_SHARED) {
+                                    matchingRecordsByKind[kind]?.firstOrNull { it.isSharedHearthOwner }
+                                } else {
+                                    null
+                                }
                             if (unlocked != null) "keepsake_${unlocked.id}" else "keepsake_slot_${kind.name.lowercase()}"
                         }
                     ) { kind ->
                         val ks = unlockedByKind[kind]
-                        val isUnlocked = ks != null
-                        val isNew = ks != null && ks.id in unseenKeepsakeIds
-                        val progress = remember(kind, activeCharacter, activeProfessions, keepsakeEvalContext, ks, nowMs) {
+                        val sharedKs = if (
+                            ks == null &&
+                            effectiveFilterByActiveHero &&
+                            kind.ownershipScope == HearthKeepsakeOwnershipScope.ACCOUNT_SHARED
+                        ) {
+                            matchingRecordsByKind[kind]?.firstOrNull { it.isSharedHearthOwner }
+                        } else {
+                            null
+                        }
+                        val displayKs = ks ?: sharedKs
+                        val isUnlocked = displayKs != null
+                        val isNew = displayKs != null && displayKs.id in unseenKeepsakeIds
+                        val progress = remember(kind, activeCharacter, activeProfessions, keepsakeEvalContext, displayKs, nowMs) {
                             HearthCompanion.resolveKeepsakeProgress(
                                 kind = kind,
                                 hero = activeCharacter,
                                 professions = activeProfessions,
                                 context = keepsakeEvalContext,
-                                unlockedRecord = ks,
+                                unlockedRecord = displayKs,
                                 nowMs = nowMs
                             )
                         }
                         val statusText = when {
                             isNew -> "New"
+                            displayKs != null && displayKs.isSharedHearthOwner -> "Shared"
                             isUnlocked -> "Unlocked"
                             progress.isFutureGoal -> "Upcoming"
                             else -> "Locked"
                         }
-                        val otherEarnersCount = if (ks != null && !effectiveFilterByActiveHero) {
-                            (matchingRecordsByKind[kind]?.count { it.id != ks.id } ?: 0)
+                        val otherEarnersCount = if (displayKs != null && !effectiveFilterByActiveHero) {
+                            (matchingRecordsByKind[kind]?.count { it.id != displayKs.id } ?: 0)
                         } else {
                             0
                         }
-                        val footerText = if (ks != null) {
-                            val dateLabel = formatKeepsakeDateLabel(ks)
-                            if (effectiveFilterByActiveHero && activeCharacter != null) {
-                                dateLabel
-                            } else {
-                                val ownerLabel = ks.characterName.ifBlank { "Unknown character" }
-                                val othersSuffix = if (otherEarnersCount > 0) " (+$otherEarnersCount more)" else ""
-                                "$ownerLabel$othersSuffix · $dateLabel"
+                        val footerText = if (displayKs != null) {
+                            val dateLabel = formatKeepsakeDateLabel(displayKs)
+                            when {
+                                displayKs.isSharedHearthOwner -> "Shared Hearth · $dateLabel"
+                                effectiveFilterByActiveHero && activeCharacter != null -> dateLabel
+                                else -> {
+                                    val ownerLabel = displayKs.characterName.ifBlank { "Unknown character" }
+                                    val othersSuffix = if (otherEarnersCount > 0) " (+$otherEarnersCount more)" else ""
+                                    "$ownerLabel$othersSuffix · $dateLabel"
+                                }
                             }
                         } else {
                             null
                         }
                         val lockedProgressDetail = if (!isUnlocked) {
-                            progress.detail ?: if (!effectiveFilterByActiveHero && activeCharacter != null && !progress.isFutureGoal) {
-                                "For ${activeCharacter.name}"
-                            } else {
-                                null
+                            progress.detail ?: when {
+                                kind.ownershipScope == HearthKeepsakeOwnershipScope.ACCOUNT_SHARED && !progress.isFutureGoal ->
+                                    "Shared across your Hearth"
+                                !effectiveFilterByActiveHero && activeCharacter != null && !progress.isFutureGoal ->
+                                    "For ${activeCharacter.name}"
+                                else -> null
                             }
                         } else {
                             null
                         }
-                        val cardDescription = if (ks != null) {
+                        val cardDescription = if (displayKs != null) {
                             formatKeepsakeStoryText(
-                                keepsake = ks,
+                                keepsake = displayKs,
                                 includeCharacterName = !effectiveFilterByActiveHero || activeCharacter == null
                             )
                         } else {
                             kind.unlockRequirement
                         }
                         HearthChronicleMilestoneCard(
-                            title = ks?.title ?: kind.defaultTitle,
+                            title = displayKs?.title ?: kind.defaultTitle,
                             statusLabel = statusText,
                             isUnlocked = isUnlocked,
                             isNew = isNew,
-                            statusPillTag = if (isNew && ks != null) "sketchbook_keepsake_new_${ks.id}" else null,
-                            primaryMeta = if (ks != null) keepsakeUnlockTriggerLabel(ks) else progress.label,
-                            primaryMetaTag = if (ks != null) {
-                                "sketchbook_keepsake_trigger_${ks.id}"
+                            statusPillTag = if (isNew && displayKs != null) "sketchbook_keepsake_new_${displayKs.id}" else null,
+                            primaryMeta = if (displayKs != null) keepsakeUnlockTriggerLabel(displayKs) else progress.label,
+                            primaryMetaTag = if (displayKs != null) {
+                                "sketchbook_keepsake_trigger_${displayKs.id}"
                             } else {
                                 "sketchbook_keepsake_progress_label_${kind.name.lowercase()}"
                             },
@@ -2067,7 +2115,7 @@ fun MaruSketchbookSheet(
                             },
                             progressDetail = lockedProgressDetail,
                             description = cardDescription,
-                            descriptionTag = ks?.let { "sketchbook_keepsake_story_${it.id}" },
+                            descriptionTag = displayKs?.let { "sketchbook_keepsake_story_${it.id}" },
                             footerMeta = footerText,
                             leadingContent = {
                                 SketchbookKeepsakeThumbnail(
@@ -2079,13 +2127,13 @@ fun MaruSketchbookSheet(
                             },
                             rowContentTag = "sketchbook_keepsake_kind_${kind.name.lowercase()}",
                             onClick = {
-                                if (ks != null) {
-                                    inspectedKeepsake = ks
-                                    onInspectKeepsake?.invoke(ks)
+                                if (displayKs != null) {
+                                    inspectedKeepsake = displayKs
+                                    onInspectKeepsake?.invoke(displayKs)
                                 }
                             },
                             modifier = Modifier.testTag(
-                                if (ks != null) "sketchbook_keepsake_${ks.id}"
+                                if (displayKs != null) "sketchbook_keepsake_${displayKs.id}"
                                 else "sketchbook_keepsake_slot_${kind.name.lowercase()}"
                             )
                         )
@@ -2140,6 +2188,9 @@ fun buildImmutableSketchComparisonSheetData(
         slot = incoming.slot
     )
     val weightedNotes = buildList {
+        sketch.scoringContextLabel?.takeIf { it.isNotBlank() }?.let { label ->
+            add("Scored with $label")
+        }
         sketch.statBreakdown.forEach { (stat, pts) ->
             add("$stat ${"%+.2f".format(pts)} pts")
         }

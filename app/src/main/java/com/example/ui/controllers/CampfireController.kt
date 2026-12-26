@@ -444,7 +444,9 @@ internal class CampfireController(
                                                     config = config,
                                                     intent = intent,
                                                     savedProfile = record,
-                                                    marketItems = goldController.marketAndNews.value.items
+                                                    marketItems = goldController.marketAndNews.value.items,
+                                                    poisePackage = poisePackage,
+                                                    poiseSelection = poiseSelection
                                                 )
                                                 personalStore.recordSketchbookMemories(gearMems)
                                                 personalStore.recordHearthKeepsakes(gearKeepsakes)

@@ -1,6 +1,7 @@
 package com.example.data
 
 import com.example.domain.CharacterPlayIntent
+import com.example.domain.CharacterPoiseSelection
 import com.example.domain.CharacterProfessionEntry
 import com.example.domain.CraftGoldOpportunity
 import com.example.domain.EquippedSlotItem
@@ -12,6 +13,7 @@ import com.example.domain.MarketAlert
 import com.example.domain.MarketAlertKind
 import com.example.domain.MarketAlertSummary
 import com.example.domain.MarketItemSnapshot
+import com.example.domain.PoiseWeightPackage
 import com.example.domain.SimConfig
 import com.example.domain.WowClass
 import com.example.domain.WowFaction
@@ -83,7 +85,8 @@ data class SketchbookMemoryRecord(
     val isMilestoneCrossing: Boolean = false,
     val recipeId: Int? = null,
     val recipeName: String? = null,
-    val recipeGainCopper: Long? = null
+    val recipeGainCopper: Long? = null,
+    val scoringContextLabel: String? = null
 )
 
 enum class HearthKeepsakeCategory(
@@ -149,6 +152,11 @@ enum class HearthKeepsakeLayer(val zIndex: Int) {
  * | `keepsake_prof_first_aid_300.webp`          | 256×224 px  | `(0.47, 0.84)`   | Linen medic satchel + neat Runecloth bandage rolls tucked under front table corner; subdued warm shadow lighting |
  * | `keepsake_epic_gear_tome.webp`              | 288×256 px  | `(0.84, 0.72)`   | 3/4 tabletop violet-runed relic tome resting on wooden desk beside candle; warm golden candle rim + subtle violet runes |
  */
+enum class HearthKeepsakeOwnershipScope {
+    CHARACTER,
+    ACCOUNT_SHARED
+}
+
 enum class HearthKeepsakeKind(
     val defaultTitle: String,
     val spriteDrawableName: String,
@@ -163,7 +171,8 @@ enum class HearthKeepsakeKind(
     val flavorText: String,
     val professionCanonicalName: String? = null,
     val isFutureGoal: Boolean = false,
-    val isRetired: Boolean = false
+    val isRetired: Boolean = false,
+    val ownershipScope: HearthKeepsakeOwnershipScope = HearthKeepsakeOwnershipScope.CHARACTER
 ) {
     LEVEL_10_SIGNPOST(
         defaultTitle = "Trailblazer's Road Signpost",
@@ -579,7 +588,8 @@ enum class HearthKeepsakeKind(
         hasGroundContactShadow = true,
         unlockRequirement = "Import your first SavedVariables Lua file",
         placementLabel = "Tucked beside the unrolled map",
-        flavorText = "Direct dispatches from your bags, bank, and addon ledger."
+        flavorText = "Direct dispatches from your bags, bank, and addon ledger.",
+        ownershipScope = HearthKeepsakeOwnershipScope.ACCOUNT_SHARED
     ),
     FULL_KIT_FRESH(
         defaultTitle = "Four-Seal Hearth Chronometer",
@@ -592,7 +602,8 @@ enum class HearthKeepsakeKind(
         hasGroundContactShadow = false,
         unlockRequirement = "Sync Character, Guild, Lua & AH within 24h",
         placementLabel = "Timber wall beside the hanging brass lantern",
-        flavorText = "All four companion dials ticking together in warm evening harmony."
+        flavorText = "All four companion dials ticking together in warm evening harmony.",
+        ownershipScope = HearthKeepsakeOwnershipScope.ACCOUNT_SHARED
     ),
     HEARTH_STREAK_7D(
         defaultTitle = "Seven-Notch Hearth Tally",
@@ -605,7 +616,8 @@ enum class HearthKeepsakeKind(
         hasGroundContactShadow = false,
         unlockRequirement = "Visit the Hearth 7 days in a row",
         placementLabel = "Notched into the left hearth mantel post",
-        flavorText = "Seven quiet evenings by the fire—Maru keeps your spot warm."
+        flavorText = "Seven quiet evenings by the fire—Maru keeps your spot warm.",
+        ownershipScope = HearthKeepsakeOwnershipScope.ACCOUNT_SHARED
     );
 
     companion object {
@@ -670,7 +682,10 @@ data class HearthKeepsakeRecord(
     val observedValue: Int? = null,
     val earnedAtEpochMs: Long,
     val isBaselineSighting: Boolean = false
-)
+) {
+    val isSharedHearthOwner: Boolean
+        get() = characterId == HearthCompanion.SHARED_HEARTH_OWNER_ID
+}
 
 enum class HearthArrivalKind {
     FIRST_MEETING,
@@ -759,6 +774,10 @@ object HearthCompanion {
             .digest((exactPayload + presentPayload).toByteArray(Charsets.UTF_8))
         return digest.joinToString("") { "%02x".format(it) }
     }
+
+    const val SHARED_HEARTH_OWNER_ID = "__hearth_shared__"
+    const val SHARED_HEARTH_OWNER_NAME = "Shared Hearth"
+    const val SHARED_HEARTH_KEY = "hearth_shared"
 
     fun keepsakeId(kind: HearthKeepsakeKind, charKey: String): String =
         "keepsake|${kind.name.lowercase(Locale.ROOT)}|$charKey"
@@ -875,6 +894,27 @@ object HearthCompanion {
             professionName: String? = null,
             observedValue: Int? = null
         ) {
+            if (kind.ownershipScope == HearthKeepsakeOwnershipScope.ACCOUNT_SHARED) {
+                val sharedId = keepsakeId(kind, SHARED_HEARTH_KEY)
+                // Preserve any existing shared OR legacy character-owned keepsake of this shared kind
+                // without duplicating or reassigning it onto whichever character is active.
+                val existingSharedOrLegacy = existingKeepsakes[sharedId]
+                    ?: existingKeepsakes.values.firstOrNull { it.kind == kind }
+                if (existingSharedOrLegacy != null && (!existingSharedOrLegacy.isBaselineSighting || !isCrossing)) return
+                earned += HearthKeepsakeRecord(
+                    id = sharedId,
+                    kind = kind,
+                    title = kind.defaultTitle,
+                    story = story,
+                    characterId = SHARED_HEARTH_OWNER_ID,
+                    characterName = SHARED_HEARTH_OWNER_NAME,
+                    professionName = professionName,
+                    observedValue = observedValue,
+                    earnedAtEpochMs = nowMs,
+                    isBaselineSighting = !isCrossing
+                )
+                return
+            }
             val id = keepsakeId(kind, charKey)
             val existing = existingKeepsakes[id]
             // Preserve existing confirmed keepsakes; allow a confirmed crossing to upgrade an earlier baseline sighting.
@@ -1013,7 +1053,7 @@ object HearthCompanion {
             val crossed = previousEquippedItems != null && !hadPriorEpic
             val itemLabel = epicItem.name.ifBlank { "${epicItem.slot.label} relic" }
             val story = if (crossed) {
-                "${hero.name} equipped first Epic relic ($itemLabel) on $dateText."
+                "Maru first observed ${hero.name} equipping an Epic relic ($itemLabel) on $dateText."
             } else {
                 "Maru first saw ${hero.name} wearing Epic gear ($itemLabel) on $dateText."
             }
@@ -1051,12 +1091,12 @@ object HearthCompanion {
             }
         }
 
-        // 5. Habits & Hearth Syncs
+        // 5. Habits & Hearth Syncs (account/Hearth-wide activity — never stamped onto a single hero)
         if (context.hasSuccessfulLuaImport) {
             maybeAdd(
                 kind = HearthKeepsakeKind.FIRST_LUA_IMPORT,
                 isCrossing = false,
-                story = "Linked SavedVariables Lua data synced cleanly for ${hero.name} on $dateText."
+                story = "Linked SavedVariables Lua data synced cleanly to the Hearth on $dateText."
             )
         }
 
@@ -1413,14 +1453,18 @@ object HearthCompanion {
     }
 
     /**
-     * Captures immutable gear and level sketchbook entries from a confirmed [CampfireMemory] delta.
+     * Captures immutable gear and level sketchbook entries from a confirmed [CampfireMemory] delta,
+     * preserving the exact active scoring profile (Poise weights when enabled, otherwise built-in
+     * role scoring) at the moment of observation so later weight or role changes never rewrite past pages.
      */
     fun recordMemoryFromGearDelta(
         gearMemory: CampfireMemory,
         config: SimConfig,
         intent: CharacterPlayIntent,
         savedProfile: SavedArmoryProfileRecord?,
-        marketItems: Map<Int, MarketItemSnapshot>
+        marketItems: Map<Int, MarketItemSnapshot>,
+        poisePackage: PoiseWeightPackage? = null,
+        poiseSelection: CharacterPoiseSelection? = null
     ): Pair<List<SketchbookMemoryRecord>, List<HearthKeepsakeRecord>> {
         if (gearMemory.previous == null) return emptyList<SketchbookMemoryRecord>() to emptyList()
         val hero = gearMemory.latest
@@ -1429,21 +1473,30 @@ object HearthCompanion {
         val memories = mutableListOf<SketchbookMemoryRecord>()
         val keepsakes = mutableListOf<HearthKeepsakeRecord>()
 
-        val evals = gearMemory.evaluateEachChange(config, intent, savedProfile)
+        val evals = gearMemory.evaluateEachChange(
+            config = config,
+            intent = intent,
+            savedProfile = savedProfile,
+            poisePackage = poisePackage,
+            poiseSelection = poiseSelection
+        )
         evals.forEach { (change, eval) ->
             val incomingName = ItemDisplayResolver.displayName(change.incoming, marketItems)
             val outgoingName = change.outgoing?.let { ItemDisplayResolver.displayName(it, marketItems) }
-                ?: "empty slot"
             val scoreText = eval.primaryVerdict.deltaPoints?.let { "%+.1f pts".format(it) }
                 ?: "score unavailable"
             val isWand = change.incoming.slot == GearSlot.RANGED &&
                 hero.wowClass in setOf(WowClass.PRIEST, WowClass.MAGE, WowClass.WARLOCK)
-            val headline = if (isWand) {
-                "$shortName finally replaced a wand"
+            val headline = if (isWand && change.outgoing != null) {
+                "$shortName replaced a wand with $incomingName"
             } else {
                 "$shortName equipped $incomingName"
             }
-            val caption = "Replaced $outgoingName · $scoreText"
+            val caption = if (outgoingName != null) {
+                "Replaced $outgoingName · $scoreText"
+            } else {
+                "Observed equipped · $scoreText"
+            }
             val memId = "sketch|gear|$charKey|${gearMemory.observed}|${change.incoming.slot.name}|${change.incoming.itemId}"
             memories += SketchbookMemoryRecord(
                 id = memId,
@@ -1461,20 +1514,22 @@ object HearthCompanion {
                 scoreDeltaPoints = eval.primaryVerdict.deltaPoints,
                 statBreakdown = eval.primaryVerdict.breakdown.take(6),
                 alternateRoleLabel = eval.alternateVerdict?.roleLabel,
-                alternateDeltaPoints = eval.alternateVerdict?.deltaPoints
+                alternateDeltaPoints = eval.alternateVerdict?.deltaPoints,
+                scoringContextLabel = eval.scoringContextLabel
             )
         }
 
-        // Unlock Violet-Runed Relic Tome when crossing into first Epic equipped
+        // Unlock Violet-Runed Relic Tome when crossing into first observed Epic equipped (only if prior equipment was trustworthy)
         val previousEquipped = gearMemory.previous.equippedItems
+        val hasTrustworthyPriorEquipment = previousEquipped.any { it.itemId > 0 }
         val firstNewEpic = hero.equippedItems.firstOrNull { it.rarity == ItemRarity.EPIC }
-        if (firstNewEpic != null && previousEquipped.none { it.rarity == ItemRarity.EPIC }) {
+        if (hasTrustworthyPriorEquipment && firstNewEpic != null && previousEquipped.none { it.rarity == ItemRarity.EPIC }) {
             val epicName = ItemDisplayResolver.displayName(firstNewEpic, marketItems)
             keepsakes += HearthKeepsakeRecord(
                 id = keepsakeId(HearthKeepsakeKind.EPIC_GEAR_TOME, charKey),
                 kind = HearthKeepsakeKind.EPIC_GEAR_TOME,
                 title = HearthKeepsakeKind.EPIC_GEAR_TOME.defaultTitle,
-                story = "${hero.name} equipped first Epic relic ($epicName) on ${formatHearthDate(gearMemory.observed)}.",
+                story = "Maru first observed ${hero.name} equipping an Epic relic ($epicName) on ${formatHearthDate(gearMemory.observed)}.",
                 characterId = hero.id,
                 characterName = hero.name,
                 observedValue = firstNewEpic.itemLevel.takeIf { it > 0 },
@@ -1923,6 +1978,7 @@ internal fun encodeSketchbookMemoryJson(m: SketchbookMemoryRecord): JSONObject {
         .put("recipeId", m.recipeId ?: JSONObject.NULL)
         .put("recipeName", m.recipeName ?: JSONObject.NULL)
         .put("recipeGainCopper", m.recipeGainCopper ?: JSONObject.NULL)
+        .put("scoringContextLabel", m.scoringContextLabel ?: JSONObject.NULL)
 }
 
 internal fun decodeSketchbookMemoryJson(obj: JSONObject): SketchbookMemoryRecord {
@@ -1961,7 +2017,8 @@ internal fun decodeSketchbookMemoryJson(obj: JSONObject): SketchbookMemoryRecord
         isMilestoneCrossing = obj.optBoolean("isMilestoneCrossing", false),
         recipeId = if (obj.isNull("recipeId")) null else obj.optInt("recipeId", 0).takeIf { it > 0 },
         recipeName = if (obj.isNull("recipeName")) null else obj.optString("recipeName").takeIf { it.isNotBlank() },
-        recipeGainCopper = if (obj.isNull("recipeGainCopper")) null else obj.optLong("recipeGainCopper")
+        recipeGainCopper = if (obj.isNull("recipeGainCopper")) null else obj.optLong("recipeGainCopper"),
+        scoringContextLabel = if (obj.isNull("scoringContextLabel")) null else obj.optString("scoringContextLabel").takeIf { it.isNotBlank() }
     )
 }
 

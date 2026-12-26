@@ -380,6 +380,13 @@ fun CampfireScreen(
             hearthKeepsakesList
         }
     }
+    val roomVisibleKeepsakes = remember(hearthKeepsakesList, activeHero?.id) {
+        if (activeHero != null) {
+            hearthKeepsakesList.filter { it.characterId == activeHero.id || it.isSharedHearthOwner }
+        } else {
+            hearthKeepsakesList
+        }
+    }
     val activeHeroMemories = remember(uiState.sketchbookMemories, activeHero?.id) {
         if (activeHero != null) {
             uiState.sketchbookMemories.filter { it.characterId == activeHero.id }
@@ -387,8 +394,8 @@ fun CampfireScreen(
             uiState.sketchbookMemories
         }
     }
-    val unlockedKeepsakeKinds = remember(activeHeroKeepsakes) {
-        activeHeroKeepsakes.mapTo(mutableSetOf()) { it.kind }
+    val unlockedKeepsakeKinds = remember(roomVisibleKeepsakes) {
+        roomVisibleKeepsakes.mapTo(mutableSetOf()) { it.kind }
     }
     val guildSelection = remember(
         activeHero,
@@ -674,8 +681,8 @@ fun CampfireScreen(
     var reopenSketchbookAfterDetailDismiss by remember(activeHero?.id) { mutableStateOf(false) }
     var directInspectedKeepsake by remember(activeHero?.id) { mutableStateOf<HearthKeepsakeRecord?>(null) }
     var localSeenKeepsakeIds by remember { mutableStateOf(emptySet<String>()) }
-    val unseenKeepsakeIds = remember(activeHeroKeepsakes, uiState.acknowledgedArrivalKeys, localSeenKeepsakeIds) {
-        activeHeroKeepsakes
+    val unseenKeepsakeIds = remember(roomVisibleKeepsakes, uiState.acknowledgedArrivalKeys, localSeenKeepsakeIds) {
+        roomVisibleKeepsakes
             .filter { ks ->
                 ks.id !in localSeenKeepsakeIds && "keepsake_seen|${ks.id}" !in uiState.acknowledgedArrivalKeys
             }
@@ -832,7 +839,7 @@ fun CampfireScreen(
             keepsakes = hearthKeepsakesList,
             unseenKeepsakeIds = unseenKeepsakesAtSheetOpen,
             onInspectKeepsake = { ks ->
-                if (activeHero == null || ks.characterId == activeHero.id) {
+                if (activeHero == null || ks.characterId == activeHero.id || ks.isSharedHearthOwner) {
                     localSeenKeepsakeIds = localSeenKeepsakeIds + ks.id
                     onAcknowledgeArrival("keepsake_seen|${ks.id}")
                 }
@@ -1050,7 +1057,7 @@ fun CampfireScreen(
                         heroClassBorderAccent = heroClassBorderAccent,
                         isOffline = isOffline,
                         gearMemory = gearMemory,
-                        activeHeroKeepsakes = activeHeroKeepsakes,
+                        activeHeroKeepsakes = roomVisibleKeepsakes,
                         currentNowMs = currentNowMs,
                         hearthReaction = hearthReaction
                     )

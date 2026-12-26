@@ -298,7 +298,9 @@ internal class ArmoryCharacterController(
                         val priorBaseline = personalStore.state.value.campfire[refreshKey]?.latest
                             ?: personalStore.state.value.syncs[refreshKey]?.gear
                             ?: old
-                        if (priorBaseline != null && !isPartialEquipmentSnapshot(priorBaseline, savedChar)) {
+                        val hasCompleteEquipment = savedChar.equippedItems.any { it.itemId > 0 } &&
+                            preview.missingFields.none { it.contains("Equipment", ignoreCase = true) }
+                        if (priorBaseline != null && hasCompleteEquipment && !isPartialEquipmentSnapshot(priorBaseline, savedChar)) {
                             val observedMs = preview.fetchedAtEpochMs.takeIf { it > 0L } ?: clockMillis()
                             val deltaMemory = CampfireMemory(savedChar, priorBaseline, observedMs, preview.armoryUrl)
                             val resolvedDelta = deltaMemory.resolvedChanges()
@@ -307,14 +309,17 @@ internal class ArmoryCharacterController(
                                     val leveling = cfg.levelingMode ?: (cfg.leveling || savedChar.level < 60)
                                     cfg.copy(leveling = leveling, levelingMode = leveling, bossLevelDelta = if (leveling) 0 else 3)
                                 }
-                                val refreshIntent = personalStore.state.value.playIntents[savedChar.id]
+                                val personalNow = personalStore.state.value
+                                val refreshIntent = personalNow.playIntents[savedChar.id]
                                     ?: CharacterPlayIntent.AUTO
                                 val (gearMems, gearKeepsakes) = HearthCompanion.recordMemoryFromGearDelta(
                                     gearMemory = deltaMemory,
                                     config = refreshConfig,
                                     intent = refreshIntent,
                                     savedProfile = updatedRecord,
-                                    marketItems = marketItemsProvider()
+                                    marketItems = marketItemsProvider(),
+                                    poisePackage = personalNow.poisePackage,
+                                    poiseSelection = personalNow.poiseSelectionFor(savedChar.id)
                                 )
                                 personalStore.recordSketchbookMemories(gearMems)
                                 personalStore.recordHearthKeepsakes(gearKeepsakes)
