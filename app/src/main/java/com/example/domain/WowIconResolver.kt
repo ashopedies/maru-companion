@@ -124,7 +124,8 @@ class BoundedNegativeIconCache(
         val clean = key.trim().lowercase(Locale.ROOT)
         if (clean.isEmpty()) return false
         synchronized(lock) {
-            return entries.containsKey(clean)
+            // Use get() rather than containsKey() so LinkedHashMap(accessOrder = true) updates LRU order.
+            return entries[clean] != null
         }
     }
 

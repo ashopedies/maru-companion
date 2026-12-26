@@ -12,6 +12,9 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToKey
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.ViewModelStore
 import com.example.data.MaruRepository
 import com.example.data.SaddlebagAndNewsClient
 import com.example.domain.CharacterProfessionEntry
@@ -87,6 +90,23 @@ class UnifiedItemJourneyTest {
             .build()
         return SaddlebagAndNewsClient(httpClient = failingHttp)
     }
+
+    private fun createViewModel(
+        viewModelStore: ViewModelStore,
+        hero: ForeverCharacter
+    ): MaruViewModel = ViewModelProvider(
+        viewModelStore,
+        object : ViewModelProvider.Factory {
+            @Suppress("UNCHECKED_CAST")
+            override fun <T : ViewModel> create(modelClass: Class<T>): T = MaruViewModel(
+                repository = LocalRepo(hero),
+                marketClient = offlineMarketClient(),
+                tickIntervalMs = 0L,
+                autoFetchOnInit = true,
+                marketLoader = cachedOfflineMarketLoader()
+            ) as T
+        }
+    )[MaruViewModel::class.java]
 
     private class LocalRepo(hero: ForeverCharacter) : MaruRepository {
         private val prefs = MutableStateFlow<UserPreferences?>(
@@ -197,305 +217,300 @@ class UnifiedItemJourneyTest {
     @Test
     fun same_item_resolves_identical_base_identity_across_market_farm_craft_and_armory_offline() = runTest(testDispatcher) {
         val hero = offlineHero()
-        val vm = MaruViewModel(
-            repository = LocalRepo(hero),
-            marketClient = offlineMarketClient(),
-            tickIntervalMs = 0L,
-            autoFetchOnInit = true,
-            marketLoader = cachedOfflineMarketLoader()
-        )
-        val job = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.uiState.collect {} }
-        advanceUntilIdle()
+        val vmStore = ViewModelStore()
+        try {
+            val vm = createViewModel(vmStore, hero)
+            val job = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.uiState.collect {} }
+            advanceUntilIdle()
 
-        vm.saveCharacterProfessions(
-            characterId = hero.id,
-            professions = listOf(
-                CharacterProfessionEntry("Alchemy", 300),
-                CharacterProfessionEntry("Leatherworking", 300)
-            ),
-            knownRecipeIds = setOf(13457, 15063),
-            ownedMaterials = mapOf(7067 to 4)
-        )
-        advanceUntilIdle()
+            vm.saveCharacterProfessions(
+                characterId = hero.id,
+                professions = listOf(
+                    CharacterProfessionEntry("Alchemy", 300),
+                    CharacterProfessionEntry("Leatherworking", 300)
+                ),
+                knownRecipeIds = setOf(13457, 15063),
+                ownedMaterials = mapOf(7067 to 4)
+            )
+            advanceUntilIdle()
 
-        val state = vm.uiState.value
+            val state = vm.uiState.value
 
-        // Elemental Earth (7067): appears in Market, Farms (Badlands), Crafting (GFPP reagent), and Materials
-        val marketEarth = buildUnifiedItemSheetData(itemId = 7067, uiState = state, isOffline = true)
-        val baseEarth = HearthItemCatalogIndex.resolveBaseItemFacts(itemId = 7067)
-        assertEquals("Elemental Earth", marketEarth.baseItem.name)
-        assertEquals(baseEarth, marketEarth.baseItem)
-        assertNotNull("Expected farm context for Elemental Earth", marketEarth.farmContext)
-        assertNotNull("Expected recipe context for Elemental Earth", marketEarth.recipeContext)
-        assertTrue(marketEarth.recipeContext!!.recipes.any { it.reagents.any { r -> r.itemId == 7067 } })
+            // Elemental Earth (7067): appears in Market, Farms (Badlands), Crafting (GFPP reagent), and Materials
+            val marketEarth = buildUnifiedItemSheetData(itemId = 7067, uiState = state, isOffline = true)
+            val baseEarth = HearthItemCatalogIndex.resolveBaseItemFacts(itemId = 7067)
+            assertEquals("Elemental Earth", marketEarth.baseItem.name)
+            assertEquals(baseEarth, marketEarth.baseItem)
+            assertNotNull("Expected farm context for Elemental Earth", marketEarth.farmContext)
+            assertNotNull("Expected recipe context for Elemental Earth", marketEarth.recipeContext)
+            assertTrue(marketEarth.recipeContext!!.recipes.any { it.reagents.any { r -> r.itemId == 7067 } })
 
-        // Devilsaur Gauntlets (15063): worn in Armory AND exists in Market/Catalog
-        val armoryGloves = buildUnifiedItemSheetData(itemId = 15063, uiState = state, isOffline = true)
-        assertEquals("Devilsaur Gauntlets", armoryGloves.baseItem.name)
-        assertEquals(GearSlot.HANDS, armoryGloves.baseItem.slot)
-        assertEquals(ItemRarity.RARE, armoryGloves.baseItem.rarity)
-        assertNotNull("Expected equipped instance for worn Devilsaur Gauntlets", armoryGloves.equippedInstance)
-        assertEquals("+7 Agility", armoryGloves.equippedInstance?.equippedItem?.enchantName)
-        job.cancel()
+            // Devilsaur Gauntlets (15063): worn in Armory AND exists in Market/Catalog
+            val armoryGloves = buildUnifiedItemSheetData(itemId = 15063, uiState = state, isOffline = true)
+            assertEquals("Devilsaur Gauntlets", armoryGloves.baseItem.name)
+            assertEquals(GearSlot.HANDS, armoryGloves.baseItem.slot)
+            assertEquals(ItemRarity.RARE, armoryGloves.baseItem.rarity)
+            assertNotNull("Expected equipped instance for worn Devilsaur Gauntlets", armoryGloves.equippedInstance)
+            assertEquals("+7 Agility", armoryGloves.equippedInstance?.equippedItem?.enchantName)
+            job.cancel()
+        } finally {
+            vmStore.clear()
+        }
     }
 
     @Test
     fun opening_and_dismissing_item_sheet_preserves_list_scroll_position_offline() {
         val hero = offlineHero()
-        val vm = MaruViewModel(
-            repository = LocalRepo(hero),
-            marketClient = offlineMarketClient(),
-            tickIntervalMs = 0L,
-            autoFetchOnInit = true,
-            marketLoader = cachedOfflineMarketLoader()
-        )
-        val farmListState = LazyListState()
+        val vmStore = ViewModelStore()
+        try {
+            val vm = createViewModel(vmStore, hero)
+            val farmListState = LazyListState()
 
-        composeRule.setContent {
-            val state by vm.uiState.collectAsState()
-            MaruTheme(darkTheme = true) {
-                MakeGoldScreen(
-                    uiState = state,
-                    marketListState = farmListState,
-                    onUpdateFilter = vm::updateMakeGoldFilter,
-                    onRefreshMarket = {},
-                    onSaveProfessions = { _, _, _, _ -> },
-                    onPinFarm = {},
-                    onPinCraft = {},
-                    onUnpinPlan = {},
-                    onOpenArmory = {},
-                    onInspectMarketItem = vm::inspectMarketItem
-                )
-                state.inspectingMarketItemId?.let { id ->
-                    MaruItemDetailSheet(
-                        data = buildUnifiedItemSheetData(
-                            itemId = id,
-                            uiState = state,
-                            isOffline = true
-                        ),
-                        onDismiss = { vm.inspectMarketItem(null) }
+            composeRule.setContent {
+                val state by vm.uiState.collectAsState()
+                MaruTheme(darkTheme = true) {
+                    MakeGoldScreen(
+                        uiState = state,
+                        marketListState = farmListState,
+                        onUpdateFilter = vm::updateMakeGoldFilter,
+                        onRefreshMarket = {},
+                        onSaveProfessions = { _, _, _, _ -> },
+                        onPinFarm = {},
+                        onPinCraft = {},
+                        onUnpinPlan = {},
+                        onOpenArmory = {},
+                        onInspectMarketItem = vm::inspectMarketItem
                     )
+                    state.inspectingMarketItemId?.let { id ->
+                        MaruItemDetailSheet(
+                            data = buildUnifiedItemSheetData(
+                                itemId = id,
+                                uiState = state,
+                                isOffline = true
+                            ),
+                            onDismiss = { vm.inspectMarketItem(null) }
+                        )
+                    }
                 }
             }
-        }
-        composeRule.waitUntil(3_000L) {
-            vm.uiState.value.activeCharacter != null && vm.uiState.value.marketItems.containsKey(7067)
-        }
-        vm.saveCharacterProfessions(
-            characterId = hero.id,
-            professions = listOf(
-                CharacterProfessionEntry("Mining", 300),
-                CharacterProfessionEntry("Alchemy", 300)
-            ),
-            knownRecipeIds = setOf(13458),
-            ownedMaterials = mapOf(7067 to 2)
-        )
-        composeRule.waitUntil(3_000L) {
-            vm.uiState.value.farmGoldOpportunities.any { it.spec.farmId == "farm_badlands_earth" }
-        }
-        vm.updateMakeGoldFilter {
-            it.copy(
-                segment = MakeGoldSegment.MARKET,
-                marketCategory = "Farmable",
-                searchQuery = ""
+            composeRule.waitUntil(3_000L) {
+                vm.uiState.value.activeCharacter != null && vm.uiState.value.marketItems.containsKey(7067)
+            }
+            vm.saveCharacterProfessions(
+                characterId = hero.id,
+                professions = listOf(
+                    CharacterProfessionEntry("Mining", 300),
+                    CharacterProfessionEntry("Alchemy", 300)
+                ),
+                knownRecipeIds = setOf(13458),
+                ownedMaterials = mapOf(7067 to 2)
             )
+            composeRule.waitUntil(3_000L) {
+                vm.uiState.value.farmGoldOpportunities.any { it.spec.farmId == "farm_badlands_earth" }
+            }
+            vm.updateMakeGoldFilter {
+                it.copy(
+                    segment = MakeGoldSegment.MARKET,
+                    marketCategory = "Farmable",
+                    searchQuery = ""
+                )
+            }
+            composeRule.waitForIdle()
+
+            // Scroll to Elemental Earth in Market -> Farmable, open unified item sheet, dismiss, verify position preserved
+            composeRule.onNodeWithTag("market_lazy_column").performScrollToKey(7067)
+            composeRule.waitForIdle()
+            val scrollIndexBefore = farmListState.firstVisibleItemIndex
+
+            composeRule.onNodeWithTag("market_item_card_7067").performClick()
+            composeRule.waitForIdle()
+
+            composeRule.onNodeWithTag("item_sheet_base_facts").performScrollTo().assertIsDisplayed()
+            composeRule.onNode(
+                hasText("Elemental Earth") and hasAnyAncestor(hasTestTag("maru_offline_item_sheet")),
+                useUnmergedTree = true
+            ).assertIsDisplayed()
+            composeRule.onNodeWithTag("item_sheet_farm_context").performScrollTo().assertIsDisplayed()
+
+            // Close sheet and confirm list stays at exact same scroll index
+            composeRule.onNodeWithTag("item_sheet_close_button").performScrollTo().performClick()
+            composeRule.waitForIdle()
+            assertEquals(scrollIndexBefore, farmListState.firstVisibleItemIndex)
+        } finally {
+            vmStore.clear()
         }
-        composeRule.waitForIdle()
-
-        // Scroll to Elemental Earth in Market -> Farmable, open unified item sheet, dismiss, verify position preserved
-        composeRule.onNodeWithTag("market_lazy_column").performScrollToKey(7067)
-        composeRule.waitForIdle()
-        val scrollIndexBefore = farmListState.firstVisibleItemIndex
-
-        composeRule.onNodeWithTag("market_item_card_7067").performClick()
-        composeRule.waitForIdle()
-
-        composeRule.onNodeWithTag("item_sheet_base_facts").performScrollTo().assertIsDisplayed()
-        composeRule.onNode(
-            hasText("Elemental Earth") and hasAnyAncestor(hasTestTag("maru_offline_item_sheet")),
-            useUnmergedTree = true
-        ).assertIsDisplayed()
-        composeRule.onNodeWithTag("item_sheet_farm_context").performScrollTo().assertIsDisplayed()
-
-        // Close sheet and confirm list stays at exact same scroll index
-        composeRule.onNodeWithTag("item_sheet_close_button").performScrollTo().performClick()
-        composeRule.waitForIdle()
-        assertEquals(scrollIndexBefore, farmListState.firstVisibleItemIndex)
     }
 
     @Test
     fun market_list_preserves_scroll_position_when_opening_unified_sheet_offline() {
         val hero = offlineHero()
-        val vm = MaruViewModel(
-            repository = LocalRepo(hero),
-            marketClient = offlineMarketClient(),
-            tickIntervalMs = 0L,
-            autoFetchOnInit = true,
-            marketLoader = cachedOfflineMarketLoader()
-        )
-        val marketListState = LazyListState()
+        val vmStore = ViewModelStore()
+        try {
+            val vm = createViewModel(vmStore, hero)
+            val marketListState = LazyListState()
 
-        composeRule.setContent {
-            val state by vm.uiState.collectAsState()
-            MaruTheme(darkTheme = true) {
-                AuctionsScreen(
-                    uiState = state,
-                    onRefreshMarket = {},
-                    onInspectMarketItem = vm::inspectMarketItem,
-                    listState = marketListState
-                )
-                state.inspectingMarketItemId?.let { id ->
-                    MaruItemDetailSheet(
-                        data = buildUnifiedItemSheetData(
-                            itemId = id,
-                            uiState = state,
-                            isOffline = true
-                        ),
-                        onDismiss = { vm.inspectMarketItem(null) }
+            composeRule.setContent {
+                val state by vm.uiState.collectAsState()
+                MaruTheme(darkTheme = true) {
+                    AuctionsScreen(
+                        uiState = state,
+                        onRefreshMarket = {},
+                        onInspectMarketItem = vm::inspectMarketItem,
+                        listState = marketListState
                     )
+                    state.inspectingMarketItemId?.let { id ->
+                        MaruItemDetailSheet(
+                            data = buildUnifiedItemSheetData(
+                                itemId = id,
+                                uiState = state,
+                                isOffline = true
+                            ),
+                            onDismiss = { vm.inspectMarketItem(null) }
+                        )
+                    }
                 }
             }
+            composeRule.waitUntil(3_000L) {
+                vm.uiState.value.marketItems.containsKey(7067)
+            }
+            composeRule.waitForIdle()
+
+            composeRule.onNodeWithTag("market_lazy_column").performScrollToKey(7067)
+            composeRule.waitForIdle()
+            val scrollBefore = marketListState.firstVisibleItemIndex
+
+            composeRule.onNodeWithTag("market_item_card_7067").performClick()
+            composeRule.waitForIdle()
+
+            composeRule.onNodeWithTag("item_sheet_base_facts").performScrollTo().assertIsDisplayed()
+            composeRule.onNodeWithTag("item_sheet_market_quote").performScrollTo().assertIsDisplayed()
+            composeRule.onNodeWithTag("item_price_history_section").performScrollTo().assertIsDisplayed()
+
+            composeRule.onNodeWithTag("item_sheet_close_button").performScrollTo().performClick()
+            composeRule.waitForIdle()
+            assertEquals(scrollBefore, marketListState.firstVisibleItemIndex)
+        } finally {
+            vmStore.clear()
         }
-        composeRule.waitUntil(3_000L) {
-            vm.uiState.value.marketItems.containsKey(7067)
-        }
-        composeRule.waitForIdle()
-
-        composeRule.onNodeWithTag("market_lazy_column").performScrollToKey(7067)
-        composeRule.waitForIdle()
-        val scrollBefore = marketListState.firstVisibleItemIndex
-
-        composeRule.onNodeWithTag("market_item_card_7067").performClick()
-        composeRule.waitForIdle()
-
-        composeRule.onNodeWithTag("item_sheet_base_facts").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("item_sheet_market_quote").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("item_price_history_section").performScrollTo().assertIsDisplayed()
-
-        composeRule.onNodeWithTag("item_sheet_close_button").performScrollTo().performClick()
-        composeRule.waitForIdle()
-        assertEquals(scrollBefore, marketListState.firstVisibleItemIndex)
     }
 
     @Test
     fun armory_equipped_item_opens_unified_sheet_with_base_equipped_and_market_facts_offline() {
         val hero = offlineHero()
-        val vm = MaruViewModel(
-            repository = LocalRepo(hero),
-            marketClient = offlineMarketClient(),
-            tickIntervalMs = 0L,
-            autoFetchOnInit = true,
-            marketLoader = cachedOfflineMarketLoader()
-        )
-        val armoryListState = LazyListState()
+        val vmStore = ViewModelStore()
+        try {
+            val vm = createViewModel(vmStore, hero)
+            val armoryListState = LazyListState()
 
-        composeRule.setContent {
-            val state by vm.uiState.collectAsState()
-            MaruTheme(darkTheme = true) {
-                ArmoryScreen(
-                    uiState = state,
-                    onSelectCharacter = {},
-                    onDeleteCharacter = {},
-                    onPreviewArmoryUrl = {},
-                    onConfirmSaveArmoryPreview = {},
-                    onSaveArmoryLinkOnly = { Result.success(Unit) },
-                    onDismissArmoryPreview = {},
-                    onRefreshSavedArmory = {},
-                    onImportText = {},
-                    onUpdateRegionRulesetFaction = { _, _, _ -> },
-                    onOpenSimTab = {},
-                    listState = armoryListState
-                )
+            composeRule.setContent {
+                val state by vm.uiState.collectAsState()
+                MaruTheme(darkTheme = true) {
+                    ArmoryScreen(
+                        uiState = state,
+                        onSelectCharacter = {},
+                        onDeleteCharacter = {},
+                        onPreviewArmoryUrl = {},
+                        onConfirmSaveArmoryPreview = {},
+                        onSaveArmoryLinkOnly = { Result.success(Unit) },
+                        onDismissArmoryPreview = {},
+                        onRefreshSavedArmory = {},
+                        onImportText = {},
+                        onUpdateRegionRulesetFaction = { _, _, _ -> },
+                        onOpenSimTab = {},
+                        listState = armoryListState
+                    )
+                }
             }
-        }
-        composeRule.waitUntil(3_000L) {
-            vm.uiState.value.activeCharacter != null && vm.uiState.value.marketItems.isNotEmpty()
-        }
-        composeRule.waitForIdle()
+            composeRule.waitUntil(3_000L) {
+                vm.uiState.value.activeCharacter != null && vm.uiState.value.marketItems.isNotEmpty()
+            }
+            composeRule.waitForIdle()
 
-        composeRule.onNodeWithTag("armory_lazy_column").performScrollToKey("active_character_sheet")
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("armory_gear_slot_hands").performScrollTo().performClick()
-        composeRule.waitForIdle()
+            composeRule.onNodeWithTag("armory_lazy_column").performScrollToKey("active_character_sheet")
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("armory_gear_slot_hands").performScrollTo().performClick()
+            composeRule.waitForIdle()
 
-        composeRule.onNodeWithTag("item_sheet_base_facts").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("item_sheet_equipped_instance").performScrollTo().assertIsDisplayed()
-        composeRule.onNodeWithTag("item_sheet_market_quote").performScrollTo().assertIsDisplayed()
-        composeRule.onNode(
-            hasText("Enchant: +7 Agility", substring = true) and
-                hasAnyAncestor(hasTestTag("item_sheet_equipped_instance")),
-            useUnmergedTree = true
-        ).assertIsDisplayed()
+            composeRule.onNodeWithTag("item_sheet_base_facts").performScrollTo().assertIsDisplayed()
+            composeRule.onNodeWithTag("item_sheet_equipped_instance").performScrollTo().assertIsDisplayed()
+            composeRule.onNodeWithTag("item_sheet_market_quote").performScrollTo().assertIsDisplayed()
+            composeRule.onNode(
+                hasText("Enchant: +7 Agility", substring = true) and
+                    hasAnyAncestor(hasTestTag("item_sheet_equipped_instance")),
+                useUnmergedTree = true
+            ).assertIsDisplayed()
+        } finally {
+            vmStore.clear()
+        }
     }
 
     @Test
     fun crafting_reagent_tap_opens_unified_item_sheet_offline() {
         val hero = offlineHero()
-        val vm = MaruViewModel(
-            repository = LocalRepo(hero),
-            marketClient = offlineMarketClient(),
-            tickIntervalMs = 0L,
-            autoFetchOnInit = true,
-            marketLoader = cachedOfflineMarketLoader()
-        )
-        val craftListState = LazyListState()
+        val vmStore = ViewModelStore()
+        try {
+            val vm = createViewModel(vmStore, hero)
+            val craftListState = LazyListState()
 
-        composeRule.setContent {
-            val state by vm.uiState.collectAsState()
-            MaruTheme(darkTheme = true) {
-                MakeGoldScreen(
-                    uiState = state,
-                    listState = craftListState,
-                    onUpdateFilter = vm::updateMakeGoldFilter,
-                    onRefreshMarket = {},
-                    onSaveProfessions = { _, _, _, _ -> },
-                    onPinFarm = {},
-                    onPinCraft = {},
-                    onUnpinPlan = {},
-                    onOpenArmory = {},
-                    onInspectMarketItem = vm::inspectMarketItem
-                )
-                state.inspectingMarketItemId?.let { id ->
-                    MaruItemDetailSheet(
-                        data = buildUnifiedItemSheetData(
-                            itemId = id,
-                            uiState = state,
-                            isOffline = true
-                        ),
-                        onDismiss = { vm.inspectMarketItem(null) }
+            composeRule.setContent {
+                val state by vm.uiState.collectAsState()
+                MaruTheme(darkTheme = true) {
+                    MakeGoldScreen(
+                        uiState = state,
+                        listState = craftListState,
+                        onUpdateFilter = vm::updateMakeGoldFilter,
+                        onRefreshMarket = {},
+                        onSaveProfessions = { _, _, _, _ -> },
+                        onPinFarm = {},
+                        onPinCraft = {},
+                        onUnpinPlan = {},
+                        onOpenArmory = {},
+                        onInspectMarketItem = vm::inspectMarketItem
                     )
+                    state.inspectingMarketItemId?.let { id ->
+                        MaruItemDetailSheet(
+                            data = buildUnifiedItemSheetData(
+                                itemId = id,
+                                uiState = state,
+                                isOffline = true
+                            ),
+                            onDismiss = { vm.inspectMarketItem(null) }
+                        )
+                    }
                 }
             }
-        }
-        composeRule.waitUntil(3_000L) {
-            vm.uiState.value.activeCharacter != null && vm.uiState.value.marketItems.containsKey(7067)
-        }
-        vm.saveCharacterProfessions(
-            characterId = hero.id,
-            professions = listOf(CharacterProfessionEntry("Alchemy", 300)),
-            knownRecipeIds = setOf(13458),
-            ownedMaterials = mapOf(7067 to 2)
-        )
-        vm.updateMakeGoldFilter { it.copy(segment = MakeGoldSegment.CRAFT, searchQuery = "Greater Nature Protection") }
-        composeRule.waitUntil(3_000L) {
-            vm.uiState.value.craftGoldOpportunities.any { it.spec.finishedItemId == 13458 }
-        }
-        composeRule.waitForIdle()
+            composeRule.waitUntil(3_000L) {
+                vm.uiState.value.activeCharacter != null && vm.uiState.value.marketItems.containsKey(7067)
+            }
+            vm.saveCharacterProfessions(
+                characterId = hero.id,
+                professions = listOf(CharacterProfessionEntry("Alchemy", 300)),
+                knownRecipeIds = setOf(13458),
+                ownedMaterials = mapOf(7067 to 2)
+            )
+            vm.updateMakeGoldFilter { it.copy(segment = MakeGoldSegment.CRAFT, searchQuery = "Greater Nature Protection") }
+            composeRule.waitUntil(3_000L) {
+                vm.uiState.value.craftGoldOpportunities.any { it.spec.finishedItemId == 13458 }
+            }
+            composeRule.waitForIdle()
 
-        composeRule.onNodeWithTag("make_gold_list").performScrollToKey(13458)
-        composeRule.waitForIdle()
-        // Expand the craft card so its reagent rows become visible, then tap Elemental Earth
-        composeRule.onNodeWithTag("craft_card_13458").performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("craft_reagent_tap_7067").performScrollTo().performClick()
-        composeRule.waitUntil(3_000L) { vm.uiState.value.inspectingMarketItemId == 7067 }
-        composeRule.waitForIdle()
+            composeRule.onNodeWithTag("make_gold_list").performScrollToKey(13458)
+            composeRule.waitForIdle()
+            // Expand the craft card so its reagent rows become visible, then tap Elemental Earth
+            composeRule.onNodeWithTag("craft_card_13458").performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("craft_reagent_tap_7067").performScrollTo().performClick()
+            composeRule.waitUntil(3_000L) { vm.uiState.value.inspectingMarketItemId == 7067 }
+            composeRule.waitForIdle()
 
-        composeRule.onNodeWithTag("item_sheet_base_facts").performScrollTo().assertIsDisplayed()
-        composeRule.onNode(
-            hasText("Elemental Earth") and hasAnyAncestor(hasTestTag("maru_offline_item_sheet")),
-            useUnmergedTree = true
-        ).assertIsDisplayed()
-        composeRule.onNodeWithTag("item_sheet_recipe_context").performScrollTo().assertIsDisplayed()
+            composeRule.onNodeWithTag("item_sheet_base_facts").performScrollTo().assertIsDisplayed()
+            composeRule.onNode(
+                hasText("Elemental Earth") and hasAnyAncestor(hasTestTag("maru_offline_item_sheet")),
+                useUnmergedTree = true
+            ).assertIsDisplayed()
+            composeRule.onNodeWithTag("item_sheet_recipe_context").performScrollTo().assertIsDisplayed()
+        } finally {
+            vmStore.clear()
+        }
     }
 }

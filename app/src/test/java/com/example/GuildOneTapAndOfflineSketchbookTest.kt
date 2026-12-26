@@ -459,68 +459,77 @@ class GuildOneTapAndOfflineSketchbookTest {
         val koraCalls = AtomicInteger(0)
         val taliCalls = AtomicInteger(0)
 
-        val vm = MaruViewModel(
-            repository = FakeRepo(listOf(drug, wita), drug.id),
-            marketClient = SaddlebagAndNewsClient(),
-            personalStore = store,
-            clockMillis = { fixedNowMs },
-            tickIntervalMs = 0L,
-            autoFetchOnInit = false,
-            guildFetcher = { _, slug, _ ->
-                if (slug == "people-centered-violence") {
-                    GuildFetchResult.Success(fourMemberSnapshot(fixedNowMs))
-                } else {
-                    GuildFetchResult.Success(guild2.latest!!)
-                }
-            },
-            guildProfileFetcher = { canonicalUrl ->
-                when {
-                    canonicalUrl.endsWith("/kora-heilt") -> {
-                        koraCalls.incrementAndGet()
-                        koraGate.await()
-                        ArmoryFetchResult.Success(
-                            preview = ArmoryProfilePreview(
-                                armoryUrl = canonicalUrl,
-                                locale = "de-de",
-                                character = koraHero(),
-                                localizedClassName = "Schamane",
-                                raceName = "Tauren",
-                                guildName = "People Centered Violence",
-                                professions = listOf(
-                                    ArmoryProfessionSnapshot("Alchemy", 265, 300, isPrimary = true),
-                                    ArmoryProfessionSnapshot("Herbalism", 280, 300, isPrimary = true)
-                                ),
-                                reportedStats = ArmoryReportedStats(),
-                                missingFields = emptyList(),
-                                blizzardLastUpdatedIso = "2026-12-09T03:00:00Z",
-                                fetchedAtEpochMs = fixedNowMs,
-                                talentTrees = listOf(
-                                    ArmoryTalentTree("elemental-combat", "Elemental Combat", 0, emptyList()),
-                                    ArmoryTalentTree("enhancement", "Enhancement", 5, emptyList()),
-                                    ArmoryTalentTree("restoration", "Wiederherstellung", 31, emptyList())
-                                )
-                            )
-                        )
-                    }
+        val viewModelStore = androidx.lifecycle.ViewModelStore()
+        val vm = androidx.lifecycle.ViewModelProvider(
+            viewModelStore,
+            object : androidx.lifecycle.ViewModelProvider.Factory {
+                @Suppress("UNCHECKED_CAST")
+                override fun <T : androidx.lifecycle.ViewModel> create(modelClass: Class<T>): T =
+                    MaruViewModel(
+                        repository = FakeRepo(listOf(drug, wita), drug.id),
+                        marketClient = SaddlebagAndNewsClient(),
+                        personalStore = store,
+                        clockMillis = { fixedNowMs },
+                        tickIntervalMs = 0L,
+                        autoFetchOnInit = false,
+                        guildFetcher = { _, slug, _ ->
+                            if (slug == "people-centered-violence") {
+                                GuildFetchResult.Success(fourMemberSnapshot(fixedNowMs))
+                            } else {
+                                GuildFetchResult.Success(guild2.latest!!)
+                            }
+                        },
+                        guildProfileFetcher = { canonicalUrl ->
+                            when {
+                                canonicalUrl.endsWith("/kora-heilt") -> {
+                                    koraCalls.incrementAndGet()
+                                    koraGate.await()
+                                    ArmoryFetchResult.Success(
+                                        preview = ArmoryProfilePreview(
+                                            armoryUrl = canonicalUrl,
+                                            locale = "de-de",
+                                            character = koraHero(),
+                                            localizedClassName = "Schamane",
+                                            raceName = "Tauren",
+                                            guildName = "People Centered Violence",
+                                            professions = listOf(
+                                                ArmoryProfessionSnapshot("Alchemy", 265, 300, isPrimary = true),
+                                                ArmoryProfessionSnapshot("Herbalism", 280, 300, isPrimary = true)
+                                            ),
+                                            reportedStats = ArmoryReportedStats(),
+                                            missingFields = emptyList(),
+                                            blizzardLastUpdatedIso = "2026-12-09T03:00:00Z",
+                                            fetchedAtEpochMs = fixedNowMs,
+                                            talentTrees = listOf(
+                                                ArmoryTalentTree("elemental-combat", "Elemental Combat", 0, emptyList()),
+                                                ArmoryTalentTree("enhancement", "Enhancement", 5, emptyList()),
+                                                ArmoryTalentTree("restoration", "Wiederherstellung", 31, emptyList())
+                                            )
+                                        )
+                                    )
+                                }
 
-                    canonicalUrl.endsWith("/tali-novice") -> {
-                        taliCalls.incrementAndGet()
-                        taliGate.await()
-                        ArmoryFetchResult.Failure(
-                            reason = ArmoryFetchFailureReason.HTTP_ERROR,
-                            userMessage = "Armory returned HTTP 500.",
-                            technicalDetail = "HTTP 500",
-                            canonicalUrl = canonicalUrl
-                        )
-                    }
+                                canonicalUrl.endsWith("/tali-novice") -> {
+                                    taliCalls.incrementAndGet()
+                                    taliGate.await()
+                                    ArmoryFetchResult.Failure(
+                                        reason = ArmoryFetchFailureReason.HTTP_ERROR,
+                                        userMessage = "Armory returned HTTP 500.",
+                                        technicalDetail = "HTTP 500",
+                                        canonicalUrl = canonicalUrl
+                                    )
+                                }
 
-                    else -> error("Fresh own profile should be reused without network fetch: $canonicalUrl")
-                }
+                                else -> error("Fresh own profile should be reused without network fetch: $canonicalUrl")
+                            }
+                        }
+                    ) as T
             }
-        )
+        )[MaruViewModel::class.java]
 
         val job = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.uiState.collect {} }
-        advanceUntilIdle()
+        try {
+            advanceUntilIdle()
 
         // 1. Trigger in-flight refresh AND concurrent inspectGuildmate on Kora's canonical URL -> must dedup!
         vm.refreshRosterDetails(guild1.guildKey)
@@ -623,9 +632,12 @@ class GuildOneTapAndOfflineSketchbookTest {
             .assertTextContains("Cached 8h ago", substring = true)
 
         // Gear play intents remain completely untouched
-        assertEquals(CharacterPlayIntent.SOLO_DAMAGE, store.state.value.playIntentFor(drug.id))
-        assertEquals(CharacterPlayIntent.AUTO, store.state.value.playIntentFor(wita.id))
-        job.cancel()
+            assertEquals(CharacterPlayIntent.SOLO_DAMAGE, store.state.value.playIntentFor(drug.id))
+            assertEquals(CharacterPlayIntent.AUTO, store.state.value.playIntentFor(wita.id))
+        } finally {
+            job.cancel()
+            viewModelStore.clear()
+        }
     }
 
     @Test

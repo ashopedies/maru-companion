@@ -112,14 +112,10 @@ object WowIconImageLoader {
     @Volatile
     private var instance: ImageLoader? = null
 
-    fun get(context: Context): ImageLoader {
-        instance?.let { return it }
-        return synchronized(this) {
-            instance ?: buildImageLoader(context.applicationContext).also { instance = it }
-        }
-    }
+    @Volatile
+    private var instanceCacheDirPath: String? = null
 
-    private fun buildImageLoader(appContext: Context): ImageLoader {
+    private val okHttpClient: OkHttpClient by lazy {
         val negativeCacheInterceptor = Interceptor { chain ->
             val request = chain.request()
             val urlKey = request.url.toString()
@@ -138,14 +134,34 @@ object WowIconImageLoader {
             }
             response
         }
-
-        val okHttpClient = OkHttpClient.Builder()
+        OkHttpClient.Builder()
             .connectTimeout(8, TimeUnit.SECONDS)
             .readTimeout(8, TimeUnit.SECONDS)
             .callTimeout(12, TimeUnit.SECONDS)
             .addInterceptor(negativeCacheInterceptor)
             .build()
+    }
 
+    fun get(context: Context): ImageLoader {
+        val appContext = context.applicationContext
+        val cacheDirPath = appContext.cacheDir?.absolutePath
+        val existing = instance
+        if (existing != null && instanceCacheDirPath == cacheDirPath) return existing
+        return synchronized(this) {
+            val current = instance
+            if (current != null && instanceCacheDirPath == cacheDirPath) {
+                current
+            } else {
+                current?.shutdown()
+                buildImageLoader(appContext).also {
+                    instance = it
+                    instanceCacheDirPath = cacheDirPath
+                }
+            }
+        }
+    }
+
+    private fun buildImageLoader(appContext: Context): ImageLoader {
         return ImageLoader.Builder(appContext)
             .okHttpClient(okHttpClient)
             .memoryCache {
