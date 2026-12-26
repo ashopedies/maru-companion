@@ -702,8 +702,15 @@ class MaruRemembersTest {
         )
 
         // 3. Level 40 memory and observed Level 40 keepsake share unified milestone ideaGroup
-        val lv40MemIdeas = candidates.filter { it.linkedMemoryId == lv40Mem.id }.map { it.ideaGroup }.toSet()
-        val lv40KsIdeas = candidates.filter { it.linkedKeepsakeId == lv40Keepsake.id }.map { it.ideaGroup }.toSet()
+        // (Exclude the separate mem.climb.* summary, which links to the latest level-up memory for tap-through.)
+        val lv40MemIdeas = candidates
+            .filter { it.linkedMemoryId == lv40Mem.id && it.lineId.startsWith("mem.level.") }
+            .map { it.ideaGroup }
+            .toSet()
+        val lv40KsIdeas = candidates
+            .filter { it.linkedKeepsakeId == lv40Keepsake.id }
+            .map { it.ideaGroup }
+            .toSet()
         assertEquals(setOf("memory.milestone.level.40"), lv40MemIdeas)
         assertEquals(lv40MemIdeas, lv40KsIdeas)
 
