@@ -41,6 +41,7 @@ import com.example.domain.WatchedItemStatus
 import com.example.domain.WowFaction
 import com.example.domain.WowRegion
 import com.example.domain.WowRuleset
+import com.example.domain.WowheadReagentLookupCacheEntry
 
 enum class MaruTab(val route: String, val label: String) {
     CAMPFIRE("campfire", "Campfire"),
