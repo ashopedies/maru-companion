@@ -1256,6 +1256,13 @@ private fun CraftOpportunityCard(
     var showCalcDetails by androidx.compose.runtime.saveable.rememberSaveable(opp.spec.finishedItemId) {
         mutableStateOf(false)
     }
+    val spend = opp.fullMaterialCostCopper
+    val cashOutlay = opp.cashOutlayNowCopper
+    val netProceeds = opp.estimatedNetProceedsCopper
+    val totalOwned = opp.reagents.sumOf { it.ownedQty }
+    val totalToBuy = opp.reagents.sumOf { it.toBuyQty }
+    val hasAnyOwned = totalOwned > 0
+    val hasPresenceOnly = opp.reagents.any { it.isPresenceOnly }
 
     Surface(
         shape = RoundedCornerShape(16.dp),
@@ -1455,13 +1462,6 @@ private fun CraftOpportunityCard(
                     }
                 }
             }
-            val spend = opp.fullMaterialCostCopper
-            val cashOutlay = opp.cashOutlayNowCopper
-            val netProceeds = opp.estimatedNetProceedsCopper
-            val totalOwned = opp.reagents.sumOf { it.ownedQty }
-            val totalToBuy = opp.reagents.sumOf { it.toBuyQty }
-            val hasAnyOwned = totalOwned > 0
-            val hasPresenceOnly = opp.reagents.any { it.isPresenceOnly }
             val costSummaryText = formatCostVsProceedsSummary(opp)
             val hasRowCues = costSummaryText != null ||
                 opp.thinSupplyWarning != null ||
