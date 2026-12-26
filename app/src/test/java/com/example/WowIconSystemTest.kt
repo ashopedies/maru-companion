@@ -422,7 +422,7 @@ class WowIconSystemTest {
         }
         val legacyPkg = pkgWithIcons.copy(
             chain = chainsWithoutIcons.first { it.chainId == pkgWithIcons.chain.chainId },
-            allChains = chainsWithoutIcons,
+            chains = chainsWithoutIcons,
             contentHash = sha256Hex(canonicalAttuneDefinitionsString(chainsWithoutIcons))
         )
         assertNotEquals(
