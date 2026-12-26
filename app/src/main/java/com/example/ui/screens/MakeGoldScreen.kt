@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
@@ -84,9 +85,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -1242,6 +1245,7 @@ private fun CraftOpportunityCard(
 ) {
     val recipeStatus = com.example.domain.deriveCraftRecipeStatus(opp, activeProfile)
     val isMaterialsReady = isCraftRecipeMaterialsReady(opp, activeProfile)
+    val fontScale = LocalDensity.current.fontScale
     val baseItem = remember(opp.spec.finishedItemId, opp.spec.name, opp.spec.profession, upgradeDbRevision) {
         com.example.ui.components.HearthItemCatalogIndex.resolveBaseItemFacts(
             itemId = opp.spec.finishedItemId,
@@ -1249,6 +1253,10 @@ private fun CraftOpportunityCard(
             fallbackCategory = opp.spec.profession
         )
     }
+    var showCalcDetails by androidx.compose.runtime.saveable.rememberSaveable(opp.spec.finishedItemId) {
+        mutableStateOf(false)
+    }
+
     Surface(
         shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.surface,
@@ -1258,32 +1266,64 @@ private fun CraftOpportunityCard(
         ),
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onToggleExpand)
+            .then(
+                if (!isExpanded) {
+                    Modifier.clickable(
+                        onClickLabel = "Expand ${opp.spec.name}",
+                        onClick = onToggleExpand
+                    )
+                } else {
+                    Modifier
+                }
+            )
+            .semantics {
+                stateDescription = if (isExpanded) "Expanded" else "Collapsed"
+            }
             .testTag("craft_card_${opp.spec.finishedItemId}")
     ) {
         Column(
             modifier = Modifier.padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
+            // Header & collapsed summary area always toggles expansion (background, name, profit, pricing, chevron).
+            // Only the output item artwork and external lookup icon navigate elsewhere.
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(
+                        onClickLabel = if (isExpanded) "Collapse ${opp.spec.name}" else "Expand ${opp.spec.name}",
+                        onClick = onToggleExpand
+                    )
+                    .semantics {
+                        stateDescription = if (isExpanded) "Expanded" else "Collapsed"
+                    }
+                    .testTag("craft_card_header_${opp.spec.finishedItemId}"),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.Top
             ) {
-                com.example.ui.components.HearthItemIcon(
-                    slot = baseItem.slot,
-                    rarity = baseItem.rarity,
-                    itemName = baseItem.name,
-                    category = baseItem.categoryLabel,
-                    size = 38.dp,
-                    itemId = baseItem.itemId.takeIf { it > 0 },
+                Box(
+                    contentAlignment = Alignment.Center,
                     modifier = Modifier
+                        .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
                         .clickable(onClickLabel = "Inspect ${baseItem.name}", onClick = onInspectItem)
                         .testTag("craft_item_sheet_${opp.spec.finishedItemId}")
-                )
+                ) {
+                    com.example.ui.components.HearthItemIcon(
+                        slot = baseItem.slot,
+                        rarity = baseItem.rarity,
+                        itemName = baseItem.name,
+                        category = baseItem.categoryLabel,
+                        size = 38.dp,
+                        itemId = baseItem.itemId.takeIf { it > 0 }
+                    )
+                }
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Row(
-                        verticalAlignment = Alignment.CenterVertically,
+                        verticalAlignment = Alignment.Top,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Text(
@@ -1291,11 +1331,9 @@ private fun CraftOpportunityCard(
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold,
                             color = com.example.ui.components.itemRarityColor(baseItem.rarity),
-                            maxLines = 1,
+                            maxLines = if (fontScale >= 1.2f) 3 else 2,
                             overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier
-                                .weight(1f, fill = false)
-                                .clickable(onClick = onInspectItem)
+                            modifier = Modifier.weight(1f, fill = false)
                         )
                         com.example.ui.components.RecipeStatusIcon(
                             status = recipeStatus,
@@ -1317,9 +1355,9 @@ private fun CraftOpportunityCard(
                         1 -> ""
                         else -> " · ${qty}x"
                     }
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         Text(
                             text = "${opp.spec.profession} ${opp.spec.requiredSkill ?: "?"}$yieldSuffix",
@@ -1327,7 +1365,7 @@ private fun CraftOpportunityCard(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false)
+                            modifier = Modifier.align(Alignment.CenterVertically)
                         )
                         if (isMaterialsReady) {
                             Surface(
@@ -1376,7 +1414,7 @@ private fun CraftOpportunityCard(
             ) {
                 Text(
                     text = verdictText,
-                    style = MaterialTheme.typography.bodyMedium.copy(fontFamily = maruTabularFontFamily()),
+                    style = MaterialTheme.typography.bodyMedium,
                     fontWeight = FontWeight.SemiBold,
                     color = verdictColor,
                     maxLines = 2,
@@ -1397,13 +1435,17 @@ private fun CraftOpportunityCard(
                             MaterialTheme.maruColors.volatilityAmberContainer to MaterialTheme.maruColors.volatilityAmber
                     }
                     val marginSign = if (marginPct >= 0.0) "+" else ""
+                    val marginText = "$marginSign${"%.1f".format(marginPct)}%"
                     Surface(
                         shape = RoundedCornerShape(999.dp),
                         color = marginBg,
-                        border = BorderStroke(0.75.dp, marginFg.copy(alpha = 0.45f))
+                        border = BorderStroke(0.75.dp, marginFg.copy(alpha = 0.45f)),
+                        modifier = Modifier.semantics {
+                            contentDescription = "Profit margin $marginText of sale price"
+                        }
                     ) {
                         Text(
-                            text = "$marginSign${"%.1f".format(marginPct)}%",
+                            text = marginText,
                             style = MaterialTheme.typography.labelSmall.copy(fontFamily = maruTabularFontFamily()),
                             fontWeight = FontWeight.Bold,
                             color = marginFg,
@@ -1420,7 +1462,8 @@ private fun CraftOpportunityCard(
             val totalToBuy = opp.reagents.sumOf { it.toBuyQty }
             val hasAnyOwned = totalOwned > 0
             val hasPresenceOnly = opp.reagents.any { it.isPresenceOnly }
-            val hasRowCues = (spend != null && netProceeds != null) ||
+            val costSummaryText = formatCostVsProceedsSummary(opp)
+            val hasRowCues = costSummaryText != null ||
                 opp.thinSupplyWarning != null ||
                 opp.isStale ||
                 opp.usesCachedFallbackPrice
@@ -1430,10 +1473,10 @@ private fun CraftOpportunityCard(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    if (spend != null && netProceeds != null) {
+                    if (costSummaryText != null) {
                         Text(
-                            text = "Buy ${formatGoldCompact(spend)} → Net ${formatGoldCompact(netProceeds)}",
-                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = maruTabularFontFamily()),
+                            text = costSummaryText,
+                            style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.align(Alignment.CenterVertically)
                         )
@@ -1500,17 +1543,16 @@ private fun CraftOpportunityCard(
                 }
             }
             if (hasAnyOwned || hasPresenceOnly) {
-                val stockSummary = if (hasAnyOwned) {
-                    val outlayText = cashOutlay?.let { " · Cash outlay ${formatGoldCompact(it)}" }.orEmpty()
-                    val presenceNote = if (hasPresenceOnly) " · +present (qty unknown)" else ""
-                    "$totalOwned owned · $totalToBuy to buy$outlayText$presenceNote"
-                } else {
-                    val outlayText = cashOutlay?.let { " · Cash outlay ${formatGoldCompact(it)}" }.orEmpty()
-                    "Present in bank (qty unknown) · $totalToBuy to buy$outlayText"
-                }
+                val stockSummary = formatCraftStockSummary(
+                    totalOwned = totalOwned,
+                    totalToBuy = totalToBuy,
+                    cashOutlayCopper = cashOutlay,
+                    hasPresenceOnly = hasPresenceOnly,
+                    isMaterialsReady = isMaterialsReady
+                )
                 Text(
                     text = stockSummary,
-                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = maruTabularFontFamily()),
+                    style = MaterialTheme.typography.labelSmall,
                     fontWeight = FontWeight.SemiBold,
                     color = if (isMaterialsReady) {
                         MaterialTheme.maruColors.dealGreen
@@ -1530,44 +1572,15 @@ private fun CraftOpportunityCard(
                     testTag = "craft_trend_${opp.spec.finishedItemId}"
                 )
             }
+            } // end clickable header & summary Column
             AnimatedVisibility(visible = isExpanded) {
                 Column(
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier.padding(top = 4.dp)
                 ) {
-                    Row(
-                        modifier = Modifier.horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        com.example.ui.components.RecipeStatusIcon(status = recipeStatus)
-                        DemandBadge(
-                            demand = opp.demand,
-                            listingCount = opp.listingCount,
-                            modifier = Modifier.testTag("craft_demand_badge_${opp.spec.finishedItemId}")
-                        )
-                        if (opp.crossProfessionNote != null) {
-                            Surface(
-                                shape = RoundedCornerShape(999.dp),
-                                color = MaterialTheme.colorScheme.primaryContainer
-                            ) {
-                                Text(
-                                    text = "Cross-profession supply",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                                )
-                            }
-                        }
-                    }
+                    HorizontalDivider(color = MaterialTheme.maruColors.cardBorder.copy(alpha = 0.7f))
 
-                    if (opp.crossProfessionNote != null) {
-                        Text(
-                            text = opp.crossProfessionNote,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                    }
+                    // Warnings remain visible immediately without expanding Calculation details.
                     if (opp.thinSupplyWarning != null) {
                         Text(
                             text = opp.thinSupplyWarning,
@@ -1578,8 +1591,75 @@ private fun CraftOpportunityCard(
                         )
                     }
 
+                    // Compact aligned economic breakdown rows (no nested card border).
+                    val hasEconomicBreakdown = spend != null &&
+                        opp.grossProceedsCopper != null &&
+                        netProceeds != null
+                    if (hasEconomicBreakdown) {
+                        val feePct = (opp.spec.ahFeeRate * 100).toInt()
+                        val qty = opp.outputPerBatch ?: 1
+                        val askLabel = when {
+                            qty > 1 && opp.finishedUnitBuyoutCopper != null ->
+                                "Output asking (${qty}× ${formatGoldCompact(opp.finishedUnitBuyoutCopper)})"
+                            else -> "Output asking price"
+                        }
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("craft_breakdown_rows_${opp.spec.finishedItemId}")
+                        ) {
+                            CraftBreakdownRow(
+                                label = "Material value",
+                                value = formatGoldCompact(spend!!)
+                            )
+                            if (cashOutlay != null && (cashOutlay != spend || hasAnyOwned || hasPresenceOnly)) {
+                                CraftBreakdownRow(
+                                    label = "Cash needed",
+                                    value = if (cashOutlay == 0L) "0c (all owned)" else formatGoldCompact(cashOutlay),
+                                    valueColor = if (cashOutlay == 0L) MaterialTheme.maruColors.dealGreen else MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                            CraftBreakdownRow(
+                                label = askLabel,
+                                value = formatGoldCompact(opp.grossProceedsCopper!!)
+                            )
+                            CraftBreakdownRow(
+                                label = "Net proceeds (after $feePct% AH fee)",
+                                value = formatGoldCompact(netProceeds!!),
+                                bold = true
+                            )
+                            opp.markedGain?.let { gain ->
+                                val gainSign = if (gain > 0L) "+" else ""
+                                CraftBreakdownRow(
+                                    label = "vs selling owned mats",
+                                    value = "$gainSign${formatGoldCompact(gain)}",
+                                    valueColor = when {
+                                        gain > 0L -> MaterialTheme.maruColors.dealGreen
+                                        gain < 0L -> MaterialTheme.maruColors.alertRed
+                                        else -> MaterialTheme.colorScheme.onSurface
+                                    },
+                                    bold = true
+                                )
+                            }
+                        }
+                    } else {
+                        val missingPriceText = opp.pricingStatusNote?.takeIf { it.isNotBlank() }
+                            ?: "No asking price available for this batch."
+                        Text(
+                            text = missingPriceText,
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.maruColors.volatilityAmber
+                        )
+                    }
+
+                    // Simplified "What it makes" block (subtle tint, no extra nested border).
                     val statLines = remember(baseItem) {
                         com.example.ui.components.formatItemStatLines(baseItem.stats, baseItem.slot)
+                    }
+                    val normalizedEffectLines = remember(baseItem.effectLines) {
+                        baseItem.effectLines.map { com.example.ui.components.normalizeTooltipDurationGrammar(it) }
                     }
                     val selfUse = remember(opp) { MakeGoldEngine.summarizeSelfUse(opp) }
                     val selfUseTint = when (selfUse.verdict) {
@@ -1589,9 +1669,8 @@ private fun CraftOpportunityCard(
                             MaterialTheme.colorScheme.onSurfaceVariant
                     }
                     Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-                        border = BorderStroke(0.75.dp, MaterialTheme.maruColors.cardBorder),
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("craft_self_use_panel_${opp.spec.finishedItemId}")
@@ -1614,14 +1693,14 @@ private fun CraftOpportunityCard(
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
                             }
-                            if (baseItem.effectLines.isNotEmpty()) {
+                            if (normalizedEffectLines.isNotEmpty()) {
                                 Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .testTag("craft_effect_lines_${opp.spec.finishedItemId}"),
                                     verticalArrangement = Arrangement.spacedBy(2.dp)
                                 ) {
-                                    baseItem.effectLines.forEach { effectLine ->
+                                    normalizedEffectLines.forEach { effectLine ->
                                         Text(
                                             text = effectLine,
                                             style = MaterialTheme.typography.bodySmall,
@@ -1630,7 +1709,9 @@ private fun CraftOpportunityCard(
                                     }
                                 }
                             }
-                            if (statLines.isEmpty() && baseItem.effectLines.isEmpty()) {
+                            if (statLines.isEmpty() && normalizedEffectLines.isEmpty() &&
+                                com.example.ui.components.shouldShowMissingUseEffectWarning(baseItem)
+                            ) {
                                 Text(
                                     text = "${com.example.ui.components.itemRarityLabel(baseItem.rarity)} · ${baseItem.categoryLabel}. Effect & tooltip text isn't in the offline catalog yet.",
                                     style = MaterialTheme.typography.bodySmall,
@@ -1649,16 +1730,16 @@ private fun CraftOpportunityCard(
                                 Text(
                                     text = metaLine,
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.maruColors.mutedText
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
                             HorizontalDivider(
-                                color = MaterialTheme.maruColors.cardBorder.copy(alpha = 0.55f),
+                                color = MaterialTheme.maruColors.cardBorder.copy(alpha = 0.45f),
                                 modifier = Modifier.padding(vertical = 2.dp)
                             )
                             Text(
                                 text = selfUse.headline,
-                                style = MaterialTheme.typography.labelMedium.copy(fontFamily = maruTabularFontFamily()),
+                                style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.SemiBold,
                                 color = selfUseTint,
                                 modifier = Modifier.testTag("craft_self_use_verdict_${opp.spec.finishedItemId}")
@@ -1668,35 +1749,47 @@ private fun CraftOpportunityCard(
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
-                            selfUse.cashOutlayLine?.let { outlay ->
-                                Text(
-                                    text = outlay,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.primary
-                                )
+                            if (!hasEconomicBreakdown) {
+                                selfUse.cashOutlayLine?.let { outlay ->
+                                    Text(
+                                        text = outlay,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
                             }
                         }
                     }
 
-                    val unit = opp.finishedUnitBuyoutCopper
-                    Text(
-                        text = if (unit == null) "No asking price" else
-                            "${formatGoldCompact(unit)} each" + when {
-                                opp.isStale -> " · ${MakeGoldEngine.formatObservationAge(opp.observedAtEpochMs, nowMs, true)}"
-                                opp.usesCachedFallbackPrice -> " · ${opp.cachedFallbackAgeLabel ?: "cached quote"}"
-                                else -> " · asking price"
-                            },
-                        style = MaterialTheme.typography.bodySmall.copy(fontFamily = maruTabularFontFamily())
-                    )
-                    val vendorMatsCount = opp.reagents.count { it.buySource == "Vendor" }
-                    if (vendorMatsCount > 0) {
+                    // Single demand indicator & cross-profession note (no duplicate badge or repeated header icon).
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        DemandBadge(
+                            demand = opp.demand,
+                            listingCount = opp.listingCount,
+                            modifier = Modifier.testTag("craft_demand_badge_${opp.spec.finishedItemId}")
+                        )
+                        opp.spec.cooldownMinutes?.let {
+                            Text(
+                                text = "Cooldown ${if (it % 60 == 0) "${it / 60}h" else "${it}m"} · reusable stone",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.align(Alignment.CenterVertically)
+                            )
+                        }
+                    }
+
+                    if (opp.crossProfessionNote != null) {
                         Text(
-                            text = "Includes $vendorMatsCount vendor-priced reagent(s) · 5% AH cut applied to net proceeds.",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.testTag("craft_cost_line_${opp.spec.finishedItemId}")
+                            text = opp.crossProfessionNote,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.testTag("craft_cross_prof_note_${opp.spec.finishedItemId}")
                         )
                     }
+
                     if (opp.marketAvg7dCopper == null && opp.priceHistoryCopper.size < 2) {
                         GoldTrendStrip(
                             marketAvg7dCopper = null,
@@ -1705,22 +1798,15 @@ private fun CraftOpportunityCard(
                             testTag = "craft_trend_${opp.spec.finishedItemId}"
                         )
                     }
-                    opp.spec.cooldownMinutes?.let {
-                        Text(
-                            text = "One cooldown use · " + (if (it % 60 == 0) "${it / 60}h" else "${it}m") +
-                                " · requires a reusable transmutation stone",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    HorizontalDivider(color = MaterialTheme.maruColors.cardBorder)
+
                     Text(
                         text = "Readiness: ${opp.readinessReason}",
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurface
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+
                     Text(
-                        text = "Reagents per batch (tap any reagent to inspect):",
+                        text = "Reagents per batch",
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface
@@ -1734,13 +1820,17 @@ private fun CraftOpportunityCard(
                         }
                         val priceText = resolvedUnitPrice?.let { formatGoldCompact(it) } ?: "No quote"
                         val sourceLabel = if (isVendor) "Vendor (NPC)" else mat.buySource
-                        val supplyNote = mat.suppliedByProfession?.let { " · via $it" }.orEmpty()
+                        val supplyNote = if (opp.crossProfessionNote == null) {
+                            mat.suppliedByProfession?.let { "via $it" }
+                        } else null
                         val stockNote = when {
-                            mat.ownedQty > 0 -> " · ${mat.ownedQty} owned · ${mat.toBuyQty} to buy"
-                            mat.isPresenceOnly -> " · Present (qty unknown) · ${mat.toBuyQty} to buy"
-                            hasAnyOwned || hasPresenceOnly -> " · ${mat.toBuyQty} to buy"
-                            else -> ""
+                            mat.ownedQty > 0 && mat.toBuyQty == 0 -> "${mat.ownedQty} owned · Ready"
+                            mat.ownedQty > 0 -> "${mat.ownedQty} owned · ${mat.toBuyQty} to buy"
+                            mat.isPresenceOnly -> "Present (qty unknown) · ${mat.toBuyQty} to buy"
+                            hasAnyOwned || hasPresenceOnly -> "${mat.toBuyQty} to buy"
+                            else -> null
                         }
+                        val metaSub = listOfNotNull(sourceLabel, supplyNote, stockNote).joinToString(" · ")
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1748,66 +1838,145 @@ private fun CraftOpportunityCard(
                                 .fillMaxWidth()
                                 .testTag("craft_reagent_tap_${mat.itemId}")
                                 .clickable { onInspectReagent(mat.itemId) }
-                                .padding(vertical = 2.dp)
+                                .padding(vertical = 3.dp)
                         ) {
                             com.example.ui.components.HearthItemIcon(
                                 slot = null,
                                 rarity = com.example.domain.ItemRarity.COMMON,
                                 itemName = mat.itemName,
                                 category = "Trade Goods",
-                                size = 22.dp,
+                                size = 24.dp,
                                 itemId = mat.itemId.takeIf { it > 0 }
                             )
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(1.dp)
+                            ) {
+                                Text(
+                                    text = "${mat.requiredQty}× ${mat.itemName}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = FontWeight.Medium,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = metaSub,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = when {
+                                        isVendor -> MaterialTheme.maruColors.dealGreen
+                                        mat.ownedQty > 0 && mat.toBuyQty == 0 -> MaterialTheme.maruColors.dealGreen
+                                        else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                    }
+                                )
+                            }
                             Text(
-                                text = "• ${mat.requiredQty}x ${mat.itemName} @ $priceText · $sourceLabel$supplyNote$stockNote",
-                                style = MaterialTheme.typography.bodySmall,
-                                fontWeight = if (isVendor) FontWeight.SemiBold else FontWeight.Normal,
-                                color = if (isVendor) {
-                                    MaterialTheme.maruColors.dealGreen
-                                } else {
-                                    MaterialTheme.colorScheme.primary
-                                },
-                                modifier = Modifier.weight(1f)
+                                text = priceText,
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontFamily = maruTabularFontFamily()
+                                ),
+                                fontWeight = FontWeight.SemiBold,
+                                color = when {
+                                    resolvedUnitPrice == null -> MaterialTheme.maruColors.volatilityAmber
+                                    isVendor -> MaterialTheme.maruColors.dealGreen
+                                    else -> MaterialTheme.colorScheme.primary
+                                }
                             )
                         }
                     }
-                    val compactMathLines = remember(opp) { formatCompactCraftMathLines(opp) }
-                    if (compactMathLines.isNotEmpty()) {
-                        Column(
-                            verticalArrangement = Arrangement.spacedBy(2.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("craft_batch_math_${opp.spec.finishedItemId}")
-                        ) {
-                            compactMathLines.forEach { line ->
-                                Text(
-                                    text = line,
-                                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = maruTabularFontFamily()),
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
+
+                    val vendorMatsCount = opp.reagents.count {
+                        it.buySource == "Vendor" || MakeGoldEngine.isVendorSourcedItem(it.itemId)
                     }
-                    val footerNote = remember(opp.priceBasisLabel, opp.depositCautionNote) {
-                        formatCraftFooterNote(opp.priceBasisLabel, opp.depositCautionNote)
-                    }
-                    if (footerNote.isNotEmpty()) {
+                    if (vendorMatsCount > 0) {
+                        val feePct = (opp.spec.ahFeeRate * 100).toInt()
                         Text(
-                            text = footerNote,
+                            text = formatVendorReagentsNote(vendorMatsCount, feePct),
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.testTag("craft_deposit_caution_${opp.spec.finishedItemId}")
+                            modifier = Modifier.testTag("craft_cost_line_${opp.spec.finishedItemId}")
                         )
+                    }
+
+                    // Expandable Calculation details for formulas and secondary quote metadata.
+                    val compactMathLines = remember(opp) { formatCompactCraftMathLines(opp) }
+                    val footerNote = remember(opp.priceBasisLabel, opp.depositCautionNote) {
+                        formatCraftFooterNote(opp.priceBasisLabel, opp.depositCautionNote)
                     }
                     val sourceAndAgeLine = remember(opp, nowMs) {
                         formatCraftSourceAndAgeLine(opp, nowMs)
                     }
-                    Text(
-                        text = sourceAndAgeLine,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.maruColors.mutedText,
-                        modifier = Modifier.testTag("craft_source_age_${opp.spec.finishedItemId}")
-                    )
+                    val hasCalcDetails = compactMathLines.isNotEmpty() ||
+                        footerNote.isNotEmpty() ||
+                        sourceAndAgeLine.isNotEmpty()
+                    if (hasCalcDetails) {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { showCalcDetails = !showCalcDetails }
+                                    .padding(vertical = 4.dp)
+                                    .testTag("craft_calc_details_toggle_${opp.spec.finishedItemId}"),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = "Calculation details",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Icon(
+                                    imageVector = if (showCalcDetails) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                                    contentDescription = if (showCalcDetails) {
+                                        "Collapse calculation details"
+                                    } else {
+                                        "Expand calculation details"
+                                    },
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                            if (showCalcDetails) {
+                                Column(
+                                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                                    modifier = Modifier.testTag("craft_calc_details_body_${opp.spec.finishedItemId}")
+                                ) {
+                                    if (compactMathLines.isNotEmpty()) {
+                                        Column(
+                                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .testTag("craft_batch_math_${opp.spec.finishedItemId}")
+                                        ) {
+                                            compactMathLines.forEach { line ->
+                                                Text(
+                                                    text = line,
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                        }
+                                    }
+                                    if (footerNote.isNotEmpty()) {
+                                        Text(
+                                            text = footerNote,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.testTag("craft_deposit_caution_${opp.spec.finishedItemId}")
+                                        )
+                                    }
+                                    if (sourceAndAgeLine.isNotEmpty()) {
+                                        Text(
+                                            text = sourceAndAgeLine,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.testTag("craft_source_age_${opp.spec.finishedItemId}")
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
                     if (onToggleKnownRecipe != null && !activeCharacterName.isNullOrBlank()) {
                         if (opp.isRecipeConfirmedKnown) {
                             Row(
@@ -1841,15 +2010,19 @@ private fun CraftOpportunityCard(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        OutlinedButton(
+                        Button(
                             onClick = onInspectItem,
                             modifier = Modifier
                                 .weight(1f)
                                 .testTag("craft_open_sheet_btn_${opp.spec.finishedItemId}")
                         ) {
-                            Text("Item sheet")
+                            Text(
+                                text = "Item sheet",
+                                maxLines = 1,
+                                softWrap = false
+                            )
                         }
-                        Button(
+                        OutlinedButton(
                             onClick = onToggleWatch,
                             modifier = Modifier
                                 .weight(1f)
@@ -1872,6 +2045,67 @@ private fun CraftOpportunityCard(
             }
         }
     }
+}
+
+@Composable
+private fun CraftBreakdownRow(
+    label: String,
+    value: String,
+    valueColor: androidx.compose.ui.graphics.Color = MaterialTheme.colorScheme.onSurface,
+    bold: Boolean = false
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodySmall,
+            fontWeight = if (bold) FontWeight.SemiBold else FontWeight.Normal,
+            color = if (bold) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier
+                .weight(1f)
+                .padding(end = 8.dp)
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.bodySmall.copy(fontFamily = maruTabularFontFamily()),
+            fontWeight = if (bold) FontWeight.Bold else FontWeight.Medium,
+            color = valueColor,
+            maxLines = 1
+        )
+    }
+}
+
+internal fun formatCostVsProceedsSummary(opp: CraftGoldOpportunity): String? {
+    val spend = opp.fullMaterialCostCopper ?: return null
+    val netProceeds = opp.estimatedNetProceedsCopper ?: return null
+    return "Material value ${formatGoldCompact(spend)} → Net ${formatGoldCompact(netProceeds)}"
+}
+
+internal fun formatCraftStockSummary(
+    totalOwned: Int,
+    totalToBuy: Int,
+    cashOutlayCopper: Long?,
+    hasPresenceOnly: Boolean,
+    isMaterialsReady: Boolean
+): String {
+    val cashNeededText = cashOutlayCopper?.let { " · Cash needed ${formatGoldCompact(it)}" }.orEmpty()
+    return when {
+        isMaterialsReady && totalOwned > 0 && totalToBuy == 0 && !hasPresenceOnly ->
+            "All mats owned$cashNeededText"
+        totalOwned > 0 -> {
+            val presenceNote = if (hasPresenceOnly) " · +present (qty unknown)" else ""
+            "$totalOwned owned · $totalToBuy to buy$cashNeededText$presenceNote"
+        }
+        else -> "Present in bank (qty unknown) · $totalToBuy to buy$cashNeededText"
+    }
+}
+
+internal fun formatVendorReagentsNote(count: Int, ahFeePct: Int = 5): String {
+    val noun = if (count == 1) "reagent" else "reagents"
+    return "Includes $count vendor-priced $noun · ${ahFeePct}% AH cut applied to net proceeds."
 }
 
 internal fun craftDecisionVerdict(opp: CraftGoldOpportunity): String {
@@ -1922,12 +2156,12 @@ internal fun formatCompactCraftMathLines(opp: CraftGoldOpportunity): List<String
 
     val cashOutlay = opp.cashOutlayNowCopper
     val outlayPart = if (cashOutlay != null && cashOutlay != fullMat) {
-        " (buy ${formatGoldCompact(cashOutlay)})"
+        " (cash needed ${formatGoldCompact(cashOutlay)})"
     } else {
         ""
     }
     val signedMargin = "${if (margin >= 0L) "+" else ""}${formatGoldCompact(margin)}"
-    val line2 = "Inputs ${formatGoldCompact(fullMat)}$outlayPart · Margin $signedMargin"
+    val line2 = "Material value ${formatGoldCompact(fullMat)}$outlayPart · Margin $signedMargin"
     return buildList {
         add(line1)
         add(line2)

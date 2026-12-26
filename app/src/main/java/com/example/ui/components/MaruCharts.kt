@@ -52,6 +52,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -66,6 +67,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -388,6 +390,128 @@ private fun formatInspectionDate(epochMs: Long, period: PriceHistoryPeriod): Str
  * 3. Proportional real-timestamp Canvas line chart with visible dots and tap/drag point inspection
  * 4. Thumb-friendly 1D / 1W / 1M period toggles
  */
+internal data class ChartDisplayScale(
+    val minCopper: Long,
+    val maxCopper: Long,
+    val fullMinCopper: Long,
+    val fullMaxCopper: Long,
+    val isAdjusted: Boolean,
+    val belowOutlierCount: Int = 0,
+    val aboveOutlierCount: Int = 0,
+    val minOutlierCopper: Long? = null,
+    val maxOutlierCopper: Long? = null
+)
+
+private fun percentileLinear(sorted: List<Long>, p: Double): Double {
+    if (sorted.isEmpty()) return 0.0
+    if (sorted.size == 1) return sorted[0].toDouble()
+    val idx = (p.coerceIn(0.0, 1.0) * (sorted.size - 1))
+    val lo = idx.toInt()
+    val hi = (lo + 1).coerceAtMost(sorted.lastIndex)
+    val frac = idx - lo
+    return sorted[lo] + (sorted[hi] - sorted[lo]) * frac
+}
+
+/**
+ * Computes a conservative outlier-aware vertical display range purely for chart readability.
+ * Never removes, smooths, or alters original observations or statistics.
+ * Activates only when isolated extreme points (Tukey 3×IQR) materially compress an otherwise
+ * populated dataset (at least 8 points, <= 15% outliers, and >= 3× vertical compression).
+ */
+internal fun computeChartDisplayScale(prices: List<Long>): ChartDisplayScale {
+    if (prices.isEmpty()) {
+        return ChartDisplayScale(0L, 0L, 0L, 0L, isAdjusted = false)
+    }
+    val sorted = prices.sorted()
+    val fullMin = sorted.first()
+    val fullMax = sorted.last()
+    val fullSpan = fullMax - fullMin
+    val unadjusted = ChartDisplayScale(
+        minCopper = fullMin,
+        maxCopper = fullMax,
+        fullMinCopper = fullMin,
+        fullMaxCopper = fullMax,
+        isAdjusted = false
+    )
+    if (sorted.size < 8 || fullSpan <= 0L) return unadjusted
+
+    val q1 = percentileLinear(sorted, 0.25)
+    val q3 = percentileLinear(sorted, 0.75)
+    val iqr = (q3 - q1).coerceAtLeast(0.0)
+    val lowerFence = q1 - 3.0 * iqr
+    val upperFence = q3 + 3.0 * iqr
+
+    val inliers = sorted.filter { it.toDouble() in lowerFence..upperFence }
+    val belowOutliers = sorted.filter { it.toDouble() < lowerFence }
+    val aboveOutliers = sorted.filter { it.toDouble() > upperFence }
+    val totalOutliers = belowOutliers.size + aboveOutliers.size
+
+    val minRequiredInliers = maxOf(6, kotlin.math.ceil(sorted.size * 0.75).toInt())
+    val maxAllowedOutliers = maxOf(1, (sorted.size * 0.15).toInt())
+    if (totalOutliers == 0 || inliers.size < minRequiredInliers || totalOutliers > maxAllowedOutliers) {
+        return unadjusted
+    }
+
+    val inlierMin = inliers.first()
+    val inlierMax = inliers.last()
+    val inlierSpan = inlierMax - inlierMin
+    if (inlierSpan > 0L) {
+        if (fullSpan.toDouble() < inlierSpan.toDouble() * 3.0) {
+            return unadjusted
+        }
+    } else {
+        val minJump = maxOf(100L, (inlierMin * 0.25).toLong())
+        val maxDeviation = maxOf(
+            belowOutliers.firstOrNull()?.let { inlierMin - it } ?: 0L,
+            aboveOutliers.lastOrNull()?.let { it - inlierMax } ?: 0L
+        )
+        if (maxDeviation < minJump) return unadjusted
+    }
+
+    val pad = if (inlierSpan > 0L) {
+        maxOf(1L, (inlierSpan * 0.12).toLong())
+    } else {
+        maxOf(100L, (inlierMin * 0.10).toLong())
+    }
+    val displayMin = if (belowOutliers.isNotEmpty()) {
+        (inlierMin - pad).coerceAtLeast(fullMin)
+    } else {
+        fullMin
+    }
+    val displayMax = if (aboveOutliers.isNotEmpty()) {
+        (inlierMax + pad).coerceAtMost(fullMax)
+    } else {
+        fullMax
+    }
+    if (displayMax <= displayMin) return unadjusted
+
+    return ChartDisplayScale(
+        minCopper = displayMin,
+        maxCopper = displayMax,
+        fullMinCopper = fullMin,
+        fullMaxCopper = fullMax,
+        isAdjusted = true,
+        belowOutlierCount = belowOutliers.size,
+        aboveOutlierCount = aboveOutliers.size,
+        minOutlierCopper = belowOutliers.firstOrNull(),
+        maxOutlierCopper = aboveOutliers.lastOrNull()
+    )
+}
+
+internal fun formatOutlierRangeHint(scale: ChartDisplayScale): String {
+    val parts = buildList {
+        if (scale.aboveOutlierCount > 0 && scale.maxOutlierCopper != null) {
+            val noun = if (scale.aboveOutlierCount == 1) "spike" else "spikes"
+            add("${scale.aboveOutlierCount} $noun up to ${formatExactCurrency(scale.maxOutlierCopper)}")
+        }
+        if (scale.belowOutlierCount > 0 && scale.minOutlierCopper != null) {
+            val noun = if (scale.belowOutlierCount == 1) "dip" else "dips"
+            add("${scale.belowOutlierCount} $noun down to ${formatExactCurrency(scale.minOutlierCopper)}")
+        }
+    }
+    return parts.joinToString(" · ")
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ItemPriceHistorySection(
@@ -406,6 +530,9 @@ fun ItemPriceHistorySection(
     }
     var inspectedPointEpochMs by remember(history?.itemId, selectedPeriod) {
         mutableStateOf<Long?>(null)
+    }
+    var forceFullRange by remember(history?.itemId, selectedPeriod) {
+        mutableStateOf(false)
     }
 
     val effectiveReferenceMs = maxOf(
@@ -469,11 +596,39 @@ fun ItemPriceHistorySection(
     val dotOutlineBg = MaterialTheme.colorScheme.surfaceContainerLowest
     val tabularFamily = maruTabularFontFamily()
 
-    val chartAccessibilityText = remember(latestCopper, latestObservedMs, selectedPeriod, summary, marketLabel, measureLabel) {
+    val autoScale = remember(summary.points) {
+        computeChartDisplayScale(summary.points.map { it.unitPriceCopper })
+    }
+    val effectiveScale = remember(autoScale, forceFullRange) {
+        if (autoScale.isAdjusted && !forceFullRange) {
+            autoScale
+        } else {
+            autoScale.copy(
+                minCopper = autoScale.fullMinCopper,
+                maxCopper = autoScale.fullMaxCopper,
+                isAdjusted = false
+            )
+        }
+    }
+
+    val chartAccessibilityText = remember(
+        latestCopper,
+        latestObservedMs,
+        selectedPeriod,
+        summary,
+        marketLabel,
+        measureLabel,
+        effectiveScale
+    ) {
         val pricePart = latestCopper?.let { formatExactCurrency(it) } ?: "No recorded price"
         val datePart = latestObservedMs?.let { formatHistoryDate(it) } ?: "unknown date"
+        val scaleNote = if (effectiveScale.isAdjusted) {
+            " Adjusted scale hides extreme outliers (${formatOutlierRangeHint(effectiveScale)}). Tap Full range to inspect all values."
+        } else {
+            ""
+        }
         "Price history for $marketLabel, $measureLabel. Latest $pricePart on $datePart. " +
-            "${selectedPeriod.label} period: ${summary.message}."
+            "${selectedPeriod.label} period: ${summary.message}.$scaleNote"
     }
 
     Column(
@@ -543,8 +698,50 @@ fun ItemPriceHistorySection(
             modifier = Modifier.testTag("item_price_history_delta")
         )
 
+        // Compact outlier notice + Full range toggle (shown ONLY when outlier scaling applies)
+        if (autoScale.isAdjusted) {
+            FlowRow(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("item_price_history_outlier_row"),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalArrangement = Arrangement.Center
+            ) {
+                Text(
+                    text = if (!forceFullRange) {
+                        "Scaled view · ${formatOutlierRangeHint(autoScale)}"
+                    } else {
+                        "Full range · ${formatOutlierRangeHint(autoScale)}"
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier
+                        .weight(1f, fill = false)
+                        .align(Alignment.CenterVertically)
+                        .padding(end = 8.dp)
+                        .testTag("item_price_history_outlier_hint")
+                )
+                TextButton(
+                    onClick = { forceFullRange = !forceFullRange },
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                    modifier = Modifier
+                        .align(Alignment.CenterVertically)
+                        .heightIn(min = 32.dp)
+                        .testTag("price_history_range_toggle")
+                ) {
+                    Text(
+                        text = if (forceFullRange) "Auto scale" else "Full range",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
+        }
+
         // Selected dot inspection readout when user taps or drags on a recorded point
         if (inspectedPoint != null) {
+            val isAboveRange = effectiveScale.isAdjusted && inspectedPoint.unitPriceCopper > effectiveScale.maxCopper
+            val isBelowRange = effectiveScale.isAdjusted && inspectedPoint.unitPriceCopper < effectiveScale.minCopper
             Surface(
                 shape = RoundedCornerShape(10.dp),
                 color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
@@ -561,18 +758,27 @@ fun ItemPriceHistorySection(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = formatInspectionDate(inspectedPoint.observedAtEpochMs, selectedPeriod),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                        Text(
+                            text = formatInspectionDate(inspectedPoint.observedAtEpochMs, selectedPeriod),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        if (isAboveRange || isBelowRange) {
+                            Text(
+                                text = if (isAboveRange) "Above scaled range" else "Below scaled range",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = colors.volatilityAmber
+                            )
+                        }
+                    }
                     Text(
                         text = formatExactCurrency(inspectedPoint.unitPriceCopper),
                         style = MaterialTheme.typography.labelLarge.copy(
                             fontFamily = tabularFamily,
                             fontWeight = FontWeight.Bold
                         ),
-                        color = MaterialTheme.colorScheme.onSurface
+                        color = if (isAboveRange || isBelowRange) colors.volatilityAmber else MaterialTheme.colorScheme.onSurface
                     )
                 }
             }
@@ -704,91 +910,153 @@ fun ItemPriceHistorySection(
                         )
                     }
 
-                    val prices = summary.points.map { it.unitPriceCopper }
-                    val minP = prices.minOrNull() ?: 0L
-                    val maxP = prices.maxOrNull() ?: 0L
+                    val minP = effectiveScale.minCopper
+                    val maxP = effectiveScale.maxCopper
                     val spanP = (maxP - minP).coerceAtLeast(1L)
+                    val outlierAmber = colors.volatilityAmber
+
+                    data class PlotCoord(
+                        val point: HistoricalPricePoint,
+                        val pos: Offset,
+                        val isAbove: Boolean,
+                        val isBelow: Boolean
+                    )
 
                     val coords = summary.points.map { pt ->
                         val normX = ((pt.observedAtEpochMs - windowStartMs).coerceIn(0L, windowSpanMs).toFloat() / windowSpanMs.toFloat())
                         val x = padH + normX * plotW
-                        val y = if (summary.points.size == 1 || maxP == minP) {
-                            padV + plotH * 0.5f
-                        } else {
-                            val normY = (pt.unitPriceCopper - minP).toFloat() / spanP.toFloat()
-                            padV + plotH - normY * plotH
+                        val isAbove = effectiveScale.isAdjusted && pt.unitPriceCopper > maxP
+                        val isBelow = effectiveScale.isAdjusted && pt.unitPriceCopper < minP
+                        val y = when {
+                            summary.points.size == 1 || maxP == minP -> padV + plotH * 0.5f
+                            isAbove -> padV - 2f
+                            isBelow -> padV + plotH + 2f
+                            else -> {
+                                val normY = (pt.unitPriceCopper - minP).toFloat() / spanP.toFloat()
+                                padV + plotH - normY * plotH
+                            }
                         }
-                        pt to Offset(x, y)
+                        PlotCoord(pt, Offset(x, y), isAbove = isAbove, isBelow = isBelow)
                     }
 
+                    // Build continuous line/fill segments strictly between in-range points
+                    // so capped outlier positions are never drawn as misleading actual prices.
                     if (coords.size >= 2) {
-                        val linePath = Path()
-                        val fillPath = Path()
-                        coords.forEachIndexed { idx, (_, pos) ->
-                            if (idx == 0) {
-                                linePath.moveTo(pos.x, pos.y)
-                                fillPath.moveTo(pos.x, padV + plotH)
-                                fillPath.lineTo(pos.x, pos.y)
+                        val segments = mutableListOf<List<PlotCoord>>()
+                        var current = mutableListOf<PlotCoord>()
+                        coords.forEach { coord ->
+                            if (!coord.isAbove && !coord.isBelow) {
+                                current += coord
                             } else {
-                                linePath.lineTo(pos.x, pos.y)
-                                fillPath.lineTo(pos.x, pos.y)
-                            }
-                            if (idx == coords.lastIndex) {
-                                fillPath.lineTo(pos.x, padV + plotH)
-                                fillPath.close()
+                                if (current.isNotEmpty()) {
+                                    segments += current
+                                    current = mutableListOf()
+                                }
                             }
                         }
+                        if (current.isNotEmpty()) segments += current
+
                         clipRect(
                             left = 0f,
                             top = 0f,
                             right = if (revealProgress >= 0.999f) size.width else revealX,
                             bottom = size.height
                         ) {
-                            drawPath(
-                                path = fillPath,
-                                brush = Brush.verticalGradient(
-                                    colors = listOf(lineColor.copy(alpha = 0.22f), Color.Transparent),
-                                    startY = padV,
-                                    endY = padV + plotH
-                                )
-                            )
-                            drawPath(
-                                path = linePath,
-                                color = lineColor,
-                                style = Stroke(
-                                    width = 4f,
-                                    cap = StrokeCap.Round,
-                                    join = StrokeJoin.Round
-                                )
-                            )
+                            segments.forEach { seg ->
+                                if (seg.size >= 2) {
+                                    val linePath = Path()
+                                    val fillPath = Path()
+                                    seg.forEachIndexed { idx, c ->
+                                        if (idx == 0) {
+                                            linePath.moveTo(c.pos.x, c.pos.y)
+                                            fillPath.moveTo(c.pos.x, padV + plotH)
+                                            fillPath.lineTo(c.pos.x, c.pos.y)
+                                        } else {
+                                            linePath.lineTo(c.pos.x, c.pos.y)
+                                            fillPath.lineTo(c.pos.x, c.pos.y)
+                                        }
+                                        if (idx == seg.lastIndex) {
+                                            fillPath.lineTo(c.pos.x, padV + plotH)
+                                            fillPath.close()
+                                        }
+                                    }
+                                    drawPath(
+                                        path = fillPath,
+                                        brush = Brush.verticalGradient(
+                                            colors = listOf(lineColor.copy(alpha = 0.22f), Color.Transparent),
+                                            startY = padV,
+                                            endY = padV + plotH
+                                        )
+                                    )
+                                    drawPath(
+                                        path = linePath,
+                                        color = lineColor,
+                                        style = Stroke(
+                                            width = 4f,
+                                            cap = StrokeCap.Round,
+                                            join = StrokeJoin.Round
+                                        )
+                                    )
+                                }
+                            }
+
+                            // Tasteful dashed break stubs linking neighbors to out-of-range markers
+                            val dashEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 6f), 0f)
+                            coords.forEachIndexed { idx, c ->
+                                if (c.isAbove || c.isBelow) {
+                                    val stubStartY = if (c.isAbove) padV + 14f else padV + plotH - 14f
+                                    drawLine(
+                                        color = outlierAmber.copy(alpha = 0.65f),
+                                        start = Offset(c.pos.x, stubStartY),
+                                        end = c.pos,
+                                        strokeWidth = 2.2f,
+                                        pathEffect = dashEffect
+                                    )
+                                }
+                            }
                         }
                     }
 
-                    // Draw visible observation dots (+ gentle pulse on latest point during deal/spike)
-                    coords.forEachIndexed { idx, (pt, pos) ->
-                        if (revealProgress < 0.999f && pos.x > revealX + 2f) return@forEachIndexed
-                        val isSelected = inspectedPointEpochMs == pt.observedAtEpochMs
+                    // Draw observation dots (and directional chevron markers for out-of-range outliers)
+                    coords.forEachIndexed { idx, c ->
+                        if (revealProgress < 0.999f && c.pos.x > revealX + 2f) return@forEachIndexed
+                        val isSelected = inspectedPointEpochMs == c.point.observedAtEpochMs
                         val isLatest = idx == coords.lastIndex
                         if (isSelected) {
                             drawLine(
-                                color = lineColor.copy(alpha = 0.45f),
-                                start = Offset(pos.x, padV),
-                                end = Offset(pos.x, padV + plotH),
+                                color = (if (c.isAbove || c.isBelow) outlierAmber else lineColor).copy(alpha = 0.45f),
+                                start = Offset(c.pos.x, padV),
+                                end = Offset(c.pos.x, padV + plotH),
                                 strokeWidth = 2f
                             )
                         }
-                        if (isLatest && hasActiveDealOrSpike) {
-                            val haloR = 11f + 5f * latestPulse
-                            drawCircle(
-                                color = lineColor.copy(alpha = (0.34f - 0.18f * latestPulse).coerceIn(0.08f, 0.36f)),
-                                radius = haloR,
-                                center = pos
-                            )
+                        if (c.isAbove || c.isBelow) {
+                            val halfW = if (isSelected) 7.5f else 6f
+                            val h = if (isSelected) 9f else 7f
+                            val tipY = if (c.isAbove) c.pos.y - h * 0.5f else c.pos.y + h * 0.5f
+                            val baseY = if (c.isAbove) c.pos.y + h * 0.5f else c.pos.y - h * 0.5f
+                            val tri = Path().apply {
+                                moveTo(c.pos.x, tipY)
+                                lineTo(c.pos.x + halfW, baseY)
+                                lineTo(c.pos.x - halfW, baseY)
+                                close()
+                            }
+                            drawPath(path = tri, color = dotOutlineBg, style = Stroke(width = 3f, join = StrokeJoin.Round))
+                            drawPath(path = tri, color = outlierAmber)
+                        } else {
+                            if (isLatest && hasActiveDealOrSpike) {
+                                val haloR = 11f + 5f * latestPulse
+                                drawCircle(
+                                    color = lineColor.copy(alpha = (0.34f - 0.18f * latestPulse).coerceIn(0.08f, 0.36f)),
+                                    radius = haloR,
+                                    center = c.pos
+                                )
+                            }
+                            val outerR = if (isSelected) 9.5f else 7f
+                            val innerR = if (isSelected) 6f else 4.5f
+                            drawCircle(color = dotOutlineBg, radius = outerR, center = c.pos)
+                            drawCircle(color = lineColor, radius = innerR, center = c.pos)
                         }
-                        val outerR = if (isSelected) 9.5f else 7f
-                        val innerR = if (isSelected) 6f else 4.5f
-                        drawCircle(color = dotOutlineBg, radius = outerR, center = pos)
-                        drawCircle(color = lineColor, radius = innerR, center = pos)
                     }
                 }
             }

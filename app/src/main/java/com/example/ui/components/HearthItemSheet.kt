@@ -929,6 +929,10 @@ fun MaruItemDetailSheetContent(
     LaunchedEffect(showCompare, data.baseItem.itemId) {
         scrollState.scrollTo(0)
     }
+    val isMaterialSheet = data.baseItem.slot == null &&
+        data.equippedInstance == null &&
+        data.recipeContext != null
+
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -964,7 +968,9 @@ fun MaruItemDetailSheetContent(
                             if (data.baseItem.itemLevel > 0) append(" · ilvl ${data.baseItem.itemLevel}")
                             if (data.baseItem.requiredLevel > 0) append(" · Req Lv ${data.baseItem.requiredLevel}")
                         },
-                        sourceLabel = data.baseItem.sourceLabel.takeIf { it.isNotBlank() },
+                        // Material sheets move acquisition details into the expandable "Where to find" section
+                        // instead of repeating long drop paragraphs in the compact header.
+                        sourceLabel = if (isMaterialSheet) null else data.baseItem.sourceLabel.takeIf { it.isNotBlank() },
                         inventoryLocation = if (data.equippedInstance?.isViewingEquippedItem == true) {
                             ItemInventoryLocation.EQUIPPED
                         } else null,
@@ -1001,6 +1007,44 @@ fun MaruItemDetailSheetContent(
                 }
             }
 
+            if (isMaterialSheet) {
+                // Material priority order:
+                // 1. Market value & price history
+                data.marketQuote?.let { quote ->
+                    MarketQuoteAndHistoryCard(
+                        quote = quote,
+                        priceHistory = data.priceHistory,
+                        referenceNowMs = data.referenceNowMs,
+                        showPriceHistory = data.showPriceHistory || data.priceHistory != null
+                    )
+                }
+
+                // 2. Material crafting verdict & opportunities
+                data.recipeContext?.let { recipeCtx ->
+                    RecipeContextCard(
+                        context = recipeCtx,
+                        itemId = data.baseItem.itemId,
+                        itemName = data.baseItem.name,
+                        onCloseSheet = onClose
+                    )
+                }
+
+                // 3. Expandable "Where to find" acquisition details (preserving all source text/rates)
+                if (data.baseItem.sourceLabel.isNotBlank()) {
+                    ExpandableWhereToFindCard(
+                        rawSource = data.baseItem.sourceLabel,
+                        itemId = data.baseItem.itemId
+                    )
+                }
+
+                // 4. Structured farm source (when available) with drop-table link & Watch
+                data.farmContext?.let { farmCtx ->
+                    FarmContextCard(context = farmCtx)
+                }
+
+                // 5. Additional item information (only non-redundant facts; keeps item_sheet_base_facts tag)
+                MaterialAdditionalInfoCard(data = data)
+            } else {
             // 1. Base Item Facts (strictly static item properties, never mixed with enchants or quotes)
             LedgerFactCard(
                 title = "Base item facts",
@@ -1011,10 +1055,8 @@ fun MaruItemDetailSheetContent(
                 modifier = Modifier.testTag("item_sheet_base_facts")
             ) {
                 val statLines = formatItemStatLines(data.baseItem.stats, data.baseItem.slot)
-                val effectLines = data.baseItem.effectLines
-                val isCraftedOrConsumable = data.recipeContext?.recipes?.any {
-                    it.spec.finishedItemId == data.baseItem.itemId
-                } == true || data.baseItem.categoryLabel.contains("Consumable", ignoreCase = true)
+                val effectLines = data.baseItem.effectLines.map { normalizeTooltipDurationGrammar(it) }
+                val needsEffectFallback = shouldShowMissingUseEffectWarning(data.baseItem)
 
                 if (statLines.isNotEmpty()) {
                     statLines.forEach { statLine ->
@@ -1063,20 +1105,13 @@ fun MaruItemDetailSheetContent(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                    } else {
+                    } else if (needsEffectFallback) {
                         Text(
-                            text = "${itemRarityLabel(data.baseItem.rarity)} · ${data.baseItem.categoryLabel}",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurface
+                            text = "Use-effect & tooltip text isn't in the offline catalog yet — no stats or mechanics guessed. Tap the recipe lookup icon below to verify exact in-game effects.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.testTag("item_sheet_effect_fallback")
                         )
-                        if (isCraftedOrConsumable) {
-                            Text(
-                                text = "Use-effect & tooltip text isn't in the offline catalog yet — no stats or mechanics guessed. Tap the recipe lookup icon below to verify exact in-game effects.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.testTag("item_sheet_effect_fallback")
-                            )
-                        }
                     }
                 }
             }
@@ -1160,6 +1195,7 @@ fun MaruItemDetailSheetContent(
             // 5. Contextual Farm / Drop Source (when opened from Farms or related item)
             data.farmContext?.let { farmCtx ->
                 FarmContextCard(context = farmCtx)
+            }
             }
 
             // Separate Compare action + Close
@@ -1420,6 +1456,318 @@ private fun SketchbookMemoryDetailCard(
     }
 }
 
+internal fun normalizeTooltipDurationGrammar(text: String): String =
+    text
+        .replace(Regex("""\b1\s+hrs\b""", RegexOption.IGNORE_CASE), "1 hour")
+        .replace(Regex("""\b1\s+mins\b""", RegexOption.IGNORE_CASE), "1 min")
+        .replace(Regex("""\b1\s+secs\b""", RegexOption.IGNORE_CASE), "1 sec")
+        .replace(Regex("""\b1\s+days\b""", RegexOption.IGNORE_CASE), "1 day")
+
+internal fun formatMarketQuoteSubtitle(
+    marketPoolLabel: String,
+    sourceLabel: String,
+    includePoolLabel: Boolean = true,
+    hideRedundantTimestamp: Boolean = false
+): String {
+    val tokens = mutableListOf<String>()
+    val seenLower = mutableSetOf<String>()
+    val poolParts = marketPoolLabel
+        .split(" · ")
+        .map { it.trim() }
+        .filter { it.isNotEmpty() }
+    val poolPartsLower = poolParts.map { it.lowercase(Locale.US) }.toSet()
+
+    if (includePoolLabel) {
+        poolParts.forEach { part ->
+            if (seenLower.add(part.lowercase(Locale.US))) {
+                tokens += part
+            }
+        }
+    }
+
+    sourceLabel
+        .split(" · ")
+        .map { it.trim() }
+        .filter { it.isNotEmpty() }
+        .forEach { part ->
+            val lower = part.lowercase(Locale.US)
+            if (!includePoolLabel && lower in poolPartsLower) return@forEach
+            val isScanTimestamp = hideRedundantTimestamp &&
+                (lower.startsWith("scanned ") || lower.startsWith("saved scan "))
+            if (!isScanTimestamp && seenLower.add(lower)) {
+                tokens += part
+            }
+        }
+
+    return tokens.joinToString(" · ")
+}
+
+internal data class StructuredSourceGroups(
+    val gathering: List<String> = emptyList(),
+    val drops: List<String> = emptyList(),
+    val containers: List<String> = emptyList(),
+    val questsAndVendors: List<String> = emptyList(),
+    val other: List<String> = emptyList(),
+    val rawFallback: String? = null
+) {
+    val hasStructuredGroups: Boolean
+        get() = rawFallback == null && (
+            gathering.isNotEmpty() ||
+                drops.isNotEmpty() ||
+                containers.isNotEmpty() ||
+                questsAndVendors.isNotEmpty() ||
+                other.isNotEmpty()
+            )
+
+    val summaryHint: String
+        get() {
+            if (!hasStructuredGroups) return "View acquisition sources"
+            val parts = buildList {
+                if (gathering.isNotEmpty()) add("Gathering")
+                if (drops.isNotEmpty()) add(if (drops.size == 1) "1 drop" else "${drops.size} drops")
+                if (containers.isNotEmpty()) add(if (containers.size == 1) "1 container" else "${containers.size} containers")
+                if (questsAndVendors.isNotEmpty()) add("Quests / vendors")
+                if (other.isNotEmpty()) add("Other")
+            }
+            return parts.joinToString(" · ").ifBlank { "View acquisition sources" }
+        }
+}
+
+internal fun partitionSourceSummary(raw: String): StructuredSourceGroups {
+    val trimmed = raw.trim()
+    if (trimmed.isEmpty()) return StructuredSourceGroups()
+    val rawSegments = trimmed
+        .split('|', '\n')
+        .map { it.trim() }
+        .filter { it.isNotEmpty() }
+
+    val knownPrefixRegex = Regex(
+        """^(Drop|Drops|Creature|Mob|Container|Chest|Crate|Lockbox|World drop|Quest|Vendor|Merchant|Herb|Herbalism|Mining|Skinning|Fishing|Gather|Gathering|Crafted|Recipe|Treasure|Disenchant)\s*:""",
+        RegexOption.IGNORE_CASE
+    )
+    // Only split into categories when the source string genuinely carries explicit structured prefixes.
+    val looksStructured = rawSegments.size >= 2 && rawSegments.any { knownPrefixRegex.containsMatchIn(it) }
+    if (!looksStructured) {
+        return StructuredSourceGroups(rawFallback = trimmed)
+    }
+
+    val gathering = mutableListOf<String>()
+    val drops = mutableListOf<String>()
+    val containers = mutableListOf<String>()
+    val questsAndVendors = mutableListOf<String>()
+    val other = mutableListOf<String>()
+
+    rawSegments.forEach { seg ->
+        val lower = seg.lowercase(Locale.US)
+        when {
+            lower.startsWith("herb:") || lower.startsWith("herbalism:") ||
+                lower.startsWith("mining:") || lower.startsWith("skinning:") ||
+                lower.startsWith("fishing:") || lower.startsWith("gather:") ||
+                lower.startsWith("gathering:") -> gathering += seg
+            lower.startsWith("drop:") || lower.startsWith("drops:") ||
+                lower.startsWith("creature:") || lower.startsWith("mob:") -> drops += seg
+            lower.startsWith("container:") || lower.startsWith("chest:") ||
+                lower.startsWith("crate:") || lower.startsWith("lockbox:") ||
+                lower.startsWith("treasure:") -> containers += seg
+            lower.startsWith("quest:") || lower.startsWith("vendor:") ||
+                lower.startsWith("merchant:") -> questsAndVendors += seg
+            else -> other += seg
+        }
+    }
+
+    return StructuredSourceGroups(
+        gathering = gathering,
+        drops = drops,
+        containers = containers,
+        questsAndVendors = questsAndVendors,
+        other = other
+    )
+}
+
+@Composable
+private fun ExpandableWhereToFindCard(
+    rawSource: String,
+    itemId: Int
+) {
+    var expanded by remember(itemId, rawSource) { mutableStateOf(false) }
+    val groups = remember(rawSource) { partitionSourceSummary(rawSource) }
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+        border = BorderStroke(1.dp, MaterialTheme.maruColors.cardBorder),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("item_sheet_where_to_find")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { expanded = !expanded }
+                    .testTag("item_sheet_where_to_find_toggle"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Text(
+                        text = "Where to find",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = groups.summaryHint,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Icon(
+                    imageVector = if (expanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                    contentDescription = if (expanded) "Collapse sources" else "Expand sources",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            if (expanded) {
+                HorizontalDivider(color = MaterialTheme.maruColors.cardBorder.copy(alpha = 0.65f))
+                if (groups.hasStructuredGroups) {
+                    @Composable
+                    fun SourceGroupBlock(label: String, lines: List<String>) {
+                        if (lines.isNotEmpty()) {
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                                lines.forEach { line ->
+                                    Text(
+                                        text = line,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    SourceGroupBlock("Gathering", groups.gathering)
+                    SourceGroupBlock("Creature drops", groups.drops)
+                    SourceGroupBlock("Containers", groups.containers)
+                    SourceGroupBlock("Quests & vendors", groups.questsAndVendors)
+                    SourceGroupBlock("Other sources", groups.other)
+                } else if (!groups.rawFallback.isNullOrBlank()) {
+                    Text(
+                        text = groups.rawFallback,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.testTag("item_sheet_where_to_find_body")
+                    )
+                }
+            }
+        }
+    }
+}
+
+internal fun shouldShowMissingUseEffectWarning(baseItem: BaseItemFacts): Boolean {
+    if (baseItem.slot != null) return false
+    val lowerCat = baseItem.categoryLabel.lowercase(Locale.US)
+    val lowerName = baseItem.name.lowercase(Locale.US)
+    if (lowerCat.contains("consumable") || lowerCat.contains("potion") ||
+        lowerCat.contains("elixir") || lowerCat.contains("flask") ||
+        lowerCat.contains("food") || lowerCat.contains("drink") ||
+        lowerCat.contains("scroll") || lowerCat.contains("bandage")
+    ) {
+        return true
+    }
+    return lowerName.contains("potion") || lowerName.contains("elixir") ||
+        lowerName.contains("flask") || lowerName.contains("oil") ||
+        lowerName.contains("draught") || lowerName.contains("tonic") ||
+        lowerName.contains("bandage") || lowerName.contains("scroll") ||
+        lowerName.contains("grenade") || lowerName.contains("dynamite") ||
+        lowerName.contains("sapper") || lowerName.contains("bomb")
+}
+
+@Composable
+private fun MaterialAdditionalInfoCard(data: MaruItemSheetData) {
+    val statLines = remember(data.baseItem.stats, data.baseItem.slot) {
+        formatItemStatLines(data.baseItem.stats, data.baseItem.slot)
+    }
+    val effectLines = remember(data.baseItem.effectLines) {
+        data.baseItem.effectLines.map { normalizeTooltipDurationGrammar(it) }
+    }
+    val needsEffectFallback = remember(data.baseItem) {
+        statLines.isEmpty() && effectLines.isEmpty() && shouldShowMissingUseEffectWarning(data.baseItem)
+    }
+    val hasExtras = statLines.isNotEmpty() ||
+        effectLines.isNotEmpty() ||
+        needsEffectFallback ||
+        !data.baseItem.bondingLabel.isNullOrBlank() ||
+        (data.baseItem.weaponSpeedSec ?: 0.0) > 0.0
+
+    LedgerFactCard(
+        title = "Additional item info",
+        subtitle = if (data.baseItem.itemId > 0) "Item ID #${data.baseItem.itemId}" else null,
+        modifier = Modifier.testTag("item_sheet_base_facts")
+    ) {
+        if (statLines.isNotEmpty()) {
+            statLines.forEach { statLine ->
+                Text(
+                    text = statLine,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+            }
+        }
+        if (effectLines.isNotEmpty()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("item_sheet_effect_lines"),
+                verticalArrangement = Arrangement.spacedBy(3.dp)
+            ) {
+                effectLines.forEach { effectLine ->
+                    Text(
+                        text = effectLine,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.maruColors.dealGreen
+                    )
+                }
+            }
+        }
+        data.baseItem.bondingLabel?.takeIf { it.isNotBlank() }?.let { bonding ->
+            Text(
+                text = bonding,
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        if (needsEffectFallback) {
+            Text(
+                text = "Use-effect & tooltip text isn't in the offline catalog yet — no stats or mechanics guessed. Tap the recipe lookup icon above to verify exact in-game effects.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.testTag("item_sheet_effect_fallback")
+            )
+        } else if (!hasExtras) {
+            Text(
+                text = "Rarity, category, and level details are shown in the header above.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
 @Composable
 private fun MarketQuoteAndHistoryCard(
     quote: ItemMarketQuoteFacts,
@@ -1427,46 +1775,76 @@ private fun MarketQuoteAndHistoryCard(
     referenceNowMs: Long,
     showPriceHistory: Boolean
 ) {
+    val hasQuote = quote.hasObservedBuyout && quote.minBuyoutCopper != null && quote.minBuyoutCopper > 0L
+    val bidOnly = !hasQuote && quote.bidCopper != null && quote.bidCopper > 0L
+    val historyShowsPool = showPriceHistory && hasQuote
+    val quoteSubtitle = remember(
+        quote.marketPoolLabel,
+        quote.sourceLabel,
+        historyShowsPool
+    ) {
+        formatMarketQuoteSubtitle(
+            marketPoolLabel = quote.marketPoolLabel,
+            sourceLabel = quote.sourceLabel,
+            includePoolLabel = !historyShowsPool,
+            hideRedundantTimestamp = true
+        ).ifBlank {
+            if (historyShowsPool) "AHledger" else quote.marketPoolLabel
+        }
+    }
     LedgerFactCard(
-        title = "Market quote",
-        subtitle = "${quote.marketPoolLabel} · ${quote.sourceLabel}",
+        title = "Market value",
+        subtitle = quoteSubtitle,
         modifier = Modifier.testTag("item_sheet_market_quote")
     ) {
-        val hasQuote = quote.hasObservedBuyout && quote.minBuyoutCopper != null && quote.minBuyoutCopper > 0L
-        val bidOnly = !hasQuote && quote.bidCopper != null && quote.bidCopper > 0L
         // The history section owns the latest-price headline when shown; avoid a duplicate price row.
         val headlineInHistory = showPriceHistory && hasQuote
         if (hasQuote) {
             if (!headlineInHistory) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                WowCurrencyText(copper = quote.minBuyoutCopper!!)
-                Text(
-                    text = quote.quoteAgeLabel,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = if (quote.isOfflineOrCached) {
-                        MaterialTheme.maruColors.volatilityAmber
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    }
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    WowCurrencyText(copper = quote.minBuyoutCopper!!)
+                    Text(
+                        text = quote.quoteAgeLabel,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (quote.isOfflineOrCached) {
+                            MaterialTheme.maruColors.volatilityAmber
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        }
+                    )
+                }
             }
-            }
+            val ageAlreadySaysCached = quote.quoteAgeLabel.contains("cached", ignoreCase = true)
+            val isHistoricalEstimate = quote.sourceLabel.contains("avg", ignoreCase = true)
             val extra = buildList {
+                if (headlineInHistory) {
+                    when {
+                        quote.isOfflineOrCached && !ageAlreadySaysCached -> add("Cached observation")
+                        isHistoricalEstimate -> add("Historical average")
+                        else -> add("Current ask")
+                    }
+                }
                 quote.marketAvg7dCopper?.takeIf { it > 0L }?.let { add("7d avg ${formatGoldCompact(it)}") }
                 quote.quantity?.takeIf { it > 0 }?.let { add("$it listed") }
                 quote.bidCopper?.takeIf { it > 0L }?.let { add("Current bid ${formatGoldCompact(it)} (no buyout now)") }
-                if (quote.isOfflineOrCached) add("Offline cached snapshot")
+                if (!headlineInHistory && quote.isOfflineOrCached && !ageAlreadySaysCached) {
+                    add("Offline cached snapshot")
+                }
                 if (headlineInHistory && quote.quoteAgeLabel.isNotBlank()) add(quote.quoteAgeLabel)
             }.joinToString(" · ")
             if (extra.isNotBlank()) {
                 Text(
                     text = extra,
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = if (quote.isOfflineOrCached && headlineInHistory) {
+                        MaterialTheme.maruColors.volatilityAmber
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    }
                 )
             }
         } else if (bidOnly) {
@@ -1664,12 +2042,14 @@ internal fun resolveCraftRecipeEffectText(recipe: CraftGoldOpportunity): String?
         fallbackName = recipe.spec.name,
         fallbackCategory = recipe.spec.profession
     ).effectLines
-        .map { it.trim() }
+        .map { normalizeTooltipDurationGrammar(it.trim()) }
         .filter { it.isNotEmpty() }
     if (dbEffectLines.isNotEmpty()) {
         return dbEffectLines.joinToString(" · ")
     }
-    return recipe.effectSummary?.trim()?.takeIf { it.isNotEmpty() }
+    return recipe.effectSummary?.trim()?.takeIf { it.isNotEmpty() }?.let {
+        normalizeTooltipDurationGrammar(it)
+    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -1861,10 +2241,10 @@ private fun RecipeContextCard(
                     }
                     val priceText = unitPrice?.let { "${formatGoldCompact(it)} ea" } ?: "Missing (#${mat.itemId})"
                     val sourceTag = when {
-                        isVendor && marked -> "Vendor · bank (${mat.ownedQty}/${mat.requiredQty})"
-                        isVendor -> "Vendor"
-                        marked -> "bank (${mat.ownedQty}/${mat.requiredQty})"
-                        mat.isPresenceOnly -> "present · qty unknown"
+                        isVendor && marked -> "Vendor · ${mat.ownedQty}/${mat.requiredQty} owned"
+                        isVendor -> "Vendor (NPC)"
+                        marked -> "${mat.ownedQty}/${mat.requiredQty} owned"
+                        mat.isPresenceOnly -> "Present · qty unknown"
                         else -> mat.buySource
                     }
                     Row(
@@ -1876,7 +2256,7 @@ private fun RecipeContextCard(
                                     Modifier.clickable { context.onInspectReagent.invoke(mat.itemId) }
                                 } else Modifier
                             )
-                            .padding(vertical = 2.dp),
+                            .padding(vertical = 3.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -1885,22 +2265,39 @@ private fun RecipeContextCard(
                             rarity = ItemRarity.COMMON,
                             itemName = mat.itemName,
                             category = "Trade Goods",
-                            size = 22.dp,
+                            size = 24.dp,
                             itemId = mat.itemId.takeIf { it > 0 }
                         )
-                        Text(
-                            text = "• ${mat.requiredQty}× ${mat.itemName} ($sourceTag)",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.weight(1f)
-                        )
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(1.dp)
+                        ) {
+                            Text(
+                                text = "${mat.requiredQty}× ${mat.itemName}",
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = sourceTag,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (isVendor) {
+                                    MaterialTheme.maruColors.dealGreen
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                }
+                            )
+                        }
                         Text(
                             text = priceText,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (context.onInspectReagent != null) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontFamily = maruTabularFontFamily()
+                            ),
+                            fontWeight = FontWeight.SemiBold,
+                            color = when {
+                                unitPrice == null -> MaterialTheme.maruColors.volatilityAmber
+                                context.onInspectReagent != null -> MaterialTheme.colorScheme.primary
+                                else -> MaterialTheme.colorScheme.onSurfaceVariant
                             }
                         )
                     }

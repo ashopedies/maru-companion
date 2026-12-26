@@ -517,13 +517,13 @@ class CraftSelfUseAndEffectDetailsTest {
         assertTrue(equalOutlayLines[0].contains("23g 70s"))
         assertTrue(equalOutlayLines[0].contains("5% fee"))
         assertTrue(equalOutlayLines[0].contains("22g 51s net"))
-        assertTrue(equalOutlayLines[1].contains("Inputs 11g 58s"))
+        assertTrue(equalOutlayLines[1].contains("Material value 11g 58s"))
         assertTrue(equalOutlayLines[1].contains("Margin +"))
-        assertFalse("Must omit buy-now outlay when equal to full inputs", equalOutlayLines[1].contains("(buy "))
+        assertFalse("Must omit cash-needed outlay when equal to full material value", equalOutlayLines[1].contains("(cash needed "))
 
         val partialOwnedLines = formatCompactCraftMathLines(arcaniteBar.copy(cashOutlayNowCopper = 50_000L))
         assertEquals(2, partialOwnedLines.size)
-        assertTrue(partialOwnedLines[1].contains("(buy 5g)"))
+        assertTrue(partialOwnedLines[1].contains("(cash needed 5g)"))
 
         assertEquals(
             "Asking-price estimate (5% AH fee) · AH deposit not included.",
@@ -639,6 +639,14 @@ class CraftSelfUseAndEffectDetailsTest {
             .performScrollTo()
             .performClick()
         assertEquals(12359, inspectedReagentId)
+
+        // Secondary calculation details start collapsed, then expand on tap
+        composeRule.onAllNodesWithTag("craft_batch_math_12360", useUnmergedTree = true)
+            .assertCountEquals(0)
+        composeRule.onNodeWithTag("craft_calc_details_toggle_12360", useUnmergedTree = true)
+            .performScrollTo()
+            .performClick()
+        composeRule.waitForIdle()
 
         // Compact batch math omits Buy unmarked inputs
         composeRule.onNodeWithTag("craft_batch_math_12360", useUnmergedTree = true)
