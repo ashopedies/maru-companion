@@ -27,8 +27,20 @@ data class MaruGreetingMemory(
     /** What Maru has said, per event and wording. See [MaruPresentationRecord]. */
     val presentations: List<MaruPresentationRecord> = emptyList(),
     /** The current sitting on this device; never taken over from a transfer. */
-    val visit: MaruVisitState? = null
+    val visit: MaruVisitState? = null,
+    /** When recent visits began, oldest first. Only [MaruRoutines] reads this. */
+    val recentVisits: List<Long> = emptyList()
 ) {
+    /** The app came to the front: the same sitting goes on, or a new one is written down. */
+    fun resumed(nowMs: Long, fallbackPreviousMs: Long?): MaruGreetingMemory {
+        val next = MaruVisitState.resume(visit, nowMs, fallbackPreviousMs)
+        return when {
+            next == visit -> this
+            next.startedAtEpochMs == visit?.startedAtEpochMs -> copy(visit = next)
+            else -> copy(visit = next, recentVisits = (recentVisits + next.startedAtEpochMs).takeLast(MAX_RECENT_VISITS))
+        }
+    }
+
     fun recordShown(
         lineId: String?,
         ideaGroup: String?,
@@ -112,6 +124,7 @@ data class MaruGreetingMemory(
         const val MAX_RECENT_EVENT_KEYS = 12
         const val MAX_LAST_SHOWN_ENTRIES = 32
         const val AMBIENT_VISITS_BEFORE_SILENCE = 4
+        const val MAX_RECENT_VISITS = 120
     }
 }
 
@@ -555,6 +568,16 @@ object MaruGreetingCatalog {
 
 object MaruGreetingSelector {
 
+    /** He has noticed, and that is all. */
+    internal fun silence() = MaruGreetingSelection(
+        trigger = MaruGreetingTrigger.QUIET_AMBIENT,
+        lineId = null,
+        ideaGroup = null,
+        text = null,
+        isSilence = true,
+        suggestEarPeek = true
+    )
+
     private const val AMBIENT_IDEA_COOLDOWN_WINDOW = 6
     private const val SYNC_EXHAUSTION_IDEA_WINDOW = 2
 
@@ -578,16 +601,7 @@ object MaruGreetingSelector {
      * for an ordinary quiet Campfire visit with no higher-priority personal or guild news.
      */
     fun selectQuietAmbient(ctx: MaruGreetingContext): MaruGreetingSelection {
-        if (ctx.memory.quietVisitsSinceSilence >= MaruGreetingMemory.AMBIENT_VISITS_BEFORE_SILENCE) {
-            return MaruGreetingSelection(
-                trigger = MaruGreetingTrigger.QUIET_AMBIENT,
-                lineId = null,
-                ideaGroup = null,
-                text = null,
-                isSilence = true,
-                suggestEarPeek = true
-            )
-        }
+        if (ctx.memory.quietVisitsSinceSilence >= MaruGreetingMemory.AMBIENT_VISITS_BEFORE_SILENCE) return silence()
         val eligibleReturns = MaruGreetingCatalog.absenceReturnLines.filter { it.isEligible(ctx) }
         val chosen = if (eligibleReturns.isNotEmpty()) {
             val recentLines = ctx.memory.recentLineIds.toSet()
@@ -770,6 +784,7 @@ internal fun encodeMaruGreetingMemoryJson(memory: MaruGreetingMemory): JSONObjec
         .put("quietVisitsSinceSilence", memory.quietVisitsSinceSilence.coerceAtLeast(0))
         .put("presentations", MaruPresentations.encode(memory.presentations))
         .putOpt("visit", memory.visit?.let(MaruPresentations::encodeVisit))
+        .put("recentVisits", JSONArray(memory.recentVisits.takeLast(MaruGreetingMemory.MAX_RECENT_VISITS)))
 }
 
 internal fun decodeMaruGreetingMemoryJson(json: JSONObject?): MaruGreetingMemory {
@@ -800,6 +815,11 @@ internal fun decodeMaruGreetingMemoryJson(json: JSONObject?): MaruGreetingMemory
         }
     }
     val visits = json.optInt("quietVisitsSinceSilence", 0).coerceAtLeast(0)
+    val presentations = MaruPresentations.decode(json.optJSONArray("presentations"))
+    // Saves from before visits were written down still know when he last spoke.
+    val visitStarts = json.optJSONArray("recentVisits")
+        ?.let { arr -> (0 until arr.length()).map { arr.optLong(it) } }
+        ?: presentations.map { it.visitId }
     return MaruGreetingMemory(
         recentLineIds = lines.takeLast(MaruGreetingMemory.MAX_RECENT_LINE_IDS),
         recentIdeaGroups = ideas.takeLast(MaruGreetingMemory.MAX_RECENT_IDEA_GROUPS),
@@ -809,10 +829,14 @@ internal fun decodeMaruGreetingMemoryJson(json: JSONObject?): MaruGreetingMemory
             .associate { it.key to it.value },
         quietVisitsSinceSilence = visits,
         recentEventKeys = events.takeLast(MaruGreetingMemory.MAX_RECENT_EVENT_KEYS),
-        presentations = MaruPresentations.decode(json.optJSONArray("presentations")),
-        visit = MaruPresentations.decodeVisit(json.optJSONObject("visit"))
+        presentations = presentations,
+        visit = MaruPresentations.decodeVisit(json.optJSONObject("visit")),
+        recentVisits = boundedVisits(visitStarts)
     )
 }
+
+private fun boundedVisits(starts: List<Long>): List<Long> =
+    starts.filter { it > 0L }.distinct().sorted().takeLast(MaruGreetingMemory.MAX_RECENT_VISITS)
 
 internal fun mergeMaruGreetingMemory(
     current: MaruGreetingMemory,
@@ -865,6 +889,7 @@ internal fun mergeMaruGreetingMemory(
         quietVisitsSinceSilence = newer.quietVisitsSinceSilence,
         recentEventKeys = mergedEvents,
         presentations = MaruPresentations.merge(current.presentations, incoming.presentations),
-        visit = current.visit
+        visit = current.visit,
+        recentVisits = boundedVisits(current.recentVisits + incoming.recentVisits)
     )
 }

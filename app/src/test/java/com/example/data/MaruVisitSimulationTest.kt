@@ -471,6 +471,98 @@ class MaruVisitSimulationTest {
         assertEquals(listOf("zebra", "apple", "mango"), restored.takeLast(3))
     }
 
+    private fun MaruMoment.isAboutTheHour() = record?.variantId?.startsWith("routine.") == true
+
+    @Test
+    fun aUsualHour_isNoticedNowAndThen_inDifferentWords() {
+        fire.import(hero(35, chest))
+        val remarks = (1..50).mapNotNull { day ->
+            fire.comeBackAfter(dayMs)
+            fire.read().takeIf { it.isAboutTheHour() }?.let { day to it.words!! }
+        }
+        assertTrue("not before there is a routine: $remarks", remarks.first().first > 7)
+        assertTrue(remarks.toString(), remarks.size in 2..4)
+        assertTrue(remarks.toString(), remarks.zipWithNext().all { (a, b) -> b.first - a.first >= 12 && a.second != b.second })
+        assertEquals(50, fire.history.recentVisits.size)
+    }
+
+    @Test
+    fun aUsualHour_isNotHeldAgainstAnyone() {
+        fire.import(hero(35, chest))
+        repeat(6) {
+            fire.comeBackAfter(dayMs)
+            fire.read()
+        }
+        fire.comeBackAfter(5L * dayMs)
+        assertFalse("being back comes first", fire.read().isAboutTheHour())
+    }
+
+    @Test
+    fun steppingOutForAnHour_needsNoSecondHello_fromAFriend() {
+        fire.import(hero(20, chest))
+        fire.comeBackAfter(dayMs)
+        fire.read()
+        fire.comeBackAfter(hourMs)
+        assertFalse("he is polite to strangers", fire.read().isSilent)
+
+        listOf(28, 36, 44, 52).forEach { level ->
+            fire.comeBackAfter(2L * dayMs)
+            fire.import(hero(level, chest))
+            fire.gotIt(fire.read())
+        }
+        assertTrue(fire.familiarity().ease > MaruEase.NEW_HERE)
+        fire.comeBackAfter(dayMs)
+        fire.read()
+        fire.comeBackAfter(hourMs)
+        val hello = fire.read()
+        fire.comeBackAfter(hourMs)
+        val again = fire.read()
+        assertTrue("one of two quick returns, not both", hello.isSilent != again.isSilent)
+
+        fire.comeBackAfter(hourMs)
+        fire.import(hero(53, chest))
+        assertEquals("news is still news", MaruEventKeys.level(fire.key, 53), fire.read().record?.eventKey)
+    }
+
+    @Test
+    fun visits_areRememberedOnce_acrossRestartsTransfersAndOldSaves() {
+        fire.import(hero(35, chest))
+        repeat(3) {
+            fire.comeBackAfter(dayMs)
+            fire.read()
+            fire.comeBackAfter(4L * 60_000L)
+        }
+        val visits = fire.history.recentVisits
+        assertEquals(3, visits.size)
+        val json = encodeMaruGreetingMemoryJson(fire.history)
+        val sent = decodeMaruGreetingMemoryJson(json)
+        assertEquals(visits, sent.recentVisits)
+        assertEquals(visits, mergeMaruGreetingMemory(fire.history, sent).recentVisits)
+        json.remove("recentVisits")
+        val old = decodeMaruGreetingMemoryJson(json).recentVisits
+        assertTrue("an old save knows when he spoke", old.isNotEmpty() && visits.containsAll(old))
+
+        var years = MaruGreetingMemory()
+        repeat(500) { years = years.resumed(startMs + it * dayMs, null) }
+        assertEquals(MaruGreetingMemory.MAX_RECENT_VISITS, years.recentVisits.size)
+    }
+
+    @Test
+    fun whatTheyShare_comesFromTheRecords() {
+        fire.import(hero(30, ravager, chest))
+        assertNull(fire.familiarity().faithfulItem)
+        assertNull(fire.familiarity().levelWhenMet)
+        listOf(34, 38, 42).forEach { level ->
+            fire.comeBackAfter(5L * dayMs)
+            fire.import(hero(level, ravager, item(GearSlot.CHEST, 9000 + level, "Mail $level")))
+        }
+        assertEquals(MaruFaithfulItem(7717, "Ravager"), fire.familiarity().faithfulItem)
+        assertEquals(30, fire.familiarity().levelWhenMet)
+        fire.comeBackAfter(dayMs)
+        fire.import(hero(42, item(GearSlot.MAIN_HAND, 1, "Stoneslayer"), chest))
+        assertNotEquals("no longer worn, no longer mentioned", 7717, fire.familiarity().faithfulItem?.itemId)
+    }
+
     @Test
     fun taps_areAnsweredDifferently_andNeverRunOut() {
         fire.import(hero(35, chest))
@@ -486,7 +578,7 @@ class MaruVisitSimulationTest {
         assertEquals(MaruTapReaction.SLEEPY, tap(4).reaction)
         assertEquals(MaruTapReaction.SETTLE, tap(5).reaction)
         assertNull(tap(6).line)
-        val wakings = (1..MaruDialogue.woken.size).map { tap(1).line!!.text }
+        val wakings = listOf("I was sleeping.") + (2..MaruDialogue.woken.size).map { tap(1).line!!.text }
         assertEquals("every waking line gets its turn", MaruDialogue.woken.size, wakings.toSet().size)
         assertEquals("taps never use up the visit", moment.words, fire.look().words)
     }

@@ -22,6 +22,7 @@ import androidx.compose.ui.unit.height
 import com.example.data.CampfireMemory
 import com.example.data.CharacterHearthBaseline
 import com.example.data.MaruDialogue
+import com.example.data.MaruLine
 import com.example.data.MaruPresentationKind
 import com.example.data.MaruPresentationRecord
 import com.example.domain.CharacterSourceType
@@ -295,6 +296,99 @@ class CampfireWakeTest {
         advance(11_000)
         assertTrue(isAsleep)
         assertEquals("Maru curled asleep by the hearth", description)
+    }
+
+    private val speech: String
+        get() = composeRule.onNodeWithTag("campfire_companion_speech_text", useUnmergedTree = true)
+            .fetchSemanticsNode().config[SemanticsProperties.Text].joinToString { it.text }
+
+    private fun assertSays(pool: List<MaruLine>) = assertTrue(speech, pool.any { it.text == speech })
+
+    @Test
+    fun gettingHimUpASecondTime_takesOneMoreTap_andNeverTwo() {
+        show()
+        wakeHim()
+        advance(WAKE_LINGER_MS + 1_000)
+        assertTrue(isAsleep)
+        tap()
+        tap()
+        assertTrue("not yet", isAsleep)
+        assertEquals("Maru curled asleep by the hearth", description)
+        assertSays(MaruDialogue.notYet)
+        tap()
+        assertAwake()
+    }
+
+    @Test
+    fun reluctance_worksTheSameWithReducedMotion() {
+        show(reducedMotion = true)
+        wakeHim()
+        advance(WAKE_LINGER_MS + 1_000)
+        tap()
+        assertPeeking()
+        tap()
+        assertEquals("Maru curled asleep by the hearth", description)
+        tap()
+        assertAwake()
+    }
+
+    /** How often his eyes turn out to be closed when looking every eighth of a second until [untilMs] on the test clock. */
+    private fun shutEyes(untilMs: Long): Int = generateSequence {
+        if (composeRule.mainClock.currentTime >= untilMs) return@generateSequence null
+        advance(100)
+        composeRule.onAllNodesWithTag("campfire_maru_blink_frame", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+    }.count { it }
+
+    @Test
+    fun heIsGroggyAtFirst_thenWideAwake_andHisEyesGetHeavyBeforeHeDozesOff() {
+        show()
+        wakeHim()
+        val up = composeRule.mainClock.currentTime
+        val groggy = shutEyes(up + GROGGY_MS - 1_000)
+        advance(1_500)
+        val awake = shutEyes(up + WAKE_LINGER_MS - NODDING_OFF_MS - 1_000)
+        val heavy = shutEyes(up + WAKE_LINGER_MS - 3_000)
+        assertTrue("groggy $groggy, awake $awake, heavy $heavy", groggy >= 6 && awake <= 16 && heavy >= 6)
+        assertAwake()
+        tap()
+        assertSays(MaruDialogue.noddingOff)
+        advance(WAKE_LINGER_MS - 5_000)
+        assertAwake()
+    }
+
+    @Test
+    fun dozingOff_takesBackWhatHeSaidAboutBeingAwake() {
+        show()
+        wakeHim()
+        assertSays(MaruDialogue.wakingUp)
+        advance(WAKE_LINGER_MS + 1_500)
+        assertTrue(isAsleep)
+        assertSays(MaruDialogue.dozedOff)
+        assertTrue(recorded.none { it.kind.isPrimary })
+    }
+
+    @Test
+    fun aTapAfterPetting_isAboutThePetting_butNotForLong() {
+        show()
+        maru.performTouchInput { longClick() }
+        advance(1_500)
+        tap()
+        assertEquals("You stopped.", speech)
+        maru.performTouchInput { longClick() }
+        advance(PET_MEMORY_MS + 500)
+        tap()
+        assertSays(MaruDialogue.woken)
+    }
+
+    @Test
+    fun leftAlone_heForgetsHowOftenHeWasTapped() {
+        hasNews = true
+        show()
+        repeat(6) { tap() }
+        assertSays(MaruDialogue.settling)
+        advance(TAP_MEMORY_MS)
+        tap()
+        assertSays(MaruDialogue.attending)
     }
 
     @Test

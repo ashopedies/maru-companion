@@ -177,6 +177,7 @@ import com.example.ui.components.HEARTH_QUIET_ARTWORK_ASPECT_RATIO
 import com.example.ui.components.HearthKeepsakeHighlight
 import com.example.ui.components.MaruFaceArea
 import com.example.ui.components.MaruIdleLifeEffect
+import com.example.ui.components.drowsyBlink
 import com.example.ui.components.idleBlink
 import com.example.ui.components.idlePeek
 import com.example.ui.components.onlyAt
@@ -611,7 +612,7 @@ fun CampfireScreen(
     val marketFullLabel = "$marketShortLabel · ${uiState.faction.label}"
 
     val companionTray = rememberCampfireCompanionTrayState(activeHero?.id)
-    wake.Effects(maru.isQuietSleepMode, companionTray, hearthReaction, reducedMotion)
+    wake.Effects(maru.isQuietSleepMode, companionTray, hearthReaction, reducedMotion) { maru.onDozedOff(companionTray) }
 
     val openCompanionMemoryLink: (String?, String?) -> Unit = { memoryId, keepsakeId ->
         val mem = memoryId?.let { id -> uiState.sketchbookMemories.firstOrNull { it.id == id } }
@@ -1084,6 +1085,11 @@ fun CampfireScreen(
                         activeHeroKeepsakes = roomVisibleKeepsakes,
                         hearthReaction = hearthReaction,
                         idleSeed = remember(activeHero?.id) { (currentNowMs / 1000L).toInt() },
+                        isDrowsy = wake.isDrowsy,
+                        onPetted = {
+                            wake.pet()
+                            companionTray.forgetTaps()
+                        },
                         onKeptCompany = wake::touch,
                         isSceneCovered = sketchbookOpen || attuneBreakdownOpen || activeItemSheet != null ||
                             directInspectedKeepsake != null,
@@ -4118,6 +4124,8 @@ private fun CampfireHearthHeroArtworkSection(
     hearthReaction: HearthHeroReactionState,
     isSceneCovered: Boolean,
     idleSeed: Int,
+    isDrowsy: Boolean,
+    onPetted: () -> Unit,
     onKeptCompany: () -> Unit,
     onMaruTapped: (hasBlinkDrawable: Boolean) -> Unit
 ) {
@@ -4201,8 +4209,9 @@ private fun CampfireHearthHeroArtworkSection(
     MaruIdleLifeEffect(
         enabled = ambientMotionActive && !isQuietSleepMode && isWideScene && blinkDrawableRes != null,
         seed = idleSeed,
-        next = ::idleBlink,
-        onChange = { hearthReaction.isIdleBlinking = it }
+        next = if (isDrowsy) ::drowsyBlink else ::idleBlink,
+        onChange = { hearthReaction.isIdleBlinking = it },
+        restartKey = isDrowsy
     )
     MaruIdleLifeEffect(
         enabled = ambientMotionActive && isQuietSleepMode,
@@ -4252,7 +4261,7 @@ private fun CampfireHearthHeroArtworkSection(
                     onLongClick = {
                         dismissTapHint()
                         hearthReaction.onLongPressMaru(isQuietSleepMode, reducedMotion)
-                        onKeptCompany()
+                        onPetted()
                     },
                     onClick = {
                         dismissTapHint()

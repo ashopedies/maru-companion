@@ -23,13 +23,16 @@ object MaruDialogue {
     /** How recent the previous change must be for "we just did this". */
     private const val JUST_NOW_MS = 10L * 24L * 3_600_000L
 
-    /** Prefers wording he has not used, then the one he used longest ago. Same inputs, same line. */
+    /**
+     * Prefers wording he has not used, then any of the ones he used longest ago, so a small pool doesn't turn into
+     * a fixed round. Same inputs, same line.
+     */
     fun pick(pool: List<MaruLine>, history: MaruGreetingMemory, seed: String): MaruLine {
         require(pool.isNotEmpty()) { "Maru needs something to say" }
         val shownAt = pool.associateWith { history.lastShownAt(it.id) }
         if (shownAt.values.all { it == 0L }) return pool.first()
-        val oldest = shownAt.values.min()
-        val candidates = pool.filter { shownAt[it] == oldest }
+        val unused = pool.filter { shownAt[it] == 0L }
+        val candidates = unused.ifEmpty { pool.sortedBy { shownAt.getValue(it) }.take(maxOf(1, pool.size / 2)) }
         return candidates[(seed.hashCode() and 0x7fffffff) % candidates.size]
     }
 
@@ -53,8 +56,73 @@ object MaruDialogue {
         "tap.wake",
         "Fine. I'm awake.",
         "Both eyes. I hope you're satisfied.",
-        "Up. Under protest."
+        "Up. Under protest.",
+        "You win. Don't tell anyone.",
+        "I was in the middle of something. It was sleep."
     )
+
+    /** For the tap he turns down first. The next one always works. */
+    val notYet = lines("tap.not_yet.said", "No.", "In a minute.", "You're very sure about this. I'm not.") +
+        lines("tap.not_yet.done", "He looks at you. He shuts the eye again.", "He breathes out and stays exactly where he is.", gesture = true)
+
+    /** The tray's last word when he goes back to sleep. */
+    val dozedOff = lines(
+        "tap.dozed",
+        "He held out for a while. Then he didn't.",
+        "He turns around once and lies down where he was.",
+        "He's asleep again. It didn't take long.",
+        gesture = true
+    )
+
+    /** For a tap while his eyes are already closing. */
+    val noddingOff = lines(
+        "tap.nodding",
+        "I was almost gone.",
+        "My eyes were closing for a reason.",
+        "I'd just got comfortable. You have a gift."
+    )
+
+    /** For a tap right after being petted. */
+    val petted = lines(
+        "tap.petted",
+        "You stopped.",
+        "I didn't say stop.",
+        "We can do that again. I'm not going to ask.",
+        "That was nearly the right spot."
+    )
+
+    val lateNight = lines(
+        "tap.late",
+        "It's dark out. I checked. With one eye.",
+        "Night's for sleeping. I've been demonstrating.",
+        "You're up late. So now I'm up late."
+    )
+
+    /** For a tap after his news was answered. */
+    val saidHisPiece = lines(
+        "tap.said",
+        "I've said my bit.",
+        "That was all of it. I only had the one."
+    )
+
+    /** For a visit at the usual time. */
+    val expected = lines(
+        "tap.expected",
+        "About when I thought.",
+        "I'd set this time aside for ignoring you.",
+        "You keep regular hours. I approve of that."
+    )
+
+    /** Things the two of them both know. Everything here comes from [MaruFamiliarity]'s records. */
+    fun shared(familiarity: MaruFamiliarity): List<MaruLine> = buildList {
+        familiarity.faithfulItem?.let {
+            add(MaruLine("tap.shared.item.${it.itemId}.1", "Still ${it.name}, I see. I've got used to it."))
+            add(MaruLine("tap.shared.item.${it.itemId}.2", "You and ${it.name}. I don't ask any more."))
+        }
+        familiarity.levelWhenMet?.let {
+            add(MaruLine("tap.shared.met.$it", "You were level $it on my first page. I've had to buy more pages."))
+        }
+    }
 
     val attending = lines(
         "tap.attending",
@@ -141,16 +209,38 @@ object MaruDialogue {
         .filter { it.ease <= ease }
         .map { MaruPhrase("ambient.maru.${it.idea}", MaruGreetingTrigger.QUIET_AMBIENT, "maru_${it.idea}", it.text) }
 
+    /** What he says of his own accord about the time of the visit, which has to be a usual one. */
+    fun routine(routine: MaruRoutine): List<MaruLine> = when (routine.kind) {
+        MaruRoutine.Kind.SAME_WEEKDAY -> lines(
+            "$ROUTINE_PREFIX.weekday",
+            "This is your day for it. I'd worked that out.",
+            "Same day, about the same time. One of us is predictable. I was already here."
+        )
+        MaruRoutine.Kind.SAME_HOUR -> when (routine.partOfDay) {
+            MaruRoutine.PartOfDay.MORNING -> lines("$ROUTINE_PREFIX.morning", "Mornings, then. I'd have picked later.")
+            MaruRoutine.PartOfDay.NIGHT -> lines("$ROUTINE_PREFIX.night", "Late again. The fire's used to it. So am I.")
+            else -> emptyList()
+        } + lines(
+            "$ROUTINE_PREFIX.hour",
+            "You're usually here about now. I'd moved over already. Slightly.",
+            "You turn up, I pretend to be asleep. It's a good arrangement.",
+            "About this time, then. I don't have a clock. I have you."
+        )
+    }
+
+    const val ROUTINE_PREFIX = "routine"
+
     val restingTray = listOf(
-        "I had no plans. It was going rather well.",
-        "Nothing to report. I checked lying down.",
-        "You can sit. You don't have to say anything."
+        "The rug and I are busy.",
+        "I'm listening. This is what it looks like.",
+        "There's room. There's always been room.",
+        "Nothing needs doing. I've made sure of it."
     )
 
     val awakeTray = listOf(
         "I'm up. Don't get used to it.",
         "The ledger's there. So is the floor. Your choice.",
-        "Nothing needs doing. I've made sure of it."
+        "I got up for this. I'd like that noted."
     )
 
     // --- Coming back -------------------------------------------------------------------------------

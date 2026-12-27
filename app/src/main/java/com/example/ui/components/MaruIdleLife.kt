@@ -25,6 +25,12 @@ internal fun idleBlink(seed: Int, index: Int): MaruIdleMoment {
     )
 }
 
+/** Only just up, or nearly gone again: his eyes keep closing, and take their time about opening. */
+internal fun drowsyBlink(seed: Int, index: Int): MaruIdleMoment = MaruIdleMoment(
+    waitMs = between(1_600, 3_400, scattered(index, seed + 5)),
+    lastsMs = between(420, 900, scattered(index, seed + 6))
+)
+
 /** Anything longer than this is not sleepiness. It is an opinion. */
 internal const val UNIMPRESSED_MS = 3_200L
 

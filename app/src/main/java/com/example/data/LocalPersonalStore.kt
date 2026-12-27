@@ -4346,10 +4346,8 @@ private fun guildChronicleArchiveFileFor(context: Context, prefsName: String): F
     return File(context.applicationContext.filesDir, "maru_guild_chronicle_$safeToken.json")
 }
 
-internal fun PersonalLocalState.resumedMaruHistory(nowMs: Long): MaruGreetingMemory {
-    val visit = MaruVisitState.resume(maruGreetingHistory.visit, nowMs, fallbackPreviousMs = lastAppOpenEpochMs)
-    return if (visit == maruGreetingHistory.visit) maruGreetingHistory else maruGreetingHistory.copy(visit = visit)
-}
+internal fun PersonalLocalState.resumedMaruHistory(nowMs: Long): MaruGreetingMemory =
+    maruGreetingHistory.resumed(nowMs, fallbackPreviousMs = lastAppOpenEpochMs)
 
 /**
  * Merges acknowledged arrival keys while preserving every `"keepsake_seen|..."` key permanently

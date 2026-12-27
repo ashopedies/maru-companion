@@ -192,7 +192,7 @@ object MaruEventKeys {
 internal object MaruPresentations {
     /** Events and small talk are bounded separately so chatting to Maru never pushes out a milestone. */
     const val MAX_EVENTS = 60
-    const val MAX_LINES = 60
+    const val MAX_LINES = 120
     const val MAX_TEXT_CHARS = 240
 
     fun bounded(records: Collection<MaruPresentationRecord>): List<MaruPresentationRecord> {

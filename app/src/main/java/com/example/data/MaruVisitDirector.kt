@@ -64,6 +64,11 @@ object MaruVisitDirector {
     /** How long before an event he has mentioned may come up again as a memory. */
     const val CALLBACK_COOLDOWN_MS = 21L * ONE_DAY_MS
     const val HABIT_COOLDOWN_MS = 14L * ONE_DAY_MS
+    /** Knowing somebody's hours is nice to hear now and then. Hearing it daily is being watched. */
+    const val ROUTINE_COOLDOWN_MS = 12L * ONE_DAY_MS
+    /** Back sooner than this, and there is nothing to greet. */
+    const val JUST_STEPPED_OUT_MS = 2L * 3_600_000L
+    private const val RETURN_GAP_MS = 3L * ONE_DAY_MS
     /** Guild gossip is for news, not a feed: this long passes between two remarks about the roster. */
     const val GOSSIP_COOLDOWN_MS = 3L * ONE_DAY_MS
     /** A habit has to be quiet this long before he remarks on that. */
@@ -424,6 +429,8 @@ object MaruVisitDirector {
     private fun quietVisit(input: MaruVisitInput, waiting: List<Candidate>): MaruMoment {
         val ctx = input.quiet
         if (isSilenceDue(ctx.memory)) return greetingMoment(input, MaruGreetingSelector.selectQuietAmbient(ctx))
+        if (isComfortablyQuiet(input)) return greetingMoment(input, MaruGreetingSelector.silence())
+        routineRemark(input)?.let { return it }
 
         val recentlyToldKeys = ctx.memory.presentations
             .filter { it.isAudibleTo(input.characterKey) && ctx.nowMs - it.shownAtEpochMs < CALLBACK_COOLDOWN_MS }
@@ -450,6 +457,39 @@ object MaruVisitDirector {
             if (remembered != null) return greetingMoment(input, remembered)
         }
         return greetingMoment(input, MaruGreetingSelector.selectQuietAmbient(ctx))
+    }
+
+    /** The player only stepped out for a while and he has already said hello. With people he knows, that will do. */
+    private fun isComfortablyQuiet(input: MaruVisitInput): Boolean {
+        val before = input.visit.previousEndedAtEpochMs ?: return false
+        val lastPrimary = input.quiet.memory.presentations.filter { it.kind.isPrimary }.maxByOrNull { it.shownAtEpochMs }
+        return input.familiarity.ease > MaruEase.NEW_HERE &&
+            input.visit.startedAtEpochMs - before < JUST_STEPPED_OUT_MS &&
+            lastPrimary != null && lastPrimary.kind != MaruPresentationKind.SILENCE &&
+            input.visit.startedAtEpochMs - lastPrimary.shownAtEpochMs < ONE_DAY_MS
+    }
+
+    /** Lets on that he knows when to expect the player. After days away, being back comes first. */
+    private fun routineRemark(input: MaruVisitInput): MaruMoment? {
+        val ctx = input.quiet
+        val routine = input.familiarity.routine ?: return null
+        val gapMs = input.visit.startedAtEpochMs - (input.visit.previousEndedAtEpochMs ?: 0L)
+        if (routine.kind == MaruRoutine.Kind.SAME_HOUR && gapMs >= RETURN_GAP_MS) return null
+        val wasRecent = ctx.memory.presentations.any {
+            it.variantId.startsWith("${MaruDialogue.ROUTINE_PREFIX}.") && ctx.nowMs - it.shownAtEpochMs < ROUTINE_COOLDOWN_MS
+        }
+        if (wasRecent) return null
+        val line = MaruDialogue.pick(MaruDialogue.routine(routine), ctx.memory, ctx.visitSeed)
+        return greetingMoment(
+            input,
+            MaruGreetingSelection(
+                trigger = MaruGreetingTrigger.QUIET_AMBIENT,
+                lineId = line.id,
+                ideaGroup = MaruDialogue.ROUTINE_PREFIX,
+                text = line.text,
+                isSilence = false
+            )
+        )
     }
 
     /** Teases about a habit that has paused. It needs the habit, a real pause and the item still being worn. */

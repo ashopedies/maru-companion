@@ -147,6 +147,19 @@ internal class CampfireCompanionTrayState(
         isReplyGesture = line.isGesture
     }
 
+    /** Left alone for a while, he starts over: the next tap is a first tap again. */
+    fun forgetTaps() {
+        tapCount = 0
+    }
+
+    /** Puts [line] in place of an answer that no longer fits. Whatever the player is reading instead is left alone. */
+    fun replaceReply(line: MaruLine): Boolean {
+        if (!isOpen || mode != CompanionTrayMode.SPEECH || replyText == null) return false
+        replyText = line.text
+        isReplyGesture = line.isGesture
+        return true
+    }
+
     private fun clearReply() {
         heldBack = null
         replyText = null

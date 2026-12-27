@@ -4,6 +4,7 @@ import com.example.domain.ForeverCharacter
 import com.example.domain.GearSlot
 import com.example.domain.ItemDisplayResolver
 import com.example.domain.MarketItemSnapshot
+import java.util.TimeZone
 
 /**
  * How much verified history a character and Maru have between them. It only decides which wording he
@@ -22,6 +23,9 @@ data class MaruSlotHabit(
     val currentItemName: String?
 )
 
+/** Something the character has worn through a good part of what Maru has seen, and is still wearing. */
+data class MaruFaithfulItem(val itemId: Int, val name: String)
+
 /**
  * What Maru may treat as shared history with one character. Everything comes from verified records;
  * a running joke exists only while the pattern behind it does.
@@ -30,6 +34,11 @@ data class MaruFamiliarity(
     val characterKey: String,
     val ease: MaruEase = MaruEase.NEW_HERE,
     val habits: Map<String, MaruSlotHabit> = emptyMap(),
+    /** Set when this visit is one of the usual ones. */
+    val routine: MaruRoutine? = null,
+    val faithfulItem: MaruFaithfulItem? = null,
+    /** The level on his first page, once that is a real climb ago. */
+    val levelWhenMet: Int? = null,
     private val history: MaruGreetingMemory = MaruGreetingMemory()
 ) {
     fun habitFor(slot: GearSlot): MaruSlotHabit? = habits[EquipmentTenureRules.slotGroupFor(slot)]
@@ -49,6 +58,7 @@ data class MaruFamiliarity(
         const val HABIT_MIN_SWAPS = 3
         private const val SETTLED_MOMENTS = 4
         private const val OLD_HANDS_MOMENTS = 14
+        private const val REAL_CLIMB_LEVELS = 10
 
         fun of(
             hero: ForeverCharacter?,
@@ -58,7 +68,8 @@ data class MaruFamiliarity(
             tenure: Collection<EquipmentTenureRecord>,
             history: MaruGreetingMemory,
             nowMs: Long,
-            marketItems: Map<Int, MarketItemSnapshot> = emptyMap()
+            marketItems: Map<Int, MarketItemSnapshot> = emptyMap(),
+            timeZone: TimeZone = TimeZone.getDefault()
         ): MaruFamiliarity {
             if (hero == null) return MaruFamiliarity(characterKey = "")
             val key = CampfireMemory.key(hero)
@@ -83,9 +94,27 @@ data class MaruFamiliarity(
                     else -> MaruEase.NEW_HERE
                 },
                 habits = habits(witnessed, nowMs, marketItems),
+                routine = MaruRoutines.of(history.recentVisits, history.visit?.startedAtEpochMs ?: 0L, timeZone),
+                faithfulItem = faithfulItem(hero, tenure.filter { it.characterKey == key }, marketItems),
+                levelWhenMet = baseline?.firstSeenLevel?.takeIf { levelsClimbed >= REAL_CLIMB_LEVELS },
                 history = history
             )
         }
+
+        private fun faithfulItem(
+            hero: ForeverCharacter,
+            tenure: List<EquipmentTenureRecord>,
+            marketItems: Map<Int, MarketItemSnapshot>
+        ): MaruFaithfulItem? = tenure
+            .filter { it.isLongServingActive }
+            .sortedWith(compareByDescending<EquipmentTenureRecord> { it.durationObservedMs }.thenBy { it.key })
+            .firstNotNullOfOrNull { record ->
+                hero.equippedItems
+                    .firstOrNull { it.itemId == record.itemId && EquipmentTenureRules.slotGroupFor(it.slot) == record.slotGroup }
+                    ?.let { ItemDisplayResolver.displayName(it, marketItems) }
+                    ?.takeUnless { it.isBlank() || it.startsWith("Item #") }
+                    ?.let { MaruFaithfulItem(record.itemId, it) }
+            }
 
         private fun habits(
             witnessed: List<SketchbookMemoryRecord>,
