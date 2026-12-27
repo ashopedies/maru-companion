@@ -336,6 +336,17 @@ object MaruDialogue {
         "So $oldName's off, then. I'll leave its page open. You never know."
     )
 
+    /** For opening the shelf of retired gear. About the shelf and himself, never about why something is on it. */
+    val retirementShelf = lines(
+        "shelf",
+        "I don't throw things out. I lie near them.",
+        "They're off duty. I still know which is which.",
+        "Old things smell better. It isn't up for discussion.",
+        "It's a good shelf. Low enough to guard.",
+        "I was against tidying. This is as far as I'll go.",
+        "You can look. Put them back the way they were."
+    )
+
     /** A running joke that moves on each time it is told. Callers must have a real [MaruSlotHabit]. */
     fun habitChange(habit: MaruSlotHabit, timesTold: Int): MaruLine {
         val feet = habit.slotGroup == GearSlot.FEET.name

@@ -101,6 +101,7 @@ import com.example.data.CharacterStoryChapter
 import com.example.data.CharacterStoryEntry
 import com.example.data.CharacterStoryMomentKind
 import com.example.data.CharacterStoryResolver
+import com.example.data.EquipmentTenureRecord
 import com.example.data.HearthCompanion
 import com.example.data.HearthKeepsakeCategory
 import com.example.data.HearthKeepsakeEvalContext
@@ -1585,6 +1586,9 @@ fun MaruSketchbookSheet(
     onSavedDisplayedStoryEntriesChange: ((Int) -> Unit)? = null,
     savedExpandedBundleIds: Set<String>? = null,
     onSavedExpandedBundleIdsChange: ((Set<String>) -> Unit)? = null,
+    retiredGear: List<EquipmentTenureRecord> = emptyList(),
+    /** Called each time the shelf is opened; returns what Maru says about it, if anything. */
+    onOpenRetirementShelf: () -> String? = { null },
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -1647,6 +1651,8 @@ fun MaruSketchbookSheet(
     var currentMemoryId by remember(activeCharacter?.id, selectedMemoryId) { mutableStateOf(selectedMemoryId) }
     var pageDirection by remember { mutableIntStateOf(1) }
     var inspectedKeepsake by remember { mutableStateOf<HearthKeepsakeRecord?>(null) }
+    var isShelfOpen by remember(activeCharacter?.id) { mutableStateOf(false) }
+    var shelfLine by remember(activeCharacter?.id) { mutableStateOf<String?>(null) }
     val listState = rememberLazyListState(
         initialFirstVisibleItemIndex = savedScrollIndex.coerceAtLeast(0),
         initialFirstVisibleItemScrollOffset = savedScrollOffset.coerceAtLeast(0)
@@ -2606,6 +2612,22 @@ fun MaruSketchbookSheet(
                         }
                     }
                 }
+
+                retirementShelf(
+                    // It belongs to the active character, so it isn't part of the shared view.
+                    shelf = if (effectiveFilterByActiveHero) retiredGear else emptyList(),
+                    isOpen = isShelfOpen,
+                    maruLine = shelfLine,
+                    drawnItem = { record ->
+                        memories.firstNotNullOfOrNull { page ->
+                            listOfNotNull(page.outgoingItem, page.incomingItem).firstOrNull { it.itemId == record.itemId }
+                        }
+                    },
+                    onToggle = {
+                        isShelfOpen = !isShelfOpen
+                        shelfLine = if (isShelfOpen) onOpenRetirementShelf() else null
+                    }
+                )
 
                 item(key = "hearth_table_keepsakes_header") {
                     HearthChronicleSectionHeader(

@@ -26,6 +26,31 @@ internal object EquipmentTenureNarration {
         return "$start$end ($count ${if (count == 1) "check-in" else "check-ins"}).$between"
     }
 
+    /** How much of it Maru saw, from first look to last, e.g. "Seen across 23 days · Lv 37 to 44". */
+    fun span(record: EquipmentTenureRecord): String {
+        val days = record.durationObservedMs / ONE_DAY_MS
+        return listOfNotNull(
+            if (days > 0) "Seen across $days ${if (days == 1L) "day" else "days"}" else null,
+            if (record.levelsObservedSpan > 0) {
+                "Lv ${record.firstObservedLevel} to ${record.lastObservedLevel}"
+            } else {
+                "Lv ${record.lastObservedLevel}"
+            },
+            if (record.returnCount > 0) "came off and went back on in between" else null
+        ).joinToString(" · ")
+    }
+
+    /** The first and last look. Gear that was already on at the first one has no known start. */
+    fun dates(record: EquipmentTenureRecord): String {
+        val first = HearthCompanion.formatHearthShortDate(record.firstObservedEpochMs)
+        val last = HearthCompanion.formatHearthShortDate(record.lastObservedEpochMs)
+        return if (record.wasPresentAtBaseline) {
+            "Already on when first noted, $first · Last seen on $last"
+        } else {
+            "First noted $first · Last seen on $last"
+        }
+    }
+
     /** What is known about its replacement. One sighting is reported as exactly that. */
     fun replacement(record: EquipmentTenureRecord): String {
         val newName = record.replacedByItemName

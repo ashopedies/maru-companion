@@ -136,6 +136,7 @@ import com.example.data.HearthKeepsakeRecord
 import com.example.data.JournalatorItemMilestone
 import com.example.data.JournalatorMilestoneScope
 import com.example.data.JournalatorStatsSnapshot
+import com.example.data.RetirementShelf
 import com.example.data.SavedVariablesFormat
 import com.example.data.SketchbookMemoryKind
 import com.example.data.SyncSourceOutcome
@@ -778,6 +779,18 @@ fun CampfireScreen(
             onSavedDisplayedStoryEntriesChange = { sketchbookDisplayedStoryEntries = it },
             savedExpandedBundleIds = sketchbookExpandedBundleIds,
             onSavedExpandedBundleIdsChange = { sketchbookExpandedBundleIds = it },
+            retiredGear = remember(uiState.equipmentTenure, activeHero) {
+                RetirementShelf.of(uiState.equipmentTenure.values, activeHero)
+            },
+            onOpenRetirementShelf = {
+                activeHero?.let { hero ->
+                    RetirementShelf.line(uiState.maruGreetingHistory, currentNowMs)?.also { line ->
+                        onRecordMaruPresentation(
+                            RetirementShelf.record(line, hero, uiState.maruGreetingHistory, currentNowMs)
+                        )
+                    }?.text
+                }
+            },
             onDismiss = {
                 reopenSketchbookAfterDetailDismiss = false
                 sketchbookFilterByActiveHero = activeHero != null
