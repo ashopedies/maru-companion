@@ -12,6 +12,9 @@ Supports:
        - the APK's actual signer certificate matches that fingerprint.
      In `pr-verify` mode, verifies APK signature integrity with a disposable key
      without requiring signing secrets or an expected fingerprint.
+     Every mode also reads the application ID from the APK and fails unless it is
+     the expected one (the Companion ID by default), so an accidental ID change or
+     a Journey APK can never reach the Companion release channel.
 """
 
 from __future__ import annotations
@@ -20,6 +23,7 @@ import argparse
 import hashlib
 import os
 import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -29,6 +33,10 @@ HEX_64_RE = re.compile(r"^[0-9A-F]{64}$")
 SHA1_RE = re.compile(r"SHA-1 digest:\s*([0-9a-fA-F]{40})")
 SHA256_RE = re.compile(r"SHA-256 digest:\s*([0-9a-fA-F]{64})")
 KEYTOOL_SHA256_RE = re.compile(r"SHA256:\s*([0-9a-fA-F: ]{64,120})")
+
+
+# Permanent ID of the installed Companion app. Changing it breaks updates for existing installs.
+COMPANION_APPLICATION_ID = "com.aistudio.maruforever.kxrvqp"
 
 
 def normalize_sha256(raw: str | None) -> str | None:
@@ -101,6 +109,23 @@ def locate_apksigner(explicit: str | None) -> Path:
 
     candidates.sort(key=version_key)
     return candidates[-1]
+
+
+def read_apk_package_name(apk_path: Path, build_tools_dir: Path) -> str:
+    aapt2 = shutil.which("aapt2", path=str(build_tools_dir))
+    if not aapt2:
+        raise RuntimeError(f"Could not locate aapt2 in {build_tools_dir}.")
+    proc = subprocess.run(
+        [aapt2, "dump", "packagename", str(apk_path)],
+        capture_output=True,
+        text=True,
+    )
+    package_name = proc.stdout.strip()
+    if proc.returncode != 0 or not package_name:
+        raise RuntimeError(
+            f"Could not read application ID from {apk_path}: {(proc.stderr or proc.stdout).strip()}"
+        )
+    return package_name
 
 
 def extract_keystore_sha256(keystore: Path, store_password: str, alias: str) -> str:
@@ -223,7 +248,7 @@ def cmd_verify_apk(args: argparse.Namespace) -> int:
         return 1
 
     if args.variant == "release":
-        unsigned_candidate = apk_path.parent / "app-release-unsigned.apk"
+        unsigned_candidate = apk_path.with_name(f"{apk_path.stem}-unsigned.apk")
         if unsigned_candidate.exists():
             print(
                 f"::error::Unsigned release APK detected ({unsigned_candidate}). Check release signingConfig.",
@@ -235,6 +260,20 @@ def cmd_verify_apk(args: argparse.Namespace) -> int:
         apksigner = locate_apksigner(args.apksigner)
     except RuntimeError as exc:
         print(f"::error::{exc}", file=sys.stderr)
+        return 1
+
+    try:
+        package_name = read_apk_package_name(apk_path, apksigner.parent)
+    except RuntimeError as exc:
+        print(f"::error::{exc}", file=sys.stderr)
+        return 1
+    if package_name != args.expected_package:
+        print(
+            "::error::APK application ID mismatch! Installed apps cannot be updated by an APK with a different ID.\n"
+            f"Expected: {args.expected_package}\n"
+            f"Actual:   {package_name}",
+            file=sys.stderr,
+        )
         return 1
 
     proc = subprocess.run(
@@ -306,6 +345,7 @@ def cmd_verify_apk(args: argparse.Namespace) -> int:
         verification_status = "Verified APK signature with apksigner"
 
     print("Verified APK signature with apksigner.")
+    print(f"Application ID:              {package_name}")
     print(f"Mode:                        {args.mode}")
     print(f"Variant:                     {args.variant}")
     print(f"APK size:                    {apk_size}")
@@ -345,7 +385,7 @@ def cmd_verify_apk(args: argparse.Namespace) -> int:
             "",
             "| Field | Value |",
             "| --- | --- |",
-            "| Package name | `com.aistudio.maruforever.kxrvqp` |",
+            f"| Package name | `{package_name}` |",
             f"| Variant | `{args.variant}` |",
             f"| APK size | `{apk_size}` |",
             f"| Signing key | {args.signing_key_source} |",
@@ -391,6 +431,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="publish enforces persistent key + expected SHA-256 match; pr-verify/info validate signature only",
     )
     ver.add_argument("--variant", default="release", choices=["release", "debug"])
+    ver.add_argument(
+        "--expected-package",
+        default=COMPANION_APPLICATION_ID,
+        help="Application ID the APK must have (defaults to the installed Companion app)",
+    )
     ver.add_argument("--signing-key-type", default="unknown")
     ver.add_argument("--signing-key-source", default="Unknown")
     ver.add_argument(

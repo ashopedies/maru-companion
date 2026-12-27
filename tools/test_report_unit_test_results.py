@@ -154,13 +154,13 @@ class ReportUnitTestResultsTests(unittest.TestCase):
         log_file = self.tmp_path / "gradle.log"
         # Include ANSI color codes, duplicate error line, and runner prefix.
         log_file.write_text(
-            f"""\x1b[31m> Task :app:compileDebugUnitTestKotlin FAILED\x1b[0m
+            f"""\x1b[31m> Task :app:compileCompanionDebugUnitTestKotlin FAILED\x1b[0m
 e: file:///home/runner/work/maru/maru/{sample_rel}:77:19 Unresolved reference: missingHelper
 e: file:///home/runner/work/maru/maru/{sample_rel}:77:19 Unresolved reference: missingHelper
 e: file:///home/runner/work/maru/maru/app/src/test/java/com/example/NonExistent.kt:12:5 Type mismatch: inferred type is Int
 FAILURE: Build failed with an exception.
 * What went wrong:
-Execution failed for task ':app:compileDebugUnitTestKotlin'.
+Execution failed for task ':app:compileCompanionDebugUnitTestKotlin'.
 """,
             encoding="utf-8",
         )
@@ -176,7 +176,7 @@ Execution failed for task ':app:compileDebugUnitTestKotlin'.
         )
         self.assertEqual(ctx.classification, "compilation_failure")
         self.assertEqual(len(ctx.log_analysis.compile_errors), 2)
-        self.assertIn(":app:compileDebugUnitTestKotlin", ctx.log_analysis.failed_tasks)
+        self.assertIn(":app:compileCompanionDebugUnitTestKotlin", ctx.log_analysis.failed_tasks)
         self.assertIn(f"https://github.com/owner/maru-companion/blob/{sha}/{sample_rel}#L77", md)
         self.assertNotIn("/home/runner/work/", md)
         self.assertIn("COMPILATION FAILURE", md)

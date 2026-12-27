@@ -16,10 +16,28 @@ Offline-first Android companion for **World of Warcraft: Forever**, built with K
 
 ### CI Triggers
 
-- **Pull requests to `main`**: Runs **Unit Tests** (`:app:testDebugUnitTest`) and **Debug APK Check** (`:app:assembleDebug` using a disposable CI-only test key; never publishes an APK and never uses `MARU_DEBUG_KEYSTORE_BASE64`).
+- **Pull requests to `main`**: Runs **Unit Tests** (`:app:testCompanionDebugUnitTest`) and **Debug APK Check** (`:app:assembleCompanionDebug` using a disposable CI-only test key, plus a Maru Journey compile check; never publishes an APK and never uses `MARU_DEBUG_KEYSTORE_BASE64`).
 - **Pushes to `main`**: Runs **Unit Tests** only.
-- **Manual `Run workflow` (default: `debug`)**: Checks the `push`-to-`main` **Unit Tests** result for the exact commit SHA first (reusing a passing result, waiting if still running, stopping on failure, or running **Unit Tests** first if no matching result exists), then signs directly with persistent key `MARU_DEBUG_KEYSTORE_BASE64`, verifies the built `app-debug.apk` with `apksigner`, and updates the rolling **`latest-debug`** pre-release on **GitHub Releases**.
+- **Manual `Run workflow` (default: `debug`)**: Checks the `push`-to-`main` **Unit Tests** result for the exact commit SHA first (reusing a passing result, waiting if still running, stopping on failure, or running **Unit Tests** first if no matching result exists), then signs directly with persistent key `MARU_DEBUG_KEYSTORE_BASE64`, verifies the built `app-companion-debug.apk` (signer with `apksigner`, application ID with `aapt2`), and updates the rolling **`latest-debug`** pre-release on **GitHub Releases**.
 - **`v*` tags**: Builds and publishes the tagged release APK as the latest GitHub Release.
+
+### Editions
+
+One codebase builds two apps, defined as product flavors in `app/build.gradle.kts`:
+
+| | Maru Companion | Maru Journey |
+| --- | --- | --- |
+| Flavor | `companion` (default) | `journey` |
+| App name | Maru | Maru Journey |
+| Application ID | `com.aistudio.maruforever.kxrvqp` | `com.ashopedies.marujourney` |
+| Compile | `:app:compileCompanionDebugKotlin` | `:app:compileJourneyDebugKotlin` |
+| Unit tests | `:app:testCompanionDebugUnitTest` | `:app:testJourneyDebugUnitTest` |
+| Debug APK | `:app:assembleCompanionDebug` | `:app:assembleJourneyDebug` |
+
+- **Maru Journey is not for distribution yet.** For now it is a renamed copy of Companion. CI only compiles it and never packages or publishes it.
+- **The Companion application ID is permanent.** `EditionIdentityTest` pins it, and CI refuses to publish an APK with any other ID.
+- **Name the edition in Gradle commands, and build one edition per command.** `:app:testDebugUnitTest` no longer exists. `:app:assembleDebug` compiles both apps at once, which can exceed the 3 GB Gradle heap set in `gradle.properties`.
+- **Google Services is optional and Companion-only.** Put the untracked file at `app/src/companion/google-services.json`. If it is left at `app/google-services.json`, Journey builds fail because the file has no entry for Journey's application ID.
 
 ## Highlights
 

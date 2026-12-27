@@ -58,6 +58,21 @@ android {
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
 
+  flavorDimensions += "edition"
+  productFlavors {
+    // The installed personal app. It inherits defaultConfig.applicationId unchanged: never add an
+    // applicationId or applicationIdSuffix here, or existing installs stop receiving updates.
+    create("companion") {
+      dimension = "edition"
+      isDefault = true
+    }
+    // Separate app that installs side by side with its own private data. Not for distribution yet.
+    create("journey") {
+      dimension = "edition"
+      applicationId = "com.ashopedies.marujourney"
+    }
+  }
+
   // Do not remove or modify these signingConfigs. They are necessary for building, installing,
   // and updating Android apps in AI Studio.
   signingConfigs {
