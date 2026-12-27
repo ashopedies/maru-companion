@@ -87,6 +87,8 @@ import com.example.domain.DownrankSpellRow
 import com.example.domain.EquippedSlotItem
 import com.example.domain.ForeverCatalog
 import com.example.domain.GearCategoryFilter
+import com.example.domain.GearComparisonReliability
+import com.example.domain.GearComparisonVerdict
 import com.example.domain.GearFilterSlot
 import com.example.domain.GearMaruCallout
 import com.example.domain.GearMaruVoice
@@ -625,7 +627,8 @@ fun SimScreen(
             currentHit = currentHitPct,
             priceHistory = matchedHistory,
             showPriceHistory = matchedHistory != null,
-            nowMs = nowMs
+            nowMs = nowMs,
+            playIntent = uiState.activePlayIntent
         )
         MaruItemDetailSheet(
             data = sheetData,
@@ -1190,6 +1193,8 @@ fun SimScreen(
                 sourceFilter = sourceFilter,
                 sortOrder = effectiveSortOrder,
                 activeChar = activeChar,
+                scorer = activeScorer,
+                playIntent = uiState.activePlayIntent,
                 equippedBySlot = equippedBySlot,
                 marketItems = uiState.marketItems,
                 marketHistory = uiState.marketHistoriesByItemId[entry.offer.item.itemId],
@@ -1231,7 +1236,27 @@ fun SimScreen(
                 val resolvedReplacedName = equippedForSlot
                     ?.let { ItemDisplayResolver.displayName(it, uiState.marketItems) }
                     ?: candidate.currentItemName
-                val hasScore = candidate.metricDelta != 0.0 || candidate.equippedScore > 0.0 || candidate.candidateScore > 0.0
+                val compareAssessment = remember(
+                    candidate,
+                    activeScorer,
+                    equippedForSlot,
+                    equippedBySlot,
+                    currentHitPct,
+                    activeChar,
+                    uiState.activePlayIntent
+                ) {
+                    GearUpgradeBrowser.assessOffer(
+                        offer = candidate,
+                        scorer = activeScorer,
+                        equipped = equippedForSlot,
+                        currentHit = currentHitPct,
+                        equippedBySlot = equippedBySlot,
+                        character = activeChar,
+                        playIntent = uiState.activePlayIntent
+                    )
+                }
+                val hasScore = compareAssessment.canTrustScore &&
+                    (candidate.metricDelta != 0.0 || candidate.equippedScore > 0.0 || candidate.candidateScore > 0.0)
                 val signedScoreLabel = if (hasScore) {
                     val pct = if (candidate.gainPercent != 0.0 || candidate.equippedScore > 0.0) {
                         candidate.gainPercent
@@ -1240,7 +1265,7 @@ fun SimScreen(
                     }
                     GearScore.formatGainPercentBadge(pct)
                 } else {
-                    "Unscored"
+                    "Can't tell"
                 }
                 val rowFreshnessCue = run {
                     val quoteAge = scan?.observed?.takeIf { it > 0L }?.let { formatRelativeAge(it, nowMs) }
@@ -1297,15 +1322,11 @@ fun SimScreen(
                                 )
                             }
                             Text(
-                                text = if (candidate.metricDelta < -0.05) {
-                                    "Scores lower than equipped · tap to compare"
-                                } else if (hasScore) {
-                                    "Sidegrade · tap to compare"
-                                } else {
-                                    "Unscored · tap to compare stats"
-                                },
+                                text = compareAssessment.explanation,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f)
                             )
                         }
@@ -2013,6 +2034,8 @@ private fun GearUpgradeEntryCard(
     sourceFilter: GearUpgradeSourceFilter,
     sortOrder: GearUpgradeSortOrder,
     activeChar: com.example.domain.ForeverCharacter,
+    scorer: GearScore,
+    playIntent: CharacterPlayIntent,
     equippedBySlot: Map<com.example.domain.GearSlot, EquippedSlotItem>,
     marketItems: Map<Int, com.example.domain.MarketItemSnapshot>,
     marketHistory: com.example.domain.ItemPriceHistoryRecord? = null,
@@ -2041,6 +2064,25 @@ private fun GearUpgradeEntryCard(
 
     val displayItemName = remember(upgrade, marketItems) {
         ItemDisplayResolver.displayOfferName(upgrade, marketItems)
+    }
+    val assessment = remember(
+        upgrade,
+        scorer,
+        equippedForSlot,
+        equippedBySlot,
+        currentHitPct,
+        activeChar,
+        playIntent
+    ) {
+        GearUpgradeBrowser.assessOffer(
+            offer = upgrade,
+            scorer = scorer,
+            equipped = equippedForSlot,
+            currentHit = currentHitPct,
+            equippedBySlot = equippedBySlot,
+            character = activeChar,
+            playIntent = playIntent
+        )
     }
 
     MaruCard(
@@ -2073,6 +2115,9 @@ private fun GearUpgradeEntryCard(
             val verdictLabel = when {
                 isUnverifiedRoll -> "Unverified roll"
                 isRandomEstimate -> "Check AH roll"
+                assessment.verdict == GearComparisonVerdict.SMALL_GAIN -> assessment.verdict.label
+                assessment.verdict == GearComparisonVerdict.SIDEGRADE -> assessment.verdict.label
+                assessment.verdict == GearComparisonVerdict.CANT_TELL -> assessment.verdict.label
                 else -> gearOfferVerdictLabel(
                     isVerified = true,
                     displayedDelta = displayedDelta,
@@ -2121,8 +2166,10 @@ private fun GearUpgradeEntryCard(
                     )
                 }
             }
-            val primaryDeltaLabel = if (displayedDelta >= 0.05) {
+            val primaryDeltaLabel = if (assessment.canTrustScore && displayedDelta >= 0.05) {
                 String.format(Locale.US, "+%.1f pts", animatedDeltaPts.toDouble())
+            } else if (!assessment.canTrustScore) {
+                "Can't tell"
             } else {
                 null
             }
@@ -2140,7 +2187,9 @@ private fun GearUpgradeEntryCard(
                 quoteAgeLabel = if (!isSuffixEntry) rowFreshnessCue else null,
                 pointsDeltaLabel = primaryDeltaLabel,
                 pointsDeltaTag = "gear_delta_pts_${upgrade.item.itemId}",
-                isVerifiedPositiveDelta = displayedDelta >= 0.05 && resolvedGainPercent > 0.0,
+                isVerifiedPositiveDelta = assessment.verdict == GearComparisonVerdict.UPGRADE &&
+                    displayedDelta >= 0.05 &&
+                    resolvedGainPercent > 0.0,
                 sourceLabel = upgrade.item.sourceLocation.ifBlank { if (entry.isAhOffer) "Auction House" else upgrade.item.acquireType.label },
                 itemLevelLabel = entry.itemLevelLabel(),
                 itemLevelTag = "gear_item_level_${upgrade.item.itemId}",
@@ -2152,6 +2201,22 @@ private fun GearUpgradeEntryCard(
                 com.example.ui.components.GearMarketComparisonIndicator(
                     comparison = marketComparison,
                     modifier = Modifier.testTag("gear_price_comparison_${upgrade.item.itemId}")
+                )
+            }
+
+            val cardHint = assessment.compactCardHint?.takeIf { it.isNotBlank() }
+            if (!isRandomEstimate && cardHint != null) {
+                Text(
+                    text = cardHint,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (assessment.reliability != GearComparisonReliability.HIGH) {
+                        MaterialTheme.maruColors.volatilityAmber
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.testTag("gear_comparison_hint_${upgrade.item.itemId}")
                 )
             }
 
@@ -2210,7 +2275,11 @@ private fun GearUpgradeEntryCard(
 
             val value = entry.ptsPerGold
             val showAhValueMetric = sourceFilter == GearUpgradeSourceFilter.AH && entry.isAhOffer && !isSuffixEntry
-            val showVerdictBadge = isUnverifiedRoll || isRandomEstimate
+            val showVerdictBadge = isUnverifiedRoll ||
+                isRandomEstimate ||
+                assessment.verdict == GearComparisonVerdict.SMALL_GAIN ||
+                assessment.verdict == GearComparisonVerdict.SIDEGRADE ||
+                assessment.verdict == GearComparisonVerdict.CANT_TELL
             val showReqLevelBadge = !canEquipNow
             val dropSummary = if (!isSuffixEntry && !entry.isAhOffer) {
                 (entry.dropMeta?.summaryBadge() ?: upgrade.item.sourceLocation).takeIf { it.isNotBlank() }
@@ -2270,7 +2339,10 @@ private fun GearUpgradeEntryCard(
                                 Surface(
                                     shape = RoundedCornerShape(6.dp),
                                     color = when (verdictLabel) {
-                                        "Check AH roll" -> MaterialTheme.maruColors.volatilityAmber.copy(alpha = 0.16f)
+                                        "Check AH roll", "Small gain", "Can't tell" ->
+                                            MaterialTheme.maruColors.volatilityAmber.copy(alpha = 0.16f)
+                                        "Sidegrade" ->
+                                            MaterialTheme.maruColors.arcaneBlue.copy(alpha = 0.16f)
                                         "Unverified roll" -> MaterialTheme.colorScheme.surfaceVariant
                                         else -> MaterialTheme.colorScheme.surfaceVariant
                                     },
@@ -2281,7 +2353,9 @@ private fun GearUpgradeEntryCard(
                                         style = MaterialTheme.typography.labelSmall,
                                         fontWeight = FontWeight.SemiBold,
                                         color = when (verdictLabel) {
-                                            "Check AH roll" -> MaterialTheme.maruColors.volatilityAmber
+                                            "Check AH roll", "Small gain", "Can't tell" ->
+                                                MaterialTheme.maruColors.volatilityAmber
+                                            "Sidegrade" -> MaterialTheme.maruColors.arcaneBlue
                                             else -> MaterialTheme.colorScheme.onSurfaceVariant
                                         },
                                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
