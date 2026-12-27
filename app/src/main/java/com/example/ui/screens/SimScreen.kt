@@ -152,9 +152,7 @@ fun SimScreen(
     modifier: Modifier = Modifier,
     listState: androidx.compose.foundation.lazy.LazyListState = androidx.compose.foundation.lazy.rememberLazyListState(),
     currentEpochDay: Long? = null,
-    nowMs: Long = System.currentTimeMillis(),
-    onAskMaruUpgrades: (() -> Unit)? = null,
-    onAskMaruAboutItem: ((itemId: Int, itemName: String, isCraft: Boolean, isFarm: Boolean, isGearSwap: Boolean) -> Unit)? = null
+    nowMs: Long = System.currentTimeMillis()
 ) {
     val activeChar = uiState.activeCharacter
     val simResult = uiState.simResult
@@ -605,13 +603,7 @@ fun SimScreen(
         MaruItemDetailSheet(
             data = sheetData,
             initialShowCompare = true,
-            onDismiss = { inspectedOffer = null },
-            onAskMaruAboutItem = onAskMaruAboutItem?.let { askFn ->
-                { itemId, itemName, isCraft, isFarm, isGearSwap ->
-                    inspectedOffer = null
-                    askFn(itemId, itemName, isCraft, isFarm, isGearSwap)
-                }
-            }
+            onDismiss = { inspectedOffer = null }
         )
     }
 
@@ -623,28 +615,6 @@ fun SimScreen(
         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        if (onAskMaruUpgrades != null) {
-            item(key = "ask_maru_gear_shortcut") {
-                OutlinedButton(
-                    onClick = onAskMaruUpgrades,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 40.dp)
-                        .testTag("sim_ask_maru_upgrades_button")
-                ) {
-                    Icon(
-                        imageVector = com.example.ui.components.MaruNavIcons.AskMaru,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = "Ask Maru about my upgrades",
-                        style = MaterialTheme.typography.labelMedium
-                    )
-                }
-            }
-        }
         // 1. Compact Cap-Aware Profile Header + Mode Toggle (no duplicate Maru avatar or char name)
         item(key = "gear_summary_and_caps") {
             MaruCard(

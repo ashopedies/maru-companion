@@ -247,8 +247,23 @@ data class AskMaruContextBundle(
     val focusContext: AskMaruFocusContext? = null
 )
 
+@Immutable
+data class CompanionAiReflection(
+    val id: String,
+    val topicLabel: String,
+    val headline: String,
+    val summary: String,
+    val recommendations: List<AskMaruRecommendation> = emptyList(),
+    val itemRefs: List<AskMaruItemRef> = emptyList(),
+    val caveats: List<String> = emptyList(),
+    val modelShortBadge: String? = null,
+    val timestampMs: Long = 0L,
+    val isFallbackLocal: Boolean = false,
+    val fallbackReason: String? = null
+)
+
 /**
- * Safe, non-secret Ask Maru UI state carried inside [com.example.ui.MaruUiState].
+ * Safe, non-secret AI-enhanced Maru UI state carried inside [com.example.ui.MaruUiState].
  * Never stores plaintext API keys, key prefixes/suffixes, or encrypted bytes.
  */
 @Immutable
@@ -263,6 +278,7 @@ data class AskMaruUiState(
     val includeMemoryContext: Boolean = false,
     val activeSessionKey: AskMaruSessionKey? = null,
     val messages: List<AskMaruMessage> = emptyList(),
+    val activeReflection: CompanionAiReflection? = null,
     val draftText: String = "",
     val focusContext: AskMaruFocusContext? = null,
     val isSending: Boolean = false,
@@ -280,6 +296,9 @@ data class AskMaruUiState(
         get() = AdvisorModelConfig.resolve(selectedModelId)
 
     val isReadyToChat: Boolean
+        get() = isEnabled && hasApiKey
+
+    val isReadyForAiReflection: Boolean
         get() = isEnabled && hasApiKey
 
     val isDailyLimitReached: Boolean

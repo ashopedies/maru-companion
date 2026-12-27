@@ -141,6 +141,35 @@ class AskMaruContextAndValidationTest {
             headline = "Roster spotted later",
             detail = "Observed after initial sync"
         )
+        val ownTenure = com.example.data.EquipmentTenureRecord(
+            key = "eu|normal|horde|toren|MAIN_HAND|18803",
+            characterKey = "eu|normal|horde|toren",
+            characterId = testHero.id,
+            slotGroup = "MAIN_HAND",
+            lastSlot = com.example.domain.GearSlot.MAIN_HAND,
+            itemId = 18803,
+            itemName = "Finkle's Lava Dredger",
+            firstObservedLevel = 52,
+            lastObservedLevel = 60,
+            firstObservedEpochMs = 1_000L,
+            lastObservedEpochMs = 2_000L,
+            distinctObservationCount = 4,
+            wasPresentAtBaseline = false
+        )
+        val foreignTenure = com.example.data.EquipmentTenureRecord(
+            key = "eu|normal|horde|other|MAIN_HAND|19019",
+            characterKey = "eu|normal|horde|other",
+            characterId = "hero_other",
+            slotGroup = "MAIN_HAND",
+            lastSlot = com.example.domain.GearSlot.MAIN_HAND,
+            itemId = 19019,
+            itemName = "Foreign Secret Blade",
+            firstObservedLevel = 50,
+            lastObservedLevel = 60,
+            firstObservedEpochMs = 1_000L,
+            lastObservedEpochMs = 2_000L,
+            distinctObservationCount = 5
+        )
         val state = MaruUiState(
             region = WowRegion.EU,
             ruleset = WowRuleset.Normal,
@@ -148,6 +177,7 @@ class AskMaruContextAndValidationTest {
             activeCharacter = testHero,
             sketchbookMemories = listOf(otherHeroMemory, ownMemory),
             hearthKeepsakes = mapOf(baselineKeepsake.id to baselineKeepsake),
+            equipmentTenure = mapOf(ownTenure.key to ownTenure, foreignTenure.key to foreignTenure),
             guildChronicle = GuildChronicleState(
                 guilds = mapOf(
                     "eu|hearth" to GuildChronicleGuildRecord(
@@ -173,6 +203,7 @@ class AskMaruContextAndValidationTest {
         assertFalse(offBundle.memoryIncluded)
         assertFalse(offBundle.contextJson.contains("Toren hit 60"))
         assertFalse(offBundle.contextJson.contains("Should never leak"))
+        assertFalse(offBundle.contextJson.contains("Finkle's Lava Dredger"))
 
         val onBundle = AskMaruContextBuilder.build(
             uiState = state,
@@ -181,6 +212,8 @@ class AskMaruContextAndValidationTest {
         )
         assertTrue(onBundle.memoryIncluded)
         assertTrue(onBundle.contextJson.contains("Toren hit 60"))
+        assertTrue(onBundle.contextJson.contains("Finkle's Lava Dredger"))
+        assertFalse(onBundle.contextJson.contains("Foreign Secret Blade"))
         assertFalse(onBundle.contextJson.contains("Should never leak"))
         assertTrue(onBundle.contextJson.contains("BASELINE_OBSERVED"))
         assertTrue(onBundle.contextJson.contains("CONFIRMED_PROGRESSION"))

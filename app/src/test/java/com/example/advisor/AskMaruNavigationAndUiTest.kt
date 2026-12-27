@@ -1,23 +1,33 @@
 package com.example.advisor
 
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
-import androidx.compose.ui.test.assertHasClickAction
-import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import com.example.MaruBottomBar
 import com.example.MaruSideRail
-import com.example.domain.ItemRarity
+import com.example.data.CampfireMemory
+import com.example.data.CharacterHearthBaseline
+import com.example.data.CompanionReflectionTopic
+import com.example.data.SketchbookMemoryKind
+import com.example.data.SketchbookMemoryRecord
+import com.example.domain.CharacterSourceType
+import com.example.domain.ForeverCharacter
+import com.example.domain.WowClass
+import com.example.domain.WowFaction
+import com.example.domain.WowRegion
+import com.example.domain.WowRuleset
 import com.example.ui.MaruTab
 import com.example.ui.MaruUiState
-import com.example.ui.screens.AskMaruScreen
+import com.example.ui.components.LocalMaruMascot
+import com.example.ui.components.MaruMascotContext
+import com.example.ui.screens.CampfireScreen
 import com.example.ui.theme.MaruTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -34,177 +44,153 @@ class AskMaruNavigationAndUiTest {
     @get:Rule
     val composeRule = createComposeRule()
 
+    private val testHero = ForeverCharacter(
+        id = "hero_campfire",
+        name = "Toren",
+        region = WowRegion.EU,
+        ruleset = WowRuleset.Normal,
+        faction = WowFaction.HORDE,
+        wowClass = WowClass.SHAMAN,
+        spec = "Restoration",
+        level = 42,
+        averageItemLevel = 40,
+        sourceType = CharacterSourceType.BLIZZARD_ARMORY
+    )
+
     @Test
-    fun bottomBarAndSideRail_hideAskMaruWhenDisabled_andShowFifthTabWhenEnabled() {
-        var enabled by mutableStateOf(false)
+    fun bottomBarAndSideRail_keepPermanentFourTabs_andNeverShowAskMaruTab() {
         var selectedTab by mutableStateOf(MaruTab.CAMPFIRE)
 
         composeRule.setContent {
             MaruTheme(darkTheme = true) {
                 MaruBottomBar(
                     selectedTab = selectedTab,
-                    onSelectTab = { selectedTab = it },
-                    askMaruEnabled = enabled
+                    onSelectTab = { selectedTab = it }
                 )
             }
         }
 
-        // Disabled: exact 4-tab layout
-        composeRule.onNodeWithTag("nav_tab_ask_maru").assertDoesNotExist()
         composeRule.onNodeWithTag("nav_tab_campfire").assertIsDisplayed()
+        composeRule.onNodeWithTag("nav_tab_make_gold").assertIsDisplayed()
+        composeRule.onNodeWithTag("nav_tab_sim").assertIsDisplayed()
         composeRule.onNodeWithTag("nav_tab_guild").assertIsDisplayed()
-
-        // Enabled: 5th tab appears
-        enabled = true
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("nav_tab_ask_maru").assertIsDisplayed()
-        composeRule.onNodeWithTag("nav_tab_ask_maru").performClick()
-        assertEquals(MaruTab.ASK_MARU, selectedTab)
-    }
-
-    @Test
-    @Config(sdk = [34], qualifiers = "w360dp-h740dp-mdpi")
-    fun narrowScreen_shortensLabelToMaru_whilePreservingAskMaruAccessibilityLabel() {
-        composeRule.setContent {
-            MaruTheme(darkTheme = true) {
-                MaruBottomBar(
-                    selectedTab = MaruTab.ASK_MARU,
-                    onSelectTab = {},
-                    askMaruEnabled = true
-                )
-            }
+        composeRule.onAllNodesWithTag("nav_tab_ask_maru").fetchSemanticsNodes().let { nodes ->
+            assertEquals("Obsolete Ask Maru tab must never exist", 0, nodes.size)
         }
 
-        val node = composeRule.onNodeWithTag("nav_tab_ask_maru").fetchSemanticsNode()
-        val texts = node.config.getOrElse(SemanticsProperties.Text) { emptyList() }.map { it.text }
-        val descriptions = node.config.getOrElse(SemanticsProperties.ContentDescription) { emptyList() }
-        assertEquals(listOf("Maru"), texts)
-        assertTrue("Full Ask Maru accessibility label must be preserved: $descriptions", descriptions.contains("Ask Maru"))
+        composeRule.onNodeWithTag("nav_tab_guild").performClick()
+        assertEquals(MaruTab.GUILD, selectedTab)
     }
 
     @Test
-    fun sideRail_showsFifthTabWhenEnabled() {
+    fun sideRail_rendersExactFourPrimaryTabs() {
+        var selectedTab by mutableStateOf(MaruTab.CAMPFIRE)
         composeRule.setContent {
             MaruTheme(darkTheme = false) {
                 MaruSideRail(
-                    selectedTab = MaruTab.ASK_MARU,
-                    onSelectTab = {},
-                    askMaruEnabled = true
+                    selectedTab = selectedTab,
+                    onSelectTab = { selectedTab = it }
                 )
             }
         }
-        composeRule.onNodeWithTag("rail_tab_ask_maru").assertIsDisplayed()
+
+        composeRule.onNodeWithTag("rail_tab_campfire").assertIsDisplayed()
+        composeRule.onNodeWithTag("rail_tab_make_gold").assertIsDisplayed()
+        composeRule.onNodeWithTag("rail_tab_sim").assertIsDisplayed()
+        composeRule.onNodeWithTag("rail_tab_guild").assertIsDisplayed()
+        composeRule.onAllNodesWithTag("rail_tab_ask_maru").fetchSemanticsNodes().let { nodes ->
+            assertEquals("Obsolete Ask Maru rail item must never exist", 0, nodes.size)
+        }
     }
 
     @Test
-    fun askMaruScreen_setupState_showsSettingsCtaWhenNoKey() {
-        var openedSettings = false
-        val state = MaruUiState(
-            askMaru = AskMaruUiState(isEnabled = true, hasApiKey = false)
+    fun legacyAskMaruRoutes_redirectSafelyToCampfire() {
+        assertEquals(MaruTab.CAMPFIRE, MaruTab.fromRouteOrDefault("ask_maru"))
+        assertEquals(MaruTab.CAMPFIRE, MaruTab.fromRouteOrDefault("ASK_MARU"))
+        assertEquals(MaruTab.CAMPFIRE, MaruTab.fromRouteOrDefault("unknown_route"))
+        assertEquals(MaruTab.CAMPFIRE, MaruTab.fromRouteOrDefault(null))
+        assertEquals(MaruTab.MAKE_GOLD, MaruTab.fromRouteOrDefault("make_gold"))
+        assertEquals(MaruTab.SIM, MaruTab.fromRouteOrDefault("sim"))
+        assertEquals(MaruTab.GUILD, MaruTab.fromRouteOrDefault("guild"))
+    }
+
+    @Test
+    fun campfireTapMaru_opensContextualChoices_whatToday_andOptionalExplicitGeminiChoice() {
+        val anchorMs = 1_796_560_000_000L
+        val heroKey = CampfireMemory.key(testHero)
+        val memory = SketchbookMemoryRecord(
+            id = "mem_lv40",
+            characterId = testHero.id,
+            characterKey = heroKey,
+            characterName = testHero.name,
+            wowClass = testHero.wowClass,
+            observedAtEpochMs = anchorMs - 3L * 24L * 3_600_000L,
+            kind = SketchbookMemoryKind.LEVEL_UP,
+            headline = "Toren reached Lv 40",
+            caption = "First mount milestone recorded by the fire.",
+            oldLevel = 39,
+            newLevel = 40
         )
-        composeRule.setContent {
-            MaruTheme(darkTheme = true) {
-                AskMaruScreen(
-                    uiState = state,
-                    onDraftChange = {},
-                    onSendMessage = {},
-                    onStopRequest = {},
-                    onRetryMessage = {},
-                    onClearConversation = {},
-                    onClearFocus = {},
-                    onOpenSettings = { openedSettings = true },
-                    onInspectMarketItem = {}
-                )
-            }
-        }
-        composeRule.onNodeWithTag("ask_maru_setup_state").assertIsDisplayed()
-        composeRule.onNodeWithTag("ask_maru_open_settings_cta").performClick()
-        assertTrue(openedSettings)
-    }
 
-    @Test
-    fun askMaruScreen_activeChat_expandsWhatMaruKnows_clicksVerifiedChip_andConfirmsClear() {
-        var inspectedItemId: Int? = null
-        var cleared = false
-        val state = MaruUiState(
-            askMaru = AskMaruUiState(
-                isEnabled = true,
-                hasApiKey = true,
-                knowledgeSummary = AskMaruKnowledgeSummary(
-                    characterLabel = "Toren · Lv 60 Shaman",
-                    realmLabel = "Europe · Normal · Horde",
-                    sources = listOf(
-                        AskMaruKnownSource("Market Snapshot", "12 items · 10m ago", isAvailable = true)
-                    )
-                ),
-                messages = listOf(
-                    AskMaruMessage(
-                        id = "u1",
-                        role = AskMaruMessageRole.USER,
-                        text = "What craft looks clean?"
-                    ),
-                    AskMaruMessage(
-                        id = "m1",
-                        role = AskMaruMessageRole.MARU,
-                        text = "Major Mana Potion looks solid.",
-                        answer = AskMaruValidatedAnswer(
-                            headline = "Major Mana Potion leads today",
-                            summary = "Clean margin against current local prices.",
-                            itemRefs = listOf(
-                                AskMaruItemRef(
-                                    itemId = 13444,
-                                    name = "Major Mana Potion",
-                                    rarity = ItemRarity.COMMON,
-                                    localBadge = "3g"
-                                )
+        var aiRequestedTopic: CompanionReflectionTopic? = null
+        var aiEnabled by mutableStateOf(false)
+
+        composeRule.setContent {
+            MaruTheme(darkTheme = true, activeClass = testHero.wowClass, useClassColor = false) {
+                CompositionLocalProvider(LocalMaruMascot provides MaruMascotContext(testHero.wowClass, true)) {
+                    CampfireScreen(
+                        uiState = MaruUiState(
+                            activeCharacter = testHero,
+                            characters = listOf(testHero),
+                            characterHearthBaselines = mapOf(
+                                heroKey to CharacterHearthBaseline(heroKey, testHero.id, anchorMs - 10L * 24L * 3_600_000L, 35, 34)
+                            ),
+                            campfireMemory = CampfireMemory(testHero, null, anchorMs - 3_600_000L),
+                            sketchbookMemories = listOf(memory),
+                            askMaru = AskMaruUiState(
+                                isEnabled = aiEnabled,
+                                hasApiKey = aiEnabled
                             )
                         ),
-                        modelShortBadge = "Helium"
+                        onNavigateTab = {},
+                        onOpenGold = {},
+                        onPreviewFixInSim = { _, _ -> },
+                        onInspectMarketItem = {},
+                        onOpenQuickPriceCheck = {},
+                        reducedMotionOverride = true,
+                        isOfflineOverride = false,
+                        nowMs = anchorMs,
+                        onRequestAiReflection = { topic, _, _, _ -> aiRequestedTopic = topic }
                     )
-                )
-            )
-        )
-
-        composeRule.setContent {
-            MaruTheme(darkTheme = true) {
-                AskMaruScreen(
-                    uiState = state,
-                    onDraftChange = {},
-                    onSendMessage = {},
-                    onStopRequest = {},
-                    onRetryMessage = {},
-                    onClearConversation = { cleared = true },
-                    onClearFocus = {},
-                    onOpenSettings = {},
-                    onInspectMarketItem = { inspectedItemId = it }
-                )
+                }
             }
         }
 
-        // Expand What Maru knows
-        composeRule.onNodeWithTag("what_maru_knows_panel").assertDoesNotExist()
-        composeRule.onNodeWithTag("ask_maru_knowledge_toggle").performClick()
-        composeRule.onNodeWithTag("what_maru_knows_panel").assertIsDisplayed()
-        composeRule.onNodeWithText("Market Snapshot").assertIsDisplayed()
+        // Before tapping Maru, fireside tray is closed (quiet visit respected)
+        composeRule.onNodeWithTag("campfire_companion_tray").assertDoesNotExist()
 
-        // The panel is height-capped, so the conversation must stay reachable underneath it.
+        // Tap Maru -> opens lightweight fireside speech bubble + contextual choices
+        composeRule.onNodeWithTag("campfire_maru_tap_target").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("ask_maru_message_list").assertIsDisplayed()
+        composeRule.onNodeWithTag("campfire_companion_tray").assertIsDisplayed()
+        composeRule.onNodeWithTag("campfire_companion_speech_bubble").assertIsDisplayed()
+        composeRule.onNodeWithTag("campfire_companion_choice_what_today").assertIsDisplayed()
 
-        // Scroll the verified chip into view, then click it for real (no direct callback invocation).
-        composeRule.onNodeWithTag("ask_maru_message_list")
-            .performScrollToNode(hasTestTag("ask_maru_item_chip_13444"))
+        // AI-enhanced Maru is OFF -> Reflect with Gemini must NOT be shown
+        composeRule.onNodeWithTag("campfire_companion_choice_reflect_with_gemini").assertDoesNotExist()
+
+        // Tapping "What shall we do today?" shows grounded local suggestions
+        composeRule.onNodeWithTag("campfire_companion_choice_what_today").performClick()
         composeRule.waitForIdle()
-        val chip = composeRule.onNodeWithTag("ask_maru_item_chip_13444")
-        chip.assertIsDisplayed()
-        chip.assertHasClickAction()
-        chip.performClick()
-        composeRule.runOnIdle { assertEquals(13444, inspectedItemId) }
+        composeRule.onNodeWithTag("campfire_companion_today_list").assertIsDisplayed()
 
-        // Clear confirmation dialog
-        composeRule.onNodeWithTag("ask_maru_clear_button").performClick()
-        composeRule.onNodeWithTag("ask_maru_clear_dialog").assertIsDisplayed()
-        composeRule.onNodeWithTag("ask_maru_confirm_clear").performClick()
-        assertTrue(cleared)
+        // Turn on AI-enhanced Maru with saved key -> explicit Reflect with Gemini appears, still zero auto calls
+        aiEnabled = true
+        composeRule.waitForIdle()
+        assertEquals("Enabling AI-enhanced Maru must not trigger automatic requests", null, aiRequestedTopic)
+        composeRule.onNodeWithTag("campfire_companion_choice_reflect_with_gemini").assertIsDisplayed()
+        composeRule.onNodeWithTag("campfire_companion_choice_reflect_with_gemini").performClick()
+        composeRule.waitForIdle()
+        assertTrue("Explicit tap must trigger reflection topic", aiRequestedTopic != null)
     }
 }

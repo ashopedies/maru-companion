@@ -2113,7 +2113,7 @@ fun SettingsBottomSheet(
                 }
             }
 
-            // --- ASK MARU (OPTIONAL GEMINI ADVISOR) ---
+            // --- AI-ENHANCED MARU (OPTIONAL GEMINI REFLECTIONS) ---
             if (onSetAskMaruEnabled != null) {
                 HorizontalDivider(color = MaterialTheme.maruColors.cardBorder.copy(alpha = 0.6f))
                 Column(
@@ -2129,12 +2129,12 @@ fun SettingsBottomSheet(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Ask Maru",
+                                text = "AI-enhanced Maru",
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold
                             )
                             Text(
-                                text = "Optional fifth tab powered by your own Gemini API key.",
+                                text = "Optional Gemini reflections at the Campfire using your own API key. Maru works fully offline without it.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -2444,7 +2444,7 @@ fun SettingsBottomSheet(
                                             fontWeight = FontWeight.SemiBold
                                         )
                                         Text(
-                                            text = "Lets Maru include Sketchbook milestones, keepsakes, and Guild Chronicle notes when you ask.",
+                                            text = "Lets Gemini read Sketchbook milestones, long-serving gear notes, keepsakes, and Guild Chronicle highlights when you tap Reflect with Gemini.",
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
@@ -2458,7 +2458,9 @@ fun SettingsBottomSheet(
                                     )
                                 }
 
-                                if (onClearAllAskMaruConversations != null && askMaruState.hasAnySavedMessages) {
+                                if (onClearAllAskMaruConversations != null &&
+                                    (askMaruState.hasAnySavedMessages || askMaruState.activeReflection != null)
+                                ) {
                                     TextButton(
                                         onClick = { confirmClearChatsOpen = true },
                                         modifier = Modifier.testTag("settings_ask_maru_clear_all")
@@ -2469,13 +2471,13 @@ fun SettingsBottomSheet(
                                             modifier = Modifier.size(16.dp)
                                         )
                                         Spacer(modifier = Modifier.width(6.dp))
-                                        Text("Clear conversations")
+                                        Text("Clear transient reflections")
                                     }
                                 }
 
                                 // Honest privacy copy
                                 Text(
-                                    text = "Ask Maru uses your own Gemini API key. When you send a question, your message and relevant character or market information are sent to Google Gemini. Your key is stored encrypted on this device. Free-tier availability and usage limits depend on your Google project.",
+                                    text = "AI-enhanced Maru uses your own Gemini API key and never sends requests automatically. Only when you explicitly tap Reflect with Gemini at the Campfire (or Test connection here) is relevant local character or market context sent to Google Gemini. Generated reflections are transient and never stored as history. Your key is stored encrypted on this device; free-tier availability depends on your Google project.",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.maruColors.mutedText
                                 )
@@ -2506,7 +2508,7 @@ fun SettingsBottomSheet(
             onDismissRequest = { confirmRemoveKeyOpen = false },
             title = { Text("Remove Gemini API key?", fontWeight = FontWeight.Bold) },
             text = {
-                Text("This deletes your encrypted API key from this device. Ask Maru will stay turned on until you disable it or enter a new key.")
+                Text("This deletes your encrypted API key from this device. AI-enhanced Maru will stay turned on until you disable it or enter a new key.")
             },
             confirmButton = {
                 Button(
@@ -2532,9 +2534,9 @@ fun SettingsBottomSheet(
     if (confirmClearChatsOpen) {
         AlertDialog(
             onDismissRequest = { confirmClearChatsOpen = false },
-            title = { Text("Clear all Ask Maru chats?", fontWeight = FontWeight.Bold) },
+            title = { Text("Clear transient reflections?", fontWeight = FontWeight.Bold) },
             text = {
-                Text("Removes all in-memory Ask Maru conversations for every character. Your saved memories and API key are not affected.")
+                Text("Removes all in-memory AI-enhanced reflections for every character. Your saved Sketchbook memories, keepsakes, and API key are not affected.")
             },
             confirmButton = {
                 Button(
@@ -2543,7 +2545,7 @@ fun SettingsBottomSheet(
                         onClearAllAskMaruConversations?.invoke()
                     }
                 ) {
-                    Text("Clear all")
+                    Text("Clear")
                 }
             },
             dismissButton = {

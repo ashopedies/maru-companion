@@ -469,6 +469,9 @@ object PhoneTransferCodec {
             .put("hearthVisitDays", JSONArray(state.hearthVisitDays.sorted()))
             .put("maruGreetingHistory", encodeMaruGreetingMemoryJson(state.maruGreetingHistory))
             .apply {
+                if (state.equipmentTenure.isNotEmpty()) {
+                    put("equipmentTenure", JSONObject(encodeEquipmentTenureMapJson(state.equipmentTenure)))
+                }
                 if (state.materialVerdictMemory.isNotEmpty()) {
                     put("materialVerdictMemory", JSONObject(encodeMaterialVerdictMemory(state.materialVerdictMemory)))
                 }
@@ -828,6 +831,9 @@ object PhoneTransferCodec {
         val poiseSelections = obj.optJSONObject("poiseSelectionsByCharId")
             ?.let { decodePoiseSelectionsJson(it.toString()) }
             .orEmpty()
+        val equipmentTenure = obj.optJSONObject("equipmentTenure")
+            ?.let { decodeEquipmentTenureMapJson(it.toString()) }
+            .orEmpty()
         val relinkHints = decodeLuaRelinkHintsArray(obj.optJSONArray("linkedLuaRelinkHints"))
         val guildChronicle = decodeGuildChronicleStateJson(obj.optJSONObject("guildChronicle"))
 
@@ -853,6 +859,7 @@ object PhoneTransferCodec {
             characterHearthBaselines = baselines,
             sketchbookMemories = sketchbook,
             hearthKeepsakes = keepsakes,
+            equipmentTenure = equipmentTenure,
             acknowledgedArrivalKeys = ackKeys,
             lastSeenGuildEventKey = optNullableString(obj, "lastSeenGuildEventKey"),
             lastAppOpenEpochMs = lastOpen,

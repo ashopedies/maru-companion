@@ -117,7 +117,7 @@ object AskMaruContextBuilder {
         val memoryDetail = if (includeMemoryContext) {
             "On · $heroMemoryCount memories, $guildEventCount guild notes"
         } else {
-            "Off (enable in Ask Maru Settings)"
+            "Off (enable in AI-enhanced Maru Settings)"
         }
 
         val sources = listOf(
@@ -695,6 +695,58 @@ object AskMaruContextBuilder {
                         )
                     }
                     memObj.put("keepsakes", kArr)
+                    memoryActuallyIncluded = true
+                }
+
+                val heroTenure = uiState.equipmentTenure.values
+                    .filter { it.characterKey == heroKey || it.characterId == hero.id }
+                    .filter { it.isLongServingActive || it.isSignificantRetirement }
+                    .sortedWith(
+                        compareByDescending<com.example.data.EquipmentTenureRecord> { it.isSignificantRetirement }
+                            .thenByDescending { it.confirmedReplacedAtEpochMs ?: it.lastObservedEpochMs }
+                    )
+                    .take(4)
+                if (heroTenure.isNotEmpty()) {
+                    val tArr = JSONArray()
+                    for (rec in heroTenure) {
+                        val evidenceKind = if (rec.wasPresentAtBaseline) {
+                            GuildChronicleEvidenceKind.BASELINE_OBSERVED.name
+                        } else {
+                            GuildChronicleEvidenceKind.CONFIRMED_PROGRESSION.name
+                        }
+                        val tObj = JSONObject()
+                            .put("itemId", rec.itemId)
+                            .put("name", rec.itemName)
+                            .put("slot", rec.lastSlot.label)
+                            .put("firstObservedLevel", rec.firstObservedLevel)
+                            .put("lastObservedLevel", rec.lastObservedLevel)
+                            .put("distinctObservations", rec.distinctObservationCount)
+                            .put("retired", rec.isRetired)
+                            .put("evidenceKind", evidenceKind)
+                        rec.replacedByItemName?.let { tObj.put("replacedBy", it) }
+                        rec.replacedByItemId?.let { replacedId ->
+                            tObj.put("replacedByItemId", replacedId)
+                            registerItem(
+                                AskMaruVerifiedItemEvidence(
+                                    itemId = replacedId,
+                                    name = rec.replacedByItemName ?: "Item #$replacedId",
+                                    slotOrCategory = rec.lastSlot.label
+                                )
+                            )
+                        }
+                        registerItem(
+                            AskMaruVerifiedItemEvidence(
+                                itemId = rec.itemId,
+                                name = rec.itemName,
+                                slotOrCategory = rec.lastSlot.label
+                            )
+                        )
+                        registerScalar(rec.firstObservedLevel.toDouble())
+                        registerScalar(rec.lastObservedLevel.toDouble())
+                        registerScalar(rec.distinctObservationCount.toDouble())
+                        tArr.put(tObj)
+                    }
+                    memObj.put("longServingEquipment", tArr)
                     memoryActuallyIncluded = true
                 }
             }

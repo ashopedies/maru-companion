@@ -894,8 +894,7 @@ internal fun HearthMetaPill(
 fun MaruItemDetailSheet(
     data: MaruItemSheetData,
     initialShowCompare: Boolean = false,
-    onDismiss: () -> Unit,
-    onAskMaruAboutItem: ((itemId: Int, itemName: String, isCraft: Boolean, isFarm: Boolean, isGearSwap: Boolean) -> Unit)? = null
+    onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var showCompare by remember(data.baseItem.itemId, initialShowCompare) {
@@ -914,8 +913,7 @@ fun MaruItemDetailSheet(
             data = data,
             showCompare = showCompare,
             onToggleCompare = { showCompare = it },
-            onClose = onDismiss,
-            onAskMaruAboutItem = onAskMaruAboutItem
+            onClose = onDismiss
         )
     }
 }
@@ -926,8 +924,7 @@ fun MaruItemDetailSheetContent(
     showCompare: Boolean,
     onToggleCompare: (Boolean) -> Unit,
     onClose: () -> Unit,
-    modifier: Modifier = Modifier,
-    onAskMaruAboutItem: ((itemId: Int, itemName: String, isCraft: Boolean, isFarm: Boolean, isGearSwap: Boolean) -> Unit)? = null
+    modifier: Modifier = Modifier
 ) {
     val scrollState = rememberScrollState()
     LaunchedEffect(showCompare, data.baseItem.itemId) {
@@ -1207,41 +1204,6 @@ fun MaruItemDetailSheetContent(
             data.farmContext?.let { farmCtx ->
                 FarmContextCard(context = farmCtx)
             }
-            }
-
-            if (onAskMaruAboutItem != null && data.baseItem.itemId > 0) {
-                OutlinedButton(
-                    onClick = {
-                        onAskMaruAboutItem(
-                            data.baseItem.itemId,
-                            data.baseItem.name,
-                            data.recipeContext != null,
-                            data.farmContext != null,
-                            data.swapComparison != null
-                        )
-                    },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 44.dp)
-                        .testTag("item_sheet_ask_maru_button")
-                ) {
-                    Icon(
-                        imageVector = MaruNavIcons.AskMaru,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = when {
-                            data.recipeContext != null -> "Ask Maru about crafting this"
-                            data.farmContext != null -> "Ask Maru about farming this"
-                            data.swapComparison != null -> "Ask Maru about this upgrade"
-                            else -> "Ask Maru about this item"
-                        },
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
             }
 
             // Separate Compare action + Close

@@ -3,6 +3,7 @@ package com.example.advisor
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
+import com.example.data.CompanionReflectionTopic
 import com.example.data.MaruRepository
 import com.example.data.SaddlebagAndNewsClient
 import com.example.domain.CharacterSourceType
@@ -54,18 +55,6 @@ import java.util.concurrent.atomic.AtomicInteger
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class AskMaruClientAndLifecycleTest {
-
-    private companion object {
-        /**
-         * MaruViewModel chains WhileSubscribed(5000) windows after the last external uiState collector cancels:
-         *  t=5s  uiState stops, cancelling its side flows (resetTimers, auto-fetch, session sync)
-         *  t=10s resetTimers and charactersFlow stop (their last consumer left at t=5s)
-         *  t=15s preferencesFlow stops (resetTimers was its last consumer, leaving at t=10s)
-         * Advance past the full 15s cascade with margin. Bounded advanceTimeBy only: reset timers are
-         * repeating scheduled work, so advanceUntilIdle() must not be used here.
-         */
-        const val CUMULATIVE_SHUTDOWN_WINDOW_MS = 20_000L
-    }
 
     private val heroOne = ForeverCharacter(
         id = "hero_1",
@@ -391,11 +380,11 @@ class AskMaruClientAndLifecycleTest {
                         clockCalls.get() > callsBeforeTicks
                     )
 
-                    // Cancel external collector and advance past the cascaded WhileSubscribed(5000) shutdowns
-                    // (uiState -> resetTimers -> preferencesFlow); see CUMULATIVE_SHUTDOWN_WINDOW_MS.
+                    // Cancel external collector and advance past all 3 nested WhileSubscribed(5000) shutdown delays:
+                    // uiState (5s) -> resetTimers (5s) -> preferencesFlow (5s) = 15s total.
                     collectJob.cancel()
                     runCurrent()
-                    advanceTimeBy(CUMULATIVE_SHUTDOWN_WINDOW_MS)
+                    advanceTimeBy(20_000L)
                     runCurrent()
                     assertEquals(0, repo.characterSubscriberCount)
                     assertEquals(0, repo.preferencesSubscriberCount)
@@ -433,6 +422,7 @@ class AskMaruClientAndLifecycleTest {
         try {
             runTest(dispatcher) {
                 try {
+                    val remoteCallCount = AtomicInteger(0)
                     val deferredReply = CompletableDeferred<AdvisorRemoteResult>()
                     val fakeRemote = object : AdvisorRemoteClient {
                         override suspend fun generateAdvice(
@@ -441,7 +431,10 @@ class AskMaruClientAndLifecycleTest {
                             contextBundle: AskMaruContextBundle,
                             recentHistory: List<AskMaruMessage>,
                             userQuestion: String
-                        ): AdvisorRemoteResult = deferredReply.await()
+                        ): AdvisorRemoteResult {
+                            remoteCallCount.incrementAndGet()
+                            return deferredReply.await()
+                        }
 
                         override suspend fun testConnection(apiKey: String, modelId: String): AdvisorRemoteResult =
                             AdvisorRemoteResult.Success("OK")
@@ -479,6 +472,7 @@ class AskMaruClientAndLifecycleTest {
                     runCurrent()
                     assertEquals(0, repo.characterSubscriberCount)
                     assertEquals(0, repo.preferencesSubscriberCount)
+                    assertEquals("Startup must make zero automatic Gemini calls", 0, remoteCallCount.get())
 
                     val collectJob = backgroundScope.launch { vm.uiState.collect() }
                     runCurrent()
@@ -487,36 +481,43 @@ class AskMaruClientAndLifecycleTest {
                     assertEquals(heroOne.id, vm.uiState.value.askMaru.activeSessionKey?.characterId)
                     assertNotNull(vm.uiState.value.askMaru.knowledgeSummary)
                     assertTrue(vm.uiState.value.askMaru.knowledgeSummary!!.characterLabel.contains(heroOne.name))
+                    assertEquals("Subscribing to uiState must make zero automatic Gemini calls", 0, remoteCallCount.get())
 
-                    // Start in-flight request on heroOne
-                    vm.sendAskMaruMessage("Best upgrade?")
+                    // Start explicit user-initiated Campfire reflection on heroOne
+                    vm.requestCompanionReflection(
+                        topic = CompanionReflectionTopic.JOURNEY,
+                        prompt = "Reflect briefly on Toren's recent check-ins.",
+                        localFallbackHeadline = "Local fallback",
+                        localFallbackSummary = "Local fallback summary"
+                    )
                     runCurrent()
+                    assertEquals(1, remoteCallCount.get())
                     assertTrue(vm.uiState.value.askMaru.isSending)
 
-                    // Switch active character -> cancels request, isolates history, updates knowledgeSummary
+                    // Switch active character -> cancels request, isolates reflection, updates knowledgeSummary
                     vm.selectCharacter(heroTwo.id)
                     runCurrent()
                     assertEquals(heroTwo.id, vm.uiState.value.askMaru.activeSessionKey?.characterId)
                     assertFalse(vm.uiState.value.askMaru.isSending)
-                    assertTrue(vm.uiState.value.askMaru.messages.isEmpty())
+                    assertNull(vm.uiState.value.askMaru.activeReflection)
                     assertTrue(vm.uiState.value.askMaru.knowledgeSummary!!.characterLabel.contains(heroTwo.name))
+                    assertEquals("Character switch must not trigger Gemini calls", 1, remoteCallCount.get())
 
-                    // Late reply from heroOne must be discarded
+                    // Late reply from heroOne must be discarded cleanly
                     deferredReply.complete(
                         AdvisorRemoteResult.Success(
                             rawText = """{"headline":"Late","summary":"Discard me","recommendations":[],"itemIds":[],"caveats":[],"followUpPrompts":[]}"""
                         )
                     )
                     runCurrent()
-                    assertTrue(vm.uiState.value.askMaru.messages.isEmpty())
+                    assertNull(vm.uiState.value.askMaru.activeReflection)
 
-                    // Switch back -> only original heroOne user prompt remains
+                    // Switch back -> late reflection was never stored on heroOne either
                     vm.selectCharacter(heroOne.id)
                     runCurrent()
-                    assertEquals(1, vm.uiState.value.askMaru.messages.size)
-                    assertEquals(AskMaruMessageRole.USER, vm.uiState.value.askMaru.messages.first().role)
+                    assertNull(vm.uiState.value.askMaru.activeReflection)
 
-                    // Confirm reset timers actually tick while subscribed with Ask Maru enabled.
+                    // Confirm reset timers actually tick while subscribed with AI-enhanced Maru enabled.
                     val initialRemaining = vm.resetTimers.value.first().remainingMillis
                     val callsBeforeTicks = clockCalls.get()
                     advanceTimeBy(60_000L)
@@ -527,10 +528,11 @@ class AskMaruClientAndLifecycleTest {
                         clockCalls.get() > callsBeforeTicks
                     )
 
-                    // Unsubscribing cleanly shuts down upstream flows and resetTimers even with Ask Maru enabled.
+                    // Unsubscribing cleanly shuts down upstream flows and resetTimers across all 3 nested
+                    // WhileSubscribed(5000) layers (5s uiState + 5s resetTimers + 5s preferencesFlow = 15s).
                     collectJob.cancel()
                     runCurrent()
-                    advanceTimeBy(CUMULATIVE_SHUTDOWN_WINDOW_MS)
+                    advanceTimeBy(20_000L)
                     runCurrent()
                     assertEquals(0, repo.characterSubscriberCount)
                     assertEquals(0, repo.preferencesSubscriberCount)

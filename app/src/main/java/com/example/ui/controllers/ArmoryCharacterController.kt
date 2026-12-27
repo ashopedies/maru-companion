@@ -337,8 +337,23 @@ internal class ArmoryCharacterController(
                             ?: old
                         val hasCompleteEquipment = savedChar.equippedItems.any { it.itemId > 0 } &&
                             preview.missingFields.none { it.contains("Equipment", ignoreCase = true) }
-                        if (priorBaseline != null && hasCompleteEquipment && !isPartialEquipmentSnapshot(priorBaseline, savedChar)) {
-                            val observedMs = preview.fetchedAtEpochMs.takeIf { it > 0L } ?: refreshedNowMs
+                        val observedMs = preview.fetchedAtEpochMs.takeIf { it > 0L } ?: refreshedNowMs
+                        val isPartialRefresh = priorBaseline != null && isPartialEquipmentSnapshot(priorBaseline, savedChar)
+                        val tenureResult = if (hasCompleteEquipment && !isPartialRefresh) {
+                            com.example.data.EquipmentTenureTracker.observeSnapshot(
+                                existing = personalStore.state.value.equipmentTenure,
+                                hero = savedChar,
+                                previousHero = priorBaseline,
+                                observedAtEpochMs = observedMs,
+                                marketItems = marketItemsProvider(),
+                                isPartialSnapshot = false,
+                                missingFields = preview.missingFields,
+                                isInitialBaseline = priorBaseline == null
+                            ).also { res ->
+                                personalStore.saveEquipmentTenureRecords(res.updatedRecords)
+                            }
+                        } else null
+                        if (priorBaseline != null && hasCompleteEquipment && !isPartialRefresh) {
                             withContext(computationContext) {
                                 val deltaMemory = CampfireMemory(savedChar, priorBaseline, observedMs, preview.armoryUrl)
                                 val resolvedDelta = deltaMemory.mentionWorthyGearChanges()
@@ -350,6 +365,9 @@ internal class ArmoryCharacterController(
                                     val personalNow = personalStore.state.value
                                     val refreshIntent = personalNow.playIntents[savedChar.id]
                                         ?: CharacterPlayIntent.AUTO
+                                    val retiredByItemId = tenureResult?.newlyRetiredLongServing
+                                        ?.associateBy { it.itemId }
+                                        .orEmpty()
                                     val (gearMems, gearKeepsakes) = HearthCompanion.recordMemoryFromGearDelta(
                                         gearMemory = deltaMemory,
                                         config = refreshConfig,
@@ -357,7 +375,8 @@ internal class ArmoryCharacterController(
                                         savedProfile = updatedRecord,
                                         marketItems = marketItemsProvider(),
                                         poisePackage = personalNow.poisePackage,
-                                        poiseSelection = personalNow.poiseSelectionFor(savedChar.id)
+                                        poiseSelection = personalNow.poiseSelectionFor(savedChar.id),
+                                        retiredLongServingByItemId = retiredByItemId
                                     )
                                     personalStore.recordSketchbookMemories(gearMems)
                                     personalStore.recordHearthKeepsakes(gearKeepsakes)

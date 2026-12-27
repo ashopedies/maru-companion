@@ -14,7 +14,9 @@ import com.example.advisor.AskMaruResponseValidator
 import com.example.advisor.AskMaruSessionKey
 import com.example.advisor.AskMaruSettingsStore
 import com.example.advisor.AskMaruUiState
+import com.example.advisor.CompanionAiReflection
 import com.example.advisor.CredentialReadResult
+import com.example.data.CompanionReflectionTopic
 import com.example.ui.MaruUiState
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -49,9 +51,10 @@ class AskMaruController(
     private val messageIdCounter = AtomicLong(0L)
     private val settingsNonceCounter = AtomicLong(0L)
 
-    // Bounded character/realm/ruleset/faction scoped IN-MEMORY history only.
+    // Bounded character/realm/ruleset/faction scoped IN-MEMORY history & transient reflections only.
     private val sessionsLock = Any()
     private val sessions = LinkedHashMap<String, MutableList<AskMaruMessage>>()
+    private val reflectionsBySession = LinkedHashMap<String, CompanionAiReflection>()
     private var activeJob: Job? = null
     private var testJob: Job? = null
 
@@ -82,8 +85,20 @@ class AskMaruController(
         }
 
     /**
+     * Read-only snapshot of the transient in-memory Campfire reflection for a session.
+     * Reflections are never persisted to disk, backups, or authoritative history.
+     */
+    fun reflectionForSession(sessionKey: AskMaruSessionKey): CompanionAiReflection? =
+        synchronized(sessionsLock) {
+            reflectionsBySession[sessionKey.storageKey]
+        }
+
+    private fun hasAnyTransientContentLocked(): Boolean =
+        sessions.values.any { it.isNotEmpty() } || reflectionsBySession.isNotEmpty()
+
+    /**
      * Event-driven session transition handler used by MaruViewModel's lifecycle-aware side flow.
-     * Cancels in-flight requests and swaps in-memory session history on character/realm change
+     * Cancels in-flight requests and swaps in-memory session state on character/realm change
      * without building context summaries or running when disabled.
      */
     fun onSessionKeyChanged(nextKey: AskMaruSessionKey) {
@@ -95,8 +110,12 @@ class AskMaruController(
             cancelActiveRequest(reasonMessage = null)
         }
         val prefs = settingsStore.load(clockMillis())
-        val (currentMessages, hasAnySaved) = synchronized(sessionsLock) {
-            sessions[nextKey.storageKey]?.toList().orEmpty() to sessions.values.any { it.isNotEmpty() }
+        val (currentMessages, currentReflection, hasAnySaved) = synchronized(sessionsLock) {
+            Triple(
+                sessions[nextKey.storageKey]?.toList().orEmpty(),
+                reflectionsBySession[nextKey.storageKey],
+                hasAnyTransientContentLocked()
+            )
         }
         _state.update { state ->
             if (!state.isEnabled) {
@@ -105,6 +124,7 @@ class AskMaruController(
                 state.copy(
                     activeSessionKey = nextKey,
                     messages = currentMessages,
+                    activeReflection = currentReflection,
                     dailyRequestCount = prefs.dailyRequestCount,
                     dailyDateUtc = prefs.dailyDateUtc,
                     isOffline = !safeIsOnline(),
@@ -127,8 +147,12 @@ class AskMaruController(
             cancelActiveRequest(reasonMessage = null)
         }
         val prefs = settingsStore.load(clockMillis())
-        val (currentMessages, hasAnySaved) = synchronized(sessionsLock) {
-            sessions[nextKey.storageKey]?.toList().orEmpty() to sessions.values.any { it.isNotEmpty() }
+        val (currentMessages, currentReflection, hasAnySaved) = synchronized(sessionsLock) {
+            Triple(
+                sessions[nextKey.storageKey]?.toList().orEmpty(),
+                reflectionsBySession[nextKey.storageKey],
+                hasAnyTransientContentLocked()
+            )
         }
         val knowledge = if (prefs.isEnabled) {
             AskMaruContextBuilder.buildKnowledgeSummary(
@@ -143,6 +167,7 @@ class AskMaruController(
             current.copy(
                 activeSessionKey = nextKey,
                 messages = currentMessages,
+                activeReflection = currentReflection,
                 dailyRequestCount = prefs.dailyRequestCount,
                 dailyDateUtc = prefs.dailyDateUtc,
                 isOffline = !safeIsOnline(),
@@ -163,6 +188,7 @@ class AskMaruController(
                     isEnabled = false,
                     isSending = false,
                     isTestingConnection = false,
+                    activeReflection = null,
                     lastErrorKind = null,
                     lastErrorMessage = null,
                     focusContext = null,
@@ -233,6 +259,7 @@ class AskMaruController(
                 credentialError = null,
                 isSending = false,
                 isTestingConnection = false,
+                activeReflection = null,
                 connectionTestMessage = "API key removed from this device.",
                 connectionTestIsError = false
             )
@@ -328,7 +355,7 @@ class AskMaruController(
         if (!current.isEnabled) {
             _state.update {
                 it.copy(
-                    connectionTestMessage = "Turn on Ask Maru before testing the connection.",
+                    connectionTestMessage = "Turn on AI-enhanced Maru before testing the connection.",
                     connectionTestIsError = true
                 )
             }
@@ -419,6 +446,216 @@ class AskMaruController(
                     )
                 }
             }
+        }
+    }
+
+    /**
+     * Explicit, user-initiated Campfire reflection powered by Gemini.
+     * Never runs automatically. Falls back gracefully to local deterministic copy whenever
+     * offline, disabled, unconfigured, rate-limited, or if Gemini returns an error.
+     * Generated reflections are transient (in-memory only) and never stored as authoritative history.
+     */
+    fun requestCompanionReflection(
+        uiState: MaruUiState,
+        topic: CompanionReflectionTopic,
+        prompt: String,
+        localFallbackHeadline: String,
+        localFallbackSummary: String,
+        focus: AskMaruFocusContext? = null
+    ) {
+        val current = _state.value
+        val sessionKey = AskMaruSessionKey(
+            characterId = uiState.activeCharacter?.id ?: AskMaruSessionKey.NO_CHARACTER_ID,
+            regionCode = uiState.region.name,
+            rulesetName = uiState.ruleset.name,
+            factionName = uiState.faction.name
+        )
+
+        fun publishLocalFallback(kind: AskMaruErrorKind, reason: String) {
+            val fallback = CompanionAiReflection(
+                id = nextMessageId("rf"),
+                topicLabel = topic.label,
+                headline = localFallbackHeadline,
+                summary = localFallbackSummary,
+                timestampMs = clockMillis(),
+                isFallbackLocal = true,
+                fallbackReason = reason
+            )
+            storeReflection(sessionKey, fallback)
+            _state.update {
+                it.copy(
+                    activeSessionKey = sessionKey,
+                    activeReflection = fallback,
+                    isSending = false,
+                    lastErrorKind = kind,
+                    lastErrorMessage = reason,
+                    hasAnySavedMessages = true
+                )
+            }
+        }
+
+        if (!current.isEnabled) {
+            publishLocalFallback(
+                kind = AskMaruErrorKind.FEATURE_DISABLED,
+                reason = "AI-enhanced Maru is turned off — showing local fireside notes."
+            )
+            return
+        }
+        if (current.isSending) return
+
+        val cleanedPrompt = prompt.trim().take(MAX_DRAFT_CHARS)
+        if (cleanedPrompt.isBlank()) return
+
+        if (!safeIsOnline()) {
+            _state.update { it.copy(isOffline = true) }
+            publishLocalFallback(
+                kind = AskMaruErrorKind.OFFLINE,
+                reason = "You're offline — Maru shared his local fireside notes instead."
+            )
+            return
+        }
+
+        val prefs = settingsStore.load(clockMillis())
+        if (prefs.dailyLimit > 0 && prefs.dailyRequestCount >= prefs.dailyLimit) {
+            val reason = "Local daily Gemini limit reached (${prefs.dailyRequestCount}/${prefs.dailyLimit}) — showing local notes."
+            _state.update {
+                it.copy(
+                    dailyRequestCount = prefs.dailyRequestCount,
+                    dailyDateUtc = prefs.dailyDateUtc
+                )
+            }
+            publishLocalFallback(AskMaruErrorKind.LOCAL_DAILY_LIMIT, reason)
+            return
+        }
+
+        val keyResult = credentialStore.readKey()
+        val apiKey = when (keyResult) {
+            is CredentialReadResult.Found -> keyResult.apiKey
+            CredentialReadResult.Missing -> {
+                _state.update { it.copy(hasApiKey = false) }
+                publishLocalFallback(
+                    kind = AskMaruErrorKind.MISSING_API_KEY,
+                    reason = "Add a Gemini API key in AI-enhanced Maru Settings for optional reflections."
+                )
+                return
+            }
+            is CredentialReadResult.Unavailable -> {
+                _state.update {
+                    it.copy(
+                        hasApiKey = false,
+                        credentialError = keyResult.userMessage
+                    )
+                }
+                publishLocalFallback(AskMaruErrorKind.KEYSTORE_UNAVAILABLE, keyResult.userMessage)
+                return
+            }
+        }
+
+        val effectiveFocus = focus ?: AskMaruFocusContext(
+            intentHint = topic.intentHint,
+            originLabel = "campfire_reflection"
+        )
+        val contextBundle = AskMaruContextBuilder.build(
+            uiState = uiState,
+            question = cleanedPrompt,
+            focusContext = effectiveFocus,
+            includeMemoryContext = prefs.includeMemoryContext,
+            nowMs = clockMillis()
+        )
+
+        cancelActiveRequest(reasonMessage = null)
+        val gen = requestGeneration.incrementAndGet()
+        val modelOption = AdvisorModelConfig.resolve(prefs.selectedModelId)
+        val (dateUtc, nextCount) = settingsStore.incrementDailyRequestCount(clockMillis())
+
+        _state.update {
+            it.copy(
+                activeSessionKey = sessionKey,
+                isSending = true,
+                isOffline = false,
+                dailyRequestCount = nextCount,
+                dailyDateUtc = dateUtc,
+                lastErrorKind = null,
+                lastErrorMessage = null,
+                knowledgeSummary = contextBundle.knowledgeSummary
+            )
+        }
+
+        activeJob = scope.launch {
+            val result = try {
+                remoteClient.generateAdvice(
+                    apiKey = apiKey,
+                    modelId = modelOption.id,
+                    contextBundle = contextBundle,
+                    recentHistory = emptyList(),
+                    userQuestion = cleanedPrompt
+                )
+            } catch (_: CancellationException) {
+                return@launch
+            }
+            if (requestGeneration.get() != gen || !_state.value.isEnabled) return@launch
+            if (_state.value.activeSessionKey != sessionKey) return@launch
+
+            when (result) {
+                is AdvisorRemoteResult.Success -> {
+                    val validated = AskMaruResponseValidator.validate(
+                        rawText = result.rawText,
+                        contextBundle = contextBundle,
+                        finishReason = result.finishReason
+                    )
+                    val reflection = CompanionAiReflection(
+                        id = nextMessageId("r"),
+                        topicLabel = topic.label,
+                        headline = validated.headline.ifBlank { localFallbackHeadline },
+                        summary = validated.summary.ifBlank { localFallbackSummary },
+                        recommendations = validated.recommendations,
+                        itemRefs = validated.itemRefs,
+                        caveats = validated.caveats,
+                        modelShortBadge = modelOption.shortBadge,
+                        timestampMs = clockMillis(),
+                        isFallbackLocal = false
+                    )
+                    storeReflection(sessionKey, reflection)
+                    _state.update {
+                        it.copy(
+                            isSending = false,
+                            activeReflection = reflection,
+                            lastErrorKind = null,
+                            lastErrorMessage = null,
+                            hasAnySavedMessages = true
+                        )
+                    }
+                }
+                is AdvisorRemoteResult.Failure -> {
+                    if (result.kind == AskMaruErrorKind.CANCELLED) {
+                        _state.update { it.copy(isSending = false) }
+                        return@launch
+                    }
+                    publishLocalFallback(
+                        kind = result.kind,
+                        reason = "${result.userMessage} Showing Maru's local notes instead."
+                    )
+                }
+            }
+        }
+    }
+
+    fun dismissCompanionReflection() {
+        cancelActiveRequest(reasonMessage = null)
+        val key = _state.value.activeSessionKey
+        val hasAnySaved = synchronized(sessionsLock) {
+            if (key != null) {
+                reflectionsBySession.remove(key.storageKey)
+            }
+            hasAnyTransientContentLocked()
+        }
+        _state.update {
+            it.copy(
+                activeReflection = null,
+                lastErrorKind = null,
+                lastErrorMessage = null,
+                hasAnySavedMessages = hasAnySaved
+            )
         }
     }
 
@@ -642,11 +879,13 @@ class AskMaruController(
         val key = _state.value.activeSessionKey ?: return
         val hasAnySaved = synchronized(sessionsLock) {
             sessions.remove(key.storageKey)
-            sessions.values.any { list -> list.isNotEmpty() }
+            reflectionsBySession.remove(key.storageKey)
+            hasAnyTransientContentLocked()
         }
         _state.update {
             it.copy(
                 messages = emptyList(),
+                activeReflection = null,
                 lastErrorKind = null,
                 lastErrorMessage = null,
                 focusContext = null,
@@ -659,10 +898,12 @@ class AskMaruController(
         cancelActiveRequest(reasonMessage = null)
         synchronized(sessionsLock) {
             sessions.clear()
+            reflectionsBySession.clear()
         }
         _state.update {
             it.copy(
                 messages = emptyList(),
+                activeReflection = null,
                 lastErrorKind = null,
                 lastErrorMessage = null,
                 focusContext = null,
@@ -678,11 +919,14 @@ class AskMaruController(
         val hasAnySaved = synchronized(sessionsLock) {
             val keysToRemove = sessions.keys.filter { it.startsWith(prefix) }
             keysToRemove.forEach { sessions.remove(it) }
-            sessions.values.any { list -> list.isNotEmpty() }
+            val reflectionKeysToRemove = reflectionsBySession.keys.filter { it.startsWith(prefix) }
+            reflectionKeysToRemove.forEach { reflectionsBySession.remove(it) }
+            hasAnyTransientContentLocked()
         }
         _state.update {
             it.copy(
                 messages = if (removedActive) emptyList() else it.messages,
+                activeReflection = if (removedActive) null else it.activeReflection,
                 focusContext = if (removedActive) null else it.focusContext,
                 hasAnySavedMessages = hasAnySaved
             )
@@ -743,6 +987,18 @@ class AskMaruController(
                     messages = updatedMessages,
                     hasAnySavedMessages = true
                 )
+            }
+        }
+    }
+
+    private fun storeReflection(sessionKey: AskMaruSessionKey, reflection: CompanionAiReflection) {
+        val key = sessionKey.storageKey
+        synchronized(sessionsLock) {
+            reflectionsBySession.remove(key)
+            reflectionsBySession[key] = reflection
+            while (reflectionsBySession.size > MAX_SESSIONS) {
+                val oldest = reflectionsBySession.keys.firstOrNull() ?: break
+                reflectionsBySession.remove(oldest)
             }
         }
     }

@@ -51,8 +51,22 @@ enum class MaruTab(val route: String, val label: String) {
     MAKE_GOLD("make_gold", "Gold"),
     ARMORY("armory", "Armory"),
     SIM("sim", "Gear"),
-    GUILD("guild", "Guild"),
-    ASK_MARU("ask_maru", "Ask Maru")
+    GUILD("guild", "Guild");
+
+    companion object {
+        fun fromRouteOrDefault(raw: String?): MaruTab {
+            val cleaned = raw?.trim().orEmpty()
+            if (cleaned.isEmpty() ||
+                cleaned.equals("ask_maru", ignoreCase = true) ||
+                cleaned.equals("ASK_MARU", ignoreCase = true)
+            ) {
+                return CAMPFIRE
+            }
+            return entries.firstOrNull {
+                it.route.equals(cleaned, ignoreCase = true) || it.name.equals(cleaned, ignoreCase = true)
+            } ?: CAMPFIRE
+        }
+    }
 }
 
 data class CraftJumpTarget(
@@ -217,6 +231,7 @@ data class MaruUiState(
     val characterHearthBaselines: Map<String, com.example.data.CharacterHearthBaseline> = emptyMap(),
     val sketchbookMemories: List<com.example.data.SketchbookMemoryRecord> = emptyList(),
     val hearthKeepsakes: Map<String, com.example.data.HearthKeepsakeRecord> = emptyMap(),
+    val equipmentTenure: Map<String, com.example.data.EquipmentTenureRecord> = emptyMap(),
     val acknowledgedArrivalKeys: Set<String> = emptySet(),
     val lastSeenGuildEventKey: String? = null,
     val lastAppOpenEpochMs: Long? = null,

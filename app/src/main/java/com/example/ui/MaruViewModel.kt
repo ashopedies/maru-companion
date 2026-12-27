@@ -12,6 +12,7 @@ import com.example.advisor.AskMaruSettingsStore
 import com.example.advisor.GeminiAdvisorClient
 import com.example.advisor.InMemoryAskMaruCredentialStore
 import com.example.advisor.InMemoryAskMaruSettingsStore
+import com.example.data.CompanionReflectionTopic
 import com.example.data.AhLedgerMarket
 import com.example.data.ArmoryCharacterSearchResult
 import com.example.data.ArmoryFetchResult
@@ -836,6 +837,7 @@ class MaruViewModel(
             characterHearthBaselines = personal.characterHearthBaselines,
             sketchbookMemories = personal.sketchbookMemories,
             hearthKeepsakes = personal.hearthKeepsakes,
+            equipmentTenure = personal.equipmentTenure,
             acknowledgedArrivalKeys = personal.acknowledgedArrivalKeys,
             lastSeenGuildEventKey = personal.lastSeenGuildEventKey,
             lastAppOpenEpochMs = personal.lastAppOpenEpochMs,
@@ -1032,16 +1034,11 @@ class MaruViewModel(
             watchStatuses = watchStatuses,
             deliberateQuietSyncToken = activeChar?.let { greetingSession.deliberateQuietSyncTokenByKey[CampfireMemory.key(it)] },
             pinnedCampfireGreeting = activeChar?.let { greetingSession.pinnedByKey[CampfireMemory.key(it)] },
-            linkedLuaSourceModifiedMsByUri = auxMeta.linkedLuaModifiedByUri,
-            selectedTab = if (state.selectedTab == MaruTab.ASK_MARU && !askMaruState.isEnabled) {
-                MaruTab.CAMPFIRE
-            } else {
-                state.selectedTab
-            }
+            linkedLuaSourceModifiedMsByUri = auxMeta.linkedLuaModifiedByUri
         )
         val effectiveAskMaruState = if (!askMaruState.isEnabled) {
-            if (askMaruState.knowledgeSummary != null) {
-                askMaruState.copy(knowledgeSummary = null)
+            if (askMaruState.knowledgeSummary != null || askMaruState.activeReflection != null) {
+                askMaruState.copy(knowledgeSummary = null, activeReflection = null)
             } else {
                 askMaruState
             }
@@ -1070,6 +1067,7 @@ class MaruViewModel(
                 baseProjectedState.journalatorStatsSnapshot?.totalUnitsSold,
                 baseProjectedState.sketchbookMemories.size,
                 baseProjectedState.hearthKeepsakes.size,
+                baseProjectedState.equipmentTenure.size,
                 baseProjectedState.guildChronicle.guilds.values.sumOf { it.events.size },
                 askMaruState.includeMemoryContext
             )
@@ -1092,6 +1090,11 @@ class MaruViewModel(
                     askMaruController.messagesForSession(nextSessionKey)
                 } else {
                     askMaruState.messages
+                },
+                activeReflection = if (sessionChanged) {
+                    askMaruController.reflectionForSession(nextSessionKey)
+                } else {
+                    askMaruState.activeReflection
                 },
                 focusContext = if (sessionChanged) null else askMaruState.focusContext,
                 isSending = if (sessionChanged) false else askMaruState.isSending,
@@ -1142,6 +1145,7 @@ class MaruViewModel(
                     characterHearthBaselines = snap.characterHearthBaselines,
                     sketchbookMemories = snap.sketchbookMemories,
                     hearthKeepsakes = snap.hearthKeepsakes,
+                    equipmentTenure = snap.equipmentTenure,
                     acknowledgedArrivalKeys = snap.acknowledgedArrivalKeys,
                     lastSeenGuildEventKey = snap.lastSeenGuildEventKey,
                     lastAppOpenEpochMs = snap.lastAppOpenEpochMs,
@@ -1181,15 +1185,14 @@ class MaruViewModel(
     // -------------------------------------------------------------------------
 
     fun selectTab(tab: MaruTab) {
-        if (tab == MaruTab.ASK_MARU && !askMaruController.state.value.isEnabled) {
-            return
-        }
         localState.update { it.copy(selectedTab = tab) }
         if (tab == MaruTab.GUILD) {
             guildController.markActiveGuildEventSeen()
-        } else if (tab == MaruTab.ASK_MARU) {
-            askMaruController.syncSessionAndKnowledge(uiState.value)
         }
+    }
+
+    fun selectTabByRoute(route: String?) {
+        selectTab(MaruTab.fromRouteOrDefault(route))
     }
 
     fun clearStatusMessage() {
@@ -1478,9 +1481,6 @@ class MaruViewModel(
             lastAskMaruKnowledgeCache = null
         }
         askMaruController.setEnabled(enabled, currentUiState = if (enabled) uiState.value else null)
-        if (!enabled && localState.value.selectedTab == MaruTab.ASK_MARU) {
-            localState.update { it.copy(selectedTab = MaruTab.CAMPFIRE) }
-        }
     }
 
     fun saveAskMaruApiKey(rawKey: String): Result<Unit> =
@@ -1499,28 +1499,28 @@ class MaruViewModel(
 
     fun clearAskMaruConnectionStatus() = askMaruController.clearConnectionStatus()
 
-    fun sendAskMaruMessage(rawPrompt: String? = null) =
-        askMaruController.sendMessage(uiState = uiState.value, rawPrompt = rawPrompt)
+    fun requestCompanionReflection(
+        topic: CompanionReflectionTopic,
+        prompt: String,
+        localFallbackHeadline: String,
+        localFallbackSummary: String,
+        focus: AskMaruFocusContext? = null
+    ) {
+        askMaruController.requestCompanionReflection(
+            uiState = uiState.value,
+            topic = topic,
+            prompt = prompt,
+            localFallbackHeadline = localFallbackHeadline,
+            localFallbackSummary = localFallbackSummary,
+            focus = focus
+        )
+    }
+
+    fun dismissCompanionReflection() = askMaruController.dismissCompanionReflection()
 
     fun stopAskMaruRequest() = askMaruController.stopActiveRequest()
 
-    fun retryAskMaruMessage(retryPrompt: String) =
-        askMaruController.retryLastError(uiState = uiState.value, retryPrompt = retryPrompt)
-
-    fun updateAskMaruDraft(text: String) = askMaruController.updateDraft(text)
-
-    fun clearAskMaruFocus() = askMaruController.clearFocusContext()
-
-    fun clearAskMaruConversation() = askMaruController.clearActiveSession()
-
     fun clearAllAskMaruConversations() = askMaruController.clearAllSessions()
-
-    fun openAskMaruWithPrompt(prompt: String, focus: AskMaruFocusContext? = null) {
-        if (!askMaruController.state.value.isEnabled) return
-        askMaruController.prepareContextualPrompt(prompt = prompt, focus = focus)
-        localState.update { it.copy(selectedTab = MaruTab.ASK_MARU) }
-        askMaruController.syncSessionAndKnowledge(uiState.value)
-    }
 
     fun requestOpenAskMaruSettings() {
         askMaruController.requestOpenSettings()

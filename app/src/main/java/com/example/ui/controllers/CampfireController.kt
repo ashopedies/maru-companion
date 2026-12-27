@@ -7,6 +7,7 @@ import com.example.data.CampfireDestinationKind
 import com.example.data.CampfireMemory
 import com.example.data.CampfireSync
 import com.example.data.CharacterHearthBaseline
+import com.example.data.EquipmentTenureTracker
 import com.example.data.ForeverArmoryLinkClient
 import com.example.data.GearChangeEvaluation
 import com.example.data.GuildChronicleObservationSource
@@ -419,6 +420,18 @@ internal class CampfireController(
                                         )
                                         nextGear = fresh
                                         nextGearObserved = p.fetchedAtEpochMs
+                                        val observedTenureMs = p.fetchedAtEpochMs.takeIf { it > 0L } ?: clockMillis()
+                                        val tenureResult = EquipmentTenureTracker.observeSnapshot(
+                                            existing = personalStore.state.value.equipmentTenure,
+                                            hero = fresh,
+                                            previousHero = priorGearBaseline,
+                                            observedAtEpochMs = observedTenureMs,
+                                            marketItems = goldController.marketAndNews.value.items,
+                                            isPartialSnapshot = isPartialGear,
+                                            missingFields = p.missingFields,
+                                            isInitialBaseline = priorGearBaseline == null
+                                        )
+                                        personalStore.saveEquipmentTenureRecords(tenureResult.updatedRecords)
                                         val nowBaseline = personalStore.state.value.characterHearthBaselines[key]
                                         if (priorGearBaseline == null) {
                                             armoryBaselineSaved = true
@@ -427,7 +440,7 @@ internal class CampfireController(
                                                     CharacterHearthBaseline(
                                                         characterKey = key,
                                                         characterId = hero.id,
-                                                        firstSeenEpochMs = p.fetchedAtEpochMs.takeIf { it > 0L } ?: clockMillis(),
+                                                        firstSeenEpochMs = observedTenureMs,
                                                         firstSeenLevel = fresh.level,
                                                         lastObservedLevel = fresh.level
                                                     )
@@ -437,7 +450,7 @@ internal class CampfireController(
                                                 hero = fresh,
                                                 professions = p.professions.map { CharacterProfessionEntry(it.name, it.skillPoints) }
                                                     .ifEmpty { personalStore.state.value.professionProfiles[hero.id]?.professions.orEmpty() },
-                                                nowMs = p.fetchedAtEpochMs.takeIf { it > 0L } ?: clockMillis()
+                                                nowMs = observedTenureMs
                                             )
                                         } else {
                                             val memory = CampfireMemory(fresh, priorGearBaseline, p.fetchedAtEpochMs, p.armoryUrl)
@@ -458,6 +471,7 @@ internal class CampfireController(
                                                 )
                                             }
                                             if (resolved.isNotEmpty() || memory.levelGain != null) {
+                                                val retiredByItemId = tenureResult.newlyRetiredLongServing.associateBy { it.itemId }
                                                 withContext(computationContext) {
                                                     val (gearMems, gearKeepsakes) = HearthCompanion.recordMemoryFromGearDelta(
                                                         gearMemory = memory,
@@ -466,7 +480,8 @@ internal class CampfireController(
                                                         savedProfile = record,
                                                         marketItems = goldController.marketAndNews.value.items,
                                                         poisePackage = poisePackage,
-                                                        poiseSelection = poiseSelection
+                                                        poiseSelection = poiseSelection,
+                                                        retiredLongServingByItemId = retiredByItemId
                                                     )
                                                     personalStore.recordSketchbookMemories(gearMems)
                                                     personalStore.recordHearthKeepsakes(gearKeepsakes)
@@ -478,7 +493,7 @@ internal class CampfireController(
                                                     .ifEmpty { personalStore.state.value.professionProfiles[hero.id]?.professions.orEmpty() },
                                                 previousLevel = priorGearBaseline.level,
                                                 previousEquippedItems = priorGearBaseline.equippedItems,
-                                                nowMs = p.fetchedAtEpochMs.takeIf { it > 0L } ?: clockMillis()
+                                                nowMs = observedTenureMs
                                             )
                                             val baseRecord = nowBaseline ?: CharacterHearthBaseline(
                                                 characterKey = key,

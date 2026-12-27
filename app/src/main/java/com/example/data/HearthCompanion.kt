@@ -1464,7 +1464,8 @@ object HearthCompanion {
         savedProfile: SavedArmoryProfileRecord?,
         marketItems: Map<Int, MarketItemSnapshot>,
         poisePackage: PoiseWeightPackage? = null,
-        poiseSelection: CharacterPoiseSelection? = null
+        poiseSelection: CharacterPoiseSelection? = null,
+        retiredLongServingByItemId: Map<Int, EquipmentTenureRecord> = emptyMap()
     ): Pair<List<SketchbookMemoryRecord>, List<HearthKeepsakeRecord>> {
         if (gearMemory.previous == null) return emptyList<SketchbookMemoryRecord>() to emptyList()
         val hero = gearMemory.latest
@@ -1483,19 +1484,31 @@ object HearthCompanion {
         evals.forEach { (change, eval) ->
             val incomingName = ItemDisplayResolver.displayName(change.incoming, marketItems)
             val outgoingName = change.outgoing?.let { ItemDisplayResolver.displayName(it, marketItems) }
+            val retiredTenure = change.outgoing?.itemId?.let { retiredLongServingByItemId[it] }
+                ?.takeIf { it.isSignificantRetirement }
             val scoreText = eval.primaryVerdict.deltaPoints?.let { "%+.1f pts".format(it) }
                 ?: "score unavailable"
             val isWand = change.incoming.slot == GearSlot.RANGED &&
                 hero.wowClass in setOf(WowClass.PRIEST, WowClass.MAGE, WowClass.WARLOCK)
-            val headline = if (isWand && change.outgoing != null) {
-                "$shortName replaced a wand with $incomingName"
-            } else {
-                "$shortName equipped $incomingName"
+            val headline = when {
+                retiredTenure != null && outgoingName != null ->
+                    "$shortName retired long-serving $outgoingName for $incomingName"
+                isWand && change.outgoing != null ->
+                    "$shortName replaced a wand with $incomingName"
+                else ->
+                    "$shortName equipped $incomingName"
             }
-            val caption = if (outgoingName != null) {
-                "Replaced $outgoingName · $scoreText"
-            } else {
-                "Observed equipped · $scoreText"
+            val caption = when {
+                retiredTenure != null && outgoingName != null -> {
+                    val tenureSummary = if (retiredTenure.levelsObservedSpan >= 2) {
+                        "Seen in Maru's notes Lv ${retiredTenure.firstObservedLevel}–${retiredTenure.lastObservedLevel}"
+                    } else {
+                        "Long-serving piece in Maru's notes"
+                    }
+                    "$tenureSummary · Replaced $outgoingName · $scoreText"
+                }
+                outgoingName != null -> "Replaced $outgoingName · $scoreText"
+                else -> "Observed equipped · $scoreText"
             }
             val memId = "sketch|gear|$charKey|${gearMemory.observed}|${change.incoming.slot.name}|${change.incoming.itemId}"
             memories += SketchbookMemoryRecord(

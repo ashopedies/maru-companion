@@ -178,8 +178,7 @@ fun MakeGoldScreen(
     },
     onSnoozeRadarItem: (Int) -> Unit = {},
     onClearRadarSnoozes: () -> Unit = {},
-    onSaveMaterialPresence: ((String, Map<Int, Int>, Set<Int>) -> Unit)? = null,
-    onAskMaruGold: ((prompt: String, intentHint: com.example.advisor.AskMaruIntent) -> Unit)? = null
+    onSaveMaterialPresence: ((String, Map<Int, Int>, Set<Int>) -> Unit)? = null
 ) {
     val context = LocalContext.current
     val filter = uiState.makeGoldFilter
@@ -587,47 +586,6 @@ fun MakeGoldScreen(
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            if (onAskMaruGold != null) {
-                item(key = "make_gold_ask_maru_shortcut") {
-                    val (label, prompt, hint) = when (filter.segment) {
-                        MakeGoldSegment.PROFESSIONS -> Triple(
-                            "Ask Maru about my materials",
-                            "What should I craft or sell with my current owned materials?",
-                            com.example.advisor.AskMaruIntent.CRAFTING
-                        )
-                        MakeGoldSegment.CRAFT -> Triple(
-                            "Ask Maru about crafting margins",
-                            "Which craft gives the cleanest margin for my current snapshot?",
-                            com.example.advisor.AskMaruIntent.CRAFTING
-                        )
-                        MakeGoldSegment.MARKET -> Triple(
-                            "Ask Maru about market moves",
-                            "What market or farming options stand out for my character right now?",
-                            com.example.advisor.AskMaruIntent.GOLD_MARKET
-                        )
-                        MakeGoldSegment.WATCH -> Triple(
-                            "Ask Maru about my watched items",
-                            "What stands out on my watched market items right now?",
-                            com.example.advisor.AskMaruIntent.GOLD_MARKET
-                        )
-                    }
-                    OutlinedButton(
-                        onClick = { onAskMaruGold(prompt, hint) },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 40.dp)
-                            .testTag("make_gold_ask_maru_button")
-                    ) {
-                        Icon(
-                            imageVector = com.example.ui.components.MaruNavIcons.AskMaru,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(label, style = MaterialTheme.typography.labelMedium)
-                    }
-                }
-            }
             if (!uiState.marketRadarSummary.isEmpty && filter.segment != MakeGoldSegment.WATCH) {
                 item(key = "make_gold_radar_strip") {
                     MarketRadarStrip(

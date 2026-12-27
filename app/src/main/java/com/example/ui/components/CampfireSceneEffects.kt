@@ -559,6 +559,16 @@ class HearthHeroReactionState(
         }
     }
 
+    fun triggerCompanionAttentive(reducedMotion: Boolean) {
+        if (reducedMotion) return
+        hearthFlareNonce += 1
+    }
+
+    fun triggerMilestoneWarmth(reducedMotion: Boolean) {
+        if (reducedMotion) return
+        hearthFlareNonce += 1
+    }
+
     fun onTapSceneProp(
         prop: HearthSceneProp,
         resolvedNote: HearthPropMemoryNote

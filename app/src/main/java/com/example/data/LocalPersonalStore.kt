@@ -146,6 +146,7 @@ data class PersonalLocalState(
     val characterHearthBaselines: Map<String, CharacterHearthBaseline> = emptyMap(),
     val sketchbookMemories: List<SketchbookMemoryRecord> = emptyList(),
     val hearthKeepsakes: Map<String, HearthKeepsakeRecord> = emptyMap(),
+    val equipmentTenure: Map<String, EquipmentTenureRecord> = emptyMap(),
     val acknowledgedArrivalKeys: Set<String> = emptySet(),
     val lastSeenGuildEventKey: String? = null,
     val lastAppOpenEpochMs: Long? = null,
@@ -317,6 +318,7 @@ interface PersonalStore {
     fun saveCharacterHearthBaseline(baseline: CharacterHearthBaseline) {}
     fun recordSketchbookMemories(memories: List<SketchbookMemoryRecord>) {}
     fun recordHearthKeepsakes(keepsakes: List<HearthKeepsakeRecord>) {}
+    fun saveEquipmentTenureRecords(records: Map<String, EquipmentTenureRecord>) {}
     fun acknowledgeHearthArrival(arrivalKey: String) {}
     fun markGuildEventSeen(eventKey: String) {}
     fun markAppOpened(epochMs: Long) {}
@@ -758,6 +760,11 @@ class InMemoryPersonalStore(
         if (merged != _state.value.hearthKeepsakes) {
             _state.update { cur -> cur.copy(hearthKeepsakes = merged) }
         }
+    }
+
+    override fun saveEquipmentTenureRecords(records: Map<String, EquipmentTenureRecord>) {
+        if (records == _state.value.equipmentTenure) return
+        _state.update { cur -> cur.copy(equipmentTenure = records) }
     }
 
     override fun acknowledgeHearthArrival(arrivalKey: String) {
@@ -1382,6 +1389,12 @@ class SharedPreferencesPersonalStore(
         prefs.edit().putString(KEY_HEARTH_KEEPSAKES, encodeHearthKeepsakes(merged)).apply()
     }
 
+    override fun saveEquipmentTenureRecords(records: Map<String, EquipmentTenureRecord>) {
+        if (records == _state.value.equipmentTenure) return
+        _state.update { cur -> cur.copy(equipmentTenure = records) }
+        prefs.edit().putString(KEY_EQUIPMENT_TENURE, encodeEquipmentTenureMapJson(records)).apply()
+    }
+
     override fun acknowledgeHearthArrival(arrivalKey: String) {
         if (arrivalKey.isBlank() || arrivalKey in _state.value.acknowledgedArrivalKeys) return
         val next = mergeAcknowledgedArrivalKeys(_state.value.acknowledgedArrivalKeys, listOf(arrivalKey))
@@ -1520,6 +1533,9 @@ class SharedPreferencesPersonalStore(
         persistSketchbookMemories(state.sketchbookMemories, editor)
         persistGuildChronicle(state.guildChronicle, editor)
         editor.putString(KEY_HEARTH_KEEPSAKES, encodeHearthKeepsakes(state.hearthKeepsakes))
+        if (state.equipmentTenure.isNotEmpty()) {
+            editor.putString(KEY_EQUIPMENT_TENURE, encodeEquipmentTenureMapJson(state.equipmentTenure))
+        }
         editor.putString(KEY_ACK_ARRIVALS, JSONArray(state.acknowledgedArrivalKeys.sorted()).toString())
         if (state.lastSeenGuildEventKey.isNullOrBlank()) editor.remove(KEY_LAST_SEEN_GUILD_EVENT_KEY)
         else editor.putString(KEY_LAST_SEEN_GUILD_EVENT_KEY, state.lastSeenGuildEventKey)
@@ -2063,6 +2079,7 @@ class SharedPreferencesPersonalStore(
             characterHearthBaselines = baselines,
             sketchbookMemories = sketchbook,
             hearthKeepsakes = keepsakes,
+            equipmentTenure = decodeEquipmentTenureMapJson(prefs.getString(KEY_EQUIPMENT_TENURE, null)),
             acknowledgedArrivalKeys = ackArrivals,
             lastSeenGuildEventKey = lastSeenGuildEvent,
             lastAppOpenEpochMs = lastOpen,
@@ -2893,6 +2910,7 @@ class SharedPreferencesPersonalStore(
         private const val PREFIX_HEARTH_BASELINE = "hearth.baseline.v1."
         private const val KEY_SKETCHBOOK_MEMORIES = "hearth_sketchbook_memories_json"
         private const val KEY_HEARTH_KEEPSAKES = "hearth_keepsakes_json"
+        private const val KEY_EQUIPMENT_TENURE = "hearth_equipment_tenure_v1_json"
         private const val KEY_ACK_ARRIVALS = "hearth_ack_arrivals_json"
         private const val KEY_LAST_SEEN_GUILD_EVENT_KEY = "last_seen_guild_event_key"
         private const val KEY_LAST_APP_OPEN_MS = "hearth_last_app_open_epoch_ms"
@@ -3351,6 +3369,7 @@ internal fun mergePersonalStateIdempotent(
     }
     val mergedSketchbook = mergeSketchbookMemories(current.sketchbookMemories, incoming.sketchbookMemories)
     val mergedKeepsakes = mergeHearthKeepsakes(current.hearthKeepsakes, incoming.hearthKeepsakes)
+    val mergedEquipmentTenure = EquipmentTenureTracker.mergeRecords(current.equipmentTenure, incoming.equipmentTenure)
     val mergedAcks = mergeAcknowledgedArrivalKeys(current.acknowledgedArrivalKeys, incoming.acknowledgedArrivalKeys)
     val mergedLastOpen = maxOfNotNull(current.lastAppOpenEpochMs, incoming.lastAppOpenEpochMs)
     val mergedVisitDays = (current.hearthVisitDays + incoming.hearthVisitDays).sorted().toSet()
@@ -3388,6 +3407,7 @@ internal fun mergePersonalStateIdempotent(
         characterHearthBaselines = mergedBaselines,
         sketchbookMemories = mergedSketchbook,
         hearthKeepsakes = mergedKeepsakes,
+        equipmentTenure = mergedEquipmentTenure,
         acknowledgedArrivalKeys = mergedAcks,
         lastSeenGuildEventKey = newerGuildEventKey(current.lastSeenGuildEventKey, incoming.lastSeenGuildEventKey),
         lastAppOpenEpochMs = mergedLastOpen,
@@ -3745,6 +3765,16 @@ internal fun remapPersonalStateCharacterIds(
             characterId = remapId(ks.characterId)
         )
     }
+    val remappedEquipmentTenure = linkedMapOf<String, EquipmentTenureRecord>()
+    state.equipmentTenure.forEach { (key, rec) ->
+        val nextCharKey = remapPipeKey(rec.characterKey)
+        val nextRecKey = "$nextCharKey|${rec.slotGroup}|${rec.itemId}"
+        remappedEquipmentTenure[nextRecKey] = rec.copy(
+            key = nextRecKey,
+            characterKey = nextCharKey,
+            characterId = remapId(rec.characterId)
+        )
+    }
     val remappedSyndicator = linkedMapOf<String, SyndicatorCharacterSnapshot>()
     state.syndicatorSnapshots.forEach { (key, snap) ->
         val nextId = remapId(snap.characterId.ifBlank { key })
@@ -3780,6 +3810,7 @@ internal fun remapPersonalStateCharacterIds(
             )
         },
         hearthKeepsakes = remappedKeepsakes,
+        equipmentTenure = remappedEquipmentTenure,
         acknowledgedArrivalKeys = state.acknowledgedArrivalKeys.mapTo(linkedSetOf(), ::remapPipeKey),
         syndicatorSnapshots = remappedSyndicator,
         poiseSelectionsByCharId = state.poiseSelectionsByCharId.mapKeys { (id, _) -> remapId(id) }
