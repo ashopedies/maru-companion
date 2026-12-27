@@ -172,6 +172,17 @@ object RandomSuffixResolver {
     }
 
     /**
+     * Matches [rawText] strictly against a single verified suffix alias (no prefix allowed),
+     * e.g. `"der Eule"` -> `"of the Owl"` or `"of the Owl"` -> `"of the Owl"`.
+     */
+    internal fun matchExactSuffixLabel(rawText: String?): String? {
+        val lower = rawText?.trim()?.lowercase(Locale.ROOT)?.takeIf { it.isNotEmpty() } ?: return null
+        return KNOWN_SUFFIXES.firstOrNull { spec ->
+            spec.aliases.any { alias -> lower == alias }
+        }?.canonicalLabel
+    }
+
+    /**
      * Splits an explicit suffixed item name (e.g. `"Royal Boots of the Owl"`) into its base item name
      * (`"Royal Boots"`) and canonical suffix label (`"of the Owl"`). Returns `null` for bare base
      * items or unique titles (`"Ring of Saviors"`).

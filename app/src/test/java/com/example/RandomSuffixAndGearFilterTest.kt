@@ -1643,6 +1643,130 @@ class RandomSuffixAndGearFilterTest {
     }
 
     @Test
+    fun itemDisplayResolver_translatesVerifiedGermanAndParenthesizedSuffixesWithoutDuplication() {
+        ItemDisplayResolver.clearDynamicCachesForTest()
+        try {
+            ItemDisplayResolver.registerEnglishNames(
+                mapOf(
+                    25001 to "Merc Sword",
+                    25002 to "Ivory Wand",
+                    25003 to "Ring of Saviors",
+                    25004 to "Merc Sword of the Bear"
+                )
+            )
+
+            // 1. German random suffix on German base -> canonical English base + English suffix, preserving original
+            val deOwl = ItemDisplayResolver.resolve(25001, "Söldnerschwert der Eule", sourceLocale = "de-de")
+            assertEquals(25001, deOwl.itemId)
+            assertEquals("Merc Sword of the Owl", deOwl.displayName)
+            assertEquals("Merc Sword", deOwl.baseEnglishName)
+            assertEquals("Söldnerschwert der Eule", deOwl.originalImportedName)
+            assertEquals("of the Owl", deOwl.randomSuffixNote)
+            assertEquals("Imported as Söldnerschwert der Eule (de-de)", deOwl.importedSubtitle)
+
+            val deHealing = ItemDisplayResolver.resolve(25002, "Elfenbeinzauberstab der Heilung", sourceLocale = "de-de")
+            assertEquals("Ivory Wand of Healing", deHealing.displayName)
+            assertEquals("Elfenbeinzauberstab der Heilung", deHealing.originalImportedName)
+            assertEquals("of Healing", deHealing.randomSuffixNote)
+
+            // Alias present in RandomSuffixResolver but not in the German regex list
+            val deSpirit = ItemDisplayResolver.resolve(25002, "Elfenbeinzauberstab der Willenskraft", sourceLocale = "de-de")
+            assertEquals("Ivory Wand of Spirit", deSpirit.displayName)
+            assertEquals("of Spirit", deSpirit.randomSuffixNote)
+
+            // 2. Parenthesized suffixes (German & English, with and without cached baseEnglish)
+            val parenGermanKnown = ItemDisplayResolver.resolve(25001, "Merc Sword (der Eule)", sourceLocale = "de-de")
+            assertEquals("Merc Sword of the Owl", parenGermanKnown.displayName)
+            assertEquals("Merc Sword (der Eule)", parenGermanKnown.originalImportedName)
+            assertEquals("of the Owl", parenGermanKnown.randomSuffixNote)
+            assertEquals("Imported as Merc Sword (der Eule) (de-de)", parenGermanKnown.importedSubtitle)
+
+            val parenGermanFullDe = ItemDisplayResolver.resolve(25001, "Söldnerschwert (der Eule)", sourceLocale = "de-de")
+            assertEquals("Merc Sword of the Owl", parenGermanFullDe.displayName)
+            assertEquals("Söldnerschwert (der Eule)", parenGermanFullDe.originalImportedName)
+
+            val parenEnglishKnown = ItemDisplayResolver.resolve(25001, "Merc Sword (of the Owl)")
+            assertEquals("Merc Sword of the Owl", parenEnglishKnown.displayName)
+            assertEquals("Merc Sword (of the Owl)", parenEnglishKnown.originalImportedName)
+
+            val bareGermanOnEnglishBase = ItemDisplayResolver.resolve(25001, "Merc Sword der Eule", sourceLocale = "de-de")
+            assertEquals("Merc Sword of the Owl", bareGermanOnEnglishBase.displayName)
+
+            val parenGermanUnknownBase = ItemDisplayResolver.resolve(99901, "Merc Sword (der Eule)", sourceLocale = "de-de")
+            assertEquals(99901, parenGermanUnknownBase.itemId)
+            assertEquals("Merc Sword of the Owl", parenGermanUnknownBase.displayName)
+            assertEquals("Merc Sword (der Eule)", parenGermanUnknownBase.originalImportedName)
+            assertEquals("of the Owl", parenGermanUnknownBase.randomSuffixNote)
+            assertFalse(parenGermanUnknownBase.resolvedFromEnglishCatalog)
+
+            // Pure German name without verified English base stays untouched (no mixed-language output)
+            val pureGermanUnknownBase = ItemDisplayResolver.resolve(99902, "Söldnerschwert der Eule", sourceLocale = "de-de")
+            assertEquals("Söldnerschwert der Eule", pureGermanUnknownBase.displayName)
+            assertFalse(pureGermanUnknownBase.resolvedFromEnglishCatalog)
+
+            // 3. Correct English suffixes preserved
+            val enOwl = ItemDisplayResolver.resolve(25001, "Merc Sword of the Owl")
+            assertEquals("Merc Sword of the Owl", enOwl.displayName)
+            assertNull(enOwl.importedSubtitle)
+
+            // 4. Unknown suffixes preserved safely without inventing translations
+            val unknownGermanParen = ItemDisplayResolver.resolve(25001, "Söldnerschwert (der Elfen)", sourceLocale = "de-de")
+            assertEquals("Merc Sword (der Elfen)", unknownGermanParen.displayName)
+            assertEquals("Söldnerschwert (der Elfen)", unknownGermanParen.originalImportedName)
+
+            val unknownMultiWordGerman = ItemDisplayResolver.resolve(25001, "Söldnerschwert der Heilung des Nordens", sourceLocale = "de-de")
+            assertEquals("Merc Sword (der Heilung des Nordens)", unknownMultiWordGerman.displayName)
+
+            val unknownNoteParen = ItemDisplayResolver.resolve(25001, "Merc Sword (unbekanntes Suffix)", sourceLocale = "de-de")
+            assertEquals("Merc Sword (unbekanntes Suffix)", unknownNoteParen.displayName)
+
+            val unknownParenNoBase = ItemDisplayResolver.resolve(99903, "Merc Sword (Starter)")
+            assertEquals("Merc Sword (Starter)", unknownParenNoBase.displayName)
+
+            // 5. Unsuffixed equipment & ordinary "of ..." titles untouched
+            val unsuffixed = ItemDisplayResolver.resolve(25001, "Merc Sword")
+            assertEquals("Merc Sword", unsuffixed.displayName)
+            assertNull(unsuffixed.randomSuffixNote)
+
+            val uniqueTitle = ItemDisplayResolver.resolve(25003, "Ring of Saviors")
+            assertEquals("Ring of Saviors", uniqueTitle.displayName)
+            assertNull(uniqueTitle.randomSuffixNote)
+            assertNull(ItemDisplayResolver.extractLocalizedRandomSuffix("Ring of Saviors", "Ring of Saviors"))
+            assertNull(ItemDisplayResolver.extractLocalizedRandomSuffix("Merc Sword (Starter)", "Merc Sword"))
+
+            // 6. Duplicate suffix prevention
+            assertEquals("Merc Sword of the Owl", ItemDisplayResolver.resolve(25001, "Merc Sword of the Owl of the Owl").displayName)
+            assertEquals("Merc Sword of the Owl", ItemDisplayResolver.resolve(25001, "Merc Sword of the Owl (der Eule)").displayName)
+            assertEquals("Merc Sword of the Owl", ItemDisplayResolver.resolve(25001, "Merc Sword of the Owl (of the Owl)").displayName)
+            assertEquals("Merc Sword of the Owl", ItemDisplayResolver.resolve(25001, "Söldnerschwert der Eule (der Eule)", sourceLocale = "de-de").displayName)
+            assertEquals("Merc Sword of the Owl", ItemDisplayResolver.resolve(25004, "Söldnerschwert der Eule", sourceLocale = "de-de").displayName)
+            assertEquals("Merc Sword of the Owl", ItemDisplayResolver.resolve(99904, "Merc Sword of the Owl (der Eule)", sourceLocale = "de-de").displayName)
+
+            // Exact suffix matching must reject prefixed strings
+            assertNull(RandomSuffixResolver.matchExactSuffixLabel("of the Owl of the Bear"))
+            assertEquals("of the Owl", RandomSuffixResolver.matchExactSuffixLabel("der Eule"))
+
+            // 7. Armory extractor ignores parenthesized random-suffix names while retaining unique titles
+            val enArmoryHtml = """
+                <html><body><script id="character-profile-mount-initial-state">
+                var characterProfileInitialState = {
+                  "character": {
+                    "gear": {
+                      "mainHand": { "id": 25001, "slot": {"type": "MAIN_HAND"}, "quality": {"type": "UNCOMMON"}, "name": "Merc Sword (der Eule)" },
+                      "leftFinger": { "id": 1447, "slot": {"type": "FINGER_1"}, "quality": {"type": "RARE"}, "name": "Ring of Saviors" }
+                    }
+                  }
+                };
+                </script></body></html>
+            """.trimIndent()
+            val extracted = ForeverArmoryLinkClient().extractEnglishItemNamesFromHtml(enArmoryHtml)
+            assertEquals(mapOf(1447 to "Ring of Saviors"), extracted)
+        } finally {
+            ItemDisplayResolver.clearDynamicCachesForTest()
+        }
+    }
+
+    @Test
     fun sqliteScan_and_itemSheet_preserveMonkeyStrengthAndTigerAffixes() = runBlocking {
         ItemDisplayResolver.clearDynamicCachesForTest()
         try {
