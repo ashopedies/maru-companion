@@ -87,6 +87,7 @@ import com.example.data.CampfireMemory
 import com.example.data.GearSlotHistoryResolver
 import com.example.data.GearSlotHistorySectionData
 import com.example.domain.CatalogItem
+import com.example.domain.CharacterPlayIntent
 import com.example.domain.CharacterStats
 import com.example.domain.CraftGoldOpportunity
 import com.example.domain.CraftSelfUseVerdict
@@ -95,9 +96,13 @@ import com.example.domain.EquippedSlotItem
 import com.example.domain.FarmGoldOpportunity
 import com.example.domain.ForeverCatalog
 import com.example.domain.ForeverCharacter
+import com.example.domain.GearComparisonAssessment
+import com.example.domain.GearComparisonReliability
+import com.example.domain.GearComparisonVerdict
 import com.example.domain.GearScore
 import com.example.domain.GearSlot
-import com.example.domain.GearSwapExplanation
+import com.example.domain.GearStatRelevance
+import com.example.domain.GearStatTradeOffRow
 import com.example.domain.GoldCraftSpec
 import com.example.domain.ItemDisplayResolver
 import com.example.domain.ItemPriceHistoryRecord
@@ -212,7 +217,16 @@ data class ItemSwapComparison(
     val mainReason: String? = null,
     val scoringAssumptions: String? = null,
     val sketchMemoryHeader: SketchbookGearMemoryHeader? = null,
-    val marketComparison: com.example.domain.GearMarketPriceComparison? = null
+    val marketComparison: com.example.domain.GearMarketPriceComparison? = null,
+    val assessment: GearComparisonAssessment? = null,
+    val replacedEnchantName: String? = null,
+    val replacedWeaponSpeedSec: Double? = null,
+    val candidateWeaponSpeedSec: Double? = null,
+    val replacedEffectLines: List<String> = emptyList(),
+    val candidateEffectLines: List<String> = emptyList(),
+    val displacedOffhandStats: CharacterStats? = null,
+    val displacedOffhandEnchantName: String? = null,
+    val displacedOffhandEffectLines: List<String> = emptyList()
 )
 
 @Immutable
@@ -2712,28 +2726,75 @@ private fun SwapComparisonSheetBody(
         }
 
         // Verdict header card
+        val assessment = comparison.assessment
+        val verdictAccentColor = when (assessment?.verdict) {
+            GearComparisonVerdict.UPGRADE -> MaterialTheme.maruColors.dealGreen
+            GearComparisonVerdict.SMALL_GAIN -> MaterialTheme.maruColors.volatilityAmber
+            GearComparisonVerdict.SIDEGRADE -> MaterialTheme.maruColors.arcaneBlue
+            GearComparisonVerdict.DOWNGRADE -> MaterialTheme.maruColors.alertRed
+            GearComparisonVerdict.CANT_TELL -> MaterialTheme.maruColors.volatilityAmber
+            null -> MaterialTheme.colorScheme.primary
+        }
         Surface(
             shape = RoundedCornerShape(14.dp),
             color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
+            border = BorderStroke(1.dp, verdictAccentColor.copy(alpha = 0.45f)),
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(
                 modifier = Modifier.padding(14.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Text(
-                    text = comparison.profileLabel,
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.primary
-                )
-                FlowRow(
+                Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = comparison.profileLabel,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = 8.dp)
+                    )
+                    if (assessment != null) {
+                        val reliabilityColor = when (assessment.reliability) {
+                            GearComparisonReliability.HIGH -> MaterialTheme.maruColors.mutedText
+                            GearComparisonReliability.MODERATE -> MaterialTheme.maruColors.volatilityAmber
+                            GearComparisonReliability.LOW -> MaterialTheme.maruColors.alertRed
+                        }
+                        Text(
+                            text = assessment.reliability.label,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = if (assessment.reliability == GearComparisonReliability.HIGH) FontWeight.Normal else FontWeight.SemiBold,
+                            color = reliabilityColor,
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier.testTag("compare_reliability_label")
+                        )
+                    }
+                }
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    val isEmptySlotReplacement = comparison.replacedName.contains("empty", ignoreCase = true) ||
-                        (comparison.replacedRarity == null && (comparison.equippedScore == null || comparison.equippedScore <= 0.0))
+                    if (assessment != null) {
+                        HearthMetaPill(
+                            text = assessment.verdict.label,
+                            tint = verdictAccentColor,
+                            modifier = Modifier
+                                .align(Alignment.CenterVertically)
+                                .testTag("compare_verdict_badge")
+                        )
+                    }
+                    val isEmptySlotReplacement = assessment?.isEmptySlot ?: (
+                        comparison.replacedName.contains("empty", ignoreCase = true) ||
+                            (comparison.replacedRarity == null && (comparison.equippedScore == null || comparison.equippedScore <= 0.0))
+                        )
                     val showRelativePercent = !isEmptySlotReplacement &&
                         comparison.equippedScore != null &&
                         comparison.equippedScore > 0.0 &&
@@ -2755,6 +2816,8 @@ private fun SwapComparisonSheetBody(
                         fontWeight = FontWeight.Bold,
                         color = when {
                             comparison.deltaPoints == null -> MaterialTheme.maruColors.mutedText
+                            assessment?.verdict == GearComparisonVerdict.SMALL_GAIN ||
+                                assessment?.verdict == GearComparisonVerdict.SIDEGRADE -> MaterialTheme.colorScheme.onSurface
                             comparison.deltaPoints > 0.05 -> MaterialTheme.maruColors.dealGreen
                             comparison.deltaPoints < -0.05 -> MaterialTheme.maruColors.alertRed
                             else -> MaterialTheme.colorScheme.onSurface
@@ -2780,14 +2843,39 @@ private fun SwapComparisonSheetBody(
                         modifier = Modifier.testTag("compare_score_breakdown")
                     )
                 }
-                if (!comparison.mainReason.isNullOrBlank()) {
+                val explanationText = comparison.mainReason?.takeIf { it.isNotBlank() } ?: assessment?.explanation
+                if (!explanationText.isNullOrBlank()) {
                     Text(
-                        text = comparison.mainReason,
+                        text = explanationText,
                         style = MaterialTheme.typography.bodySmall,
                         fontWeight = FontWeight.Medium,
                         color = MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier.testTag("compare_main_reason")
                     )
+                }
+                assessment?.pairedSlotNote?.takeIf { it.isNotBlank() }?.let { pairedNote ->
+                    Text(
+                        text = pairedNote,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.testTag("compare_paired_slot_note")
+                    )
+                }
+                if (assessment != null && assessment.caveats.isNotEmpty()) {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(3.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("compare_caveats")
+                    ) {
+                        assessment.caveats.forEach { caveat ->
+                            Text(
+                                text = "• $caveat",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.maruColors.volatilityAmber
+                            )
+                        }
+                    }
                 }
                 if (comparison.priceCopper != null && comparison.priceCopper > 0L) {
                     val quoteLine = buildList {
@@ -2811,13 +2899,47 @@ private fun SwapComparisonSheetBody(
             }
         }
 
-        // 1. Pure raw stat changes (never mixed with point weights)
+        // 1. Stat trade-offs (prioritized by active specialization, separating missing data from zero)
         LedgerFactCard(
-            title = "Raw stat changes",
-            subtitle = "Pure item stat deltas (without point weights)",
+            title = if (assessment != null) "Stat trade-offs" else "Raw stat changes",
+            subtitle = if (assessment != null) {
+                "Relevant stats for your specialization first (pure item values)"
+            } else {
+                "Pure item stat deltas (without point weights)"
+            },
             modifier = Modifier.testTag("compare_raw_stat_deltas")
         ) {
-            if (comparison.rawStatDeltas.isEmpty()) {
+            if (assessment != null) {
+                val relevantRows = assessment.tradeOffRows.filter { it.relevance != GearStatRelevance.UNWEIGHTED }
+                val unweightedRows = assessment.tradeOffRows.filter { it.relevance == GearStatRelevance.UNWEIGHTED }
+                if (relevantRows.isEmpty() && unweightedRows.isEmpty()) {
+                    Text(
+                        text = "No stat differences between these items.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                } else {
+                    relevantRows.forEach { row ->
+                        StatTradeOffRowItem(row = row, muted = false)
+                    }
+                    if (unweightedRows.isNotEmpty()) {
+                        if (relevantRows.isNotEmpty()) {
+                            HorizontalDivider(
+                                color = MaterialTheme.maruColors.cardBorder.copy(alpha = 0.45f),
+                                modifier = Modifier.padding(vertical = 2.dp)
+                            )
+                        }
+                        Text(
+                            text = "Other item stats (unweighted for this spec)",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.maruColors.mutedText
+                        )
+                        unweightedRows.forEach { row ->
+                            StatTradeOffRowItem(row = row, muted = true)
+                        }
+                    }
+                }
+            } else if (comparison.rawStatDeltas.isEmpty()) {
                 Text(
                     text = "No fixed stat delta between these items.",
                     style = MaterialTheme.typography.bodySmall,
@@ -2841,14 +2963,21 @@ private fun SwapComparisonSheetBody(
             }
         }
 
-        // 2. Weighted point contributions (separate from raw stat numbers)
+        // 2. Weighted point contributions (separate from raw stat numbers; omits zero-value rows)
+        val nonZeroWeighted = comparison.weightedContributions.filter { abs(it.second) >= 0.05 }
         LedgerFactCard(
             title = "Weighted point contributions",
             subtitle = comparison.scoringAssumptions ?: "Relative fixed-stat points (not combat DPS/HPS)",
             modifier = Modifier.testTag("compare_weighted_contributions")
         ) {
-            if (comparison.weightedContributions.isNotEmpty()) {
-                comparison.weightedContributions.forEach { (statName, pts) ->
+            if (assessment != null && !assessment.canTrustScore) {
+                Text(
+                    text = "Weighted score breakdown unavailable until missing item information is known.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            } else if (nonZeroWeighted.isNotEmpty()) {
+                nonZeroWeighted.forEach { (statName, pts) ->
                     val sign = if (pts >= 0.0) "+" else ""
                     Text(
                         text = "$sign${String.format(Locale.US, "%.1f", pts)} pts · $statName",
@@ -2878,7 +3007,7 @@ private fun SwapComparisonSheetBody(
                 }
             } else {
                 Text(
-                    text = "No weighted point breakdown recorded.",
+                    text = "No weighted stat difference under this profile.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -2888,7 +3017,12 @@ private fun SwapComparisonSheetBody(
         // Exact swap: Candidate vs Replaced
         LedgerFactCard(
             title = "Equipping (${comparison.slot.label})",
-            subtitle = if (comparison.candidateItemLevel > 0) "ilvl ${comparison.candidateItemLevel}" else null
+            subtitle = buildList {
+                if (comparison.candidateItemLevel > 0) add("ilvl ${comparison.candidateItemLevel}")
+                comparison.candidateWeaponSpeedSec?.takeIf { it > 0.0 }?.let { spd ->
+                    add("${String.format(Locale.US, "%.2f", spd)} spd")
+                }
+            }.joinToString(" · ").takeIf { it.isNotBlank() }
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -2920,6 +3054,19 @@ private fun SwapComparisonSheetBody(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                    } else if (comparison.candidateEffectLines.isEmpty()) {
+                        Text(
+                            text = "No fixed stats recorded.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.maruColors.mutedText
+                        )
+                    }
+                    comparison.candidateEffectLines.take(2).forEach { effectLine ->
+                        Text(
+                            text = normalizeTooltipDurationGrammar(effectLine),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.maruColors.dealGreen
+                        )
                     }
                 }
             }
@@ -2927,7 +3074,12 @@ private fun SwapComparisonSheetBody(
 
         LedgerFactCard(
             title = "Replacing (${comparison.slot.label})",
-            subtitle = comparison.replacedItemLevel?.takeIf { it > 0 }?.let { "ilvl $it" }
+            subtitle = buildList {
+                comparison.replacedItemLevel?.takeIf { it > 0 }?.let { add("ilvl $it") }
+                comparison.replacedWeaponSpeedSec?.takeIf { it > 0.0 }?.let { spd ->
+                    add("${String.format(Locale.US, "%.2f", spd)} spd")
+                }
+            }.joinToString(" · ").takeIf { it.isNotBlank() }
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -2963,16 +3115,64 @@ private fun SwapComparisonSheetBody(
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
+                        } else if (comparison.replacedEffectLines.isEmpty() && assessment?.isEmptySlot != true) {
+                            Text(
+                                text = "Stats unavailable offline.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.maruColors.mutedText
+                            )
                         }
+                    }
+                    comparison.replacedEnchantName?.takeIf { it.isNotBlank() }?.let { enchant ->
+                        Text(
+                            text = "Enchant: $enchant",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.maruColors.arcaneBlue,
+                            modifier = Modifier.testTag("compare_replaced_enchant")
+                        )
+                    }
+                    comparison.replacedEffectLines.take(2).forEach { effectLine ->
+                        Text(
+                            text = normalizeTooltipDurationGrammar(effectLine),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.maruColors.dealGreen
+                        )
                     }
                 }
             }
             if (!comparison.removedOffhandName.isNullOrBlank()) {
+                HorizontalDivider(color = MaterialTheme.maruColors.cardBorder.copy(alpha = 0.45f))
                 Text(
                     text = "Also unequipping Off Hand: ${comparison.removedOffhandName}",
                     style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.Medium,
                     color = MaterialTheme.maruColors.volatilityAmber
                 )
+                comparison.displacedOffhandStats?.let { ohStats ->
+                    val ohLines = formatItemStatLines(ohStats, GearSlot.OFF_HAND)
+                    if (ohLines.isNotEmpty()) {
+                        Text(
+                            text = ohLines.joinToString(" · "),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                comparison.displacedOffhandEnchantName?.takeIf { it.isNotBlank() }?.let { ohEnchant ->
+                    Text(
+                        text = "Off-hand enchant: $ohEnchant",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.maruColors.arcaneBlue
+                    )
+                }
+                comparison.displacedOffhandEffectLines.take(1).forEach { effectLine ->
+                    Text(
+                        text = normalizeTooltipDurationGrammar(effectLine),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.maruColors.dealGreen
+                    )
+                }
             }
         }
 
@@ -2984,6 +3184,55 @@ private fun SwapComparisonSheetBody(
         ) {
             Text("Close")
         }
+    }
+}
+
+@Composable
+private fun StatTradeOffRowItem(
+    row: GearStatTradeOffRow,
+    muted: Boolean
+) {
+    val valueColor = when {
+        row.isMissingData -> MaterialTheme.maruColors.volatilityAmber
+        muted -> MaterialTheme.colorScheme.onSurfaceVariant
+        row.isGain -> MaterialTheme.maruColors.dealGreen
+        row.isLoss -> MaterialTheme.maruColors.alertRed
+        else -> MaterialTheme.colorScheme.onSurface
+    }
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .padding(end = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(1.dp)
+        ) {
+            Text(
+                text = row.statName,
+                style = MaterialTheme.typography.bodySmall,
+                fontWeight = if (!muted && (row.isGain || row.isLoss || row.isMissingData)) FontWeight.Medium else FontWeight.Normal,
+                color = if (muted) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface
+            )
+            val detail = row.detailNote?.takeIf { it.isNotBlank() }
+            if (!muted && detail != null) {
+                Text(
+                    text = detail,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.maruColors.mutedText
+                )
+            }
+        }
+        Text(
+            text = row.rawDeltaText,
+            style = MaterialTheme.typography.bodySmall.copy(fontFamily = maruTabularFontFamily()),
+            fontWeight = if (!muted) FontWeight.SemiBold else FontWeight.Normal,
+            color = valueColor,
+            maxLines = 1,
+            softWrap = false
+        )
     }
 }
 
@@ -3054,34 +3303,6 @@ fun formatItemStatLines(stats: CharacterStats, slot: GearSlot? = null): List<Str
     addIntStat(stats.blockValue, "Block Value")
 }
 
-private fun buildSwapMainReason(
-    explanation: GearSwapExplanation?,
-    replacedName: String,
-    profileLabel: String,
-    isSoon: Boolean = false,
-    requiredLevel: Int = 0
-): String {
-    if (explanation == null) {
-        return "Hit rating is unavailable for a hit-dependent swap against $replacedName."
-    }
-    val prefix = if (isSoon && requiredLevel > 0) "Usable at level $requiredLevel. " else ""
-    val strongest = explanation.statBreakdown.firstOrNull()
-    return when {
-        explanation.totalDeltaPoints < -0.05 && strongest != null -> {
-            val sSign = if (strongest.second >= 0.0) "+" else ""
-            "${prefix}Downgrade vs $replacedName (${sSign}${"%.1f".format(Locale.US, strongest.second)} pts from ${strongest.first})."
-        }
-        strongest != null -> {
-            val sSign = if (strongest.second >= 0.0) "+" else ""
-            "${prefix}Strongest driver vs $replacedName: $sSign${"%.1f".format(Locale.US, strongest.second)} pts from ${strongest.first}."
-        }
-        explanation.ignoredWandDpsDelta != null -> {
-            "${prefix}${explanation.summaryLine}."
-        }
-        else -> "${prefix}No weighted stat difference against $replacedName under $profileLabel."
-    }
-}
-
 /**
  * Builds [MaruItemSheetData] for an AH Gear upgrade candidate (used identically by Campfire
  * "Find me something" and Gear "AH upgrades").
@@ -3099,7 +3320,8 @@ internal fun buildUpgradeOfferSheetData(
     priceHistory: ItemPriceHistoryRecord? = null,
     showPriceHistory: Boolean = priceHistory != null,
     nowMs: Long = System.currentTimeMillis(),
-    marketComparison: com.example.domain.GearMarketPriceComparison? = null
+    marketComparison: com.example.domain.GearMarketPriceComparison? = null,
+    playIntent: CharacterPlayIntent = CharacterPlayIntent.AUTO
 ): MaruItemSheetData {
     val item = offer.item
     val isAhOffer = item.acquireType == com.example.domain.ItemAcquireType.AH_BOE ||
@@ -3142,6 +3364,19 @@ internal fun buildUpgradeOfferSheetData(
         candidateStatsOverride = base.stats,
         equippedBySlot = equippedBySlot
     )
+    val assessment = com.example.domain.GearUpgradeBrowser.assessOffer(
+        offer = offer,
+        scorer = scorer,
+        equipped = equipped,
+        currentHit = currentHit,
+        equippedBySlot = equippedBySlot,
+        character = character,
+        playIntent = playIntent,
+        candidateStatsOverride = base.stats,
+        candidateEffectLines = base.effectLines,
+        candidateWeaponSpeedOverride = base.weaponSpeedSec,
+        precomputedEval = eval
+    )
     val notes = (offer.longevityLabel
         .lineSequence()
         .map { it.trim() }
@@ -3154,31 +3389,21 @@ internal fun buildUpgradeOfferSheetData(
             ?.trim()
     val replacedName = equipped?.let { ItemDisplayResolver.displayName(it) }
         ?: ItemDisplayResolver.displayName(0, offer.currentItemName)
-    val oldStats = eval.combinedReplacedStats ?: (equipped?.stats ?: CharacterStats())
+    val recoveredReplacedStats = eval.resolvedEquipped?.stats ?: equipped?.stats
+    val oldStats = eval.combinedReplacedStats ?: (recoveredReplacedStats ?: CharacterStats())
     val rawStatDeltas = computeRawStatDeltaLines(oldStats, base.stats, item.slot)
-    val liveExplanation = eval.liveExplanation
-    val resolvedDelta = eval.deltaPoints
-    val resolvedEquippedScore = eval.equippedScore
-    val resolvedCandidateScore = eval.candidateScore
-    val resolvedGainPercent = eval.gainPercent
-    val resolvedGainPerGold = if (com.example.domain.GearUpgradeBrowser.isRandomSuffixOffer(offer)) {
+    val resolvedDelta = if (assessment.canTrustScore) eval.deltaPoints else null
+    val resolvedEquippedScore = if (assessment.canTrustScore) eval.equippedScore else null
+    val resolvedCandidateScore = if (assessment.canTrustScore) eval.candidateScore else null
+    val resolvedGainPercent = if (assessment.canTrustScore) eval.gainPercent else null
+    val resolvedGainPerGold = if (!assessment.canTrustScore || com.example.domain.GearUpgradeBrowser.isRandomSuffixOffer(offer)) {
         null
     } else {
         eval.ptsPerGold
     }
     val resolvedProfileLabel = scorer?.profile?.displayName ?: profileLabel.ifBlank { "Character gear profile" }
     val assumptions = character?.let { scorer?.talentDisclosure(it) } ?: scorer?.profile?.assumptionsNote
-    val mainReason = if (liveExplanation != null || scorer != null) {
-        buildSwapMainReason(
-            explanation = liveExplanation,
-            replacedName = replacedName,
-            profileLabel = resolvedProfileLabel,
-            isSoon = character != null && item.requiredLevel > character.level,
-            requiredLevel = item.requiredLevel
-        )
-    } else {
-        notes.firstOrNull()
-    }
+    val mainReason = assessment.explanation
     val includeMarketQuote = isAhOffer || offer.ahPriceCopper != null || marketItem?.hasObservedQuote == true
     val resolvedMarketComparison = marketComparison ?: if (includeMarketQuote && character != null && priceHistory != null) {
         com.example.domain.GearMarketComparison.evaluateForOffer(
@@ -3226,7 +3451,7 @@ internal fun buildUpgradeOfferSheetData(
             replacedName = replacedName,
             replacedRarity = equipped?.rarity,
             replacedItemLevel = equipped?.itemLevel,
-            replacedStats = equipped?.stats,
+            replacedStats = recoveredReplacedStats,
             removedOffhandName = removedOffhand,
             candidateItemId = item.itemId.takeIf { it > 0 },
             replacedItemId = equipped?.itemId?.takeIf { it > 0 },
@@ -3242,10 +3467,20 @@ internal fun buildUpgradeOfferSheetData(
             quoteAgeLabel = if (includeMarketQuote) quoteAge else dropMeta?.summaryBadge(),
             scoreNotes = notes,
             rawStatDeltas = rawStatDeltas,
-            weightedContributions = liveExplanation?.statBreakdown.orEmpty(),
+            weightedContributions = assessment.filteredWeightedContributions,
             mainReason = mainReason,
             scoringAssumptions = assumptions,
-            marketComparison = resolvedMarketComparison
+            marketComparison = resolvedMarketComparison,
+            assessment = assessment,
+            replacedEnchantName = equipped?.enchantName?.takeIf { it.isNotBlank() },
+            replacedWeaponSpeedSec = eval.resolvedEquipped?.weaponSpeedSec?.takeIf { it > 0.0 },
+            candidateWeaponSpeedSec = eval.candidateWeaponSpeedSec.takeIf { it > 0.0 }
+                ?: base.weaponSpeedSec?.takeIf { it > 0.0 },
+            replacedEffectLines = eval.resolvedEquipped?.effectLines.orEmpty(),
+            candidateEffectLines = base.effectLines,
+            displacedOffhandStats = eval.resolvedOffHand?.stats?.takeIf { it != CharacterStats() },
+            displacedOffhandEnchantName = eval.resolvedOffHand?.equipped?.enchantName?.takeIf { it.isNotBlank() },
+            displacedOffhandEffectLines = eval.resolvedOffHand?.effectLines.orEmpty()
         ),
         priceHistory = priceHistory,
         referenceNowMs = nowMs,
