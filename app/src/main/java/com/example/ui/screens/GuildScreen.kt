@@ -281,6 +281,7 @@ fun GuildScreen(
         activeHero?.name,
         uiState.acknowledgedArrivalKeys,
         activeGuildChronicle,
+        pairedMember?.member?.normalizedSlug,
         currentNowMs
     ) {
         GuildHallSceneResolver.resolve(
@@ -291,7 +292,8 @@ fun GuildScreen(
             nowMs = currentNowMs,
             activeCharacterName = activeHero?.name,
             acknowledgedArrivalKeys = uiState.acknowledgedArrivalKeys,
-            guildChronicle = activeGuildChronicle
+            guildChronicle = activeGuildChronicle,
+            pairedMemberSlug = pairedMember?.member?.normalizedSlug
         )
     }
 

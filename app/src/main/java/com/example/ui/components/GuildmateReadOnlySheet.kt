@@ -47,6 +47,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.data.GuildChronicleGuildRecord
+import com.example.data.GuildFamiliarity
 import com.example.data.GuildMemberOwner
 import com.example.data.GuildMemberPlanningNote
 import com.example.data.GuildPlanning
@@ -77,6 +79,7 @@ fun GuildmateReadOnlySheet(
     isActiveCharacterSelf: Boolean = false,
     onUpdatePlanningNote: ((owner: GuildMemberOwner?, usualRole: GuildPlanningRole?, secondaryRole: GuildPlanningRole?) -> Unit)? = null,
     onTogglePairWithActive: (() -> Unit)? = null,
+    guildChronicle: GuildChronicleGuildRecord? = null,
     nowMs: Long = System.currentTimeMillis()
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -98,6 +101,7 @@ fun GuildmateReadOnlySheet(
             isActiveCharacterSelf = isActiveCharacterSelf,
             onUpdatePlanningNote = onUpdatePlanningNote,
             onTogglePairWithActive = onTogglePairWithActive,
+            guildChronicle = guildChronicle,
             nowMs = nowMs
         )
     }
@@ -117,6 +121,7 @@ internal fun GuildmateReadOnlySheetContent(
     isActiveCharacterSelf: Boolean = false,
     onUpdatePlanningNote: ((owner: GuildMemberOwner?, usualRole: GuildPlanningRole?, secondaryRole: GuildPlanningRole?) -> Unit)? = null,
     onTogglePairWithActive: (() -> Unit)? = null,
+    guildChronicle: GuildChronicleGuildRecord? = null,
     nowMs: Long = System.currentTimeMillis()
 ) {
     val preview = state.preview
@@ -400,6 +405,14 @@ internal fun GuildmateReadOnlySheetContent(
                 }
             }
         }
+
+        // Only from the guild this member was opened from; the active guild can change underneath the sheet.
+        val history = remember(guildChronicle, state.member.normalizedSlug, state.guildName, state.region) {
+            guildChronicle
+                ?.takeIf { it.region == state.region && it.name.equals(state.guildName, ignoreCase = true) }
+                ?.let { GuildFamiliarity.memberHistory(it, state.member.normalizedSlug) }
+        }
+        history?.let { GuildmateLedgerCard(it) }
 
         // Local two-player planning controls (owner, usual role, optional second role, pairing)
         if (onUpdatePlanningNote != null) {

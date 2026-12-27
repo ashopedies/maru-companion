@@ -885,6 +885,7 @@ internal fun MaruCompanionShell(viewModel: MaruViewModel) {
                     activeCharacterName = activeChar?.name,
                     isPairedWithActive = isPaired,
                     isActiveCharacterSelf = isSelf,
+                    guildChronicle = resolvedGuildKey?.let(uiState.guildChronicle::guild),
                     onUpdatePlanningNote = { owner, usualRole, secondaryRole ->
                         viewModel.setGuildMemberPlanningNote(
                             region = inspected.region,

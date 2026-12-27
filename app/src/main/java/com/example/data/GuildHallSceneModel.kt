@@ -498,7 +498,9 @@ data class GuildHallAnchorMember(
     val gearProgressionScore: Int,
     val effectiveRankOrder: Int,
     val coat: GuildShibaCoat = GuildShibaCoat.RED_ORANGE,
-    val posture: GuildShibaPosture = slot.posture
+    val posture: GuildShibaPosture = slot.posture,
+    /** What the ledger holds on them, shown when the plaque is tapped. */
+    val familiarFact: String? = null
 ) {
     val shortName: String
         get() = member.name.trim().substringBefore(' ').ifBlank { member.name }
@@ -555,7 +557,9 @@ data class GuildHallSceneState(
     /** Stable token advancing whenever a fresh guild sync completes, used to trigger brief EVENT_AWAKE reaction. */
     val syncEventToken: String? = null,
     /** Snapshot metadata & recent logbook entries backing the Guild Ledger sheet. */
-    val ledgerSummary: GuildLedgerSummary = GuildLedgerSummary()
+    val ledgerSummary: GuildLedgerSummary = GuildLedgerSummary(),
+    /** One quiet ledger note for the oak footer; null without a Chronicle. */
+    val familiarLine: String? = null
 ) {
     val isActiveHall: Boolean
         get() = activityState == GuildHallActivityState.ACTIVE
@@ -729,7 +733,8 @@ object GuildHallSceneResolver {
         timeZone: TimeZone = TimeZone.getDefault(),
         activeCharacterName: String? = null,
         acknowledgedArrivalKeys: Set<String> = emptySet(),
-        guildChronicle: GuildChronicleGuildRecord? = null
+        guildChronicle: GuildChronicleGuildRecord? = null,
+        pairedMemberSlug: String? = null
     ): GuildHallSceneState {
         val timeAmbience = resolveTimeAmbience(nowMs, timeZone)
         val lastCheckedMs = guild?.lastCheckedAtEpochMs ?: guild?.latest?.observedAtEpochMs
@@ -855,7 +860,16 @@ object GuildHallSceneResolver {
         )
 
         // Bounded 3-slot assignment: #1 overall in Slot 1, then distinct-class preference for Slots 2 & 3
-        val selected = selectBoundedDiverseAnchors(rankedCandidates)
+        val topThree = selectBoundedDiverseAnchors(rankedCandidates)
+        // The paired partner gets a seat while they're on this roster.
+        val partnerSlug = pairedMemberSlug?.trim()?.lowercase(Locale.ROOT)
+            ?.takeIf { slug -> guildChronicle?.members?.get(slug)?.isCurrentlyInRoster != false }
+        val selected = (if (partnerSlug == null) topThree else selectBoundedDiverseAnchors(rankedCandidates, partnerSlug))
+            .map { anchor ->
+                anchor.copy(
+                    familiarFact = GuildFamiliarity.plaqueFact(guildChronicle, anchor.member.normalizedSlug, anchor.shortName)
+                )
+            }
 
         val maxLevelCount = rosterMembers.count { it.hasVerifiedLevel && it.level >= 60 }
         val totalMemberCount = maxOf(latestSnapshot?.memberCount ?: 0, rosterMembers.size)
@@ -951,7 +965,8 @@ object GuildHallSceneResolver {
             guild = guild,
             resolvedMembers = resolvedMembers,
             rosterMembers = rosterMembers,
-            coreAnchors = selected,
+            // Not the seated three: a lower-level partner must not take back a "core" achievement.
+            coreAnchors = topThree,
             totalMemberCount = totalMemberCount,
             maxLevelCount = maxLevelCount,
             latestConfirmedLevelUp = latestConfirmedLevelUp,
@@ -993,7 +1008,8 @@ object GuildHallSceneResolver {
             hasPendingLevelUpCelebration = hasPendingLevelUpCelebration,
             achievements = achievements,
             syncEventToken = syncEventToken,
-            ledgerSummary = ledgerSummary
+            ledgerSummary = ledgerSummary,
+            familiarLine = GuildFamiliarity.hallLine(guildChronicle, activeCharacterName, recentConfirmedLevelUp, nowMs)
         )
     }
 
@@ -1555,7 +1571,8 @@ object GuildHallSceneResolver {
     }
 
     private fun selectBoundedDiverseAnchors(
-        ranked: List<RankedHallCandidate>
+        ranked: List<RankedHallCandidate>,
+        partnerSlug: String? = null
     ): List<GuildHallAnchorMember> {
         if (ranked.isEmpty()) return emptyList()
 
@@ -1568,6 +1585,13 @@ object GuildHallSceneResolver {
         chosen += lead
         chosenSlugs += lead.member.normalizedSlug
         lead.member.wowClass?.let { usedClasses += it }
+
+        // An explicitly paired partner sits next to them
+        ranked.firstOrNull { it.member.normalizedSlug == partnerSlug && it !== lead }?.let { partner ->
+            chosen += partner
+            chosenSlugs += partner.member.normalizedSlug
+            partner.member.wowClass?.let { usedClasses += it }
+        }
 
         // Slots 2 & 3: prefer highest-ranked members from distinct classes not yet represented
         while (chosen.size < MAX_ANCHORS && chosen.size < ranked.size) {

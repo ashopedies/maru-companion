@@ -70,9 +70,11 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsPropertyKey
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
@@ -115,6 +117,7 @@ private const val GUILD_SCENE_CROSSFADE_MS = 300
 private const val EVENT_AWAKE_HOLD_MS = 2_000L
 private const val PLAQUE_HIGHLIGHT_HOLD_MS = 380L
 private const val LEVEL_UP_WARMTH_HOLD_MS = 620L
+private const val PLAQUE_FACT_HOLD_MS = 4_000L
 
 /**
  * Explicit Guild Hall drawable keys isolated from Campfire artwork (Tank, Healer, DPS + 1 sleeping
@@ -213,6 +216,7 @@ internal class GuildHallSceneReactionState(
     private var highlightJob: Job? = null
     private var warmthJob: Job? = null
     private var levelUpJob: Job? = null
+    private var plaqueFactJob: Job? = null
 
     private var moodToken = 0
     private var highlightToken = 0
@@ -239,6 +243,10 @@ internal class GuildHallSceneReactionState(
     var lastReactionSummary by mutableStateOf("calm")
         private set
 
+    /** Whose fact the oak footer shows right now. */
+    var factMemberSlug by mutableStateOf<String?>(null)
+        private set
+
     val warmthFlare: Float
         get() = warmthFlareAnim.value
 
@@ -251,6 +259,7 @@ internal class GuildHallSceneReactionState(
         lastReactionSummary = "${anchor.shortName} ${anchor.posture.activityLabel}"
         triggerSlotHighlight(slotIndex)
         triggerWarmthPulse(peak = 0.72f)
+        if (anchor.familiarFact != null) showFact(anchor.member.normalizedSlug)
     }
 
     fun triggerSceneSurface() {
@@ -312,6 +321,15 @@ internal class GuildHallSceneReactionState(
             if (moodToken == token) {
                 mood = GuildHallMood.IDLE
             }
+        }
+    }
+
+    private fun showFact(memberSlug: String) {
+        factMemberSlug = memberSlug
+        plaqueFactJob?.cancel()
+        plaqueFactJob = scope.launch {
+            delay(PLAQUE_FACT_HOLD_MS.milliseconds)
+            factMemberSlug = null
         }
     }
 
@@ -836,6 +854,24 @@ fun GuildHallSceneCard(
                             modifier = Modifier.weight(1f)
                         )
                     }
+                }
+                val fact = sceneState.anchors
+                    .firstOrNull { it.member.normalizedSlug == reactionState.factMemberSlug }?.familiarFact
+                (fact ?: sceneState.familiarLine)?.let { line ->
+                    Text(
+                        text = line,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (fact != null) Color(0xFFF5EBDC) else Color(0xFFCBBBA4),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(GuildHallWoodFooter)
+                            .padding(start = 10.dp, end = 10.dp, top = 1.dp, bottom = 5.dp)
+                            // Read out after a tap, but not when it settles back.
+                            .semantics { if (fact != null) liveRegion = LiveRegionMode.Polite }
+                            .testTag("guild_hall_familiar_line")
+                    )
                 }
             } else {
                 Row(
@@ -1441,7 +1477,11 @@ private fun GuildHallAnchorPlaque(
             .border(width = if (highlighted) 1.1.dp else 0.85.dp, color = borderColor, shape = RoundedCornerShape(8.dp))
             .clickable(
                 role = Role.Button,
-                onClickLabel = "Highlight ${anchor.shortName} in the Guild Hall",
+                onClickLabel = if (anchor.familiarFact != null) {
+                    "Show Maru's note on ${anchor.shortName}"
+                } else {
+                    "Highlight ${anchor.shortName} in the Guild Hall"
+                },
                 onClick = onClick
             )
             .padding(horizontal = 6.dp, vertical = 2.dp)
