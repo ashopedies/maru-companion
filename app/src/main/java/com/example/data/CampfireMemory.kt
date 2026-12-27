@@ -321,7 +321,17 @@ data class CampfireMemory(
                     unavailableReason = "Item stat breakdown unavailable in Armory snapshot"
                 )
             }
-            val breakdown = scorer.compare(oldStats, newStats, currentHit, slot = singleArrivalSlot)
+            val singleArrival = resolved.singleOrNull()
+            val resolvedOutgoing = singleArrival?.outgoing?.let { GearUpgradeBrowser.resolveEquippedSlot(it) }
+            val resolvedIncoming = singleArrival?.incoming?.let { GearUpgradeBrowser.resolveEquippedSlot(it) }
+            val breakdown = scorer.compare(
+                old = oldStats,
+                new = newStats,
+                currentHit = currentHit,
+                slot = singleArrivalSlot,
+                oldSpeed = resolvedOutgoing?.weaponSpeedSec ?: 0.0,
+                newSpeed = resolvedIncoming?.weaponSpeedSec ?: 0.0
+            )
             if (breakdown == null) {
                 return scorer to GearChangeRoleVerdict(
                     role = scorer.role,

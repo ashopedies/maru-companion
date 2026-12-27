@@ -29,7 +29,8 @@ data class UpgradeScanResult(
     val unverifiedOffers: List<UpgradeCandidateResult> = emptyList()
 )
 
-internal fun comparableSlot(equipped: EquippedSlotItem?) = equipped == null || equipped.stats != CharacterStats()
+internal fun comparableSlot(equipped: EquippedSlotItem?) =
+    GearUpgradeBrowser.isComparableEquippedSlot(equipped)
 
 private val ENCHANT_WORD_REGEX = Regex("""\benchant\b""", RegexOption.IGNORE_CASE)
 private val PLACEHOLDER_ITEM_NAME_REGEX = Regex("""^Item\s*#?\d+$""", RegexOption.IGNORE_CASE)
@@ -246,22 +247,32 @@ fun scoreCatalogAhGearOffers(
                 GearSlot.TRINKET1, GearSlot.TRINKET2 -> listOf(GearSlot.TRINKET1, GearSlot.TRINKET2)
                 else -> listOf(item.slot)
             }
+            val mainHandTwoHanded = GearUpgradeBrowser.isMainHandTwoHanded(equipment)
+            val resolvedOffHand = equipment[GearSlot.OFF_HAND]?.let { GearUpgradeBrowser.resolveEquippedSlot(it) }
+            val isTwoHand = GearUpgradeBrowser.isTwoHandedWeapon(item)
             val swaps = slots.mapNotNull { slot ->
+                if (slot == GearSlot.OFF_HAND && mainHandTwoHanded) return@mapNotNull null
                 val worn = equipment[slot]
                 if (worn?.itemId == item.itemId) return@mapNotNull null
                 if (!comparableSlot(worn)) return@mapNotNull null
-                val before = worn?.stats ?: CharacterStats()
-                val oldSpeed = worn?.weaponSpeedSec ?: 0.0
+                if (slot == GearSlot.MAIN_HAND && isTwoHand && resolvedOffHand?.isEffectOnlyOrUnknown == true) {
+                    return@mapNotNull null
+                }
+                val resolvedWorn = worn?.let { GearUpgradeBrowser.resolveEquippedSlot(it) }
+                val before = resolvedWorn?.stats ?: CharacterStats()
+                val oldSpeed = resolvedWorn?.weaponSpeedSec ?: 0.0
                 val newSpeed = item.weaponSpeedSec ?: 0.0
+                val displacedOffHand = if (slot == GearSlot.MAIN_HAND && isTwoHand) resolvedOffHand?.stats else null
                 val swap = scorer.explainSwap(
                     old = before,
                     new = item.stats,
                     currentHit = matchingSaved?.reportedStats?.hitPct,
                     slot = slot,
                     oldSpeed = oldSpeed,
-                    newSpeed = newSpeed
+                    newSpeed = newSpeed,
+                    displacedOffHand = displacedOffHand
                 ) ?: return@mapNotNull null
-                Triple(slot, before to oldSpeed, swap)
+                Triple(slot, Triple(before, oldSpeed, displacedOffHand), swap)
             }
             val best = swaps.maxByOrNull { it.third.totalDeltaPoints } ?: return@forEach
             val swap = best.third
@@ -270,6 +281,9 @@ fun scoreCatalogAhGearOffers(
                 if (snap.provenance == QuoteProvenance.VERIFIED_UNIT_BUYOUT) scored++
                 return@forEach
             }
+            val removedOffhandName = if (best.first == GearSlot.MAIN_HAND && isTwoHand) {
+                equipment[GearSlot.OFF_HAND]?.let { ItemDisplayResolver.displayName(it, marketItems) }
+            } else null
             val notes = buildUpgradeScoreNotes(
                 character = character,
                 config = config,
@@ -279,9 +293,11 @@ fun scoreCatalogAhGearOffers(
                 beforeStats = best.second.first,
                 afterStats = item.stats,
                 breakdown = swap.statBreakdown,
+                removedOffhandName = removedOffhandName,
                 slot = best.first,
                 oldSpeed = best.second.second,
-                newSpeed = item.weaponSpeedSec ?: 0.0
+                newSpeed = item.weaponSpeedSec ?: 0.0,
+                displacedOffHand = best.second.third
             )
             val worn = equipment[best.first]
             val candidateOffer = UpgradeCandidateResult(
@@ -413,7 +429,8 @@ internal fun buildUpgradeScoreNotes(
     removedOffhandName: String? = null,
     slot: GearSlot? = null,
     oldSpeed: Double = 0.0,
-    newSpeed: Double = 0.0
+    newSpeed: Double = 0.0,
+    displacedOffHand: CharacterStats? = null
 ): List<String> = buildList {
     breakdown.sortedByDescending { kotlin.math.abs(it.second) }.forEach { (name, points) ->
         add("%s %+.2f pts".format(name, points))
@@ -430,7 +447,7 @@ internal fun buildUpgradeScoreNotes(
         val names = talentNamesOf(saved)
         val altScorer = GearScore.forRole(character, config, altRole, ranks, talentsAvailable, names)
         val primaryGain = breakdown.sumOf { it.second }
-        val altBreakdown = altScorer.compare(beforeStats, afterStats, saved?.reportedStats?.hitPct, slot, oldSpeed, newSpeed)
+        val altBreakdown = altScorer.compare(beforeStats, afterStats, saved?.reportedStats?.hitPct, slot, oldSpeed, newSpeed, displacedOffHand)
         val altGain = altBreakdown?.sumOf { it.second }
         val primaryLabel = scorer.role.displayLabel(character.wowClass)
         val altLabel = altRole.displayLabel(character.wowClass)
@@ -788,15 +805,35 @@ class AuctionUpgradeScan(
                     }
                 }
                 val worn = equipment.mapValues { (slot, equipped) ->
+                    // Read equipped DB row with allowDefensiveStats = true so defensive stats on a non-tank's
+                    // worn gear are preserved (weighted 0.0 for non-tanks) instead of marking the slot excluded.
                     val dbGear = db.rawQuery("SELECT * FROM items WHERE id=?", arrayOf(equipped.itemId.toString())).use {
-                        if (it.moveToFirst()) it.fixedGear(character.wowClass, allowDefensiveStats) else null
+                        if (it.moveToFirst()) it.fixedGear(character.wowClass, allowDefensiveStats = true) else null
                     }
+                    val hasRandomSuffix = RandomSuffixResolver.splitBaseNameAndSuffix(equipped.name) != null ||
+                        (dbGear?.let { !it.explicitSuffixLabel.isNullOrBlank() || it.isBoeWorldDropRandomEnchant } == true)
+                    val dbHasUnscoredEffect = dbGear?.excluded == "Unscored effect, stat or set bonus"
                     if (equipped.stats != CharacterStats()) {
+                        val recoveredStats = if (dbGear != null && !hasRandomSuffix && !dbGear.isEstimatedUncommonBakedCandidate) {
+                            GearUpgradeBrowser.mergeMissingFixedStats(equipped.stats, dbGear.stats)
+                        } else if (dbGear != null) {
+                            equipped.stats.copy(
+                                armor = if (equipped.stats.armor != 0.0) equipped.stats.armor else dbGear.stats.armor,
+                                weaponDps = if (equipped.stats.weaponDps != 0.0) equipped.stats.weaponDps else dbGear.stats.weaponDps
+                            )
+                        } else {
+                            equipped.stats
+                        }
+                        val recoveredSpeed = equipped.weaponSpeedSec?.takeIf { it > 0.0 }
+                            ?: dbGear?.speed?.takeIf { it > 0.0 }
+                            ?: 0.0
                         FixedGear(
-                            stats = equipped.stats,
+                            stats = recoveredStats,
                             inventory = dbGear?.inventory ?: defaultInventoryTypeForSlot(slot),
-                            speed = equipped.weaponSpeedSec ?: 0.0,
-                            excluded = null
+                            speed = recoveredSpeed,
+                            excluded = if (dbHasUnscoredEffect && slot in setOf(GearSlot.TRINKET1, GearSlot.TRINKET2) && equipped.stats == CharacterStats()) {
+                                dbGear.excluded
+                            } else null
                         )
                     } else {
                         dbGear
@@ -918,14 +955,11 @@ class AuctionUpgradeScan(
                                 val equippedBefore = usable.associateWith { slot ->
                                     val previous = worn[slot]
                                     val off = if (inv == 17) worn[GearSlot.OFF_HAND] else null
-                                    val ohDpsRatio = scorer.poiseContext?.let { ctx ->
-                                        val mhWeight = scorer.profile.baseWeights.weaponDps
-                                        if (mhWeight > 0.0) ctx.offhandDpsWeight / mhWeight else 0.0
-                                    } ?: 0.5
-                                    val weightedOffStats = off?.stats?.let { oh ->
-                                        oh.copy(weaponDps = oh.weaponDps * ohDpsRatio)
-                                    } ?: CharacterStats()
-                                    ((previous?.stats ?: CharacterStats()) + weightedOffStats) to (previous?.speed ?: 0.0)
+                                    Triple(
+                                        previous?.stats ?: CharacterStats(),
+                                        previous?.speed ?: 0.0,
+                                        off?.stats
+                                    )
                                 }
                                 val itemRarity = ItemRarity.fromRaw(str("quality_name"))
                                 val observedAhForBase = observedAhSuffixesByBase[baseKey].orEmpty()
@@ -949,7 +983,14 @@ class AuctionUpgradeScan(
                                     rarity = itemRarity,
                                     baseStats = evalBaseStats,
                                     usableSlots = usable,
-                                    equippedBefore = equippedBefore,
+                                    equippedBefore = equippedBefore.mapValues { (_, t) ->
+                                        val ohDpsRatio = scorer.poiseContext?.let { ctx ->
+                                            val mhWeight = scorer.profile.baseWeights.weaponDps
+                                            if (mhWeight > 0.0) ctx.offhandDpsWeight / mhWeight else 0.0
+                                        } ?: 0.5
+                                        val weightedOh = t.third?.let { it.copy(weaponDps = it.weaponDps * ohDpsRatio) } ?: CharacterStats()
+                                        (t.first + weightedOh) to t.second
+                                    },
                                     scorer = scorer,
                                     currentHit = saved?.reportedStats?.hitPct,
                                     newSpeed = candidate.speed,
@@ -957,14 +998,16 @@ class AuctionUpgradeScan(
                                 )
                                 if (eval != null) {
                                     val slot = eval.bestSlot
-                                    val oldSpeed = equippedBefore[slot]?.second ?: 0.0
+                                    val (oldMhStats, oldSpeed, displacedOffHand) = equippedBefore[slot]
+                                        ?: Triple(CharacterStats(), 0.0, null)
                                     val swap = scorer.explainSwap(
-                                        old = eval.bestBeforeStats,
+                                        old = oldMhStats,
                                         new = eval.bestStats,
                                         currentHit = saved?.reportedStats?.hitPct,
                                         slot = slot,
                                         oldSpeed = oldSpeed,
-                                        newSpeed = candidate.speed
+                                        newSpeed = candidate.speed,
+                                        displacedOffHand = displacedOffHand
                                     )
                                     val resolvedGain = swap?.totalDeltaPoints ?: eval.bestGain
                                     val equippedScore = swap?.equippedScore ?: 0.0
@@ -979,13 +1022,14 @@ class AuctionUpgradeScan(
                                             saved = saved,
                                             intent = intent,
                                             scorer = scorer,
-                                            beforeStats = eval.bestBeforeStats,
+                                            beforeStats = oldMhStats,
                                             afterStats = eval.bestStats,
                                             breakdown = swap?.statBreakdown ?: eval.bestBreakdown,
                                             removedOffhandName = if (inv == 17) equipment[GearSlot.OFF_HAND]?.let { ItemDisplayResolver.displayName(it) } else null,
                                             slot = slot,
                                             oldSpeed = oldSpeed,
-                                            newSpeed = candidate.speed
+                                            newSpeed = candidate.speed,
+                                            displacedOffHand = displacedOffHand
                                         )
                                         val extraNotes = buildList {
                                             if (isObservedPool) {
@@ -1073,24 +1117,19 @@ class AuctionUpgradeScan(
                         val swaps = usable.mapNotNull { slot ->
                             val previous = worn[slot]
                             val off = if (inv == 17) worn[GearSlot.OFF_HAND] else null
-                            val ohDpsRatio = scorer.poiseContext?.let { ctx ->
-                                val mhWeight = scorer.profile.baseWeights.weaponDps
-                                if (mhWeight > 0.0) ctx.offhandDpsWeight / mhWeight else 0.0
-                            } ?: 0.5
-                            val weightedOffStats = off?.stats?.let { oh ->
-                                oh.copy(weaponDps = oh.weaponDps * ohDpsRatio)
-                            } ?: CharacterStats()
-                            val before = (previous?.stats ?: CharacterStats()) + weightedOffStats
+                            val before = previous?.stats ?: CharacterStats()
                             val oldSpeed = previous?.speed ?: 0.0
+                            val displacedOffHand = off?.stats
                             val swap = scorer.explainSwap(
                                 old = before,
                                 new = stats,
                                 currentHit = saved?.reportedStats?.hitPct,
                                 slot = slot,
                                 oldSpeed = oldSpeed,
-                                newSpeed = candidate.speed
+                                newSpeed = candidate.speed,
+                                displacedOffHand = displacedOffHand
                             ) ?: return@mapNotNull null
-                            Triple(slot, before to oldSpeed, swap)
+                            Triple(slot, Triple(before, oldSpeed, displacedOffHand), swap)
                         }
                         val best = swaps.maxByOrNull { swap -> swap.third.totalDeltaPoints }
                         if (best == null) { skip("Current hit unavailable for cap comparison"); continue }
@@ -1110,7 +1149,8 @@ class AuctionUpgradeScan(
                             removedOffhandName = if (inv == 17) equipment[GearSlot.OFF_HAND]?.let { ItemDisplayResolver.displayName(it) } else null,
                             slot = best.first,
                             oldSpeed = best.second.second,
-                            newSpeed = candidate.speed
+                            newSpeed = candidate.speed,
+                            displacedOffHand = best.second.third
                         )
                         val slot = best.first
                         val allNotes = if (row.quantity in 1..2) {

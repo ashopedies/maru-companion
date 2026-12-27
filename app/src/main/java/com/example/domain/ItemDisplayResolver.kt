@@ -52,7 +52,11 @@ data class UpgradeDbItemDetails(
     val sourceSummary: String = "",
     val effectLines: List<String> = emptyList(),
     val stats: CharacterStats = CharacterStats(),
-    val weaponSpeedSec: Double? = null
+    val weaponSpeedSec: Double? = null,
+    val inventoryType: Int = 0,
+    val isTwoHanded: Boolean = false,
+    val isEstimatedRandomEnchant: Boolean = false,
+    val hasUnscoredEffects: Boolean = false
 )
 
 /**
@@ -237,7 +241,9 @@ object ItemDisplayResolver {
                     "strength", "agility", "stamina", "intellect", "spirit",
                     "attack_power", "ranged_attack_power", "spell_damage", "spell_power",
                     "healing", "mp5", "armor", "bonus_armor", "hit", "crit", "haste",
-                    "dps", "speed", "defense", "dodge", "parry", "block", "block_value"
+                    "dps", "speed", "defense", "dodge", "parry", "block", "block_value",
+                    "estimated", "suffix", "random_suffix", "feral_attack_power",
+                    "fire_res", "frost_res", "nature_res", "shadow_res", "arcane_res", "expertise"
                 ).filter { it in availableCols }
 
                 db.rawQuery(
@@ -304,6 +310,42 @@ object ItemDisplayResolver {
                             blockPct = num("block"),
                             blockValue = num("block_value")
                         )
+                        val rawEffects = text("effects")
+                        val rawOtherStats = text("other_stats")
+                        val rawItemSet = text("item_set")
+                        val hasUnscoredEffects = rawEffects.isNotBlank() ||
+                            rawOtherStats.isNotBlank() ||
+                            rawItemSet.isNotBlank()
+                        val estimatedInt = intOrNull("estimated") ?: 0
+                        val rawSuffix = text("suffix").ifBlank { text("random_suffix") }
+                        val hasExplicitSuffix = rawSuffix.isNotBlank() ||
+                            RandomSuffixResolver.splitBaseNameAndSuffix(name) != null
+                        val hasNonSuffixStats = num("hit") != 0.0 ||
+                            num("crit") != 0.0 ||
+                            num("haste") != 0.0 ||
+                            num("parry") != 0.0 ||
+                            num("block_value") != 0.0 ||
+                            num("expertise") != 0.0 ||
+                            num("bonus_armor") != 0.0 ||
+                            num("ranged_attack_power") != 0.0 ||
+                            num("feral_attack_power") != 0.0 ||
+                            num("fire_res") != 0.0 ||
+                            num("frost_res") != 0.0 ||
+                            num("nature_res") != 0.0 ||
+                            num("shadow_res") != 0.0 ||
+                            num("arcane_res") != 0.0
+                        val noSecondaryStats = stats.copy(armor = 0.0, weaponDps = 0.0) == CharacterStats()
+                        val sourceSegments = sourceSummary.split('|').map { it.trim() }.filter { it.isNotEmpty() }
+                        val isBoeWorldDrop = bonding.equals("Binds when equipped", ignoreCase = true) &&
+                            sourceSegments.firstOrNull()?.startsWith("World drop:", ignoreCase = true) == true &&
+                            sourceSegments.none { it.startsWith("Drop:", ignoreCase = true) || it.startsWith("Quest:", ignoreCase = true) }
+                        val isEstimatedRandomEnchant = qualityInt == 2 &&
+                            estimatedInt == 1 &&
+                            !hasExplicitSuffix &&
+                            !hasUnscoredEffects &&
+                            !hasNonSuffixStats &&
+                            !noSecondaryStats &&
+                            isBoeWorldDrop
                         if (effectLines.isNotEmpty() ||
                             stats != CharacterStats() ||
                             itemLevel > 0 ||
@@ -313,7 +355,9 @@ object ItemDisplayResolver {
                             itemClass.isNotEmpty() ||
                             subclass.isNotEmpty() ||
                             bonding.isNotEmpty() ||
-                            sourceSummary.isNotEmpty()
+                            sourceSummary.isNotEmpty() ||
+                            speed != null ||
+                            invType > 0
                         ) {
                             upgradeDbDetails[id] = UpgradeDbItemDetails(
                                 itemId = id,
@@ -328,7 +372,11 @@ object ItemDisplayResolver {
                                 sourceSummary = sourceSummary,
                                 effectLines = effectLines,
                                 stats = stats,
-                                weaponSpeedSec = speed
+                                weaponSpeedSec = speed,
+                                inventoryType = invType,
+                                isTwoHanded = invType == 17,
+                                isEstimatedRandomEnchant = isEstimatedRandomEnchant,
+                                hasUnscoredEffects = hasUnscoredEffects
                             )
                         }
                     }

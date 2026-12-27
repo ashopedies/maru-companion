@@ -132,6 +132,7 @@ internal fun CompactStatCapsSummary(
         ) {
             statCaps.filter { it.showInCollapsed }.forEach { cap ->
                 val tone = when {
+                    cap.isUnavailable -> MaterialTheme.colorScheme.onSurfaceVariant
                     cap.isUnderCap -> MaterialTheme.maruColors.alertRed
                     cap.isOverCap -> MaterialTheme.maruColors.volatilityAmber
                     else -> MaterialTheme.maruColors.dealGreen
@@ -145,10 +146,11 @@ internal fun CompactStatCapsSummary(
                 val isRaw = cap.isRawNumber ||
                     cap.label.contains("MP5", ignoreCase = true) ||
                     cap.label.contains("Defense", ignoreCase = true)
-                val valueText = if (isRaw) {
-                    "${String.format(Locale.US, "%.0f", cap.currentPct)}/${String.format(Locale.US, "%.0f", cap.capPct)}"
-                } else {
-                    "${String.format(Locale.US, "%.1f", cap.currentPct)}/${String.format(Locale.US, "%.0f", cap.capPct)}%"
+                val valueText = when {
+                    cap.isUnavailable -> "—"
+                    isRaw -> "${String.format(Locale.US, "%.0f", cap.currentPct)}/${String.format(Locale.US, "%.0f", cap.capPct)}"
+                    cap.sourceLabel == "Gear only" -> "${String.format(Locale.US, "%.1f", cap.currentPct)}/${String.format(Locale.US, "%.0f", cap.capPct)}% (gear)"
+                    else -> "${String.format(Locale.US, "%.1f", cap.currentPct)}/${String.format(Locale.US, "%.0f", cap.capPct)}%"
                 }
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -178,13 +180,18 @@ internal fun CompactStatCapsSummary(
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 statCaps.forEach { cap ->
-                    val rawProgress = (cap.currentPct / cap.capPct.coerceAtLeast(1.0)).toFloat().coerceIn(0f, 1f)
+                    val rawProgress = if (cap.isUnavailable) {
+                        0f
+                    } else {
+                        (cap.currentPct / cap.capPct.coerceAtLeast(1.0)).toFloat().coerceIn(0f, 1f)
+                    }
                     val animatedProgress by animateFloatAsState(
                         targetValue = rawProgress,
                         animationSpec = if (reducedMotion) snap() else tween(420, easing = FastOutSlowInEasing),
                         label = "sim_cap_bar_${cap.label}"
                     )
                     val barColor = when {
+                        cap.isUnavailable -> MaterialTheme.colorScheme.onSurfaceVariant
                         cap.isUnderCap -> MaterialTheme.maruColors.alertRed
                         cap.isOverCap -> MaterialTheme.maruColors.volatilityAmber
                         else -> MaterialTheme.maruColors.dealGreen
@@ -203,20 +210,32 @@ internal fun CompactStatCapsSummary(
                                 fontWeight = FontWeight.Medium,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
-                            AnimatedRollUpMetricText(
-                                value = cap.currentPct,
-                                formatter = { v ->
-                                    if (isRaw) {
-                                        "${String.format(Locale.US, "%.0f", v)} / ${String.format(Locale.US, "%.0f", cap.capPct)} · ${cap.statusText}"
-                                    } else {
-                                        "${String.format(Locale.US, "%.1f", v)} / ${String.format(Locale.US, "%.0f", cap.capPct)}% · ${cap.statusText}"
-                                    }
-                                },
-                                style = MaterialTheme.typography.labelSmall.copy(fontFamily = maruTabularFontFamily()),
-                                color = barColor,
-                                fontWeight = FontWeight.Bold,
-                                reducedMotion = reducedMotion
-                            )
+                            if (cap.isUnavailable) {
+                                Text(
+                                    text = "— · ${cap.statusText}",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = maruTabularFontFamily()),
+                                    color = barColor,
+                                    fontWeight = FontWeight.Medium
+                                )
+                            } else {
+                                AnimatedRollUpMetricText(
+                                    value = cap.currentPct,
+                                    formatter = { v ->
+                                        val sourceSuffix = cap.sourceLabel?.takeIf {
+                                            it.isNotBlank() && !cap.statusText.contains(it, ignoreCase = true)
+                                        }?.let { " · $it" }.orEmpty()
+                                        if (isRaw) {
+                                            "${String.format(Locale.US, "%.0f", v)} / ${String.format(Locale.US, "%.0f", cap.capPct)} · ${cap.statusText}$sourceSuffix"
+                                        } else {
+                                            "${String.format(Locale.US, "%.1f", v)} / ${String.format(Locale.US, "%.0f", cap.capPct)}% · ${cap.statusText}$sourceSuffix"
+                                        }
+                                    },
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = maruTabularFontFamily()),
+                                    color = barColor,
+                                    fontWeight = FontWeight.Bold,
+                                    reducedMotion = reducedMotion
+                                )
+                            }
                         }
                         LinearProgressIndicator(
                             progress = { animatedProgress },

@@ -368,13 +368,15 @@ fun SimScreen(
     val evaluatedRandomSuffixOffers = remember(allUnverifiedOffers, activeScorer, equippedBySlot, currentHitPct) {
         allUnverifiedOffers
             .filter { it.isRandomSuffixRollEstimate }
-            .map { offer ->
+            .mapNotNull { offer ->
                 val eval = GearUpgradeBrowser.evaluateOffer(
                     offer = offer,
                     scorer = activeScorer,
                     equipped = equippedBySlot[offer.item.slot],
-                    currentHit = currentHitPct
+                    currentHit = currentHitPct,
+                    equippedBySlot = equippedBySlot
                 )
+                if (eval.isInvalidSwap) return@mapNotNull null
                 val synced = offer.copy(
                     metricDelta = eval.deltaPoints,
                     pctGain = eval.gainPercent,
@@ -400,13 +402,15 @@ fun SimScreen(
     var showUnverifiedListings by remember(scan) { mutableStateOf(false) }
 
     val scoredVerifiedOffers = remember(verifiedOffers, activeScorer, equippedBySlot, currentHitPct) {
-        verifiedOffers.map { offer ->
+        verifiedOffers.mapNotNull { offer ->
             val eval = GearUpgradeBrowser.evaluateOffer(
                 offer = offer,
                 scorer = activeScorer,
                 equipped = equippedBySlot[offer.item.slot],
-                currentHit = currentHitPct
+                currentHit = currentHitPct,
+                equippedBySlot = equippedBySlot
             )
+            if (eval.isInvalidSwap) return@mapNotNull null
             val synced = offer.copy(
                 metricDelta = eval.deltaPoints,
                 pctGain = eval.gainPercent,
@@ -543,12 +547,35 @@ fun SimScreen(
         )
     }
 
-    val liveStatCaps = remember(activeChar, simResult.totalStats, effectiveConfig, activeScorer.role) {
+    val liveStatCaps = remember(
+        activeChar,
+        simResult.totalStats,
+        effectiveConfig,
+        activeScorer.role,
+        uiState.activePlayIntent,
+        activeSaved?.reportedStats
+    ) {
+        val capStats = if (activeChar.sourceType == com.example.domain.CharacterSourceType.BLIZZARD_ARMORY) {
+            val gearOnly = activeChar.equippedItems.fold(CharacterStats()) { acc, item ->
+                acc + GearUpgradeBrowser.resolveEquippedSlot(item).stats
+            }
+            activeChar.baseStats + gearOnly
+        } else {
+            simResult.totalStats
+        }
+        val reported = activeSaved?.reportedStats
         SimEngine.computeStatCaps(
             character = activeChar,
-            stats = simResult.totalStats,
+            stats = capStats,
             config = effectiveConfig,
-            roleOverride = activeScorer.role
+            roleOverride = activeScorer.role,
+            intent = uiState.activePlayIntent,
+            reportedHitPct = reported?.hitPct,
+            reportedCritPct = reported?.critPct,
+            reportedArmor = reported?.armor?.toDouble(),
+            reportedDodgePct = reported?.dodgePct,
+            reportedParryPct = reported?.parryPct,
+            reportedBlockPct = reported?.blockPct
         )
     }
     val marketPoolLabel = "${activeChar.region.code} ${activeChar.ruleset.apiName} · ${activeChar.faction.label}"

@@ -2316,25 +2316,20 @@ private fun resolveUpgradeGainPercent(
     scorer: GearScore?,
     currentHit: Double?
 ): Double {
-    val equipped = hero?.equippedItems?.firstOrNull { it.slot == offer.item.slot }
-    if (equipped != null && scorer != null) {
-        scorer.explainSwap(
-            old = equipped.stats,
-            new = offer.item.stats,
+    val equippedBySlot = hero?.equippedItems?.associateBy { it.slot }
+    val equipped = equippedBySlot?.get(offer.item.slot)
+    if (scorer != null) {
+        val eval = com.example.domain.GearUpgradeBrowser.evaluateOffer(
+            offer = offer,
+            scorer = scorer,
+            equipped = equipped,
             currentHit = currentHit,
-            slot = offer.item.slot
-        )?.let { return it.gainPercent }
+            equippedBySlot = equippedBySlot
+        )
+        return eval.gainPercent
     }
     if (offer.gainPercent != 0.0 || offer.equippedScore > 0.0) {
         return offer.gainPercent
-    }
-    if (scorer != null) {
-        scorer.explainSwap(
-            old = com.example.domain.CharacterStats(),
-            new = offer.item.stats,
-            currentHit = currentHit,
-            slot = offer.item.slot
-        )?.let { return it.gainPercent }
     }
     return GearScore.computeGainPercent(offer.equippedScore, offer.candidateScore)
 }

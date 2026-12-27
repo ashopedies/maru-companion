@@ -227,7 +227,8 @@ internal fun resolveAhUpgradeTradeoffObservation(
             offer = offer,
             scorer = scorer,
             equipped = equippedBySlot[offer.item.slot],
-            currentHit = currentHit
+            currentHit = currentHit,
+            equippedBySlot = equippedBySlot
         )
         if (!com.example.domain.GearUpgradeBrowser.isPositiveUpgrade(eval.deltaPoints, eval.gainPercent)) {
             return@mapNotNull null

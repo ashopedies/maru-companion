@@ -218,6 +218,9 @@ object SimEngine {
         }
         val effectiveItems = character.equippedItems.associateBy { it.slot }.toMutableMap()
         if (overrideSlot != null && overrideItem != null) {
+            if (overrideSlot == GearSlot.MAIN_HAND && GearUpgradeBrowser.isTwoHandedWeapon(overrideItem)) {
+                effectiveItems.remove(GearSlot.OFF_HAND)
+            }
             effectiveItems[overrideSlot] = EquippedSlotItem(
                 slot = overrideSlot,
                 itemId = overrideItem.itemId,
@@ -225,7 +228,8 @@ object SimEngine {
                 itemLevel = overrideItem.itemLevel,
                 rarity = overrideItem.rarity,
                 enchantName = effectiveItems[overrideSlot]?.enchantName,
-                stats = overrideItem.stats
+                stats = overrideItem.stats,
+                weaponSpeedSec = overrideItem.weaponSpeedSec
             )
         }
         effectiveItems.values.forEach { slotItem ->
@@ -456,13 +460,95 @@ object SimEngine {
         stats: CharacterStats,
         config: SimConfig,
         roleOverride: GearScoreRole? = null,
-        intent: CharacterPlayIntent = CharacterPlayIntent.AUTO
+        intent: CharacterPlayIntent = CharacterPlayIntent.AUTO,
+        reportedHitPct: Double? = null,
+        reportedCritPct: Double? = null,
+        reportedArmor: Double? = null,
+        reportedDodgePct: Double? = null,
+        reportedParryPct: Double? = null,
+        reportedBlockPct: Double? = null,
+        isArmorySource: Boolean = character.sourceType == CharacterSourceType.BLIZZARD_ARMORY
     ): List<StatCapStatus> {
         val effectiveRole = roleOverride ?: GearScore.resolveRoles(character, intent).firstOrNull()
         val isBossTarget = config.bossLevelDelta >= 3
 
+        fun buildHitCap(
+            label: String,
+            capPct: Double,
+            underSuffix: String = "under cap",
+            overSuffix: String = "over cap",
+            cappedLabel: String = "Capped",
+            underThreshold: Double = 0.25,
+            overThreshold: Double = -1.5,
+            showInCollapsed: Boolean = true
+        ): StatCapStatus {
+            if (isArmorySource && reportedHitPct == null) {
+                return if (stats.hitPct > 0.0) {
+                    StatCapStatus(
+                        label = label,
+                        currentPct = stats.hitPct,
+                        capPct = capPct,
+                        statusText = "${"%.1f".format(stats.hitPct)}% from gear (Armory hit unknown)",
+                        isUnderCap = false,
+                        isOverCap = false,
+                        showInCollapsed = showInCollapsed,
+                        isUnavailable = false,
+                        sourceLabel = "Gear only"
+                    )
+                } else {
+                    StatCapStatus(
+                        label = label,
+                        currentPct = 0.0,
+                        capPct = capPct,
+                        statusText = "Unavailable from Armory",
+                        isUnderCap = false,
+                        isOverCap = false,
+                        showInCollapsed = showInCollapsed,
+                        isUnavailable = true,
+                        sourceLabel = "Unavailable"
+                    )
+                }
+            }
+            val effectiveHit = if (isArmorySource) reportedHitPct!! else stats.hitPct
+            val hitDelta = capPct - effectiveHit
+            return StatCapStatus(
+                label = label,
+                currentPct = effectiveHit,
+                capPct = capPct,
+                statusText = when {
+                    hitDelta > underThreshold -> "${"%.1f".format(hitDelta)}% $underSuffix"
+                    hitDelta < overThreshold -> "${"%.1f".format(-hitDelta)}% $overSuffix"
+                    else -> cappedLabel
+                },
+                isUnderCap = hitDelta > underThreshold,
+                isOverCap = hitDelta < overThreshold,
+                showInCollapsed = showInCollapsed,
+                sourceLabel = if (isArmorySource) "Armory" else null
+            )
+        }
+
+        fun resolveCrit(estimated: Double, suffix: String): Triple<Double, String, String?> = when {
+            isArmorySource && reportedCritPct != null -> Triple(
+                reportedCritPct,
+                "${"%.1f".format(reportedCritPct)}% (Armory total)",
+                "Armory"
+            )
+            isArmorySource -> Triple(
+                estimated,
+                "${"%.1f".format(estimated)}% est. (Armory crit unknown)",
+                "Estimate"
+            )
+            else -> Triple(estimated, "${"%.1f".format(estimated)}% $suffix", null)
+        }
+
         if (effectiveRole == GearScoreRole.HEALER || (roleOverride == null && isHealerSpec(character, intent))) {
-            val critPct = stats.critPct + stats.intellect / 59.5
+            val estimatedCrit = stats.critPct + stats.intellect / 59.5
+            val critPct = if (isArmorySource && reportedCritPct != null) reportedCritPct else estimatedCrit
+            val critSource = when {
+                isArmorySource && reportedCritPct != null -> "Armory"
+                isArmorySource -> "Estimate"
+                else -> null
+            }
             return listOf(
                 StatCapStatus(
                     label = "Spell Crit Target",
@@ -470,7 +556,8 @@ object SimEngine {
                     capPct = 20.0,
                     statusText = if (critPct < 15.0) "Build Crit/Int" else "Healthy",
                     isUnderCap = critPct < 15.0,
-                    isOverCap = false
+                    isOverCap = false,
+                    sourceLabel = critSource
                 ),
                 StatCapStatus(
                     label = "MP5 Sustain Goal",
@@ -479,7 +566,8 @@ object SimEngine {
                     statusText = if (stats.mp5 < 45.0) "Low Sustain" else "Raid Ready",
                     isUnderCap = stats.mp5 < 45.0,
                     isOverCap = false,
-                    isRawNumber = true
+                    isRawNumber = true,
+                    sourceLabel = if (isArmorySource) "Gear only" else null
                 )
             )
         }
@@ -493,7 +581,6 @@ object SimEngine {
             val defLabel = if (isLv60Boss) "Defense (vs Lv 63)" else "Defense"
             val isBear = character.wowClass == WowClass.DRUID
             val hitCap = if (isBossTarget) 9.0 else 5.0
-            val hitDelta = hitCap - stats.hitPct
 
             val tankCaps = mutableListOf(
                 StatCapStatus(
@@ -507,12 +594,14 @@ object SimEngine {
                     isUnderCap = defDelta > 0.5,
                     isOverCap = false,
                     isRawNumber = true,
-                    showInCollapsed = true
+                    showInCollapsed = true,
+                    sourceLabel = if (isArmorySource) "Gear only" else null
                 )
             )
 
             if (isBear) {
-                val effectiveArmor = stats.armor * 2.25
+                val baseArmor = if (isArmorySource && reportedArmor != null) reportedArmor else stats.armor
+                val effectiveArmor = baseArmor * 2.25
                 val armorConst = 400.0 + 85.0 * (character.level + config.bossLevelDelta)
                 val armorMitPct = ((effectiveArmor / (effectiveArmor + armorConst)) * 100.0).coerceIn(0.0, 75.0)
                 tankCaps += StatCapStatus(
@@ -523,11 +612,19 @@ object SimEngine {
                     isUnderCap = armorMitPct < 55.0,
                     isOverCap = false,
                     isRawNumber = false,
-                    showInCollapsed = true
+                    showInCollapsed = true,
+                    sourceLabel = if (isArmorySource && reportedArmor != null) "Armory" else if (isArmorySource) "Gear only" else null
                 )
             } else {
-                val avoidancePct = (5.0 + 5.0 + 5.0 + stats.dodgePct + stats.parryPct + stats.blockPct +
-                    stats.defense * 0.12 + stats.agility / 20.0).coerceIn(0.0, 102.4)
+                val hasReportedAvoid = isArmorySource &&
+                    (reportedDodgePct != null || reportedParryPct != null || reportedBlockPct != null)
+                val avoidancePct = if (hasReportedAvoid) {
+                    (5.0 + (reportedDodgePct ?: 0.0) + (reportedParryPct ?: 0.0) + (reportedBlockPct ?: 0.0))
+                        .coerceIn(0.0, 102.4)
+                } else {
+                    (5.0 + 5.0 + 5.0 + stats.dodgePct + stats.parryPct + stats.blockPct +
+                        stats.defense * 0.12 + stats.agility / 20.0).coerceIn(0.0, 102.4)
+                }
                 tankCaps += StatCapStatus(
                     label = "Avoidance",
                     currentPct = avoidancePct,
@@ -536,36 +633,32 @@ object SimEngine {
                     isUnderCap = avoidancePct < 40.0,
                     isOverCap = false,
                     isRawNumber = false,
-                    showInCollapsed = true
+                    showInCollapsed = true,
+                    sourceLabel = if (hasReportedAvoid) "Armory" else if (isArmorySource) "Estimate" else null
                 )
             }
 
-            tankCaps += StatCapStatus(
+            tankCaps += buildHitCap(
                 label = "Melee Hit Cap",
-                currentPct = stats.hitPct,
                 capPct = hitCap,
-                statusText = when {
-                    hitDelta > 0.25 -> "${"%.1f".format(hitDelta)}% under threat cap"
-                    hitDelta < -1.5 -> "${"%.1f".format(-hitDelta)}% over yellow cap"
-                    else -> "Threat Capped"
-                },
-                isUnderCap = hitDelta > 0.25,
-                isOverCap = hitDelta < -1.5,
-                isRawNumber = false,
+                underSuffix = "under threat cap",
+                overSuffix = "over yellow cap",
+                cappedLabel = "Threat Capped",
+                underThreshold = 0.25,
+                overThreshold = -1.5,
                 showInCollapsed = false
             )
 
             if (character.wowClass == WowClass.PALADIN) {
                 val spellHitCap = if (isBossTarget) 16.0 else 6.0
-                val spellDelta = spellHitCap - stats.hitPct
-                tankCaps += StatCapStatus(
+                tankCaps += buildHitCap(
                     label = "Spell Hit (Judgements)",
-                    currentPct = stats.hitPct,
                     capPct = spellHitCap,
-                    statusText = if (spellDelta > 0.5) "${"%.1f".format(spellDelta)}% under cap" else "Capped",
-                    isUnderCap = spellDelta > 0.5,
-                    isOverCap = false,
-                    isRawNumber = false,
+                    underSuffix = "under cap",
+                    overSuffix = "over cap",
+                    cappedLabel = "Capped",
+                    underThreshold = 0.5,
+                    overThreshold = -999.0,
                     showInCollapsed = false
                 )
             }
@@ -574,28 +667,25 @@ object SimEngine {
 
         if (effectiveRole == GearScoreRole.CASTER || (roleOverride == null && isCasterSpec(character, intent))) {
             val hitCap = if (isBossTarget) 16.0 else 6.0
-            val delta = hitCap - stats.hitPct
-            val effCrit = stats.critPct + stats.intellect / 59.5
+            val (effCrit, critText, critSource) = resolveCrit(stats.critPct + stats.intellect / 59.5, "eff. crit")
             val list = mutableListOf(
-                StatCapStatus(
+                buildHitCap(
                     label = "Spell Hit Cap",
-                    currentPct = stats.hitPct,
                     capPct = hitCap,
-                    statusText = when {
-                        delta > 0.5 -> "${"%.1f".format(delta)}% under cap"
-                        delta < -0.5 -> "${"%.1f".format(-delta)}% over cap"
-                        else -> "Capped"
-                    },
-                    isUnderCap = delta > 0.5,
-                    isOverCap = delta < -0.5
+                    underSuffix = "under cap",
+                    overSuffix = "over cap",
+                    cappedLabel = "Capped",
+                    underThreshold = 0.5,
+                    overThreshold = -0.5
                 ),
                 StatCapStatus(
                     label = "Spell Crit",
                     currentPct = effCrit,
                     capPct = 35.0,
-                    statusText = "${"%.1f".format(effCrit)}% eff. crit",
+                    statusText = critText,
                     isUnderCap = false,
-                    isOverCap = false
+                    isOverCap = false,
+                    sourceLabel = critSource
                 )
             )
             if (character.wowClass in setOf(WowClass.SHAMAN, WowClass.DRUID)) {
@@ -606,37 +696,35 @@ object SimEngine {
                     statusText = if (stats.mp5 < 20.0) "Build MP5" else "Steady",
                     isUnderCap = stats.mp5 < 20.0,
                     isOverCap = false,
-                    isRawNumber = true
+                    isRawNumber = true,
+                    sourceLabel = if (isArmorySource) "Gear only" else null
                 )
             }
             return list
         }
 
         val hitCap = if (isBossTarget) 9.0 else 5.0
-        val delta = hitCap - stats.hitPct
 
         if (character.wowClass == WowClass.HUNTER) {
-            val rangedCrit = stats.critPct + stats.agility / 53.0
+            val (rangedCrit, critText, critSource) = resolveCrit(stats.critPct + stats.agility / 53.0, "eff. crit")
             return listOf(
-                StatCapStatus(
+                buildHitCap(
                     label = "Ranged Hit Cap",
-                    currentPct = stats.hitPct,
                     capPct = hitCap,
-                    statusText = when {
-                        delta > 0.25 -> "${"%.1f".format(delta)}% under cap"
-                        delta < -1.0 -> "${"%.1f".format(-delta)}% over cap"
-                        else -> "Hit Capped"
-                    },
-                    isUnderCap = delta > 0.25,
-                    isOverCap = delta < -1.0
+                    underSuffix = "under cap",
+                    overSuffix = "over cap",
+                    cappedLabel = "Hit Capped",
+                    underThreshold = 0.25,
+                    overThreshold = -1.0
                 ),
                 StatCapStatus(
                     label = "Ranged Crit",
                     currentPct = rangedCrit,
                     capPct = 35.0,
-                    statusText = "${"%.1f".format(rangedCrit)}% eff. crit",
+                    statusText = critText,
                     isUnderCap = false,
-                    isOverCap = false
+                    isOverCap = false,
+                    sourceLabel = critSource
                 )
             )
         }
@@ -646,50 +734,45 @@ object SimEngine {
             WowClass.HUNTER -> 53.0
             else -> 20.0
         }
-        val critTotal = stats.critPct + stats.agility / agiPerCrit
+        val (critTotal, critText, critSource) = resolveCrit(stats.critPct + stats.agility / agiPerCrit, "eff. melee crit")
         val isHybridMelee = character.wowClass in setOf(WowClass.SHAMAN, WowClass.PALADIN) &&
             effectiveRole == GearScoreRole.PHYSICAL
         val caps = mutableListOf(
-            StatCapStatus(
+            buildHitCap(
                 label = "Melee Hit Cap",
-                currentPct = stats.hitPct,
                 capPct = hitCap,
-                statusText = when {
-                    delta > 0.25 -> "${"%.1f".format(delta)}% under cap"
-                    delta < -1.5 -> "${"%.1f".format(-delta)}% over yellow cap"
-                    else -> "Yellow Capped"
-                },
-                isUnderCap = delta > 0.25,
-                isOverCap = delta < -1.5
+                underSuffix = "under cap",
+                overSuffix = "over yellow cap",
+                cappedLabel = "Yellow Capped",
+                underThreshold = 0.25,
+                overThreshold = -1.5
             )
         )
         if (isHybridMelee) {
             val spellHitCap = if (isBossTarget) 16.0 else 6.0
-            val spellDelta = spellHitCap - stats.hitPct
             val spellHitLabel = if (character.wowClass == WowClass.PALADIN) {
                 "Spell Hit (Judgements)"
             } else {
                 "Spell Hit (Shocks/Spells)"
             }
-            caps += StatCapStatus(
+            caps += buildHitCap(
                 label = spellHitLabel,
-                currentPct = stats.hitPct,
                 capPct = spellHitCap,
-                statusText = when {
-                    spellDelta > 0.5 -> "${"%.1f".format(spellDelta)}% under cap"
-                    else -> "Capped"
-                },
-                isUnderCap = spellDelta > 0.5,
-                isOverCap = false
+                underSuffix = "under cap",
+                overSuffix = "over cap",
+                cappedLabel = "Capped",
+                underThreshold = 0.5,
+                overThreshold = -999.0
             )
         }
         caps += StatCapStatus(
             label = "Melee Crit",
             currentPct = critTotal,
             capPct = 40.0,
-            statusText = "${"%.1f".format(critTotal)}% eff. melee crit",
+            statusText = critText,
             isUnderCap = false,
-            isOverCap = false
+            isOverCap = false,
+            sourceLabel = critSource
         )
         return caps
     }

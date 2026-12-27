@@ -709,9 +709,12 @@ internal class GearScore(
         currentHit: Double?,
         slot: GearSlot? = null,
         oldSpeed: Double = 0.0,
-        newSpeed: Double = 0.0
+        newSpeed: Double = 0.0,
+        displacedOffHand: CharacterStats? = null
     ): List<Pair<String, Double>>? {
-        val hitChange = new.hitPct - old.hitPct
+        val offHandLost = if (slot == GearSlot.MAIN_HAND) displacedOffHand else null
+        val oldCombined = if (offHandLost != null) old + offHandLost else old
+        val hitChange = new.hitPct - oldCombined.hitPct
         if (weights.hitPct > 0 && hitChange != 0.0 && currentHit == null) return null
         val hit = currentHit ?: 0.0
         val usableHit = if (poiseContext != null) {
@@ -783,9 +786,12 @@ internal class GearScore(
                 listOf(0.0, 0.01, 0.03, 0.05, 0.06, 0.08)[spiritualGuidance] * effectiveSpWeight
         }
 
+        val isHunterProfile = profile.id.startsWith("hunter_")
         val weaponDpsLabel: String
         val weaponDpsWeight: Double
+        val offHandDpsWeight: Double
         if (poiseContext != null) {
+            offHandDpsWeight = poiseContext.offhandDpsWeight
             when (slot) {
                 GearSlot.RANGED -> {
                     weaponDpsLabel = if (poiseContext.isSpellScale) "Wand DPS" else "Ranged DPS"
@@ -802,40 +808,55 @@ internal class GearScore(
             }
         } else {
             val isWandSwap = slot == GearSlot.RANGED && profile.wandDpsWeight > 0.0
-            weaponDpsLabel = if (isWandSwap) "Wand DPS" else "Weapon DPS"
+            val isHunterRanged = slot == GearSlot.RANGED && isHunterProfile
+            val isHunterMelee = (slot == GearSlot.MAIN_HAND || slot == GearSlot.OFF_HAND) && isHunterProfile
+            val isNonHunterNonWandRanged = slot == GearSlot.RANGED && !isWandSwap && !isHunterRanged
+            offHandDpsWeight = if (isHunterProfile) 0.0 else weights.weaponDps * 0.5
+            weaponDpsLabel = when {
+                isWandSwap -> "Wand DPS"
+                isHunterRanged -> "Ranged DPS"
+                slot == GearSlot.OFF_HAND -> "Off-hand DPS"
+                else -> "Weapon DPS"
+            }
             weaponDpsWeight = when {
                 isWandSwap -> profile.wandDpsWeight
-                slot == GearSlot.OFF_HAND -> weights.weaponDps * 0.5
+                isHunterMelee || isNonHunterNonWandRanged -> 0.0
+                slot == GearSlot.OFF_HAND -> offHandDpsWeight
                 else -> weights.weaponDps
             }
         }
 
         val entries = mutableListOf(
-            "Strength" to (new.strength - old.strength) * effectiveStrWeight,
-            "Agility" to (new.agility - old.agility) * weights.agility,
-            "Stamina" to (new.stamina - old.stamina) * effectiveStaWeight,
-            "Intellect" to (new.intellect - old.intellect) * intWeight,
-            "Spirit" to (new.spirit - old.spirit) * spiritWeight,
-            "Attack power" to (new.attackPower - old.attackPower) * effectiveApWeight,
-            "Spell damage" to (new.spellPower - old.spellPower) * effectiveSpWeight,
-            "Healing" to (new.healingPower - old.healingPower) * weights.healingPower,
+            "Strength" to (new.strength - oldCombined.strength) * effectiveStrWeight,
+            "Agility" to (new.agility - oldCombined.agility) * weights.agility,
+            "Stamina" to (new.stamina - oldCombined.stamina) * effectiveStaWeight,
+            "Intellect" to (new.intellect - oldCombined.intellect) * intWeight,
+            "Spirit" to (new.spirit - oldCombined.spirit) * spiritWeight,
+            "Attack power" to (new.attackPower - oldCombined.attackPower) * effectiveApWeight,
+            "Spell damage" to (new.spellPower - oldCombined.spellPower) * effectiveSpWeight,
+            "Healing" to (new.healingPower - oldCombined.healingPower) * weights.healingPower,
             "Hit (cap ${hitCap}%)" to usableHit * weights.hitPct,
-            "Crit" to (new.critPct - old.critPct) * effectiveCritWeight,
-            "Haste" to (new.hastePct - old.hastePct) * weights.hastePct,
-            "MP5" to (new.mp5 - old.mp5) * weights.mp5,
-            "Armor" to (new.armor - old.armor) * effectiveArmorWeight,
-            "Defense" to (new.defense - old.defense) * effectiveDefWeight,
-            "Dodge" to (new.dodgePct - old.dodgePct) * weights.dodgePct,
-            "Parry" to (new.parryPct - old.parryPct) * weights.parryPct,
-            "Block" to (new.blockPct - old.blockPct) * weights.blockPct,
-            "Block value" to (new.blockValue - old.blockValue) * weights.blockValue,
+            "Crit" to (new.critPct - oldCombined.critPct) * effectiveCritWeight,
+            "Haste" to (new.hastePct - oldCombined.hastePct) * weights.hastePct,
+            "MP5" to (new.mp5 - oldCombined.mp5) * weights.mp5,
+            "Armor" to (new.armor - oldCombined.armor) * effectiveArmorWeight,
+            "Defense" to (new.defense - oldCombined.defense) * effectiveDefWeight,
+            "Dodge" to (new.dodgePct - oldCombined.dodgePct) * weights.dodgePct,
+            "Parry" to (new.parryPct - oldCombined.parryPct) * weights.parryPct,
+            "Block" to (new.blockPct - oldCombined.blockPct) * weights.blockPct,
+            "Block value" to (new.blockValue - oldCombined.blockValue) * weights.blockValue,
             weaponDpsLabel to (new.weaponDps - old.weaponDps) * weaponDpsWeight
         )
+        if (offHandLost != null && offHandLost.weaponDps != 0.0 && offHandDpsWeight != 0.0) {
+            entries += "Off-hand DPS" to (-offHandLost.weaponDps) * offHandDpsWeight
+        }
 
+        // Slow main-hand hit damage compares ONLY the main-hand weapon DPS * speed,
+        // never multiplying a displaced off-hand weapon's DPS by the main-hand speed.
         val canCompareMainHandSpeed = (old.weaponDps <= 0.0 || oldSpeed > 0.0) &&
             (new.weaponDps <= 0.0 || newSpeed > 0.0) &&
             (oldSpeed > 0.0 || newSpeed > 0.0)
-        if (slot == GearSlot.MAIN_HAND && profile.slowMainHandFactor > 0.0 && canCompareMainHandSpeed) {
+        if (slot == GearSlot.MAIN_HAND && !isHunterProfile && profile.slowMainHandFactor > 0.0 && canCompareMainHandSpeed) {
             val oldHit = old.weaponDps * oldSpeed
             val newHit = new.weaponDps * newSpeed
             val hitGain = profile.slowMainHandFactor * (newHit - oldHit)
@@ -893,17 +914,29 @@ internal class GearScore(
         currentHit: Double?,
         slot: GearSlot? = null,
         oldSpeed: Double = 0.0,
-        newSpeed: Double = 0.0
+        newSpeed: Double = 0.0,
+        displacedOffHand: CharacterStats? = null
     ): GearSwapExplanation? {
-        val breakdown = compare(old, new, currentHit, slot, oldSpeed, newSpeed) ?: return null
+        val offHandLost = if (slot == GearSlot.MAIN_HAND) displacedOffHand else null
+        val breakdown = compare(old, new, currentHit, slot, oldSpeed, newSpeed, offHandLost) ?: return null
         val totalDelta = breakdown.sumOf { it.second }
-        val hitBeforeOld = currentHit?.let { (it - old.hitPct).coerceAtLeast(0.0) } ?: 0.0
-        val equippedScore = scoreItem(
+        val combinedOldHit = old.hitPct + (offHandLost?.hitPct ?: 0.0)
+        val hitBeforeOld = currentHit?.let { (it - combinedOldHit).coerceAtLeast(0.0) } ?: 0.0
+        val mhScore = scoreItem(
             stats = old,
             currentHit = hitBeforeOld,
             slot = slot,
             speed = oldSpeed
         )
+        val ohScore = if (offHandLost != null) {
+            scoreItem(
+                stats = offHandLost,
+                currentHit = hitBeforeOld + old.hitPct,
+                slot = GearSlot.OFF_HAND,
+                speed = 0.0
+            )
+        } else 0.0
+        val equippedScore = mhScore + ohScore
         val candidateScore = (equippedScore + totalDelta).coerceAtLeast(0.0)
         val gainPercent = computeGainPercent(equippedScore, candidateScore)
         val wandDelta = new.weaponDps - old.weaponDps
@@ -1566,7 +1599,13 @@ internal fun filterWhatIfSlotCandidates(
     lowLevelBuffer: Int = 12,
     catalog: List<CatalogItem> = ForeverCatalog.gearCatalog
 ): List<WhatIfSlotCandidate> {
-    val equipped = character.equippedItems.firstOrNull { it.slot == slot }
+    val equippedBySlot = character.equippedItems.associateBy { it.slot }
+    val equipped = equippedBySlot[slot]
+    val resolvedEquipped = equipped?.let { GearUpgradeBrowser.resolveEquippedSlot(it) }
+    val mainHandIsTwoHanded = GearUpgradeBrowser.isMainHandTwoHanded(equippedBySlot)
+    if (resolvedEquipped?.isEffectOnlyOrUnknown == true) return emptyList()
+    val offHand = equippedBySlot[GearSlot.OFF_HAND]
+    val resolvedOffHand = offHand?.let { GearUpgradeBrowser.resolveEquippedSlot(it) }
     val equippedIlvl = equipped?.itemLevel ?: 0
     val minCharWindowLevel = (character.level - lowLevelBuffer).coerceAtLeast(1)
     val maxAllowedReqLevel = (character.level + maxSoonLevels).coerceAtMost(60)
@@ -1583,12 +1622,23 @@ internal fun filterWhatIfSlotCandidates(
             val armorOk = item.armorType == null ||
                 ClassEquipmentRules.canEquipArmor(character.wowClass, equipCheckLevel, item.armorType)
             val weaponOk = item.weaponType == null || if (slot == GearSlot.OFF_HAND) {
-                ClassEquipmentRules.canEquipOffHand(character.wowClass, equipCheckLevel, item.weaponType)
+                ClassEquipmentRules.canEquipOffHand(
+                    character.wowClass,
+                    equipCheckLevel,
+                    item.weaponType,
+                    mainHandIsTwoHanded = mainHandIsTwoHanded
+                )
             } else {
                 ClassEquipmentRules.canEquipWeapon(character.wowClass, item.weaponType)
             }
+            val standaloneOffHandBlocked = slot == GearSlot.OFF_HAND && mainHandIsTwoHanded
+            val twoHandBlockedByUnknownOffHand = slot == GearSlot.MAIN_HAND &&
+                GearUpgradeBrowser.isTwoHandedWeapon(item) &&
+                resolvedOffHand?.isEffectOnlyOrUnknown == true
             val relicOk = ClassEquipmentRules.matchesClassRelicOrRanged(character.wowClass, item)
             slotMatches &&
+                !standaloneOffHandBlocked &&
+                !twoHandBlockedByUnknownOffHand &&
                 character.wowClass in item.suitableClasses &&
                 (item.factionOnly == null || item.factionOnly == character.faction) &&
                 item.itemId != equipped?.itemId &&
@@ -1599,13 +1649,19 @@ internal fun filterWhatIfSlotCandidates(
         }
         .mapNotNull { item ->
             val isSoon = item.requiredLevel > character.level
+            val displacedOffHand = if (slot == GearSlot.MAIN_HAND && GearUpgradeBrowser.isTwoHandedWeapon(item)) {
+                resolvedOffHand?.stats
+            } else {
+                null
+            }
             val explanation = scorer.explainSwap(
-                old = equipped?.stats ?: CharacterStats(),
+                old = resolvedEquipped?.stats ?: CharacterStats(),
                 new = item.stats,
                 currentHit = currentHit,
                 slot = slot,
-                oldSpeed = equipped?.weaponSpeedSec ?: 0.0,
-                newSpeed = item.weaponSpeedSec ?: 0.0
+                oldSpeed = resolvedEquipped?.weaponSpeedSec ?: 0.0,
+                newSpeed = item.weaponSpeedSec ?: 0.0,
+                displacedOffHand = displacedOffHand
             )
             val delta = explanation?.totalDeltaPoints ?: 0.0
             val effectiveLevel = maxOf(item.requiredLevel, item.itemLevel)

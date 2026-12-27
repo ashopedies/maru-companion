@@ -3121,7 +3121,8 @@ internal fun buildUpgradeOfferSheetData(
         fallbackStats = item.stats,
         marketItem = marketItem
     )
-    val equipped = character?.equippedItems?.firstOrNull { it.slot == item.slot }
+    val equippedBySlot = character?.equippedItems?.associateBy { it.slot }
+    val equipped = equippedBySlot?.get(item.slot)
     val quoteTs = observedAtEpochMs?.takeIf { it > 0L } ?: marketItem?.observedAtEpochMs
     val quoteAge = if (quoteTs != null && quoteTs > 0L) {
         if (isOfflineOrCached) "Cached · ${formatRelativeAge(quoteTs, nowMs)}" else formatRelativeAge(quoteTs, nowMs)
@@ -3133,26 +3134,28 @@ internal fun buildUpgradeOfferSheetData(
     } else {
         null
     }
-    val notes = (offer.longevityLabel
-        .lineSequence()
-        .map { it.trim() }
-        .filter { it.isNotBlank() }
-        .toList() + listOfNotNull(weaponSpeedNote)).distinct()
-    val removedOffhand = notes
-        .firstOrNull { it.startsWith("Also removes ", ignoreCase = true) }
-        ?.removePrefix("Also removes ")
-        ?.trim()
-    val replacedName = equipped?.let { ItemDisplayResolver.displayName(it) }
-        ?: ItemDisplayResolver.displayName(0, offer.currentItemName)
-    val oldStats = equipped?.stats ?: CharacterStats()
-    val rawStatDeltas = computeRawStatDeltaLines(oldStats, base.stats, item.slot)
     val eval = com.example.domain.GearUpgradeBrowser.evaluateOffer(
         offer = offer,
         scorer = scorer,
         equipped = equipped,
         currentHit = currentHit,
-        candidateStatsOverride = base.stats
+        candidateStatsOverride = base.stats,
+        equippedBySlot = equippedBySlot
     )
+    val notes = (offer.longevityLabel
+        .lineSequence()
+        .map { it.trim() }
+        .filter { it.isNotBlank() }
+        .toList() + listOfNotNull(weaponSpeedNote)).distinct()
+    val removedOffhand = eval.removedOffhandName
+        ?: notes
+            .firstOrNull { it.startsWith("Also removes ", ignoreCase = true) }
+            ?.removePrefix("Also removes ")
+            ?.trim()
+    val replacedName = equipped?.let { ItemDisplayResolver.displayName(it) }
+        ?: ItemDisplayResolver.displayName(0, offer.currentItemName)
+    val oldStats = eval.combinedReplacedStats ?: (equipped?.stats ?: CharacterStats())
+    val rawStatDeltas = computeRawStatDeltaLines(oldStats, base.stats, item.slot)
     val liveExplanation = eval.liveExplanation
     val resolvedDelta = eval.deltaPoints
     val resolvedEquippedScore = eval.equippedScore

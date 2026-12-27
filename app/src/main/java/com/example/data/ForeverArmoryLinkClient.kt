@@ -791,7 +791,13 @@ class ForeverArmoryLinkClient(
             var heal = 0.0
             var mp5 = 0.0
             val armor = itemObj.optJSONObject("armor")?.optDouble("value", 0.0) ?: 0.0
-            val weaponDps = itemObj.optJSONObject("weapon")?.optJSONObject("dps")?.optDouble("value", 0.0) ?: 0.0
+            val weaponObj = itemObj.optJSONObject("weapon")
+            val weaponDps = weaponObj?.optJSONObject("dps")?.optDouble("value", 0.0) ?: 0.0
+            val rawWeaponSpeed = weaponObj?.optJSONObject("attack_speed")?.optDouble("value", Double.NaN)
+                ?.takeIf { !it.isNaN() }
+                ?: weaponObj?.optJSONObject("speed")?.optDouble("value", Double.NaN)
+                    ?.takeIf { !it.isNaN() }
+            val weaponSpeedSec = rawWeaponSpeed?.takeIf { it > 0.0 && it <= 10.0 }
 
             val statsArr = itemObj.optJSONArray("stats")
             if (statsArr != null) {
@@ -834,6 +840,7 @@ class ForeverArmoryLinkClient(
                     armor = armor,
                     weaponDps = weaponDps
                 ),
+                weaponSpeedSec = weaponSpeedSec,
                 iconName = iconName
             )
         }

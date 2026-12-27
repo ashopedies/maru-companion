@@ -1924,7 +1924,13 @@ internal fun encodeEquippedSlotItemJson(item: EquippedSlotItem): JSONObject = JS
         .put("mp5", item.stats.mp5)
         .put("armor", item.stats.armor)
         .put("weaponDps", item.stats.weaponDps)
+        .put("defense", item.stats.defense)
+        .put("dodgePct", item.stats.dodgePct)
+        .put("parryPct", item.stats.parryPct)
+        .put("blockPct", item.stats.blockPct)
+        .put("blockValue", item.stats.blockValue)
     )
+    .put("weaponSpeedSec", item.weaponSpeedSec?.takeIf { it > 0.0 } ?: JSONObject.NULL)
 
 internal fun decodeEquippedSlotItemJson(obj: JSONObject): EquippedSlotItem {
     val s = obj.optJSONObject("stats")
@@ -1942,7 +1948,12 @@ internal fun decodeEquippedSlotItemJson(obj: JSONObject): EquippedSlotItem {
         hastePct = s.optDouble("hastePct", 0.0),
         mp5 = s.optDouble("mp5", 0.0),
         armor = s.optDouble("armor", 0.0),
-        weaponDps = s.optDouble("weaponDps", 0.0)
+        weaponDps = s.optDouble("weaponDps", 0.0),
+        defense = s.optDouble("defense", 0.0),
+        dodgePct = s.optDouble("dodgePct", 0.0),
+        parryPct = s.optDouble("parryPct", 0.0),
+        blockPct = s.optDouble("blockPct", 0.0),
+        blockValue = s.optDouble("blockValue", 0.0)
     )
     return EquippedSlotItem(
         slot = GearSlot.fromRaw(obj.optString("slot")),
@@ -1951,7 +1962,12 @@ internal fun decodeEquippedSlotItemJson(obj: JSONObject): EquippedSlotItem {
         itemLevel = obj.optInt("itemLevel", 0),
         rarity = ItemRarity.fromRaw(obj.optString("rarity")),
         enchantName = if (obj.isNull("enchantName")) null else obj.optString("enchantName").takeIf { it.isNotBlank() },
-        stats = stats
+        stats = stats,
+        weaponSpeedSec = if (!obj.has("weaponSpeedSec") || obj.isNull("weaponSpeedSec")) {
+            null
+        } else {
+            obj.optDouble("weaponSpeedSec", 0.0).takeIf { !it.isNaN() && it > 0.0 }
+        }
     )
 }
 

@@ -448,7 +448,9 @@ data class StatCapStatus(
     val isUnderCap: Boolean,
     val isOverCap: Boolean,
     val isRawNumber: Boolean = false,
-    val showInCollapsed: Boolean = true
+    val showInCollapsed: Boolean = true,
+    val isUnavailable: Boolean = false,
+    val sourceLabel: String? = null
 )
 
 data class StatWeightEntry(
