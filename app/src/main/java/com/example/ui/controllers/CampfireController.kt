@@ -18,6 +18,7 @@ import com.example.data.HearthKeepsakeEvalContext
 import com.example.data.JournalatorMilestoneScope
 import com.example.data.MarketFetchBundle
 import com.example.data.MaruGreetingTrigger
+import com.example.data.MaruPresentationRecord
 import com.example.data.MaruRepository
 import com.example.data.PersonalLocalState
 import com.example.data.PersonalStore
@@ -107,7 +108,10 @@ internal class CampfireController(
                 )
             }
         }
-        if (shouldPersist) {
+        if (!shouldPersist) return
+        if (pin.presentation != null) {
+            personalStore.recordMaruPresentation(pin.presentation)
+        } else {
             personalStore.recordMaruGreeting(
                 lineId = pin.selection.lineId,
                 ideaGroup = pin.selection.ideaGroup,
@@ -117,6 +121,23 @@ internal class CampfireController(
                     pin.selection.trigger == MaruGreetingTrigger.QUIET_MEMORY
             )
         }
+    }
+
+    fun recordMaruPresentation(shown: MaruPresentationRecord) {
+        personalStore.recordMaruPresentation(shown)
+    }
+
+    /** Called when the app comes back. A new visit starts with a clean page; the same visit keeps its line. */
+    fun resumeMaruVisit(nowMs: Long = clockMillis()) {
+        val before = personalStore.state.value.maruGreetingHistory.visit?.startedAtEpochMs
+        personalStore.resumeMaruVisit(nowMs)
+        if (personalStore.state.value.maruGreetingHistory.visit?.startedAtEpochMs != before) {
+            campfireGreetingSessionFlow.value = CampfireGreetingSessionState()
+        }
+    }
+
+    fun pauseMaruVisit(nowMs: Long = clockMillis()) {
+        personalStore.pauseMaruVisit(nowMs)
     }
 
     fun acknowledgeHearthArrival(arrivalKey: String) {

@@ -178,6 +178,11 @@ class MaruViewModel(
     private val firestoreError = MutableStateFlow<String?>(null)
     private val settingsSheetOpenFlow = MutableStateFlow(false)
     private val previousAppOpenEpochMs: Long? = personalStore.state.value.lastAppOpenEpochMs
+
+    init {
+        // Before any state is built, so the first frame already knows whether this is a new visit.
+        personalStore.resumeMaruVisit(clockMillis())
+    }
     private var lastAutoFetchedPool: Triple<WowRegion, WowRuleset, WowFaction>? = null
     internal var personalDomainEvalCount: Int = 0
         private set
@@ -1233,6 +1238,13 @@ class MaruViewModel(
 
     fun recordMaruGreetingVisible(pin: CampfirePinnedGreeting, epochMs: Long = clockMillis()) =
         campfireController.recordMaruGreetingVisible(pin, epochMs)
+
+    fun recordMaruPresentation(shown: com.example.data.MaruPresentationRecord) =
+        campfireController.recordMaruPresentation(shown)
+
+    fun resumeMaruVisit() = campfireController.resumeMaruVisit()
+
+    fun pauseMaruVisit() = campfireController.pauseMaruVisit()
 
     fun acknowledgeHearthArrival(arrivalKey: String) =
         campfireController.acknowledgeHearthArrival(arrivalKey)

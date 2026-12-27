@@ -329,6 +329,12 @@ interface PersonalStore {
         epochMs: Long,
         countsTowardAmbientSilence: Boolean = true
     ) {}
+    /** Continues Maru's current visit, or begins a new one after a real absence. */
+    fun resumeMaruVisit(nowMs: Long) {}
+    /** Marks the end of the time spent here, so the next absence is measured from now. */
+    fun pauseMaruVisit(nowMs: Long) {}
+    /** Remembers a line Maru has actually shown. Acknowledging goes through [acknowledgeHearthArrival]. */
+    fun recordMaruPresentation(shown: MaruPresentationRecord) {}
     fun mergeTransferPersonalState(
         incoming: PersonalLocalState,
         presence: TransferPersonalPresence = TransferPersonalPresence(),
@@ -770,8 +776,23 @@ class InMemoryPersonalStore(
     override fun acknowledgeHearthArrival(arrivalKey: String) {
         if (arrivalKey.isBlank() || arrivalKey in _state.value.acknowledgedArrivalKeys) return
         _state.update { cur -> cur.copy(
-            acknowledgedArrivalKeys = mergeAcknowledgedArrivalKeys(cur.acknowledgedArrivalKeys, listOf(arrivalKey))
+            acknowledgedArrivalKeys = mergeAcknowledgedArrivalKeys(cur.acknowledgedArrivalKeys, listOf(arrivalKey)),
+            maruGreetingHistory = cur.maruGreetingHistory.acknowledgePresentation(arrivalKey, System.currentTimeMillis())
         ) }
+    }
+
+    override fun resumeMaruVisit(nowMs: Long) {
+        _state.update { cur -> cur.copy(maruGreetingHistory = cur.resumedMaruHistory(nowMs)) }
+    }
+
+    override fun pauseMaruVisit(nowMs: Long) {
+        _state.update { cur ->
+            cur.copy(maruGreetingHistory = cur.maruGreetingHistory.let { it.copy(visit = it.visit?.paused(nowMs)) })
+        }
+    }
+
+    override fun recordMaruPresentation(shown: MaruPresentationRecord) {
+        _state.update { cur -> cur.copy(maruGreetingHistory = cur.maruGreetingHistory.recordPresentation(shown)) }
     }
 
     override fun markGuildEventSeen(eventKey: String) {
@@ -1399,7 +1420,26 @@ class SharedPreferencesPersonalStore(
         if (arrivalKey.isBlank() || arrivalKey in _state.value.acknowledgedArrivalKeys) return
         val next = mergeAcknowledgedArrivalKeys(_state.value.acknowledgedArrivalKeys, listOf(arrivalKey))
         _state.update { cur -> cur.copy(acknowledgedArrivalKeys = next) }
-        prefs.edit().putString(KEY_ACK_ARRIVALS, JSONArray(next.sorted()).toString()).apply()
+        // Kept in the order they were acknowledged, because the oldest are the ones dropped later.
+        prefs.edit().putString(KEY_ACK_ARRIVALS, JSONArray(next.toList()).toString()).apply()
+        updateMaruHistory { it.maruGreetingHistory.acknowledgePresentation(arrivalKey, System.currentTimeMillis()) }
+    }
+
+    override fun resumeMaruVisit(nowMs: Long) = updateMaruHistory { it.resumedMaruHistory(nowMs) }
+
+    override fun pauseMaruVisit(nowMs: Long) =
+        updateMaruHistory { state -> state.maruGreetingHistory.let { it.copy(visit = it.visit?.paused(nowMs)) } }
+
+    override fun recordMaruPresentation(shown: MaruPresentationRecord) =
+        updateMaruHistory { it.maruGreetingHistory.recordPresentation(shown) }
+
+    private fun updateMaruHistory(change: (PersonalLocalState) -> MaruGreetingMemory) {
+        val before = _state.value.maruGreetingHistory
+        _state.update { cur -> cur.copy(maruGreetingHistory = change(cur)) }
+        val after = _state.value.maruGreetingHistory
+        if (after != before) {
+            prefs.edit().putString(KEY_MARU_GREETING_HISTORY, encodeMaruGreetingMemoryJson(after).toString()).apply()
+        }
     }
 
     override fun markGuildEventSeen(eventKey: String) {
@@ -1536,7 +1576,7 @@ class SharedPreferencesPersonalStore(
         if (state.equipmentTenure.isNotEmpty()) {
             editor.putString(KEY_EQUIPMENT_TENURE, encodeEquipmentTenureMapJson(state.equipmentTenure))
         }
-        editor.putString(KEY_ACK_ARRIVALS, JSONArray(state.acknowledgedArrivalKeys.sorted()).toString())
+        editor.putString(KEY_ACK_ARRIVALS, JSONArray(state.acknowledgedArrivalKeys.toList()).toString())
         if (state.lastSeenGuildEventKey.isNullOrBlank()) editor.remove(KEY_LAST_SEEN_GUILD_EVENT_KEY)
         else editor.putString(KEY_LAST_SEEN_GUILD_EVENT_KEY, state.lastSeenGuildEventKey)
         state.lastAppOpenEpochMs?.let { editor.putLong(KEY_LAST_APP_OPEN_MS, it) }
@@ -3812,6 +3852,9 @@ internal fun remapPersonalStateCharacterIds(
         hearthKeepsakes = remappedKeepsakes,
         equipmentTenure = remappedEquipmentTenure,
         acknowledgedArrivalKeys = state.acknowledgedArrivalKeys.mapTo(linkedSetOf(), ::remapPipeKey),
+        maruGreetingHistory = state.maruGreetingHistory.let { history ->
+            history.copy(presentations = MaruPresentations.remap(history.presentations, ::remapPipeKey))
+        },
         syndicatorSnapshots = remappedSyndicator,
         poiseSelectionsByCharId = state.poiseSelectionsByCharId.mapKeys { (id, _) -> remapId(id) }
     )
@@ -4285,6 +4328,11 @@ private fun guildChronicleArchiveFileFor(context: Context, prefsName: String): F
     val safeToken = prefsName.replace(Regex("[^A-Za-z0-9._-]"), "_")
         .ifBlank { SharedPreferencesPersonalStore.DEFAULT_PREFS_NAME }
     return File(context.applicationContext.filesDir, "maru_guild_chronicle_$safeToken.json")
+}
+
+internal fun PersonalLocalState.resumedMaruHistory(nowMs: Long): MaruGreetingMemory {
+    val visit = MaruVisitState.resume(maruGreetingHistory.visit, nowMs, fallbackPreviousMs = lastAppOpenEpochMs)
+    return if (visit == maruGreetingHistory.visit) maruGreetingHistory else maruGreetingHistory.copy(visit = visit)
 }
 
 /**

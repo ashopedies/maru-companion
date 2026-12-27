@@ -40,6 +40,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.example.data.MaruTapReaction
 import com.example.R
 import com.example.data.CampfireMemory
 import com.example.data.HearthKeepsakeKind
@@ -424,6 +425,7 @@ class HearthHeroReactionState(
     var showQuietTapSleepyZs by mutableStateOf(initialQuietPeek)
     var quietPeekNonce by mutableIntStateOf(0)
     var quietPeekProgress by mutableFloatStateOf(initialQuietPeekProgress)
+    internal var quietPeekDurationMs = LOOK_UP_MS
     var isBlinking by mutableStateOf(initialBlinking)
     var reducedMotionPoseActive by mutableStateOf(initialReducedMotionPoseActive)
     var fallbackAckActive by mutableStateOf(false)
@@ -451,6 +453,7 @@ class HearthHeroReactionState(
         if (isQuietSleepMode) {
             showQuietTapSleepyZs = false
             isQuietPeeking = true
+            quietPeekDurationMs = LOOK_UP_MS
             quietPeekProgress = 0f
             quietPeekNonce += 1
         } else {
@@ -559,12 +562,40 @@ class HearthHeroReactionState(
         }
     }
 
-    fun triggerCompanionAttentive(reducedMotion: Boolean) {
-        if (reducedMotion) return
-        hearthFlareNonce += 1
+    /** False while he is still busy with the last tap. */
+    fun canAnswerTap(isQuietSleepMode: Boolean, reducedMotion: Boolean): Boolean = when {
+        reducedMotion -> true
+        isQuietSleepMode -> !isQuietPeeking || !showQuietTapSleepyZs
+        else -> !isBlinking && !fallbackAckActive
     }
 
-    fun triggerMilestoneWarmth(reducedMotion: Boolean) {
+    /**
+     * Plays Maru's answer to a tap with the poses he already has. With reduced motion every answer is the
+     * same still change of pose, and the words carry the difference.
+     */
+    fun answerTap(
+        reaction: MaruTapReaction,
+        isQuietSleepMode: Boolean,
+        reducedMotion: Boolean,
+        hasBlinkDrawable: Boolean
+    ) {
+        if (reaction == MaruTapReaction.IGNORE && !reducedMotion) return
+        quietPeekDurationMs = when (reaction) {
+            MaruTapReaction.SIDE_EYE -> SIDE_EYE_MS
+            MaruTapReaction.SLEEPY, MaruTapReaction.SETTLE -> SLEEPY_MS
+            else -> LOOK_UP_MS
+        }
+        onTapMaru(isQuietSleepMode, reducedMotion, hasBlinkDrawable)
+        if (reducedMotion) return
+        if (reaction != MaruTapReaction.SIDE_EYE) hearthFlareNonce += 1
+        if (reaction == MaruTapReaction.GLAD) {
+            isLongPressPetting = true
+            petEffectProgress = 0f
+            petNonce += 1
+        }
+    }
+
+    fun triggerCompanionAttentive(reducedMotion: Boolean) {
         if (reducedMotion) return
         hearthFlareNonce += 1
     }
@@ -580,6 +611,13 @@ class HearthHeroReactionState(
         propReactionProgress = 0f
         propReactionNonce += 1
         selectedPropMemoryNote = if (selectedPropMemoryNote?.prop == prop) null else resolvedNote
+    }
+
+    private companion object {
+        const val LOOK_UP_MS = 900L
+        /** Just long enough to be sure he saw. */
+        const val SIDE_EYE_MS = 450L
+        const val SLEEPY_MS = 1_500L
     }
 }
 
@@ -635,7 +673,7 @@ fun rememberHearthHeroReactionState(
     }
     LaunchedEffect(state.quietPeekNonce, reducedMotion) {
         if (reducedMotion || !state.isQuietPeeking || state.quietPeekNonce <= 0) return@LaunchedEffect
-        val durationNs = 900_000_000L
+        val durationNs = state.quietPeekDurationMs * 1_000_000L
         val startNs = withFrameNanos { it }
         while (true) {
             val nowNs = withFrameNanos { it }

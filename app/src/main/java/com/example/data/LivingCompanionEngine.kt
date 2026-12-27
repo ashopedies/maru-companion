@@ -79,7 +79,12 @@ data class LivingCompanionObservation(
     val linkedKeepsakeId: String? = null,
     val linkedItemId: Int? = null,
     val linkedTenureKey: String? = null,
-    val reflectionTopic: CompanionReflectionTopic = CompanionReflectionTopic.JOURNEY
+    val reflectionTopic: CompanionReflectionTopic = CompanionReflectionTopic.JOURNEY,
+    /** The event this is about, shared with every other way Maru could bring it up. See [MaruEventKeys]. */
+    val eventKey: String = observationKey,
+    val presentationKind: MaruPresentationKind = MaruPresentationKind.CALLBACK,
+    /** When the event was noted, or 0 for a standing fact. */
+    val observedAtEpochMs: Long = 0L
 )
 
 @Immutable
@@ -124,7 +129,10 @@ data class CompanionSnapshot(
     val ambientMood: CompanionAmbientMood,
     val defaultChoices: List<CompanionInteractionChoice>,
     val todaySuggestions: List<CompanionTodaySuggestion>,
-    val todayIntroLine: String
+    val todayIntroLine: String,
+    /** What "What have you noticed?" opens first: something he has not mentioned yet, if there is anything. */
+    val nextToNotice: LivingCompanionObservation? = null,
+    val isCelebration: Boolean = false
 )
 
 data class LivingCompanionInput(
@@ -167,11 +175,11 @@ data class LivingCompanionInput(
  * Deterministic, offline-first Living Companion engine for Maru at the Campfire.
  *
  * Principles:
- * - Maru is male (he/him), warm, observant, dry, and occasionally gently humorous.
+ * - Maru is male (he/him), observant, dry and particular, and fond of the player without announcing it.
  * - Strictly grounded in verified local snapshots, baselines, memories, keepsakes,
  *   equipment tenure, guild roster/chronicle, and existing gear/gold/attune evaluations.
  * - Preserves BASELINE_OBSERVED vs CONFIRMED_PROGRESSION vs DISCOVERED_LATER honesty.
- * - Presents at most one unsolicited observation at a time and allows genuinely quiet visits.
+ * - Supplies observations; [MaruVisitDirector] decides whether any of them is said without being asked.
  * - Never makes network requests, never invents stats/prices/drop rates/playtime/history.
  */
 object LivingCompanionEngine {
@@ -181,24 +189,9 @@ object LivingCompanionEngine {
     private const val RECENT_OBSERVATION_WINDOW_MS: Long = 10L * ONE_DAY_MS
     private const val LONG_SERVING_RETIRE_WINDOW_MS: Long = 14L * ONE_DAY_MS
 
-    private val QUIET_SLEEP_LINES = listOf(
-        "I was just resting my eyes.",
-        "There's room by the fire.",
-        "Kettle's still warm. No rush.",
-        "Quiet hearth today. That's not a bad thing.",
-        "Still here. Just keeping the embers steady."
-    )
-
-    private val QUIET_AWAKE_LINES = listOf(
-        "There's room by the fire.",
-        "Ledger's open if you want a look, or we can just sit a minute.",
-        "Quiet road since my last notes. Good time to catch your breath.",
-        "Embers are steady. Take your time."
-    )
-
     private val NO_HERO_LINES = listOf(
-        "There's room by the fire whenever you want to add a character.",
-        "Kettle's on. Add a character in Armory when you'd like me to start keeping notes."
+        "Add a character in Armory and I'll start a page. Until then, I'm napping.",
+        "Nobody in the book yet. Add a character in Armory whenever you like."
     )
 
     fun evaluate(input: LivingCompanionInput): CompanionSnapshot {
@@ -261,30 +254,17 @@ object LivingCompanionEngine {
             seed = seed
         )
 
-        // Pick at most ONE unacknowledged, non-repeated unsolicited observation.
-        // If Campfire already has a pending arrival celebration, do not pile a second unsolicited line on top.
-        val recentLineIds = input.greetingHistory.recentLineIds.toSet()
-        val recentEventKeys = input.greetingHistory.recentEventKeys.toSet()
+        // The strongest thing he has not told yet. At the Campfire, [CompanionSnapshot.forMoment] replaces
+        // this with whatever [MaruVisitDirector] chose for the visit.
         val shouldAllowQuietVisit = input.greetingHistory.quietVisitsSinceSilence >=
             MaruGreetingMemory.AMBIENT_VISITS_BEFORE_SILENCE
-
+        val untold = MaruVisitDirector.untold(
+            observations, charKey, input.acknowledgedArrivalKeys, input.greetingHistory, input.nowMs
+        )
         val unsolicited = if (input.hasActiveArrivalCelebration) {
             null
         } else {
-            observations
-                .filter { obs ->
-                    obs.observationKey !in input.acknowledgedArrivalKeys &&
-                        obs.id !in recentLineIds &&
-                        obs.observationKey !in recentEventKeys
-                }
-                .firstOrNull { obs ->
-                    // High-priority progression observations break quiet cadence; softer ambient ones allow quiet visits.
-                    if (shouldAllowQuietVisit) {
-                        obs.priority >= 80
-                    } else {
-                        true
-                    }
-                }
+            untold.firstOrNull { !shouldAllowQuietVisit || it.presentationKind.rank <= MaruPresentationKind.NOTICE.rank }
         }
 
         val rankedSuggestions = CompanionTodayRanker.rank(input = input, hero = hero)
@@ -296,7 +276,7 @@ object LivingCompanionEngine {
             isOffline = input.isOffline
         )
 
-        val quietPool = if (input.isQuietSleepMode) QUIET_SLEEP_LINES else QUIET_AWAKE_LINES
+        val quietPool = if (input.isQuietSleepMode) MaruDialogue.restingTray else MaruDialogue.awakeTray
         val quietLine = pickVariant(quietPool, seed)
         val isQuietVisit = unsolicited == null && !input.hasActiveArrivalCelebration
 
@@ -327,7 +307,45 @@ object LivingCompanionEngine {
             ambientMood = ambientMood,
             defaultChoices = defaultChoices,
             todaySuggestions = todaySuggestions,
-            todayIntroLine = todayIntro
+            todayIntroLine = todayIntro,
+            nextToNotice = untold.firstOrNull() ?: observations.firstOrNull()
+        )
+    }
+
+    /**
+     * The same snapshot, with [moment] as the only thing Maru has said unprompted.
+     * While a celebration is open there is no routine advice next to it; it returns once he is answered.
+     */
+    fun forMoment(snapshot: CompanionSnapshot, moment: MaruMoment, isAiEnhancedReady: Boolean): CompanionSnapshot {
+        if (snapshot.characterKey == null) return snapshot
+        // A celebration on the arrival card is also in his notes; use the same words for it there.
+        val said = moment.observation ?: moment.arrival?.takeIf { moment.isCelebration }?.let { arrival ->
+            snapshot.allObservations.firstOrNull { it.eventKey == moment.record?.eventKey }
+                ?.let { it.copy(headline = arrival.headline ?: it.headline) }
+        }
+        val choices = buildContextualChoices(
+            unsolicited = said,
+            hasAnyObservations = snapshot.allObservations.isNotEmpty(),
+            hasRecallableMemories = snapshot.recallableMemories.isNotEmpty(),
+            hasActiveHero = true,
+            isAiEnhancedReady = isAiEnhancedReady
+        )
+        return snapshot.copy(
+            unsolicitedObservation = said,
+            allObservations = if (said == null) snapshot.allObservations else {
+                snapshot.allObservations.map { if (it.observationKey == said.observationKey) said else it }
+            },
+            isCelebration = moment.hasTheFloor,
+            isQuietVisit = moment.isSilent,
+            ambientMood = when {
+                moment.isCelebration || moment.kind == MaruPresentationKind.FAREWELL -> CompanionAmbientMood.WARM_MILESTONE
+                said != null || moment.arrival != null -> CompanionAmbientMood.ATTENTIVE
+                else -> snapshot.ambientMood
+            },
+            defaultChoices = if (!moment.hasTheFloor) choices else {
+                choices.filterNot { it.id == CompanionChoiceId.WHAT_TODAY || it.id == CompanionChoiceId.WHAT_NOTICED }
+                    .map { if (it.usesGemini) it.copy(reflectionTopic = CompanionReflectionTopic.MILESTONE) else it }
+            }
         )
     }
 
@@ -415,21 +433,21 @@ object LivingCompanionEngine {
         val heroName = hero?.name?.takeIf { it.isNotBlank() } ?: "my character"
         val instructions = when (topic) {
             CompanionReflectionTopic.MILESTONE ->
-                "Give a brief, warm campfire reflection as Maru on $heroName's verified progression milestone. " +
+                "As Maru, give a short personal reflection on $heroName's verified progression milestone. The snark can wait for this one. " +
                     "Keep it concise, honest about what was witnessed vs baseline, and never invent unverified events."
             CompanionReflectionTopic.EQUIPMENT_FAREWELL ->
-                "Give a brief, warm, dryly affectionate farewell as Maru for the replaced equipment noted for $heroName. " +
+                "As Maru, give a short, dry farewell to the replaced equipment noted for $heroName, from a dog who had just got used to it. " +
                     "Do not invent drop sources, boss kills, or claim uninterrupted use beyond what is recorded. " +
                     "If the notes only show it replaced once, treat that as possibly temporary."
             CompanionReflectionTopic.MEMORY_RECALL ->
-                "Share a brief fireside reflection as Maru connecting $heroName's verified recorded memories to where they stand now. " +
+                "As Maru, share a short personal remark connecting $heroName's verified recorded memories to where they stand now. " +
                     "Respect BASELINE_OBSERVED vs CONFIRMED_PROGRESSION strictly."
             CompanionReflectionTopic.WHAT_TODAY ->
-                "Offer a short, practical campfire reflection as Maru on what $heroName might enjoy focusing on today based strictly on the provided local snapshot. " +
+                "As Maru, say briefly and practically what $heroName might enjoy focusing on today, based strictly on the provided local snapshot. " +
                     "Do not invent prices, gold per hour, drop rates, or completion times."
             CompanionReflectionTopic.JOURNEY ->
-                "Give a brief, grounded fireside reflection as Maru on $heroName's verified journey so far. " +
-                    "Stay warm, observant, and concise; never invent events outside the provided data."
+                "As Maru, give a short personal reflection on $heroName's verified journey so far, not a summary of it. " +
+                    "Stay dry, observant and quietly fond; never invent events outside the provided data."
         }
         val notes = if (topic == CompanionReflectionTopic.WHAT_TODAY) {
             todaySuggestions.map { suggestion ->
@@ -496,26 +514,16 @@ object LivingCompanionEngine {
         val levelNew = activeLevelGain?.second ?: recentLevelMem?.newLevel
         if (levelOld != null && levelNew != null && levelNew > levelOld) {
             val delta = levelNew - levelOld
-            val headline = when {
-                levelOld < 60 && levelNew >= 60 -> pickVariant(
-                    listOf(
-                        "Level sixty at last. Pull up a stool—I'll put the kettle on.",
-                        "Sixty. Quite a road since I first opened this ledger for $shortName."
-                    ),
-                    "$seed|lv60"
-                )
-                delta >= 3 -> "$delta levels since my last notes. You've been busy."
-                levelOld < 40 && levelNew >= 40 -> "Level forty. Lighter on your feet now, I hope."
-                levelOld < 20 && levelNew >= 20 -> "Level twenty already. Starting to look seasoned."
-                delta == 2 -> "Two levels since I last checked the ledger. Good pace."
-                else -> pickVariant(
-                    listOf(
-                        "Level $levelNew is on the page now. Steady going.",
-                        "Another notch in the ledger—level $levelNew."
-                    ),
-                    "$seed|lv|$levelNew"
-                )
-            }
+            val milestone = crossedMilestone(levelOld, levelNew)
+            val headline = MaruDialogue.pick(
+                when (milestone) {
+                    60 -> MaruDialogue.levelSixty()
+                    null -> MaruDialogue.level(levelOld, levelNew)
+                    else -> MaruDialogue.levelMilestone(milestone)
+                },
+                input.greetingHistory,
+                seed
+            ).text
             val baselineStart = input.baseline?.firstSeenLevel
             val detail = buildString {
                 append("Confirmed climb from level $levelOld to $levelNew.")
@@ -531,8 +539,41 @@ object LivingCompanionEngine {
                 headline = headline,
                 followUpDetail = detail,
                 priority = if (levelNew == 60 || delta >= 3 || levelNew == 40) 96 else 82,
-                linkedMemoryId = recentLevelMem?.id,
-                reflectionTopic = CompanionReflectionTopic.MILESTONE
+                linkedMemoryId = recentLevelMem?.takeIf { it.newLevel == levelNew }?.id,
+                reflectionTopic = CompanionReflectionTopic.MILESTONE,
+                eventKey = MaruEventKeys.level(charKey, levelNew),
+                presentationKind = if (milestone != null) MaruPresentationKind.MAJOR_MILESTONE else MaruPresentationKind.PROGRESS,
+                observedAtEpochMs = recentLevelMem?.takeIf { it.newLevel == levelNew }?.observedAtEpochMs
+                    ?: input.gearMemory?.observed ?: 0L
+            )
+        }
+
+        // 1b. A milestone that a later level-up has already moved past, but that he may not have got to mention.
+        heroMemories.firstOrNull { mem ->
+            mem.kind == SketchbookMemoryKind.LEVEL_UP &&
+                mem.evidenceKind == GuildChronicleEvidenceKind.CONFIRMED_PROGRESSION &&
+                mem.newLevel != levelNew &&
+                crossedMilestone(mem.oldLevel ?: 0, mem.newLevel ?: 0) != null && mem.oldLevel != null &&
+                isWithinWindow(mem.observedAtEpochMs, nowMs, RECENT_OBSERVATION_WINDOW_MS)
+        }?.let { page ->
+            val milestone = crossedMilestone(page.oldLevel!!, page.newLevel!!)!!
+            list += LivingCompanionObservation(
+                id = "comp.level.$charKey.${page.oldLevel}.${page.newLevel}",
+                observationKey = "companion|level|$charKey|${page.oldLevel}->${page.newLevel}",
+                kind = CompanionObservationKind.LEVEL_MILESTONE,
+                evidenceKind = CompanionEvidenceKind.CONFIRMED_PROGRESSION,
+                headline = MaruDialogue.pick(
+                    if (milestone == 60) MaruDialogue.levelSixty() else MaruDialogue.levelMilestone(milestone),
+                    input.greetingHistory,
+                    seed
+                ).text,
+                followUpDetail = "Confirmed climb from level ${page.oldLevel} to ${page.newLevel}.",
+                priority = 95,
+                linkedMemoryId = page.id,
+                reflectionTopic = CompanionReflectionTopic.MILESTONE,
+                eventKey = MaruEventKeys.level(charKey, page.newLevel),
+                presentationKind = MaruPresentationKind.MAJOR_MILESTONE,
+                observedAtEpochMs = page.observedAtEpochMs
             )
         }
 
@@ -552,12 +593,12 @@ object LivingCompanionEngine {
             val isConfirmed = recentlyRetired.isRetirementConfirmed
             val headline = when {
                 recentlyRetired.lastSlot == GearSlot.FEET && !isConfirmed ->
-                    "New boots? I was getting rather fond of $oldName."
+                    "What was wrong with $oldName? I'd just got used to them."
                 isConfirmed ->
                     pickVariant(
                         listOf(
-                            "I think that's $oldName retired. I'll give it a proper page.",
-                            "$oldName is still off. Looks like it's earned its rest."
+                            "I think that's $oldName retired. I'm keeping its page. You weren't using it.",
+                            "$oldName is still off. I've stopped waiting for it. Mostly."
                         ),
                         "$seed|retire|${recentlyRetired.itemId}"
                     )
@@ -578,7 +619,12 @@ object LivingCompanionEngine {
                 linkedMemoryId = linkedMem?.id,
                 linkedItemId = recentlyRetired.replacedByItemId,
                 linkedTenureKey = recentlyRetired.key,
-                reflectionTopic = CompanionReflectionTopic.EQUIPMENT_FAREWELL
+                reflectionTopic = CompanionReflectionTopic.EQUIPMENT_FAREWELL,
+                eventKey = MaruEventKeys.retirement(
+                    charKey, recentlyRetired.itemId, recentlyRetired.confirmedReplacedAtEpochMs ?: 0L
+                ),
+                presentationKind = MaruPresentationKind.FAREWELL,
+                observedAtEpochMs = recentlyRetired.confirmedReplacedAtEpochMs ?: 0L
             )
         }
 
@@ -618,22 +664,22 @@ object LivingCompanionEngine {
             val cameBack = (tenureOf(swapIncoming)?.returnCount ?: 0) > 0
             val headline = if (cameBack) "Back to $inName, then. I never closed its page." else when (swapIncoming.slot) {
                 GearSlot.FEET -> if (tenureOf(swapOutgoing)?.hasMeaningfulTenure == true) {
-                    "New boots? I was getting rather fond of the old ones."
+                    "New boots. What was wrong with the old ones?"
                 } else {
                     "New boots, I see. $inName."
                 }
                 GearSlot.MAIN_HAND, GearSlot.OFF_HAND -> pickVariant(
                     listOf(
-                        "New steel in hand—$inName looks right at home.",
-                        "Swapped in $inName, I see. Let me update the page."
+                        "$inName, is it. Point it away from the rug.",
+                        "$inName now. I'll have to draw it. Hold still."
                     ),
                     "$seed|swap|${swapIncoming.itemId}"
                 )
-                GearSlot.RANGED -> "A fresh ranged piece in $inName. Tidy swap."
+                GearSlot.RANGED -> "$inName. Not near the fire, please."
                 else -> if (outName != null) {
-                    "Spotted $inName taking over from $outName. Clean change."
+                    "$inName instead of $outName. I noticed."
                 } else {
-                    "Spotted $inName equipped on $shortName. Noted it down."
+                    "$inName. That wasn't there before."
                 }
             }
             val detail = buildString {
@@ -660,7 +706,10 @@ object LivingCompanionEngine {
                 priority = 84,
                 linkedMemoryId = recentGearMem?.id,
                 linkedItemId = swapIncoming.itemId,
-                reflectionTopic = CompanionReflectionTopic.JOURNEY
+                reflectionTopic = CompanionReflectionTopic.JOURNEY,
+                eventKey = MaruEventKeys.gear(charKey, recentGearMem?.observedAtEpochMs ?: input.gearMemory?.observed ?: 0L),
+                presentationKind = MaruPresentationKind.PROGRESS,
+                observedAtEpochMs = recentGearMem?.observedAtEpochMs ?: input.gearMemory?.observed ?: 0L
             )
         }
 
@@ -680,9 +729,9 @@ object LivingCompanionEngine {
                 val mateName = firstWordName(recentConfirmedGuildEvent.characterName.orEmpty().ifBlank { "A guildmate" })
                 val toLv = recentConfirmedGuildEvent.toLevel
                 val headline = when {
-                    toLv != null && toLv >= 60 -> "$mateName hit sixty. Worth a nod next time you cross paths."
+                    toLv != null && toLv >= 60 -> "$mateName hit sixty. You could say something nice. I won't."
                     toLv != null && toLv in 56..59 -> "$mateName's getting rather close to sixty."
-                    toLv != null -> "$mateName's up to level $toLv in ${resolvedGuild.name}. Good to see movement in the hall."
+                    toLv != null -> "$mateName's level $toLv now. Somebody in ${resolvedGuild.name} is awake."
                     else -> "${recentConfirmedGuildEvent.headline} in ${resolvedGuild.name}."
                 }
                 list += LivingCompanionObservation(
@@ -695,7 +744,14 @@ object LivingCompanionEngine {
                         "Observed in ${resolvedGuild.name}'s guild ledger."
                     },
                     priority = if (toLv != null && toLv >= 56) 80 else 72,
-                    reflectionTopic = CompanionReflectionTopic.JOURNEY
+                    reflectionTopic = CompanionReflectionTopic.JOURNEY,
+                    eventKey = if (toLv != null && !recentConfirmedGuildEvent.characterSlug.isNullOrBlank()) {
+                        MaruEventKeys.guildLevel(resolvedGuild.guildKey, recentConfirmedGuildEvent.characterSlug, toLv)
+                    } else {
+                        "${MaruEventKeys.GUILD_PREFIX}${resolvedGuild.guildKey}|${recentConfirmedGuildEvent.id}"
+                    },
+                    presentationKind = MaruPresentationKind.GUILD,
+                    observedAtEpochMs = recentConfirmedGuildEvent.observedAtEpochMs
                 )
             } else {
                 // Roster-observed guildmate approaching 60 (explicitly BASELINE_OBSERVED / roster sighting—never claiming we saw them level!)
@@ -716,7 +772,9 @@ object LivingCompanionEngine {
                         headline = "$mateName's getting rather close to sixty.",
                         followUpDetail = "Spotted $mateName at level ${nearSixtyMate.level} in ${resolvedGuild.name}'s roster.",
                         priority = 64,
-                        reflectionTopic = CompanionReflectionTopic.JOURNEY
+                        reflectionTopic = CompanionReflectionTopic.JOURNEY,
+                        eventKey = MaruEventKeys.guildLevel(resolvedGuild.guildKey, nearSixtyMate.characterSlug, nearSixtyMate.level),
+                        presentationKind = MaruPresentationKind.GUILD
                     )
                 }
             }
@@ -728,16 +786,30 @@ object LivingCompanionEngine {
                 isWithinWindow(mem.observedAtEpochMs, nowMs, RECENT_OBSERVATION_WINDOW_MS)
         }
         if (recentProfMem != null) {
+            val profession = recentProfMem.professionName?.takeIf { it.isNotBlank() }
+            val tier = MaruEventKeys.professionTier(recentProfMem)
+            val wasSeenHappening = companionEvidence(recentProfMem) == CompanionEvidenceKind.CONFIRMED_PROGRESSION
             list += LivingCompanionObservation(
                 id = "comp.prof.$charKey.${recentProfMem.id}",
                 observationKey = "companion|prof|${recentProfMem.id}",
                 kind = CompanionObservationKind.PROFESSION_MILESTONE,
                 evidenceKind = companionEvidence(recentProfMem),
-                headline = "${recentProfMem.headline}. Hands are getting steadier.",
+                headline = when {
+                    profession == null || !wasSeenHappening -> "${recentProfMem.headline}. It's in the book."
+                    tier >= 300 -> MaruDialogue.pick(MaruDialogue.mastery(profession), input.greetingHistory, seed).text
+                    else -> MaruDialogue.pick(MaruDialogue.professionStep(profession, tier), input.greetingHistory, seed).text
+                },
                 followUpDetail = recentProfMem.caption.ifBlank { "Recorded in $shortName's Sketchbook." },
                 priority = 76,
                 linkedMemoryId = recentProfMem.id,
-                reflectionTopic = CompanionReflectionTopic.MILESTONE
+                reflectionTopic = CompanionReflectionTopic.MILESTONE,
+                eventKey = MaruEventKeys.memory(recentProfMem),
+                presentationKind = when {
+                    !wasSeenHappening -> MaruPresentationKind.CALLBACK
+                    tier >= 300 -> MaruPresentationKind.MAJOR_MILESTONE
+                    else -> MaruPresentationKind.PROGRESS
+                },
+                observedAtEpochMs = recentProfMem.observedAtEpochMs
             )
         }
 
@@ -786,7 +858,7 @@ object LivingCompanionEngine {
                 observationKey = "companion|arc|$charKey|${baseline.firstSeenLevel}|${hero.level / 5}",
                 kind = CompanionObservationKind.JOURNEY_MEMORY,
                 evidenceKind = CompanionEvidenceKind.CONFIRMED_PROGRESSION,
-                headline = "From level ${baseline.firstSeenLevel} when I opened this ledger to level ${hero.level} now—$climbed levels on the page.",
+                headline = "You were level ${baseline.firstSeenLevel} on my first page. That's $climbed levels of me writing things down.",
                 followUpDetail = "I only see you at check-ins, so the road in between is yours to tell.",
                 priority = 56,
                 linkedMemoryId = heroMemories.firstOrNull { it.kind == SketchbookMemoryKind.LEVEL_UP }?.id,
@@ -800,7 +872,7 @@ object LivingCompanionEngine {
             val headline = if (isBaseline) {
                 "The ${featuredKeepsake.title} on the mantel was already yours when I first noted it."
             } else {
-                "Still fond of that ${featuredKeepsake.title} on the mantel."
+                "I sleep facing the ${featuredKeepsake.title}. No particular reason."
             }
             list += LivingCompanionObservation(
                 id = "comp.keepsake.$charKey.${featuredKeepsake.kind.name}",
@@ -815,7 +887,8 @@ object LivingCompanionEngine {
                 followUpDetail = featuredKeepsake.story,
                 priority = if (isBaseline) 46 else 54,
                 linkedKeepsakeId = featuredKeepsake.id,
-                reflectionTopic = CompanionReflectionTopic.MEMORY_RECALL
+                reflectionTopic = CompanionReflectionTopic.MEMORY_RECALL,
+                eventKey = MaruEventKeys.keepsake(charKey, featuredKeepsake)
             )
         }
 
@@ -857,7 +930,8 @@ object LivingCompanionEngine {
                     linkedMemoryId = linkedMem?.id,
                     linkedItemId = rec.replacedByItemId,
                     linkedTenureKey = rec.key,
-                    reflectionTopic = CompanionReflectionTopic.EQUIPMENT_FAREWELL
+                    reflectionTopic = CompanionReflectionTopic.EQUIPMENT_FAREWELL,
+                    eventKey = MaruEventKeys.retirement(charKey, rec.itemId, rec.confirmedReplacedAtEpochMs ?: 0L)
                 )
             }
 
@@ -884,7 +958,7 @@ object LivingCompanionEngine {
                 SketchbookMemoryKind.PROFESSION_MILESTONE,
                 SketchbookMemoryKind.PROFESSION_GAIN -> "Still remember noting down ${mem.headline}."
                 SketchbookMemoryKind.BANK_INSIGHT -> "I kept a ledger note on ${mem.headline}."
-                SketchbookMemoryKind.FRIEND_PAIRED -> "Good company in the book—${mem.headline}."
+                SketchbookMemoryKind.FRIEND_PAIRED -> "${mem.headline}. I approve. Cautiously."
             }
             recalls += LivingCompanionObservation(
                 id = "recall.mem.${mem.id}",
@@ -896,16 +970,17 @@ object LivingCompanionEngine {
                 priority = 80 - idx,
                 linkedMemoryId = mem.id,
                 linkedItemId = mem.incomingItem?.itemId,
-                reflectionTopic = CompanionReflectionTopic.MEMORY_RECALL
+                reflectionTopic = CompanionReflectionTopic.MEMORY_RECALL,
+                eventKey = MaruEventKeys.memory(mem)
             )
         }
 
         // Keepsakes (honest baseline vs earned)
         heroKeepsakes.take(2).forEachIndexed { idx, ks ->
             val headline = if (ks.isBaselineSighting) {
-                "That ${ks.title} on the mantel was already yours when I first noted it. Still glad to keep it dusted."
+                "That ${ks.title} on the mantel was already yours when I first noted it. I just sleep under it."
             } else {
-                "Every time I glance at the ${ks.title} on the mantel, it brings that page right back."
+                "The ${ks.title}. It's slightly crooked. I've left it."
             }
             recalls += LivingCompanionObservation(
                 id = "recall.ks.${ks.id}",
@@ -920,7 +995,8 @@ object LivingCompanionEngine {
                 followUpDetail = ks.story,
                 priority = 70 - idx,
                 linkedKeepsakeId = ks.id,
-                reflectionTopic = CompanionReflectionTopic.MEMORY_RECALL
+                reflectionTopic = CompanionReflectionTopic.MEMORY_RECALL,
+                eventKey = MaruEventKeys.keepsake(charKey, ks)
             )
         }
 
@@ -932,7 +1008,7 @@ object LivingCompanionEngine {
                 kind = CompanionObservationKind.JOURNEY_MEMORY,
                 evidenceKind = CompanionEvidenceKind.CONFIRMED_PROGRESSION,
                 headline = "Opened $shortName's ledger at level ${baseline.firstSeenLevel}. Sitting at level ${hero.level} now.",
-                followUpDetail = "Quiet miles still count.",
+                followUpDetail = "I only wrote down what I saw. You did the walking.",
                 priority = 60,
                 linkedMemoryId = heroMemories.lastOrNull { it.kind == SketchbookMemoryKind.LEVEL_UP }?.id,
                 reflectionTopic = CompanionReflectionTopic.JOURNEY
@@ -976,12 +1052,15 @@ object LivingCompanionEngine {
         hasStrongLead: Boolean,
         isOffline: Boolean
     ): String = when {
-        suggestions.isEmpty() -> "Nothing urgent on the board for $shortName. Take the road you fancy."
-        !hasStrongLead -> "Nothing in my notes stands out for $shortName today. If you'd like something quiet:"
-        isOffline -> "Here's what stood out from my last saved notes while we're offline:"
-        suggestions.size == 1 -> "One thing caught my eye for $shortName today:"
-        else -> "A couple of sensible ideas from $shortName's ledger today:"
+        suggestions.isEmpty() -> "Nothing urgent for $shortName. We could just sit here."
+        !hasStrongLead -> "Nothing in my notes stands out for $shortName today. If you must do something:"
+        isOffline -> "We're offline, so this is from my last saved notes:"
+        suggestions.size == 1 -> "One thing for $shortName today. I'd take it:"
+        else -> "A couple of sensible ideas for $shortName. I'll wait here:"
     }
+
+    /** The highest of the three big levels passed on the way, if any. */
+    private fun crossedMilestone(from: Int, to: Int): Int? = listOf(60, 40, 20).firstOrNull { from < it && to >= it }
 
     private fun isWorn(hero: ForeverCharacter, itemId: Int, slot: GearSlot): Boolean =
         hero.equippedItems.any { it.itemId == itemId && it.slot in EquipmentTenureRules.slotFamily(slot) }

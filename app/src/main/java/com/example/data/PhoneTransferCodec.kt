@@ -463,7 +463,7 @@ object PhoneTransferCodec {
             .put("characterHearthBaselines", baselinesObj)
             .put("sketchbookMemories", sketchbookArr)
             .put("hearthKeepsakes", keepsakesObj)
-            .put("acknowledgedArrivalKeys", JSONArray(state.acknowledgedArrivalKeys.sorted()))
+            .put("acknowledgedArrivalKeys", JSONArray(state.acknowledgedArrivalKeys.toList()))
             .put("lastSeenGuildEventKey", state.lastSeenGuildEventKey ?: JSONObject.NULL)
             .put("lastAppOpenEpochMs", state.lastAppOpenEpochMs ?: JSONObject.NULL)
             .put("hearthVisitDays", JSONArray(state.hearthVisitDays.sorted()))

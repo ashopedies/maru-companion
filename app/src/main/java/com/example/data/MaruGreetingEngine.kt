@@ -15,15 +15,19 @@ enum class MaruGreetingTrigger {
 }
 
 /**
- * Global, bounded local memory of Maru's quiet Campfire remarks and silent pauses.
- * Shared across all characters on the device and persisted across app restarts.
+ * The one bounded local memory of everything Maru has said at the Campfire, silent pauses included.
+ * Small talk is shared across characters so he never repeats himself; events in [presentations] have an owner.
  */
 data class MaruGreetingMemory(
     val recentLineIds: List<String> = emptyList(),
     val recentIdeaGroups: List<String> = emptyList(),
     val lastShownEpochByLineId: Map<String, Long> = emptyMap(),
     val quietVisitsSinceSilence: Int = 0,
-    val recentEventKeys: List<String> = emptyList()
+    val recentEventKeys: List<String> = emptyList(),
+    /** What Maru has said, per event and wording. See [MaruPresentationRecord]. */
+    val presentations: List<MaruPresentationRecord> = emptyList(),
+    /** The current sitting on this device; never taken over from a transfer. */
+    val visit: MaruVisitState? = null
 ) {
     fun recordShown(
         lineId: String?,
@@ -62,7 +66,7 @@ data class MaruGreetingMemory(
             quietVisitsSinceSilence
         }
 
-        return MaruGreetingMemory(
+        return copy(
             recentLineIds = nextRecentLines,
             recentIdeaGroups = nextRecentIdeas,
             lastShownEpochByLineId = nextLastShown,
@@ -70,6 +74,37 @@ data class MaruGreetingMemory(
             recentEventKeys = nextRecentEvents
         )
     }
+
+    /** Records a line that was really on screen. Quiet lines also feed the cadence and repetition lists above. */
+    fun recordPresentation(shown: MaruPresentationRecord): MaruGreetingMemory {
+        val updated = MaruPresentations.add(presentations, shown)
+        if (updated == presentations) return this
+        val withCadence = when (shown.kind) {
+            MaruPresentationKind.AMBIENT,
+            MaruPresentationKind.SILENCE,
+            MaruPresentationKind.CALLBACK,
+            MaruPresentationKind.SYNC_REPLY -> recordShown(
+                lineId = shown.variantId,
+                ideaGroup = shown.ideaGroup,
+                isSilence = shown.kind == MaruPresentationKind.SILENCE,
+                epochMs = shown.shownAtEpochMs,
+                countsTowardAmbientSilence = shown.kind != MaruPresentationKind.SYNC_REPLY
+            )
+            else -> this
+        }
+        return withCadence.copy(
+            presentations = updated,
+            visit = visit?.let { it.copy(lastActiveEpochMs = maxOf(it.lastActiveEpochMs, shown.shownAtEpochMs)) }
+        )
+    }
+
+    fun acknowledgePresentation(rawKey: String, nowMs: Long): MaruGreetingMemory =
+        copy(presentations = MaruPresentations.acknowledge(presentations, rawKey, nowMs))
+
+    fun lastShownAt(variantId: String): Long = maxOf(
+        lastShownEpochByLineId[variantId] ?: 0L,
+        presentations.filter { it.variantId == variantId }.maxOfOrNull { it.shownAtEpochMs } ?: 0L
+    )
 
     companion object {
         const val MAX_RECENT_LINE_IDS = 24
@@ -112,7 +147,10 @@ data class MaruGreetingContext(
     val nowMs: Long = 0L,
     val previousVisitEpochMs: Long? = null,
     val marketItems: Map<Int, MarketItemSnapshot> = emptyMap(),
-    val hasSyncError: Boolean = false
+    val hasSyncError: Boolean = false,
+    /** Memory and event keys that are still pending or were mentioned recently, so nothing is told twice. */
+    val withheldEventKeys: Set<String> = emptySet(),
+    val ease: MaruEase = MaruEase.NEW_HERE
 ) {
     val isVerifiedUnchangedArmory: Boolean
         get() = armoryOutcome == SyncSourceOutcome.SUCCEEDED_UNCHANGED && hasExistingBaseline
@@ -424,6 +462,10 @@ object MaruGreetingCatalog {
         )
     )
 
+    /** Everything he may say on a quiet visit: the shared pool, plus lines he only uses with people he knows. */
+    internal fun quietLines(ctx: MaruGreetingContext): List<MaruPhrase> =
+        ambientLines.filter { it.isEligible(ctx) } + MaruDialogue.quietPhrases(ctx.ease)
+
     private const val ONE_HOUR_MS: Long = 3_600_000L
     private const val OVERNIGHT_GAP_MS: Long = 18L * ONE_HOUR_MS
     private const val MULTI_DAY_GAP_MS: Long = 3L * 24L * ONE_HOUR_MS
@@ -564,7 +606,7 @@ object MaruGreetingSelector {
                 deterministicPick(freshReturnPool, ctx.visitSeed)
             } else {
                 pickFromPool(
-                    eligible = MaruGreetingCatalog.ambientLines.filter { it.isEligible(ctx) },
+                    eligible = MaruGreetingCatalog.quietLines(ctx),
                     memory = ctx.memory,
                     seed = ctx.visitSeed,
                     ideaCooldownWindow = AMBIENT_IDEA_COOLDOWN_WINDOW
@@ -572,7 +614,7 @@ object MaruGreetingSelector {
             }
         } else {
             pickFromPool(
-                eligible = MaruGreetingCatalog.ambientLines.filter { it.isEligible(ctx) },
+                eligible = MaruGreetingCatalog.quietLines(ctx),
                 memory = ctx.memory,
                 seed = ctx.visitSeed,
                 ideaCooldownWindow = AMBIENT_IDEA_COOLDOWN_WINDOW
@@ -726,6 +768,8 @@ internal fun encodeMaruGreetingMemoryJson(memory: MaruGreetingMemory): JSONObjec
         .put("recentEventKeys", JSONArray(memory.recentEventKeys.takeLast(MaruGreetingMemory.MAX_RECENT_EVENT_KEYS)))
         .put("lastShownEpochByLineId", epochsObj)
         .put("quietVisitsSinceSilence", memory.quietVisitsSinceSilence.coerceAtLeast(0))
+        .put("presentations", MaruPresentations.encode(memory.presentations))
+        .putOpt("visit", memory.visit?.let(MaruPresentations::encodeVisit))
 }
 
 internal fun decodeMaruGreetingMemoryJson(json: JSONObject?): MaruGreetingMemory {
@@ -764,7 +808,9 @@ internal fun decodeMaruGreetingMemoryJson(json: JSONObject?): MaruGreetingMemory
             .take(MaruGreetingMemory.MAX_LAST_SHOWN_ENTRIES)
             .associate { it.key to it.value },
         quietVisitsSinceSilence = visits,
-        recentEventKeys = events.takeLast(MaruGreetingMemory.MAX_RECENT_EVENT_KEYS)
+        recentEventKeys = events.takeLast(MaruGreetingMemory.MAX_RECENT_EVENT_KEYS),
+        presentations = MaruPresentations.decode(json.optJSONArray("presentations")),
+        visit = MaruPresentations.decodeVisit(json.optJSONObject("visit"))
     )
 }
 
@@ -817,6 +863,8 @@ internal fun mergeMaruGreetingMemory(
         recentIdeaGroups = mergedIdeas,
         lastShownEpochByLineId = mergedEpochs,
         quietVisitsSinceSilence = newer.quietVisitsSinceSilence,
-        recentEventKeys = mergedEvents
+        recentEventKeys = mergedEvents,
+        presentations = MaruPresentations.merge(current.presentations, incoming.presentations),
+        visit = current.visit
     )
 }

@@ -254,7 +254,9 @@ data class CampfirePinnedGreeting(
     val characterKey: String,
     val selection: com.example.data.MaruGreetingSelection,
     val recordKey: String,
-    val appliedSyncToken: String? = null
+    val appliedSyncToken: String? = null,
+    /** The shared-history entry for this line. */
+    val presentation: com.example.data.MaruPresentationRecord? = null
 )
 
 data class GuildRosterRefreshProgress(

@@ -24,7 +24,7 @@ object MaruRemembersEngine {
     private const val LONG_VISIT_GAP_MS: Long = 18L * ONE_HOUR_MS
     private const val MULTI_DAY_VISIT_GAP_MS: Long = 3L * ONE_DAY_MS
     private const val LONG_ABSENCE_VISIT_GAP_MS: Long = 14L * ONE_DAY_MS
-    private const val MEMORY_IDEA_PREFIX = "memory."
+    internal const val MEMORY_IDEA_PREFIX = "memory."
     private const val MEMORY_IDEA_COOLDOWN_WINDOW = 6
     private const val MEMORY_EVENT_COOLDOWN_WINDOW = 6
 
@@ -146,7 +146,7 @@ object MaruRemembersEngine {
             return null
         }
 
-        val candidates = buildCandidates(ctx, hero)
+        val candidates = buildCandidates(ctx, hero).filterNot { isWithheld(it, ctx) }
         if (candidates.isEmpty()) return null
 
         if (!forceMemoryCadence && !shouldReminisceThisVisit(ctx)) {
@@ -174,6 +174,16 @@ object MaruRemembersEngine {
             linkedMemoryId = picked.linkedMemoryId,
             linkedKeepsakeId = picked.linkedKeepsakeId
         )
+    }
+
+    /** Skips events that are still waiting to be told properly, or that he only just mentioned. */
+    private fun isWithheld(candidate: MemoryCandidate, ctx: MaruGreetingContext): Boolean {
+        if (ctx.withheldEventKeys.isEmpty()) return false
+        val page = candidate.linkedMemoryId?.let { id -> ctx.sketchbookMemories.firstOrNull { it.id == id } }
+        val keepsake = candidate.linkedKeepsakeId?.let { id -> ctx.hearthKeepsakes.firstOrNull { it.id == id } }
+        val characterKey = ctx.activeHero?.let(CampfireMemory::key).orEmpty()
+        return (page != null && MaruEventKeys.memory(page) in ctx.withheldEventKeys) ||
+            (keepsake != null && MaruEventKeys.keepsake(characterKey, keepsake) in ctx.withheldEventKeys)
     }
 
     internal fun shouldReminisceThisVisit(ctx: MaruGreetingContext): Boolean {
@@ -330,9 +340,9 @@ object MaruRemembersEngine {
                                 }
                                 EventAgeBucket.WHILE_BACK -> "Remember picking up $incomingName for $shortName?"
                                 EventAgeBucket.RECENT -> if (isCurrentlyEquipped) {
-                                    "$shortName's new $incomingName was a tidy swap."
+                                    "$shortName's $incomingName. I've stopped sniffing it. Mostly."
                                 } else {
-                                    "Picking up $incomingName was a tidy swap for $shortName."
+                                    "$incomingName didn't last with $shortName. I'd only just drawn it."
                                 }
                             }
                         )
@@ -372,7 +382,7 @@ object MaruRemembersEngine {
                         add(
                             "v2" to when (age) {
                                 EventAgeBucket.LONG_AGO -> if (isPositiveUpgrade) {
-                                    "$shortName traded $outgoingName for $incomingName a while back—good call."
+                                    "$shortName traded $outgoingName for $incomingName a while back. It took me a week to agree."
                                 } else {
                                     "$shortName traded $outgoingName for $incomingName a while back."
                                 }
@@ -413,12 +423,12 @@ object MaruRemembersEngine {
                         }
                         add(
                             "v2" to when {
-                                isMultiDayReturn -> "Good to have $shortName back by the fire—still fond of that $incomingName swap."
+                                isMultiDayReturn -> "You're back. I was looking at the $incomingName page. It passed the time."
                                 age == EventAgeBucket.LONG_AGO && isCurrentlyEquipped ->
                                     "$incomingName has seen plenty of road with $shortName."
                                 age == EventAgeBucket.LONG_AGO ->
                                     "$incomingName saw plenty of road with $shortName."
-                                else -> "Still fond of that swap to $incomingName."
+                                else -> "I've come round to $incomingName. Don't tell it."
                             }
                         )
                         if (outgoingName != null && tenure.isMemorableLongServing) {
@@ -452,12 +462,12 @@ object MaruRemembersEngine {
                     val slotName = incoming.slot.label.lowercase(Locale.ROOT)
                     val variants = buildList {
                         if (outgoingName != null && isPositiveUpgrade) {
-                            add("v1" to "Swapping $outgoingName for $incomingName was a nice find.")
+                            add("v1" to "$outgoingName went, $incomingName came. I wrote it down and went back to sleep.")
                         }
                         add(
                             "v2" to when {
                                 isMultiDayReturn && isCurrentlyEquipped ->
-                                    "Nice to see you back—$shortName still carries $incomingName well."
+                                    "Still $incomingName, I see. Good. $shortName still carries it well."
                                 isMultiDayReturn ->
                                     "Nice to see you back—still remember when $shortName picked up $incomingName."
                                 isReturningAfterGap && isCurrentlyEquipped ->
@@ -465,7 +475,7 @@ object MaruRemembersEngine {
                                 isReturningAfterGap ->
                                     "Good to see you—remember when $shortName picked up $incomingName?"
                                 age == EventAgeBucket.LONG_AGO && isCurrentlyEquipped ->
-                                    "$incomingName has held down that $slotName slot nicely."
+                                    "Still $incomingName in that $slotName slot. I approve of things that stay put."
                                 age == EventAgeBucket.LONG_AGO ->
                                     "$incomingName held down that $slotName slot nicely for a while."
                                 else -> "Remember when $shortName picked up $incomingName?"
@@ -563,11 +573,11 @@ object MaruRemembersEngine {
                 add("v1" to "$shortName has come a long way since level $startLv.")
                 when {
                     isMaxLevel ->
-                        add("v2" to "From level $startLv all the way to 60—quite a trail together.")
+                        add("v2" to "Level $startLv to 60. I have the first page and the last one. The middle was all you.")
                     approaching60 ->
                         add("v2" to "From level $startLv to ${hero.level}—sixty is right around the bend.")
                     else ->
-                        add("v2" to "Level $startLv to ${hero.level} together. Not a bad trail.")
+                        add("v2" to "Level $startLv to ${hero.level}. I've used up a fair bit of pencil on you.")
                 }
                 if (isMultiDayReturn) {
                     add("v3" to "Welcome back by the embers. $shortName has come a long way since level $startLv.")
@@ -602,13 +612,13 @@ object MaruRemembersEngine {
             val variants = buildList {
                 if (isMastered) {
                     add("v1" to "I still remember when $shortName mastered $prof.")
-                    add("v2" to "300 $prof was no small feat for $shortName.")
+                    add("v2" to "300 $prof. $shortName does finish things. Occasionally.")
                 } else {
-                    add("v1" to "$prof has been quite a journey.")
+                    add("v1" to "I could find that $prof page by smell.")
                     if (newSkill != null && best.isMilestoneCrossing) {
                         add("v2" to "Still remember $shortName crossing $prof $newSkill.")
                     } else if (newSkill != null) {
-                        add("v2" to "$shortName's $prof bench has come along nicely since ${best.oldSkill ?: newSkill}.")
+                        add("v2" to "$prof was at ${best.oldSkill ?: newSkill} when I noted it. $shortName spilled less after that, I expect.")
                     }
                 }
             }
@@ -641,7 +651,7 @@ object MaruRemembersEngine {
                 ks.kind == HearthKeepsakeKind.LEVEL_60_CREST && isMultiDayReturn ->
                     "Good to see you back—that level 60 crest still gleams on the mantel."
                 ks.kind == HearthKeepsakeKind.LEVEL_60_CREST ->
-                    "Still proud of that level 60 crest on the mantel."
+                    "That level 60 crest is still up there. I look at it when you're out."
                 ks.kind == HearthKeepsakeKind.EPIC_GEAR_TOME ->
                     "Still remember the first purple relic we saw $shortName equip."
                 ks.kind == HearthKeepsakeKind.COFFERS_100G ||
@@ -651,7 +661,7 @@ object MaruRemembersEngine {
                 ks.professionName != null ->
                     "That ${ks.professionName} keepsake still looks right at home here."
                 else ->
-                    "Still fond of the ${ks.title.lowercase(Locale.ROOT)} we earned."
+                    "I moved the ${ks.title.lowercase(Locale.ROOT)}. Then I moved it back."
             }
             result += MemoryCandidate(
                 lineId = "mem.keepsake.${ks.id}",
@@ -684,8 +694,8 @@ object MaruRemembersEngine {
             val newestObserved = observedKeepsakes.maxByOrNull { it.earnedAtEpochMs }
             val idea = "${MEMORY_IDEA_PREFIX}collection.$charKey"
             val variants = listOf(
-                "v1" to "We've collected quite a few treasures together.",
-                "v2" to "Mantel's getting cozy with ${observedKeepsakes.size} keepsakes we earned together."
+                "v1" to "That mantel's getting full. I'm not dusting it.",
+                "v2" to "${observedKeepsakes.size} keepsakes up there. I know which one squeaks."
             )
             variants.forEach { (suffix, text) ->
                 result += MemoryCandidate(
@@ -779,7 +789,7 @@ object MaruRemembersEngine {
                 )
                 if (isMultiDayReturn && label != null) {
                     val returnText = if (isLongAbsence) {
-                        "Been leafing through older pages while you were away. $label still makes me smile."
+                        "Been leafing through older pages while you were away. $label was worth stopping at."
                     } else {
                         "Ah, there you are. I've kept your spot warm—was just looking back at $shortName's $label."
                     }

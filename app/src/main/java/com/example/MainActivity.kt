@@ -127,6 +127,7 @@ import com.example.ui.components.LocalMaruMascot
 import com.example.ui.components.LocalVerifiedItemIcons
 import com.example.ui.components.MaruMascotContext
 import com.example.ui.components.buildVerifiedItemIconRegistry
+import com.example.ui.components.MaruVisitLifecycle
 import com.example.ui.components.rememberForegroundResumeTick
 import com.example.ui.components.MaruMascotResolver
 import com.example.ui.components.MaruMascotScene
@@ -269,6 +270,7 @@ internal fun MaruCompanionShell(viewModel: MaruViewModel) {
     val coroutineScope = androidx.compose.runtime.rememberCoroutineScope()
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val foregroundResumeTick = rememberForegroundResumeTick()
+    MaruVisitLifecycle(onResume = viewModel::resumeMaruVisit, onPause = viewModel::pauseMaruVisit)
     val snackbarHostState = remember { SnackbarHostState() }
     var returnTabRoute by rememberSaveable { mutableStateOf(MaruTab.CAMPFIRE.route) }
     val returnTab = MaruTab.fromRouteOrDefault(returnTabRoute)
@@ -631,6 +633,7 @@ internal fun MaruCompanionShell(viewModel: MaruViewModel) {
                                                 onAcknowledgeArrival = viewModel::acknowledgeHearthArrival,
                                                 onPinCampfireGreeting = viewModel::pinCampfireGreeting,
                                                 onRecordMaruGreeting = viewModel::recordMaruGreetingVisible,
+                                                onRecordMaruPresentation = viewModel::recordMaruPresentation,
                                                 onLoadItemPriceHistory = viewModel::loadItemPriceHistory,
                                                 onLinkLuaFiles = { linkedLuaFilesLauncher.launch(arrayOf("*/*")) },
                                                 onImportAttuneZip = launchImportAttuneZip,

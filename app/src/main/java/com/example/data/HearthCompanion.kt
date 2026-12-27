@@ -717,7 +717,10 @@ data class HearthArrivalVerdict(
     val gearEvaluation: GearChangeEvaluation? = null,
     val keepsakeEarned: HearthKeepsakeRecord? = null,
     val memoryLinked: SketchbookMemoryRecord? = null,
-    val watchAlert: MarketAlert? = null
+    val watchAlert: MarketAlert? = null,
+    val levelGain: Pair<Int, Int>? = null,
+    /** When this became known, or 0 when no import stands behind it. */
+    val knownAtEpochMs: Long = 0L
 ) {
     val isQuietCaptionFree: Boolean
         get() = kind == HearthArrivalKind.QUIET_SLEEP
@@ -1668,23 +1671,25 @@ object HearthCompanion {
         ) {
             val arrivalKey = "level_milestone|$charKey|${levelGain.second}|${gearMemory?.observed ?: 0L}"
             if (arrivalKey !in acknowledgedArrivalKeys) {
+                // Only the keepsake for the milestone just crossed, never an older one from the mantel.
+                val crossedKeepsake = when {
+                    levelGain.first < 60 && levelGain.second >= 60 -> HearthKeepsakeKind.LEVEL_60_CREST
+                    levelGain.first < 40 && levelGain.second >= 40 -> HearthKeepsakeKind.LEVEL_40_BRIDLE
+                    else -> HearthKeepsakeKind.LEVEL_20_SATCHEL
+                }
                 val matchingKeepsake = keepsakes.firstOrNull {
-                    it.characterId == activeHero.id &&
-                        it.kind in setOf(
-                            HearthKeepsakeKind.LEVEL_20_SATCHEL,
-                            HearthKeepsakeKind.LEVEL_40_BRIDLE,
-                            HearthKeepsakeKind.LEVEL_60_CREST
-                        ) &&
-                        !it.isBaselineSighting
+                    it.characterId == activeHero.id && it.kind == crossedKeepsake && !it.isBaselineSighting
                 }
                 return HearthArrivalVerdict(
                     kind = HearthArrivalKind.MILESTONE_LEVEL,
                     dogPose = HearthDogPose.ATTENTIVE_CLASS,
                     arrivalKey = arrivalKey,
                     headline = "Level ${levelGain.first} → ${levelGain.second}.",
-                    detail = "${activeHero.name} reached a milestone since last visit.",
+                    detail = "${firstWordName(activeHero.name)} went from level ${levelGain.first} to ${levelGain.second}.",
                     actionLabel = "Review milestone",
-                    keepsakeEarned = matchingKeepsake
+                    keepsakeEarned = matchingKeepsake,
+                    levelGain = levelGain,
+                    knownAtEpochMs = gearMemory?.observed ?: 0L
                 )
             }
         }
@@ -1719,7 +1724,8 @@ object HearthCompanion {
                     actionLabel = "Compare items",
                     gearChange = first.first,
                     gearEvaluation = first.second,
-                    keepsakeEarned = epicKeepsake
+                    keepsakeEarned = epicKeepsake,
+                    knownAtEpochMs = gearMemory.observed
                 )
             }
         }
@@ -1734,7 +1740,9 @@ object HearthCompanion {
                     arrivalKey = arrivalKey,
                     headline = "Level ${levelGain.second} now.",
                     detail = "${activeHero.name} climbed from Lv ${levelGain.first} since last check.",
-                    actionLabel = "Open Sketchbook"
+                    actionLabel = "Open Sketchbook",
+                    levelGain = levelGain,
+                    knownAtEpochMs = gearMemory.observed
                 )
             }
         }
@@ -1812,7 +1820,8 @@ object HearthCompanion {
                     arrivalKey = arrivalKey,
                     headline = summary.reactionLine,
                     detail = summary.lines.joinToString(" · ").takeIf { it.isNotBlank() },
-                    actionLabel = actionLabel
+                    actionLabel = actionLabel,
+                    knownAtEpochMs = summary.checked
                 )
             }
         }
@@ -1826,8 +1835,8 @@ object HearthCompanion {
                     kind = HearthArrivalKind.WELCOME_BACK,
                     dogPose = HearthDogPose.ATTENTIVE_CLASS,
                     arrivalKey = arrivalKey,
-                    headline = "Good to see you back.",
-                    detail = "${activeHero.name} and the hearth waited right where you left them.",
+                    headline = "Oh. You're back.",
+                    detail = "He doesn't get up. His tail gives him away.",
                     actionLabel = "Open Sketchbook"
                 )
             }

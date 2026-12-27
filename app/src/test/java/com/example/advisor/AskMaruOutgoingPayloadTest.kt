@@ -228,7 +228,7 @@ class AskMaruOutgoingPayloadTest {
             assertTrue("$marker should be shared after opting in", everything.contains(marker))
         }
         // Gear words in a farewell must not steer the request away from the gear history it is about.
-        val farewell = gemini.bodies.first { it.contains("dryly affectionate farewell") }
+        val farewell = gemini.bodies.first { it.contains("short, dry farewell") }
         assertTrue(farewell.contains("longServingEquipment"))
     }
 

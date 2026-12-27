@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -11,6 +12,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
@@ -24,6 +27,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -33,10 +37,17 @@ import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.example.advisor.AskMaruUiState
 import com.example.advisor.CompanionAiReflection
@@ -54,6 +65,8 @@ import com.example.data.HearthKeepsakeRecord
 import com.example.data.LivingCompanionEngine
 import com.example.data.LivingCompanionInput
 import com.example.data.LivingCompanionObservation
+import com.example.data.MaruGreetingMemory
+import com.example.data.MaruLine
 import com.example.domain.CharacterProfessionEntry
 import com.example.domain.ForeverCharacter
 import com.example.ui.MaruUiState
@@ -79,9 +92,23 @@ internal class CampfireCompanionTrayState(
     isOpen: Boolean = false,
     mode: CompanionTrayMode = CompanionTrayMode.SPEECH,
     memoryIndex: Int = 0,
-    observationKey: String? = null
+    observationKey: String? = null,
+    tapCount: Int = 0,
+    replyText: String? = null,
+    isReplyGesture: Boolean = false
 ) {
     var isOpen by mutableStateOf(isOpen)
+        private set
+    /** Taps he has noticed since the tray opened. */
+    var tapCount by mutableIntStateOf(tapCount)
+        private set
+    /** His answer to the last tap, shown instead of his resting line. */
+    var replyText by mutableStateOf(replyText)
+        private set
+    var isReplyGesture by mutableStateOf(isReplyGesture)
+        private set
+    /** Goes up whenever the player asks for something in the tray, so it can be scrolled into view. Not restored. */
+    var revealRequests by mutableIntStateOf(0)
         private set
     var mode by mutableStateOf(mode)
         private set
@@ -93,19 +120,39 @@ internal class CampfireCompanionTrayState(
     /** Opens on Maru's current line, or on the reflection he is still working on so it can be stopped. */
     fun open(snapshot: CompanionSnapshot, isReflecting: Boolean) {
         mode = if (isReflecting) CompanionTrayMode.AI_REFLECTION else CompanionTrayMode.SPEECH
-        observationKey = snapshot.unsolicitedObservation?.observationKey
-            ?: snapshot.allObservations.firstOrNull()?.observationKey
+        observationKey = (snapshot.unsolicitedObservation ?: snapshot.nextToNotice)?.observationKey
+        clearReply()
+        tapCount = 0
         isOpen = true
+        revealRequests++
+    }
+
+    /** Counts a tap and shows his answer to it. A null [line] leaves the last thing he said standing. */
+    fun hear(line: MaruLine?, isReflecting: Boolean) {
+        tapCount++
+        if (line != null) {
+            replyText = line.text
+            isReplyGesture = line.isGesture
+        }
+        if (!isReflecting) mode = CompanionTrayMode.SPEECH
+    }
+
+    private fun clearReply() {
+        replyText = null
+        isReplyGesture = false
     }
 
     fun openObservation(key: String) {
         observationKey = key
         mode = CompanionTrayMode.OBSERVATION_DETAIL
         isOpen = true
+        revealRequests++
     }
 
     fun show(next: CompanionTrayMode) {
         mode = next
+        clearReply()
+        revealRequests++
     }
 
     fun cycleMemory(count: Int) {
@@ -115,17 +162,27 @@ internal class CampfireCompanionTrayState(
     fun close() {
         isOpen = false
         mode = CompanionTrayMode.SPEECH
+        clearReply()
+        tapCount = 0
     }
 
     companion object {
         val Saver: Saver<CampfireCompanionTrayState, Any> = listSaver(
-            save = { listOf(it.isOpen, it.mode.name, it.memoryIndex, it.observationKey) },
+            save = {
+                listOf(
+                    it.isOpen, it.mode.name, it.memoryIndex, it.observationKey,
+                    it.tapCount, it.replyText, it.isReplyGesture
+                )
+            },
             restore = { saved ->
                 CampfireCompanionTrayState(
                     isOpen = saved[0] as Boolean,
                     mode = CompanionTrayMode.entries.firstOrNull { it.name == saved[1] } ?: CompanionTrayMode.SPEECH,
                     memoryIndex = saved[2] as Int,
-                    observationKey = saved[3] as String?
+                    observationKey = saved[3] as String?,
+                    tapCount = saved[4] as Int,
+                    replyText = saved[5] as String?,
+                    isReplyGesture = saved[6] as Boolean
                 )
             }
         )
@@ -167,6 +224,8 @@ internal fun rememberCampfireCompanionSnapshot(
     hasActiveArrivalCelebration: Boolean,
     isOffline: Boolean,
     isAiEnhancedReady: Boolean,
+    greetingHistory: MaruGreetingMemory,
+    visitStartedAtMs: Long,
     nowMs: Long
 ): CompanionSnapshot {
     val activeHero = uiState.activeCharacter
@@ -195,7 +254,8 @@ internal fun rememberCampfireCompanionSnapshot(
         uiState.activeSyndicatorSnapshot,
         attuneEvaluation,
         uiState.acknowledgedArrivalKeys,
-        uiState.maruGreetingHistory,
+        greetingHistory,
+        visitStartedAtMs,
         isQuietSleepMode,
         hasActiveArrivalCelebration,
         isOffline,
@@ -230,22 +290,31 @@ internal fun rememberCampfireCompanionSnapshot(
                 characterMoneyCopper = uiState.activeSyndicatorSnapshot?.moneyCopper?.takeIf { it > 0L },
                 attuneEvaluation = attuneEvaluation,
                 acknowledgedArrivalKeys = uiState.acknowledgedArrivalKeys,
-                greetingHistory = uiState.maruGreetingHistory,
+                greetingHistory = greetingHistory,
                 isQuietSleepMode = isQuietSleepMode,
                 hasActiveArrivalCelebration = hasActiveArrivalCelebration,
                 isOffline = isOffline,
                 isAiEnhancedReady = isAiEnhancedReady,
                 nowMs = nowMs,
-                visitSeed = "${activeCharKey.orEmpty()}|${nowMs / 3_600_000L}"
+                visitSeed = "${activeCharKey.orEmpty()}|$visitStartedAtMs"
             )
         )
     }
+}
+
+/** The few milestones that matter get a stronger edge and larger words. Everything else stays small. */
+@Composable
+internal fun maruCardBorder(isCelebration: Boolean, quietAlpha: Float): BorderStroke = if (isCelebration) {
+    BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
+} else {
+    BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = quietAlpha))
 }
 
 /** Maru's single unprompted note under the character header. */
 @Composable
 internal fun CampfireLivingObservationBubble(
     observation: LivingCompanionObservation,
+    isCelebration: Boolean,
     onRespond: () -> Unit,
     onAcknowledge: () -> Unit
 ) {
@@ -256,7 +325,7 @@ internal fun CampfireLivingObservationBubble(
         Surface(
             shape = RoundedCornerShape(14.dp),
             color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.36f)),
+            border = maruCardBorder(isCelebration, quietAlpha = 0.36f),
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag("campfire_living_observation_bubble")
@@ -267,7 +336,7 @@ internal fun CampfireLivingObservationBubble(
             ) {
                 Text(
                     text = observation.headline,
-                    style = MaterialTheme.typography.bodyMedium,
+                    style = if (isCelebration) MaterialTheme.typography.titleLarge else MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurface
                 )
                 Row(
@@ -308,6 +377,7 @@ internal fun CampfireCompanionFireside(
     snapshot: CompanionSnapshot,
     askMaru: AskMaruUiState,
     onAcknowledgeObservation: (String) -> Unit,
+    onHeardByRequest: (LivingCompanionObservation) -> Unit,
     onOpenMemoryLink: (memoryId: String?, keepsakeId: String?) -> Unit,
     onSuggestionAction: (CompanionSuggestionAction) -> Unit,
     onRequestAiReflection: ((CompanionReflectionTopic, String, String, String) -> Unit)?,
@@ -322,6 +392,9 @@ internal fun CampfireCompanionFireside(
             isAiSending = askMaru.isSending,
             hasReflection = askMaru.activeReflection != null
         ),
+        reply = trayState.replyText,
+        isReplyGesture = trayState.isReplyGesture,
+        revealRequests = trayState.revealRequests,
         selectedObservationKey = trayState.observationKey,
         selectedMemoryIndex = trayState.memoryIndex,
         aiReflection = askMaru.activeReflection,
@@ -329,7 +402,12 @@ internal fun CampfireCompanionFireside(
         isAiReady = askMaru.isReadyForAiReflection && onRequestAiReflection != null,
         onSelectMode = trayState::show,
         onCycleMemory = { trayState.cycleMemory(snapshot.recallableMemories.size) },
-        onAcknowledgeObservation = onAcknowledgeObservation,
+        onAcknowledgeObservation = { key ->
+            onAcknowledgeObservation(key)
+            // Answered. He doesn't start on the next thing; the choices below are there if the player wants more.
+            trayState.show(CompanionTrayMode.SPEECH)
+        },
+        onHeardByRequest = onHeardByRequest,
         onOpenMemoryLink = onOpenMemoryLink,
         onSuggestionAction = onSuggestionAction,
         onRequestGeminiReflection = { topic, focusedObservation ->
@@ -363,11 +441,14 @@ internal fun CampfireCompanionFireside(
     )
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
 @Composable
 private fun CampfireCompanionFiresideTray(
     snapshot: CompanionSnapshot,
     mode: CompanionTrayMode,
+    reply: String?,
+    isReplyGesture: Boolean,
+    revealRequests: Int,
     selectedObservationKey: String?,
     selectedMemoryIndex: Int,
     aiReflection: CompanionAiReflection?,
@@ -376,6 +457,7 @@ private fun CampfireCompanionFiresideTray(
     onSelectMode: (CompanionTrayMode) -> Unit,
     onCycleMemory: () -> Unit,
     onAcknowledgeObservation: (String) -> Unit,
+    onHeardByRequest: (LivingCompanionObservation) -> Unit,
     onOpenMemoryLink: (memoryId: String?, keepsakeId: String?) -> Unit,
     onSuggestionAction: (CompanionSuggestionAction) -> Unit,
     onRequestGeminiReflection: (CompanionReflectionTopic, LivingCompanionObservation?) -> Unit,
@@ -394,8 +476,30 @@ private fun CampfireCompanionFiresideTray(
         null
     }
 
+    // The tray opens below the artwork, which on a short screen means below the fold. Half a screen of it is
+    // enough to read him and reach the choices, and leaves Maru himself in view.
+    val bringIntoView = remember { BringIntoViewRequester() }
+    val halfScreenPx = with(LocalDensity.current) { (LocalConfiguration.current.screenHeightDp / 2).dp.toPx() }
+    var traySize by remember { mutableStateOf(IntSize.Zero) }
+    LaunchedEffect(revealRequests) {
+        if (revealRequests > 0) {
+            withFrameNanos { }
+            bringIntoView.bringIntoView(
+                Rect(0f, 0f, traySize.width.toFloat(), minOf(traySize.height.toFloat(), halfScreenPx))
+            )
+        }
+    }
+    val heard = when (mode) {
+        CompanionTrayMode.OBSERVATION_DETAIL -> activeObservation
+        CompanionTrayMode.REMEMBERED -> currentRecalled
+        else -> null
+    }
+    LaunchedEffect(heard?.observationKey) { heard?.let(onHeardByRequest) }
+
     Column(
         modifier = Modifier
+            .bringIntoViewRequester(bringIntoView)
+            .onSizeChanged { traySize = it }
             .fillMaxWidth()
             .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 14.dp)
             .testTag("campfire_companion_tray"),
@@ -437,24 +541,25 @@ private fun CampfireCompanionFiresideTray(
                     IconButton(
                         onClick = onClose,
                         modifier = Modifier
-                            .size(28.dp)
+                            .size(48.dp)
                             .testTag("campfire_companion_tray_close")
                     ) {
                         Icon(
                             imageVector = Icons.Filled.Close,
                             contentDescription = "Return to quiet hearth",
                             tint = MaterialTheme.maruColors.mutedText,
-                            modifier = Modifier.size(16.dp)
+                            modifier = Modifier.size(18.dp)
                         )
                     }
                 }
 
                 when (mode) {
                     CompanionTrayMode.SPEECH -> {
-                        val headline = snapshot.unsolicitedObservation?.headline ?: snapshot.quietLine
+                        val headline = reply ?: snapshot.unsolicitedObservation?.headline ?: snapshot.quietLine
                         Text(
                             text = headline,
                             style = MaterialTheme.typography.bodyMedium,
+                            fontStyle = if (reply != null && isReplyGesture) FontStyle.Italic else FontStyle.Normal,
                             color = MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.testTag("campfire_companion_speech_text")
                         )
@@ -529,7 +634,7 @@ private fun CampfireCompanionFiresideTray(
                             }
                         } else {
                             Text(
-                                text = "Nothing new in my notes yet — just a quiet hearth for now.",
+                                text = "Nothing. I've been very thorough about it.",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurface,
                                 modifier = Modifier.testTag("campfire_companion_speech_text")
@@ -588,7 +693,7 @@ private fun CampfireCompanionFiresideTray(
                             }
                         } else {
                             Text(
-                                text = "Our Sketchbook is still early. Sync after a few adventures and I'll have stories to flip back to.",
+                                text = "The Sketchbook's mostly blank. Go and do something, sync, and I'll draw it.",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurface,
                                 modifier = Modifier.testTag("campfire_companion_speech_text")
@@ -727,7 +832,7 @@ private fun CampfireCompanionFiresideTray(
             }
             buildList {
                 addAll(base)
-                if (mode != CompanionTrayMode.WHAT_TODAY && none { it.id == CompanionChoiceId.WHAT_TODAY }) {
+                if (mode != CompanionTrayMode.WHAT_TODAY && !snapshot.isCelebration && none { it.id == CompanionChoiceId.WHAT_TODAY }) {
                     add(CompanionInteractionChoice(CompanionChoiceId.WHAT_TODAY, "What shall we do today?"))
                 }
                 if (mode != CompanionTrayMode.REMEMBERED &&

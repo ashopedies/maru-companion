@@ -26,14 +26,14 @@ class CompanionReflectionPrompt(
         fun topicOnlyText(topic: CompanionReflectionTopic): String {
             val request = when (topic) {
                 CompanionReflectionTopic.MILESTONE ->
-                    "Give a brief, warm campfire reflection on where this character stands right now."
+                    "Give a short, personal campfire remark on where this character stands right now."
                 CompanionReflectionTopic.EQUIPMENT_FAREWELL ->
-                    "Give a brief, warm campfire reflection on the gear this character is wearing right now."
+                    "Give a short, dry campfire remark on the gear this character is wearing right now."
                 CompanionReflectionTopic.MEMORY_RECALL,
                 CompanionReflectionTopic.JOURNEY ->
-                    "Give a brief, grounded fireside reflection on this character as they are right now."
+                    "Give a short, personal campfire remark on this character as they are right now."
                 CompanionReflectionTopic.WHAT_TODAY ->
-                    "Offer a short, practical campfire reflection on what this character might enjoy focusing on today."
+                    "Say briefly and practically what this character might enjoy focusing on today."
             }
             return "$request Use only the current snapshot provided. Don't mention or guess at past events, " +
                 "and don't invent prices, gold per hour, drop rates or completion times."

@@ -118,7 +118,6 @@ import com.example.data.AttuneChainDefinition
 import com.example.data.CampfireDestinationKind
 import com.example.data.CampfireMemory
 import com.example.data.CampfireSync
-import com.example.data.CompanionAmbientMood
 import com.example.data.CompanionReflectionTopic
 import com.example.data.CompanionSuggestionAction
 import com.example.data.formatCraftVerdictComparison
@@ -128,15 +127,12 @@ import com.example.data.GuildLedger
 import com.example.data.HearthArrivalKind
 import com.example.data.HearthArrivalVerdict
 import com.example.data.HearthCompanion
-import com.example.data.HearthDogPose
 import com.example.data.HearthKeepsakeEvalContext
 import com.example.data.HearthKeepsakeKind
 import com.example.data.HearthKeepsakeRecord
 import com.example.data.JournalatorItemMilestone
 import com.example.data.JournalatorMilestoneScope
 import com.example.data.JournalatorStatsSnapshot
-import com.example.data.MaruGreetingContext
-import com.example.data.MaruGreetingSelector
 import com.example.data.SavedVariablesFormat
 import com.example.data.SketchbookMemoryKind
 import com.example.data.SyncSourceOutcome
@@ -306,6 +302,7 @@ fun CampfireScreen(
     onAcknowledgeArrival: (String) -> Unit = {},
     onPinCampfireGreeting: (CampfirePinnedGreeting) -> Unit = {},
     onRecordMaruGreeting: (CampfirePinnedGreeting, Long) -> Unit = { _, _ -> },
+    onRecordMaruPresentation: (com.example.data.MaruPresentationRecord) -> Unit = {},
     onLoadItemPriceHistory: (suspend (Int) -> com.example.domain.ItemPriceHistoryRecord?)? = null,
     onLinkLuaFiles: (() -> Unit)? = null,
     onImportAttuneZip: (() -> Unit)? = null,
@@ -436,196 +433,6 @@ fun CampfireScreen(
             }
         }
     }
-    val arrivalVerdict = remember(
-        activeHero,
-        gearMemory,
-        summary,
-        activeBaseline,
-        perItemEvaluations,
-        levelGain,
-        uiState.sketchbookMemories,
-        hearthKeepsakesList,
-        uiState.acknowledgedArrivalKeys,
-        uiState.marketItems,
-        uiState.previousSessionOpenEpochMs,
-        uiState.lastAppOpenEpochMs,
-        uiState.latestNewAhUpgradeMs,
-        uiState.marketRadarSummary,
-        currentNowMs
-    ) {
-        HearthCompanion.evaluateArrival(
-            activeHero = activeHero,
-            gearMemory = gearMemory,
-            summary = summary,
-            baseline = activeBaseline,
-            perItemEvaluations = perItemEvaluations,
-            levelGain = levelGain,
-            recentMemories = uiState.sketchbookMemories,
-            keepsakes = hearthKeepsakesList,
-            acknowledgedArrivalKeys = uiState.acknowledgedArrivalKeys,
-            marketItems = uiState.marketItems,
-            lastAppOpenEpochMs = uiState.previousSessionOpenEpochMs ?: uiState.lastAppOpenEpochMs,
-            nowMs = currentNowMs,
-            latestNewAhUpgradeMs = uiState.latestNewAhUpgradeMs,
-            watchAlertSummary = uiState.marketRadarSummary
-        )
-    }
-    // Guild moment: a confirmed guildmate level-up still pending acknowledgement (independent of the
-    // Guild tab's "seen" flag). Once presented it stays on screen for this visit via guildMomentShownKey.
-    var guildMomentShownKey by rememberSaveable(activeHero?.id) { mutableStateOf<String?>(null) }
-    val guildMoment = remember(
-        guildSelection,
-        activeHero?.name,
-        uiState.acknowledgedArrivalKeys,
-        guildMomentShownKey,
-        currentNowMs
-    ) {
-        val latestEvent = GuildLedger.latestGuildmateLevelUp(
-            guild = guildSelection.resolvedGuild,
-            nowMs = currentNowMs,
-            activeCharacterName = activeHero?.name,
-            maxAgeMs = GuildLedger.CAMPFIRE_LEVEL_UP_EXPIRY_MS
-        )
-        latestEvent?.takeIf {
-            it.arrivalKey !in uiState.acknowledgedArrivalKeys || it.arrivalKey == guildMomentShownKey
-        }
-    }
-    val isQuietSleepMode = arrivalVerdict.dogPose == HearthDogPose.QUIET_SLEEP && guildMoment == null
-    val isEligibleForQuietGreeting = activeHero != null &&
-        arrivalVerdict.isQuietCaptionFree &&
-        guildMoment == null
-
-    var localSyncedQuietPin by remember(activeCharKey) { mutableStateOf<CampfirePinnedGreeting?>(null) }
-    val activeSyndicator = uiState.activeSyndicatorSnapshot
-    val activeProf = uiState.activeProfessionProfile
-    val hasExistingLuaBaseline = activeSyndicator != null ||
-        uiState.journalatorStatsSnapshot != null ||
-        activeProf?.knownRecipeIds?.isNotEmpty() == true ||
-        uiState.linkedLuaFiles.any { it.lastSyncedAtMs != null }
-    val syndicatorMailQty = activeSyndicator?.mailByItemId?.values?.sum() ?: 0
-    val initialLocalQuietPin = remember(activeCharKey, isEligibleForQuietGreeting) {
-        val charKey = activeCharKey
-        if (!isEligibleForQuietGreeting || activeHero == null || charKey == null) {
-            null
-        } else {
-            val existingVmPin = uiState.pinnedCampfireGreeting?.takeIf { it.characterKey == charKey }
-            if (existingVmPin != null) {
-                existingVmPin
-            } else {
-                val token = uiState.deliberateQuietSyncToken
-                val hasExistingBaseline = activeBaseline != null || gearMemory != null || summary?.gear != null
-                val hasSyncFailure = summary?.armoryOutcome == SyncSourceOutcome.FAILED ||
-                    summary?.armoryOutcome == SyncSourceOutcome.INCOMPLETE ||
-                    summary?.luaOutcome == SyncSourceOutcome.FAILED ||
-                    summary?.marketOutcome == SyncSourceOutcome.FAILED
-                val ctx = MaruGreetingContext(
-                    activeHero = activeHero,
-                    armoryOutcome = summary?.armoryOutcome ?: SyncSourceOutcome.NOT_ATTEMPTED,
-                    hasExistingBaseline = hasExistingBaseline,
-                    luaOutcome = summary?.luaOutcome ?: SyncSourceOutcome.NOT_ATTEMPTED,
-                    hasExistingLuaBaseline = hasExistingLuaBaseline,
-                    hasSyncedSyndicator = activeSyndicator != null,
-                    syndicatorMailItemCount = syndicatorMailQty,
-                    syndicatorMoneyCopper = activeSyndicator?.moneyCopper,
-                    hasSyncedTrainerSpells = activeProf?.knownRecipeIds?.isNotEmpty() == true,
-                    memory = uiState.maruGreetingHistory,
-                    visitSeed = "$charKey|visit|$currentNowMs|${token.orEmpty()}",
-                    sketchbookMemories = uiState.sketchbookMemories,
-                    hearthKeepsakes = hearthKeepsakesList,
-                    baseline = activeBaseline,
-                    nowMs = currentNowMs,
-                    previousVisitEpochMs = uiState.previousSessionOpenEpochMs ?: uiState.lastAppOpenEpochMs,
-                    marketItems = uiState.marketItems,
-                    hasSyncError = hasSyncFailure
-                )
-                val canUseSyncGreeting = !token.isNullOrBlank() &&
-                    summary?.hasNewResult != true &&
-                    summary?.armoryOutcome != SyncSourceOutcome.FAILED &&
-                    summary?.armoryOutcome != SyncSourceOutcome.INCOMPLETE &&
-                    summary?.luaOutcome != SyncSourceOutcome.FAILED
-                val syncSelection = if (canUseSyncGreeting) {
-                    MaruGreetingSelector.selectUnchangedArmorySync(ctx)
-                } else null
-                val resolved = syncSelection ?: MaruGreetingSelector.selectQuietVisit(ctx)
-                val appliedToken = if (syncSelection != null) token else null
-                CampfirePinnedGreeting(
-                    characterKey = charKey,
-                    selection = resolved,
-                    recordKey = "$charKey|${resolved.trigger.name}|$currentNowMs|${resolved.lineId ?: "silence"}|${appliedToken.orEmpty()}",
-                    appliedSyncToken = appliedToken
-                )
-            }
-        }
-    }
-    val syncReplacementQuietPin = remember(
-        activeCharKey,
-        isEligibleForQuietGreeting,
-        uiState.deliberateQuietSyncToken
-    ) {
-        val charKey = activeCharKey
-        val token = uiState.deliberateQuietSyncToken
-        val existing = uiState.pinnedCampfireGreeting?.takeIf { it.characterKey == charKey }
-            ?: localSyncedQuietPin
-            ?: initialLocalQuietPin
-        val eligibleSyncSummary = summary != null &&
-            !summary.hasNewResult &&
-            summary.armoryOutcome != SyncSourceOutcome.FAILED &&
-            summary.armoryOutcome != SyncSourceOutcome.INCOMPLETE &&
-            summary.luaOutcome != SyncSourceOutcome.FAILED &&
-            (summary.armoryOutcome == SyncSourceOutcome.SUCCEEDED_UNCHANGED ||
-                summary.luaOutcome == SyncSourceOutcome.SUCCEEDED_UNCHANGED)
-        if (!isEligibleForQuietGreeting || activeHero == null || charKey == null || token.isNullOrBlank()) {
-            null
-        } else if (existing?.appliedSyncToken != null) {
-            // Deliberate sync replaces an ambient welcome at most once per visit.
-            null
-        } else if (eligibleSyncSummary && summary != null) {
-            val hasExistingBaseline = activeBaseline != null || gearMemory != null || summary.gear != null
-            val ctx = MaruGreetingContext(
-                activeHero = activeHero,
-                armoryOutcome = summary.armoryOutcome,
-                hasExistingBaseline = hasExistingBaseline,
-                luaOutcome = summary.luaOutcome,
-                hasExistingLuaBaseline = hasExistingLuaBaseline,
-                hasSyncedSyndicator = activeSyndicator != null,
-                syndicatorMailItemCount = syndicatorMailQty,
-                syndicatorMoneyCopper = activeSyndicator?.moneyCopper,
-                hasSyncedTrainerSpells = activeProf?.knownRecipeIds?.isNotEmpty() == true,
-                memory = uiState.maruGreetingHistory,
-                visitSeed = "$charKey|sync|$token"
-            )
-            MaruGreetingSelector.selectUnchangedArmorySync(ctx)?.let { sel ->
-                CampfirePinnedGreeting(
-                    characterKey = charKey,
-                    selection = sel,
-                    recordKey = "$charKey|${sel.trigger.name}|$token|${sel.lineId ?: "silence"}",
-                    appliedSyncToken = token
-                )
-            }
-        } else {
-            null
-        }
-    }
-    val activeQuietGreetingPin = if (!isEligibleForQuietGreeting) {
-        null
-    } else {
-        val vmPin = uiState.pinnedCampfireGreeting?.takeIf { it.characterKey == activeCharKey }
-        when {
-            syncReplacementQuietPin != null -> syncReplacementQuietPin
-            vmPin != null -> vmPin
-            localSyncedQuietPin != null -> localSyncedQuietPin
-            else -> initialLocalQuietPin
-        }
-    }
-    LaunchedEffect(activeQuietGreetingPin?.recordKey) {
-        val pin = activeQuietGreetingPin ?: return@LaunchedEffect
-        if (pin.appliedSyncToken != null && localSyncedQuietPin == null) {
-            localSyncedQuietPin = pin
-        }
-        onPinCampfireGreeting(pin)
-        onRecordMaruGreeting(pin, currentNowMs)
-    }
-
     val deviceOffline = rememberIsDeviceOffline(context)
     val connectivityStatus = deriveCampfireConnectivityStatus(
         deviceOffline = deviceOffline,
@@ -737,6 +544,34 @@ fun CampfireScreen(
         summary?.marketTime ?: 0L
     ).takeIf { it > 0L }
 
+    val activeHeroProfessions = remember(uiState.activeProfessionProfile, linkedArmoryForHero) {
+        uiState.activeProfessionProfile?.professions?.takeIf { it.isNotEmpty() }
+            ?: linkedArmoryForHero?.professions?.map {
+                CharacterProfessionEntry(name = it.name, skillLevel = it.skillPoints)
+            }.orEmpty()
+    }
+
+    // The one place that decides what Maru says and whether he is awake. See CampfireMaruPresence.
+    val maru = rememberCampfireMaruPresence(
+        uiState = uiState,
+        activeCharKey = activeCharKey,
+        baseline = activeBaseline,
+        gearMemory = gearMemory,
+        levelGain = levelGain,
+        perItemEvaluations = perItemEvaluations,
+        hearthKeepsakes = hearthKeepsakesList,
+        guildSelection = guildSelection,
+        activeProfessions = activeHeroProfessions,
+        attuneEvaluation = attuneEvaluation,
+        isOffline = isOffline,
+        isAiEnhancedReady = uiState.askMaru.isReadyForAiReflection && onRequestAiReflection != null,
+        nowMs = currentNowMs,
+        callbacks = CampfireMaruCallbacks(onPinCampfireGreeting, onRecordMaruGreeting, onRecordMaruPresentation)
+    )
+    val arrivalVerdict = maru.arrivalVerdict
+    val isQuietSleepMode = maru.isQuietSleepMode
+    val guildMoment = maru.moment.guildmate
+
     // State-specific Maru tap, petting, sync-flare & prop reactions stored in @Stable holder
     // outside CampfireScreen so K2 FIR DFA stays fast and clean across recompositions.
     val latestSyncTimestampMs = maxOf(
@@ -764,32 +599,6 @@ fun CampfireScreen(
     val marketShortLabel = "${uiState.region.code} ${uiState.ruleset.apiName}"
     val marketFullLabel = "$marketShortLabel · ${uiState.faction.label}"
 
-    val activeHeroProfessions = remember(uiState.activeProfessionProfile, linkedArmoryForHero) {
-        uiState.activeProfessionProfile?.professions?.takeIf { it.isNotEmpty() }
-            ?: linkedArmoryForHero?.professions?.map {
-                CharacterProfessionEntry(name = it.name, skillLevel = it.skillPoints)
-            }.orEmpty()
-    }
-
-    val hasActiveHeroArrivalCelebration = arrivalVerdict.kind != HearthArrivalKind.FIRST_MEETING &&
-        !arrivalVerdict.isQuietCaptionFree
-    val isExplicitQuietSilence = activeQuietGreetingPin?.selection?.isSilence == true
-    val companionSnapshot = rememberCampfireCompanionSnapshot(
-        uiState = uiState,
-        activeCharKey = activeCharKey,
-        baseline = activeBaseline,
-        gearMemory = gearMemory,
-        levelGain = levelGain,
-        hearthKeepsakes = hearthKeepsakesList,
-        guildSelection = guildSelection,
-        activeProfessions = activeHeroProfessions,
-        attuneEvaluation = attuneEvaluation,
-        isQuietSleepMode = isQuietSleepMode,
-        hasActiveArrivalCelebration = hasActiveHeroArrivalCelebration || guildMoment != null,
-        isOffline = isOffline,
-        isAiEnhancedReady = uiState.askMaru.isReadyForAiReflection && onRequestAiReflection != null,
-        nowMs = currentNowMs
-    )
     val companionTray = rememberCampfireCompanionTrayState(activeHero?.id)
 
     val openCompanionMemoryLink: (String?, String?) -> Unit = { memoryId, keepsakeId ->
@@ -1264,30 +1073,25 @@ fun CampfireScreen(
                         activeHeroKeepsakes = roomVisibleKeepsakes,
                         currentNowMs = currentNowMs,
                         hearthReaction = hearthReaction,
-                        onMaruTapped = {
+                        isSceneCovered = sketchbookOpen || attuneBreakdownOpen || activeItemSheet != null ||
+                            directInspectedKeepsake != null,
+                        onMaruTapped = { hasBlinkDrawable ->
                             if (activeHero != null) {
-                                if (companionTray.isOpen) {
-                                    companionTray.close()
-                                } else {
-                                    companionTray.open(
-                                        snapshot = companionSnapshot,
-                                        isReflecting = uiState.askMaru.isSending
-                                    )
-                                    if (companionSnapshot.ambientMood == CompanionAmbientMood.WARM_MILESTONE) {
-                                        hearthReaction.triggerMilestoneWarmth(reducedMotion)
-                                    } else {
-                                        hearthReaction.triggerCompanionAttentive(reducedMotion)
-                                    }
-                                }
+                                maru.onTapped(
+                                    tray = companionTray,
+                                    reaction = hearthReaction,
+                                    isReflecting = uiState.askMaru.isSending,
+                                    reducedMotion = reducedMotion,
+                                    hasBlinkDrawable = hasBlinkDrawable
+                                )
+                            } else {
+                                hearthReaction.onTapMaru(isQuietSleepMode, reducedMotion, hasBlinkDrawable)
                             }
                         }
                     )
 
-                    val quietGreetingText = activeQuietGreetingPin
-                        ?.takeUnless { it.selection.isSilence }
-                        ?.selection
-                        ?.text
-                        ?.takeIf { it.isNotBlank() }
+                    // Once he is answering in the tray, that is where he talks.
+                    val quietGreetingText = maru.greetingText.takeUnless { companionTray.isOpen }
 
                     CampfireHeroIdentityHeader(
                         activeHero = activeHero,
@@ -1309,7 +1113,7 @@ fun CampfireScreen(
                     when {
                         arrivalVerdict.isQuietCaptionFree -> {
                             if (quietGreetingText != null) {
-                                val quietSelection = activeQuietGreetingPin.selection
+                                val quietSelection = maru.moment.greeting
                                 val linkedMemory = quietSelection?.linkedMemoryId?.let { targetId ->
                                     uiState.sketchbookMemories.firstOrNull { it.id == targetId }
                                 }
@@ -1321,85 +1125,89 @@ fun CampfireScreen(
                                     null
                                 }
                                 val canOpenRememberedDetail = linkedMemory != null || linkedKeepsake != null
-                                CampfireQuietGreetingCard(
-                                    text = quietGreetingText,
-                                    canOpenRememberedDetail = canOpenRememberedDetail,
-                                    onOpenRememberedDetail = {
-                                        openCompanionMemoryLink(linkedMemory?.id, linkedKeepsake?.id)
-                                    },
-                                    onOpenSketchbook = {
-                                        unseenKeepsakesAtSheetOpen = unseenKeepsakeIds
-                                        sketchbookOpen = true
-                                    }
-                                )
-                            } else if (!companionTray.isOpen &&
-                                !isExplicitQuietSilence &&
-                                guildMoment == null &&
-                                companionSnapshot.unsolicitedObservation != null
-                            ) {
-                                val obs = companionSnapshot.unsolicitedObservation
-                                CampfireLivingObservationBubble(
-                                    observation = obs,
-                                    onRespond = {
-                                        companionTray.openObservation(obs.observationKey)
-                                        hearthReaction.triggerCompanionAttentive(reducedMotion)
-                                    },
-                                    onAcknowledge = { onAcknowledgeArrival(obs.observationKey) }
-                                )
+                                MaruSaid(maru.shownKey, maru::markShown) {
+                                    CampfireQuietGreetingCard(
+                                        text = quietGreetingText,
+                                        canOpenRememberedDetail = canOpenRememberedDetail,
+                                        onOpenRememberedDetail = {
+                                            openCompanionMemoryLink(linkedMemory?.id, linkedKeepsake?.id)
+                                        },
+                                        onOpenSketchbook = {
+                                            unseenKeepsakesAtSheetOpen = unseenKeepsakeIds
+                                            sketchbookOpen = true
+                                        }
+                                    )
+                                }
+                            } else if (maru.moment.observation != null && !companionTray.isOpen) {
+                                val obs = maru.moment.observation
+                                MaruSaid(maru.shownKey, maru::markShown) {
+                                    CampfireLivingObservationBubble(
+                                        observation = obs,
+                                        isCelebration = maru.moment.isCelebration,
+                                        onRespond = {
+                                            companionTray.openObservation(obs.observationKey)
+                                            hearthReaction.triggerCompanionAttentive(reducedMotion)
+                                        },
+                                        onAcknowledge = { onAcknowledgeArrival(obs.observationKey) }
+                                    )
+                                }
                             }
                         }
 
                         arrivalVerdict.kind != HearthArrivalKind.FIRST_MEETING -> {
-                            CampfireArrivalGreetingCard(
-                                verdict = arrivalVerdict,
-                                onDismiss = onAcknowledgeArrival,
-                                onAction = {
-                                    arrivalVerdict.arrivalKey?.let(onAcknowledgeArrival)
-                                    when (arrivalVerdict.kind) {
-                                        HearthArrivalKind.CONFIRMED_GEAR -> {
-                                            resolveArrivalGearSheet(
-                                                verdict = arrivalVerdict,
-                                                uiState = uiState,
-                                                gearMemory = gearMemory,
-                                                marketFullLabel = marketFullLabel,
-                                                fallbackProfileLabel = activeProfileLabel,
-                                                nowMs = currentNowMs
-                                            )?.let { sheet -> activeItemSheet = sheet to true }
-                                        }
+                            MaruSaid(maru.shownKey, maru::markShown) {
+                                CampfireArrivalGreetingCard(
+                                    verdict = arrivalVerdict,
+                                    isCelebration = maru.moment.isCelebration,
+                                    onDismiss = onAcknowledgeArrival,
+                                    onAction = {
+                                        arrivalVerdict.arrivalKey?.let(onAcknowledgeArrival)
+                                        when (arrivalVerdict.kind) {
+                                            HearthArrivalKind.CONFIRMED_GEAR -> {
+                                                resolveArrivalGearSheet(
+                                                    verdict = arrivalVerdict,
+                                                    uiState = uiState,
+                                                    gearMemory = gearMemory,
+                                                    marketFullLabel = marketFullLabel,
+                                                    fallbackProfileLabel = activeProfileLabel,
+                                                    nowMs = currentNowMs
+                                                )?.let { sheet -> activeItemSheet = sheet to true }
+                                            }
 
-                                        HearthArrivalKind.PROFESSION_MILESTONE -> onOpenGold(MakeGoldSegment.CRAFT)
+                                            HearthArrivalKind.PROFESSION_MILESTONE -> onOpenGold(MakeGoldSegment.CRAFT)
 
-                                        HearthArrivalKind.WATCH_PRICE_SWING -> {
-                                            onOpenWatchItem(arrivalVerdict.watchAlert?.itemId)
-                                        }
+                                            HearthArrivalKind.WATCH_PRICE_SWING -> {
+                                                onOpenWatchItem(arrivalVerdict.watchAlert?.itemId)
+                                            }
 
-                                        HearthArrivalKind.BANK_INSIGHT -> {
-                                            onOpenGold(MakeGoldSegment.PROFESSIONS)
-                                        }
+                                            HearthArrivalKind.BANK_INSIGHT -> {
+                                                onOpenGold(MakeGoldSegment.PROFESSIONS)
+                                            }
 
-                                        HearthArrivalKind.LUA_PROGRESS -> when (summary?.destinationKind) {
-                                            CampfireDestinationKind.VIEW_GEAR -> onNavigateTab(MaruTab.SIM)
-                                            CampfireDestinationKind.VIEW_CRAFT -> onOpenGold(MakeGoldSegment.CRAFT)
-                                            CampfireDestinationKind.VIEW_GOLD -> onOpenGold(MakeGoldSegment.PROFESSIONS)
-                                            CampfireDestinationKind.NONE, null -> {
+                                            HearthArrivalKind.LUA_PROGRESS -> when (summary?.destinationKind) {
+                                                CampfireDestinationKind.VIEW_GEAR -> onNavigateTab(MaruTab.SIM)
+                                                CampfireDestinationKind.VIEW_CRAFT -> onOpenGold(MakeGoldSegment.CRAFT)
+                                                CampfireDestinationKind.VIEW_GOLD -> onOpenGold(MakeGoldSegment.PROFESSIONS)
+                                                CampfireDestinationKind.NONE, null -> {
+                                                    unseenKeepsakesAtSheetOpen = unseenKeepsakeIds
+                                                    sketchbookOpen = true
+                                                }
+                                            }
+
+                                            HearthArrivalKind.FIRST_PAIRING -> onOpenGuild()
+
+                                            HearthArrivalKind.MILESTONE_LEVEL,
+                                            HearthArrivalKind.STANDARD_LEVEL,
+                                            HearthArrivalKind.WELCOME_BACK,
+                                            HearthArrivalKind.FIRST_MEETING,
+                                            HearthArrivalKind.QUIET_SLEEP -> {
                                                 unseenKeepsakesAtSheetOpen = unseenKeepsakeIds
                                                 sketchbookOpen = true
                                             }
                                         }
-
-                                        HearthArrivalKind.FIRST_PAIRING -> onOpenGuild()
-
-                                        HearthArrivalKind.MILESTONE_LEVEL,
-                                        HearthArrivalKind.STANDARD_LEVEL,
-                                        HearthArrivalKind.WELCOME_BACK,
-                                        HearthArrivalKind.FIRST_MEETING,
-                                        HearthArrivalKind.QUIET_SLEEP -> {
-                                            unseenKeepsakesAtSheetOpen = unseenKeepsakeIds
-                                            sketchbookOpen = true
-                                        }
                                     }
-                                }
-                            )
+                                )
+                            }
                         }
 
                         else -> {
@@ -1447,9 +1255,10 @@ fun CampfireScreen(
                         CampfireCompanionFireside(
                             trayState = companionTray,
                             activeHero = activeHero,
-                            snapshot = companionSnapshot,
+                            snapshot = maru.snapshot,
                             askMaru = uiState.askMaru,
                             onAcknowledgeObservation = onAcknowledgeArrival,
+                            onHeardByRequest = maru::markHeard,
                             onOpenMemoryLink = openCompanionMemoryLink,
                             onSuggestionAction = handleCompanionSuggestionAction,
                             onRequestAiReflection = onRequestAiReflection,
@@ -1465,37 +1274,41 @@ fun CampfireScreen(
         // 1b. One-time guild moment (guildmate level-up), separate from the hero's own arrival above
         if (guildMoment != null && activeHero != null) {
             item(key = "campfire_guild_moment") {
-                LaunchedEffect(guildMoment.arrivalKey) {
-                    guildMomentShownKey = guildMoment.arrivalKey
-                    onAcknowledgeArrival(guildMoment.arrivalKey)
-                }
-                Surface(
-                    onClick = onOpenGuild,
-                    shape = RoundedCornerShape(14.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.52f),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp)
-                        .testTag("campfire_guild_moment")
+                MaruSaid(
+                    shownKey = maru.shownKey,
+                    onShown = {
+                        maru.markShown()
+                        onAcknowledgeArrival(guildMoment.arrivalKey)
+                    }
                 ) {
-                    Column(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    Surface(
+                        onClick = onOpenGuild,
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.52f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("campfire_guild_moment")
                     ) {
-                        Text(
-                            text = guildMoment.maruLine,
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.testTag("campfire_guild_moment_line")
-                        )
-                        Text(
-                            text = "${guildMoment.memberName} · ${guildMoment.levelChangeLabel}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.testTag("campfire_guild_moment_detail")
-                        )
+                        Column(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = maru.moment.guildmateLine ?: guildMoment.maruLine,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.testTag("campfire_guild_moment_line")
+                            )
+                            Text(
+                                text = "${guildMoment.memberName} · ${guildMoment.levelChangeLabel}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.testTag("campfire_guild_moment_detail")
+                            )
+                        }
                     }
                 }
             }
@@ -2022,6 +1835,7 @@ private fun CampfireQuietGreetingCard(
 @Composable
 private fun CampfireArrivalGreetingCard(
     verdict: HearthArrivalVerdict,
+    isCelebration: Boolean,
     onAction: () -> Unit,
     onDismiss: (String) -> Unit
 ) {
@@ -2033,7 +1847,7 @@ private fun CampfireArrivalGreetingCard(
         Surface(
             shape = RoundedCornerShape(14.dp),
             color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.52f),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)),
+            border = maruCardBorder(isCelebration, quietAlpha = 0.4f),
             modifier = Modifier
                 .fillMaxWidth()
                 .testTag("campfire_arrival_greeting")
@@ -2053,7 +1867,7 @@ private fun CampfireArrivalGreetingCard(
                 }
                 Text(
                     text = verdict.headline.orEmpty(),
-                    style = MaterialTheme.typography.titleSmall,
+                    style = if (isCelebration) MaterialTheme.typography.titleLarge else MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurface
                 )
@@ -4244,7 +4058,8 @@ private fun CampfireHearthHeroArtworkSection(
     activeHeroKeepsakes: List<com.example.data.HearthKeepsakeRecord>,
     currentNowMs: Long,
     hearthReaction: HearthHeroReactionState,
-    onMaruTapped: () -> Unit = {}
+    isSceneCovered: Boolean,
+    onMaruTapped: (hasBlinkDrawable: Boolean) -> Unit
 ) {
     val showClassHero = mascot.matchClassLook &&
         MaruMascotResolver.hasCustomArtworkFor(MaruMascotScene.CAMPFIRE_HERO, mascot.activeClass)
@@ -4309,7 +4124,8 @@ private fun CampfireHearthHeroArtworkSection(
     )
 
     val isFallbackPortraitLayout = !isQuietSleepMode && !isWideScene
-    val ambientMotionActive = !reducedMotion && !LocalInspectionMode.current
+    // Nothing flickers behind a sheet the player is reading.
+    val ambientMotionActive = !reducedMotion && !LocalInspectionMode.current && !isSceneCovered
     val wideSceneAlignment = resolveCampfireHeroAlignment(
         wowClass = mascot.activeClass,
         matchClassLook = mascot.matchClassLook
@@ -4369,8 +4185,7 @@ private fun CampfireHearthHeroArtworkSection(
                     },
                     onClick = {
                         dismissTapHint()
-                        hearthReaction.onTapMaru(isQuietSleepMode, reducedMotion, blinkDrawableRes != null)
-                        onMaruTapped()
+                        onMaruTapped(blinkDrawableRes != null)
                     }
                 )
                 .testTag("campfire_maru_tap_target")
