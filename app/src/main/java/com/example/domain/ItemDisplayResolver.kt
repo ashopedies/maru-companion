@@ -368,12 +368,36 @@ object ItemDisplayResolver {
         val baseEnglish = verifiedEnglishBaseName(itemId, marketItems)
 
         if (baseEnglish == null) {
-            val fallback = imported.ifBlank { if (itemId > 0) "Item #$itemId" else "Unknown item" }
+            if (imported.isBlank()) {
+                val fallback = if (itemId > 0) "Item #$itemId" else "Unknown item"
+                return ResolvedItemName(
+                    itemId = itemId,
+                    displayName = fallback,
+                    baseEnglishName = null,
+                    originalImportedName = null,
+                    sourceLocale = sourceLocale,
+                    resolvedFromEnglishCatalog = false
+                )
+            }
+            val paren = unwrapParenthesizedSuffix(imported)
+            val exactParenSuffix = paren?.let { RandomSuffixResolver.matchExactSuffixLabel(it.second) }
+            if (paren != null && exactParenSuffix != null) {
+                val cleanBase = normalizeBaseWithoutTrailingSuffix(paren.first, exactParenSuffix)
+                return ResolvedItemName(
+                    itemId = itemId,
+                    displayName = "$cleanBase $exactParenSuffix",
+                    baseEnglishName = null,
+                    originalImportedName = imported,
+                    sourceLocale = sourceLocale,
+                    randomSuffixNote = exactParenSuffix,
+                    resolvedFromEnglishCatalog = false
+                )
+            }
             return ResolvedItemName(
                 itemId = itemId,
-                displayName = fallback,
+                displayName = imported,
                 baseEnglishName = null,
-                originalImportedName = imported.takeIf { it.isNotBlank() },
+                originalImportedName = imported,
                 sourceLocale = sourceLocale,
                 resolvedFromEnglishCatalog = false
             )
@@ -407,23 +431,46 @@ object ItemDisplayResolver {
 
         // Preserve English random-enchant suffix directly when the worn name extends the English base name
         // (e.g. "Ivory Wand of Healing" with base "Ivory Wand", or when baseEnglish carried another suffix).
+        // Also canonicalize recognized German, parenthesized, or duplicated trailing suffixes
+        // (e.g. "Merc Sword (der Eule)" -> "Merc Sword of the Owl").
         if (imported.startsWith("$effectiveBase ", ignoreCase = true)) {
-            val suffix = imported.substring(effectiveBase.length).trim()
+            val rawSuffix = imported.substring(effectiveBase.length).trim()
+            val canonicalSuffix = canonicalizeTrailingSuffixChain(rawSuffix)
+            val resolvedSuffix = canonicalSuffix ?: rawSuffix
+            val cleanBase = if (canonicalSuffix != null) {
+                normalizeBaseWithoutTrailingSuffix(effectiveBase, canonicalSuffix)
+            } else {
+                effectiveBase
+            }
             return ResolvedItemName(
                 itemId = itemId,
-                displayName = "$effectiveBase $suffix",
-                baseEnglishName = effectiveBase,
+                displayName = "$cleanBase $resolvedSuffix",
+                baseEnglishName = cleanBase,
                 originalImportedName = imported,
                 sourceLocale = sourceLocale,
-                randomSuffixNote = suffix,
+                randomSuffixNote = resolvedSuffix,
                 resolvedFromEnglishCatalog = true
             )
         }
 
-        // Preserve localized random-enchant suffix (e.g. German "des Bären", "der Heilung")
-        // without inventing an unverified translation or dropping the suffix!
+        // Translate verified localized random-enchant suffixes using RandomSuffixResolver
+        // (e.g. German "der Eule" -> "of the Owl", "der Heilung" -> "of Healing").
+        // Preserve unverified localized suffixes safely in parentheses without inventing translations.
         val localizedSuffix = extractLocalizedRandomSuffix(imported, effectiveBase)
         if (localizedSuffix != null) {
+            val canonicalSuffix = RandomSuffixResolver.matchExactSuffixLabel(localizedSuffix)
+            if (canonicalSuffix != null) {
+                val cleanBase = normalizeBaseWithoutTrailingSuffix(effectiveBase, canonicalSuffix)
+                return ResolvedItemName(
+                    itemId = itemId,
+                    displayName = "$cleanBase $canonicalSuffix",
+                    baseEnglishName = cleanBase,
+                    originalImportedName = imported,
+                    sourceLocale = sourceLocale,
+                    randomSuffixNote = canonicalSuffix,
+                    resolvedFromEnglishCatalog = true
+                )
+            }
             return ResolvedItemName(
                 itemId = itemId,
                 displayName = "$effectiveBase ($localizedSuffix)",
@@ -518,24 +565,131 @@ object ItemDisplayResolver {
         return resolved
     }
 
-    private val germanRandomSuffixRegex = Regex(
-        """\s+((?:des|der|von)\s+(?:Bären|Affen|Adlers|Eule|Wals|Tigers|Falken|Gorillas|Wolfs|Ebers|Ausdauer|Geistes|Intelligenz|Beweglichkeit|Stärke|Heilung|Zauberschadens|Zaubermacht|Schattenzorns|Naturzorns|Feuerzorns|Frostzorns|Arkanzorns|Verteidigung|Kraft|Regeneration|Elfen|Propheten|Banditen|Gladiators|Champions|Hexenmeisters|Zauberers|Soldaten)[\p{L}\s'-]*)$""",
-        RegexOption.IGNORE_CASE
-    )
+    private val trailingParenthesizedSuffixRegex = Regex("""^(.*\S)\s+\(([^()]+)\)$""")
 
-    private val englishRandomSuffixRegex = Regex(
-        """\s+(of\s+(?:the\s+(?:Bear|Monkey|Eagle|Owl|Whale|Tiger|Falcon|Gorilla|Wolf|Boar|Bandit|Champion|Prophet|Invoker|Elder|Physician|Sorcerer|Soldier|Vision|Sun)|Bear|Monkey|Eagle|Owl|Whale|Tiger|Falcon|Gorilla|Wolf|Boar|Stamina|Spirit|Intellect|Agility|Strength|Healing|Restoration|Concentration|Shadow\s+Wrath|Nature(?:'s)?\s+Wrath|Fiery\s+Wrath|Frozen\s+Wrath|Arcane\s+Wrath|Holy\s+Wrath|(?:Fire|Frost|Nature|Shadow|Arcane)\s+Resistance|Resistance|Defense|Protection|Power|Striking|Sorcery|Regeneration|Blocking|Eluding|Marksmanship|Retribution|Precision))$""",
-        RegexOption.IGNORE_CASE
-    )
+    private val germanRandomSuffixBody =
+        """(?:des|der|von)\s+(?:Bären|Affen|Adlers|Eule|Wals|Tigers|Falken|Gorillas|Wolfs|Ebers|Ausdauer|Geistes|Intelligenz|Beweglichkeit|Stärke|Heilung|Zauberschadens|Zaubermacht|Schattenzorns|Naturzorns|Feuerzorns|Frostzorns|Arkanzorns|Verteidigung|Kraft|Regeneration|Elfen|Propheten|Banditen|Gladiators|Champions|Hexenmeisters|Zauberers|Soldaten)[\p{L}\s'-]*"""
+
+    private val germanRandomSuffixRegex = Regex("""\s+($germanRandomSuffixBody)$""", RegexOption.IGNORE_CASE)
+    private val exactGermanRandomSuffixRegex = Regex("""^($germanRandomSuffixBody)$""", RegexOption.IGNORE_CASE)
+
+    private val englishRandomSuffixBody =
+        """of\s+(?:the\s+(?:Bear|Monkey|Eagle|Owl|Whale|Tiger|Falcon|Gorilla|Wolf|Boar|Bandit|Champion|Prophet|Invoker|Elder|Physician|Sorcerer|Soldier|Vision|Sun)|Bear|Monkey|Eagle|Owl|Whale|Tiger|Falcon|Gorilla|Wolf|Boar|Stamina|Spirit|Intellect|Agility|Strength|Healing|Restoration|Concentration|Shadow\s+Wrath|Nature(?:'s)?\s+Wrath|Fiery\s+Wrath|Frozen\s+Wrath|Arcane\s+Wrath|Holy\s+Wrath|(?:Fire|Frost|Nature|Shadow|Arcane)\s+Resistance|Resistance|Defense|Protection|Power|Striking|Sorcery|Regeneration|Blocking|Eluding|Marksmanship|Retribution|Precision)"""
+
+    private val englishRandomSuffixRegex = Regex("""\s+($englishRandomSuffixBody)$""", RegexOption.IGNORE_CASE)
+    private val exactEnglishRandomSuffixRegex = Regex("""^($englishRandomSuffixBody)$""", RegexOption.IGNORE_CASE)
+
+    private fun unwrapParenthesizedSuffix(rawName: String): Pair<String, String>? {
+        val match = trailingParenthesizedSuffixRegex.matchEntire(rawName.trim()) ?: return null
+        val basePart = match.groupValues[1].trim()
+        val inner = match.groupValues[2].trim()
+        if (basePart.isBlank() || inner.isBlank()) return null
+        return basePart to inner
+    }
+
+    /**
+     * Strips any repeated trailing occurrence of the same verified suffix (e.g.
+     * `"Merc Sword of the Owl"` or `"Merc Sword (der Eule)"` when [canonicalSuffix] is `"of the Owl"`).
+     */
+    private fun normalizeBaseWithoutTrailingSuffix(base: String, canonicalSuffix: String): String {
+        var current = base.trim()
+        while (true) {
+            val paren = unwrapParenthesizedSuffix(current)
+            if (paren != null) {
+                val innerCanonical = RandomSuffixResolver.matchExactSuffixLabel(paren.second)
+                if (innerCanonical != null && innerCanonical.equals(canonicalSuffix, ignoreCase = true)) {
+                    current = paren.first
+                    continue
+                }
+            }
+            val split = RandomSuffixResolver.splitBaseNameAndSuffix(current)
+            if (split != null && split.second.equals(canonicalSuffix, ignoreCase = true)) {
+                current = split.first
+                continue
+            }
+            break
+        }
+        return current
+    }
+
+    /**
+     * Normalizes a trailing suffix segment (bare, parenthesized, or repeated identical verified
+     * suffixes like `"(der Eule)"`, `"der Eule"`, `"of the Owl of the Owl"`, or `"of the Owl (der Eule)"`)
+     * to its single canonical English suffix via [RandomSuffixResolver].
+     * Returns `null` for unknown suffixes or mixed distinct suffixes so they are preserved untouched.
+     */
+    private fun canonicalizeTrailingSuffixChain(rawSuffix: String): String? {
+        var remaining = rawSuffix.trim()
+        if (remaining.isBlank()) return null
+
+        val unwrapped = if (
+            remaining.startsWith("(") &&
+            remaining.endsWith(")") &&
+            remaining.length > 2 &&
+            !remaining.substring(1, remaining.length - 1).contains('(') &&
+            !remaining.substring(1, remaining.length - 1).contains(')')
+        ) {
+            remaining.substring(1, remaining.length - 1).trim()
+        } else {
+            remaining
+        }
+
+        RandomSuffixResolver.matchExactSuffixLabel(unwrapped)?.let { return it }
+
+        var canonical: String? = null
+        while (remaining.isNotBlank()) {
+            val paren = unwrapParenthesizedSuffix(remaining)
+            if (paren != null) {
+                val innerCanonical = RandomSuffixResolver.matchExactSuffixLabel(paren.second)
+                if (innerCanonical != null) {
+                    if (canonical == null) {
+                        canonical = innerCanonical
+                        remaining = paren.first
+                        continue
+                    } else if (innerCanonical.equals(canonical, ignoreCase = true)) {
+                        remaining = paren.first
+                        continue
+                    } else {
+                        return null
+                    }
+                }
+            }
+            val split = RandomSuffixResolver.splitBaseNameAndSuffix(remaining)
+            if (split != null) {
+                val nextCanonical = split.second
+                if (canonical == null) {
+                    canonical = nextCanonical
+                    remaining = split.first
+                    continue
+                } else if (nextCanonical.equals(canonical, ignoreCase = true)) {
+                    remaining = split.first
+                    continue
+                } else {
+                    return null
+                }
+            }
+            val exactRemaining = RandomSuffixResolver.matchExactSuffixLabel(remaining)
+            if (canonical != null && exactRemaining != null && exactRemaining.equals(canonical, ignoreCase = true)) {
+                return canonical
+            }
+            return null
+        }
+        return canonical
+    }
 
     internal fun extractLocalizedRandomSuffix(importedName: String, baseEnglishName: String): String? {
         // If the English base name itself already contains "of ..." (e.g. "Ring of Saviors"),
         // do not mistake the item's own title for a random suffix.
         val baseHasOf = baseEnglishName.contains(" of ", ignoreCase = true)
-        germanRandomSuffixRegex.find(importedName)?.groupValues?.getOrNull(1)?.trim()?.let { suffix ->
-            if (!baseHasOf) return suffix
-        }
         if (!baseHasOf) {
+            unwrapParenthesizedSuffix(importedName)?.let { (_, inner) ->
+                if (RandomSuffixResolver.matchExactSuffixLabel(inner) != null) return inner
+                if (exactGermanRandomSuffixRegex.matches(inner)) return inner
+                if (exactEnglishRandomSuffixRegex.matches(inner)) return inner
+            }
+            germanRandomSuffixRegex.find(importedName)?.groupValues?.getOrNull(1)?.trim()?.let { suffix ->
+                return suffix
+            }
             englishRandomSuffixRegex.find(importedName)?.groupValues?.getOrNull(1)?.trim()?.let { suffix ->
                 return suffix
             }
