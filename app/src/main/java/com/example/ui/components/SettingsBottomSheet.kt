@@ -37,7 +37,22 @@ import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.PhonelinkSetup
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.filled.Key
+import androidx.compose.material.icons.filled.OpenInNew
+import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.AlertDialog
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
+import android.content.Intent
+import android.net.Uri
+import com.example.advisor.AdvisorModelConfig
+import com.example.advisor.AskMaruDailyLimitOption
+import com.example.advisor.AskMaruUiState
 import com.example.data.GuildCharacterPairing
 import com.example.data.ResolvedGuildMember
 import androidx.compose.material3.Button
@@ -186,9 +201,20 @@ fun SettingsBottomSheet(
     onClearAttuneImportError: (() -> Unit)? = null,
     onClearAttuneImportStatus: (() -> Unit)? = null,
     skippedAttuneChainIds: Set<String> = emptySet(),
-    onRestoreSkippedAttuneChains: (() -> Unit)? = null
+    onRestoreSkippedAttuneChains: (() -> Unit)? = null,
+    askMaruState: AskMaruUiState = AskMaruUiState(),
+    onSetAskMaruEnabled: ((Boolean) -> Unit)? = null,
+    onSaveAskMaruApiKey: ((String) -> Result<Unit>)? = null,
+    onRemoveAskMaruApiKey: (() -> Unit)? = null,
+    onSetAskMaruModel: ((String) -> Unit)? = null,
+    onSetAskMaruDailyLimit: ((Int) -> Unit)? = null,
+    onSetAskMaruIncludeMemory: ((Boolean) -> Unit)? = null,
+    onTestAskMaruConnection: (() -> Unit)? = null,
+    onClearAllAskMaruConversations: (() -> Unit)? = null,
+    onConsumeOpenAskMaruSettingsRequest: (() -> Unit)? = null
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val sheetScrollState = rememberScrollState()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var isSigningIn by remember { mutableStateOf(false) }
@@ -197,16 +223,34 @@ fun SettingsBottomSheet(
     var searchRegion by remember { mutableStateOf(region) }
     var searchQuery by remember { mutableStateOf("") }
     var partnerPickerOpen by remember { mutableStateOf(false) }
+    var showKeyInput by remember { mutableStateOf(false) }
+    var keyDraft by remember { mutableStateOf("") }
+    var keyVisible by remember { mutableStateOf(false) }
+    var keyFeedback by remember { mutableStateOf<String?>(null) }
+    var keyFeedbackIsError by remember { mutableStateOf(false) }
+    var confirmRemoveKeyOpen by remember { mutableStateOf(false) }
+    var confirmClearChatsOpen by remember { mutableStateOf(false) }
+
+    LaunchedEffect(askMaruState.openSettingsRequestNonce) {
+        if (askMaruState.openSettingsRequestNonce > 0L) {
+            sheetScrollState.animateScrollTo(sheetScrollState.maxValue)
+            onConsumeOpenAskMaruSettingsRequest?.invoke()
+        }
+    }
 
     ModalBottomSheet(
-        onDismissRequest = onDismiss,
+        onDismissRequest = {
+            keyDraft = ""
+            keyVisible = false
+            onDismiss()
+        },
         sheetState = sheetState,
         containerColor = MaterialTheme.colorScheme.surface
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
+                .verticalScroll(sheetScrollState)
                 .padding(horizontal = 18.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
@@ -2069,9 +2113,385 @@ fun SettingsBottomSheet(
                 }
             }
 
+            // --- ASK MARU (OPTIONAL GEMINI ADVISOR) ---
+            if (onSetAskMaruEnabled != null) {
+                HorizontalDivider(color = MaterialTheme.maruColors.cardBorder.copy(alpha = 0.6f))
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("settings_ask_maru_section"),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Ask Maru",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "Optional fifth tab powered by your own Gemini API key.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Switch(
+                            checked = askMaruState.isEnabled,
+                            onCheckedChange = onSetAskMaruEnabled,
+                            colors = maruSwitchColors(),
+                            modifier = Modifier.testTag("settings_ask_maru_toggle")
+                        )
+                    }
+
+                    if (askMaruState.isEnabled) {
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                            border = BorderStroke(1.dp, MaterialTheme.maruColors.cardBorder),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                // API Key Status & Entry (never leaks plaintext into MaruUiState)
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.Filled.Key,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp),
+                                            tint = if (askMaruState.hasApiKey) {
+                                                MaterialTheme.maruColors.dealGreen
+                                            } else {
+                                                MaterialTheme.maruColors.volatilityAmber
+                                            }
+                                        )
+                                        Text(
+                                            text = if (askMaruState.hasApiKey) {
+                                                "Gemini API key saved"
+                                            } else {
+                                                "No API key saved yet"
+                                            },
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.SemiBold,
+                                            modifier = Modifier.testTag("settings_ask_maru_key_status")
+                                        )
+                                    }
+                                    TextButton(
+                                        onClick = {
+                                            runCatching {
+                                                context.startActivity(
+                                                    Intent(
+                                                        Intent.ACTION_VIEW,
+                                                        Uri.parse(AdvisorModelConfig.GOOGLE_AI_STUDIO_API_KEY_URL)
+                                                    )
+                                                )
+                                            }
+                                        },
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                        modifier = Modifier.testTag("settings_ask_maru_ai_studio_link")
+                                    ) {
+                                        Text("Get key", style = MaterialTheme.typography.labelSmall)
+                                        Spacer(modifier = Modifier.width(3.dp))
+                                        Icon(
+                                            Icons.Filled.OpenInNew,
+                                            contentDescription = "Open Google AI Studio API key page",
+                                            modifier = Modifier.size(13.dp)
+                                        )
+                                    }
+                                }
+
+                                if (!askMaruState.credentialError.isNullOrBlank()) {
+                                    Text(
+                                        text = askMaruState.credentialError,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.maruColors.alertRed
+                                    )
+                                }
+
+                                if (showKeyInput || !askMaruState.hasApiKey) {
+                                    OutlinedTextField(
+                                        value = keyDraft,
+                                        onValueChange = {
+                                            keyDraft = it
+                                            keyFeedback = null
+                                        },
+                                        label = { Text(if (askMaruState.hasApiKey) "Replace Gemini API key" else "Gemini API key") },
+                                        singleLine = true,
+                                        visualTransformation = if (keyVisible) {
+                                            VisualTransformation.None
+                                        } else {
+                                            PasswordVisualTransformation()
+                                        },
+                                        trailingIcon = {
+                                            TextButton(
+                                                onClick = { keyVisible = !keyVisible },
+                                                contentPadding = PaddingValues(4.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = if (keyVisible) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+                                                    contentDescription = if (keyVisible) "Hide API key" else "Show API key",
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                            }
+                                        },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("settings_ask_maru_key_input")
+                                    )
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Button(
+                                            onClick = {
+                                                val result = onSaveAskMaruApiKey?.invoke(keyDraft)
+                                                if (result == null || result.isSuccess) {
+                                                    keyDraft = ""
+                                                    keyVisible = false
+                                                    showKeyInput = false
+                                                    keyFeedback = "Saved encrypted on this device."
+                                                    keyFeedbackIsError = false
+                                                } else {
+                                                    keyFeedback = result.exceptionOrNull()?.message
+                                                        ?: "Could not save API key."
+                                                    keyFeedbackIsError = true
+                                                }
+                                            },
+                                            enabled = keyDraft.isNotBlank(),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .heightIn(min = 42.dp)
+                                                .testTag("settings_ask_maru_save_key")
+                                        ) {
+                                            Text(if (askMaruState.hasApiKey) "Replace key" else "Save key")
+                                        }
+                                        if (askMaruState.hasApiKey) {
+                                            OutlinedButton(
+                                                onClick = {
+                                                    keyDraft = ""
+                                                    keyVisible = false
+                                                    showKeyInput = false
+                                                    keyFeedback = null
+                                                },
+                                                modifier = Modifier.heightIn(min = 42.dp)
+                                            ) {
+                                                Text("Cancel")
+                                            }
+                                        }
+                                    }
+                                } else {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        OutlinedButton(
+                                            onClick = {
+                                                showKeyInput = true
+                                                keyDraft = ""
+                                                keyVisible = false
+                                            },
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .heightIn(min = 40.dp)
+                                                .testTag("settings_ask_maru_replace_key_button")
+                                        ) {
+                                            Text("Replace key")
+                                        }
+                                        OutlinedButton(
+                                            onClick = { confirmRemoveKeyOpen = true },
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .heightIn(min = 40.dp)
+                                                .testTag("settings_ask_maru_remove_key_button")
+                                        ) {
+                                            Text(
+                                                "Remove key",
+                                                color = MaterialTheme.maruColors.alertRed
+                                            )
+                                        }
+                                    }
+                                }
+
+                                keyFeedback?.let { msg ->
+                                    Text(
+                                        text = msg,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (keyFeedbackIsError) {
+                                            MaterialTheme.maruColors.alertRed
+                                        } else {
+                                            MaterialTheme.maruColors.dealGreen
+                                        }
+                                    )
+                                }
+
+                                HorizontalDivider(color = MaterialTheme.maruColors.cardBorder.copy(alpha = 0.5f))
+
+                                // Model selector (centralized in AdvisorModelConfig)
+                                Text(
+                                    text = "Model",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    AdvisorModelConfig.models.forEach { model ->
+                                        FilterChip(
+                                            selected = askMaruState.selectedModelId == model.id,
+                                            onClick = { onSetAskMaruModel?.invoke(model.id) },
+                                            label = { Text(model.displayName) },
+                                            modifier = Modifier.testTag("settings_ask_maru_model_${model.id}")
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = askMaruState.activeModel.description,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+
+                                // Explicit Test Connection (counts against local daily cap)
+                                if (onTestAskMaruConnection != null) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        OutlinedButton(
+                                            onClick = onTestAskMaruConnection,
+                                            enabled = askMaruState.hasApiKey && !askMaruState.isTestingConnection,
+                                            modifier = Modifier
+                                                .heightIn(min = 40.dp)
+                                                .testTag("settings_ask_maru_test_connection")
+                                        ) {
+                                            if (askMaruState.isTestingConnection) {
+                                                CircularProgressIndicator(
+                                                    strokeWidth = 2.dp,
+                                                    modifier = Modifier.size(14.dp)
+                                                )
+                                                Spacer(modifier = Modifier.width(6.dp))
+                                                Text("Testing…")
+                                            } else {
+                                                Text("Test connection")
+                                            }
+                                        }
+                                        Text(
+                                            text = askMaruState.dailyUsageLabel,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontFamily = maruTabularFontFamily,
+                                            color = MaterialTheme.maruColors.mutedText
+                                        )
+                                    }
+                                    askMaruState.connectionTestMessage?.let { status ->
+                                        Text(
+                                            text = status,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = if (askMaruState.connectionTestIsError) {
+                                                MaterialTheme.maruColors.alertRed
+                                            } else {
+                                                MaterialTheme.maruColors.dealGreen
+                                            },
+                                            modifier = Modifier.testTag("settings_ask_maru_test_status")
+                                        )
+                                    }
+                                }
+
+                                // Local daily request cap (default 30)
+                                Text(
+                                    text = "Daily local request limit",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    AskMaruDailyLimitOption.entries.forEach { option ->
+                                        FilterChip(
+                                            selected = askMaruState.dailyLimit == option.limit,
+                                            onClick = { onSetAskMaruDailyLimit?.invoke(option.limit) },
+                                            label = { Text(option.label) },
+                                            modifier = Modifier.testTag("settings_ask_maru_limit_${option.limit}")
+                                        )
+                                    }
+                                }
+
+                                // Optional Personal Memory context (default OFF)
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "Share Personal Journey & Memories",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                        Text(
+                                            text = "Lets Maru include Sketchbook milestones, keepsakes, and Guild Chronicle notes when you ask.",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Switch(
+                                        checked = askMaruState.includeMemoryContext,
+                                        onCheckedChange = { onSetAskMaruIncludeMemory?.invoke(it) },
+                                        colors = maruSwitchColors(),
+                                        modifier = Modifier.testTag("settings_ask_maru_memory_toggle")
+                                    )
+                                }
+
+                                if (onClearAllAskMaruConversations != null && askMaruState.hasAnySavedMessages) {
+                                    TextButton(
+                                        onClick = { confirmClearChatsOpen = true },
+                                        modifier = Modifier.testTag("settings_ask_maru_clear_all")
+                                    ) {
+                                        Icon(
+                                            Icons.Filled.DeleteSweep,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text("Clear conversations")
+                                    }
+                                }
+
+                                // Honest privacy copy
+                                Text(
+                                    text = "Ask Maru uses your own Gemini API key. When you send a question, your message and relevant character or market information are sent to Google Gemini. Your key is stored encrypted on this device. Free-tier availability and usage limits depend on your Google project.",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.maruColors.mutedText
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
             Spacer(modifier = Modifier.height(6.dp))
             TextButton(
-                onClick = onDismiss,
+                onClick = {
+                    keyDraft = ""
+                    keyVisible = false
+                    onDismiss()
+                },
                 modifier = Modifier
                     .align(Alignment.End)
                     .padding(bottom = 14.dp)
@@ -2079,6 +2499,57 @@ fun SettingsBottomSheet(
                 Text("Done")
             }
         }
+    }
+
+    if (confirmRemoveKeyOpen) {
+        AlertDialog(
+            onDismissRequest = { confirmRemoveKeyOpen = false },
+            title = { Text("Remove Gemini API key?", fontWeight = FontWeight.Bold) },
+            text = {
+                Text("This deletes your encrypted API key from this device. Ask Maru will stay turned on until you disable it or enter a new key.")
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        confirmRemoveKeyOpen = false
+                        keyDraft = ""
+                        keyVisible = false
+                        showKeyInput = false
+                        keyFeedback = null
+                        onRemoveAskMaruApiKey?.invoke()
+                    },
+                    modifier = Modifier.testTag("settings_ask_maru_confirm_remove_key")
+                ) {
+                    Text("Remove")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmRemoveKeyOpen = false }) { Text("Cancel") }
+            }
+        )
+    }
+
+    if (confirmClearChatsOpen) {
+        AlertDialog(
+            onDismissRequest = { confirmClearChatsOpen = false },
+            title = { Text("Clear all Ask Maru chats?", fontWeight = FontWeight.Bold) },
+            text = {
+                Text("Removes all in-memory Ask Maru conversations for every character. Your saved memories and API key are not affected.")
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        confirmClearChatsOpen = false
+                        onClearAllAskMaruConversations?.invoke()
+                    }
+                ) {
+                    Text("Clear all")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmClearChatsOpen = false }) { Text("Cancel") }
+            }
+        )
     }
 
     if (partnerPickerOpen && activeGuildKey != null && activeCharacterId != null && onSetGuildPairing != null) {

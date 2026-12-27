@@ -1,0 +1,712 @@
+package com.example.ui.controllers
+
+import com.example.advisor.AdvisorModelConfig
+import com.example.advisor.AdvisorRemoteClient
+import com.example.advisor.AdvisorRemoteResult
+import com.example.advisor.AskMaruContextBuilder
+import com.example.advisor.AskMaruCredentialStore
+import com.example.advisor.AskMaruErrorKind
+import com.example.advisor.AskMaruFocusContext
+import com.example.advisor.AskMaruIntent
+import com.example.advisor.AskMaruMessage
+import com.example.advisor.AskMaruMessageRole
+import com.example.advisor.AskMaruResponseValidator
+import com.example.advisor.AskMaruSessionKey
+import com.example.advisor.AskMaruSettingsStore
+import com.example.advisor.AskMaruUiState
+import com.example.advisor.CredentialReadResult
+import com.example.ui.MaruUiState
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import java.util.concurrent.atomic.AtomicLong
+
+/**
+ * Focused controller managing Ask Maru settings, Keystore-backed credentials,
+ * character-specific IN-MEMORY conversation history (bounded LRU), local daily request limits,
+ * cancellation/staleness protection, and contextual draft preparation.
+ *
+ * Guarantees:
+ * - Zero network requests unless the user explicitly sends a question or taps Test connection.
+ * - Zero plaintext API keys exposed through [state].
+ * - Cancels in-flight requests and discards late responses whenever disabled, switched, stopped,
+ *   cleared, or when credentials change.
+ */
+class AskMaruController(
+    private val scope: CoroutineScope,
+    private val settingsStore: AskMaruSettingsStore,
+    private val credentialStore: AskMaruCredentialStore,
+    private val remoteClient: AdvisorRemoteClient,
+    private val clockMillis: () -> Long = { System.currentTimeMillis() },
+    private val isOnlineProvider: () -> Boolean = { true }
+) {
+    private val requestGeneration = AtomicLong(0L)
+    private val messageIdCounter = AtomicLong(0L)
+    private val settingsNonceCounter = AtomicLong(0L)
+
+    // Bounded character/realm/ruleset/faction scoped IN-MEMORY history only.
+    private val sessions = LinkedHashMap<String, MutableList<AskMaruMessage>>()
+    private var activeJob: Job? = null
+    private var testJob: Job? = null
+
+    private val _state = MutableStateFlow(buildInitialState())
+    val state: StateFlow<AskMaruUiState> = _state.asStateFlow()
+
+    private fun buildInitialState(): AskMaruUiState {
+        val prefs = settingsStore.load(clockMillis())
+        return AskMaruUiState(
+            isEnabled = prefs.isEnabled,
+            hasApiKey = credentialStore.hasKey(),
+            credentialError = credentialStore.lastError(),
+            selectedModelId = prefs.selectedModelId,
+            dailyRequestCount = prefs.dailyRequestCount,
+            dailyLimit = prefs.dailyLimit,
+            dailyDateUtc = prefs.dailyDateUtc,
+            includeMemoryContext = prefs.includeMemoryContext,
+            isOffline = !safeIsOnline()
+        )
+    }
+
+    fun syncSessionAndKnowledge(uiState: MaruUiState) {
+        val nextKey = AskMaruSessionKey(
+            characterId = uiState.activeCharacter?.id ?: AskMaruSessionKey.NO_CHARACTER_ID,
+            regionCode = uiState.region.name,
+            rulesetName = uiState.ruleset.name,
+            factionName = uiState.faction.name
+        )
+        val previousKey = _state.value.activeSessionKey
+        if (previousKey != null && previousKey != nextKey) {
+            cancelActiveRequest(reasonMessage = null)
+        }
+        val prefs = settingsStore.load(clockMillis())
+        val currentMessages = sessions[nextKey.storageKey]?.toList().orEmpty()
+        val knowledge = if (prefs.isEnabled) {
+            AskMaruContextBuilder.buildKnowledgeSummary(
+                uiState = uiState,
+                includeMemoryContext = prefs.includeMemoryContext,
+                nowMs = clockMillis()
+            )
+        } else {
+            null
+        }
+        _state.update { current ->
+            current.copy(
+                activeSessionKey = nextKey,
+                messages = currentMessages,
+                dailyRequestCount = prefs.dailyRequestCount,
+                dailyDateUtc = prefs.dailyDateUtc,
+                isOffline = !safeIsOnline(),
+                knowledgeSummary = knowledge,
+                hasAnySavedMessages = sessions.values.any { it.isNotEmpty() },
+                focusContext = if (previousKey != null && previousKey != nextKey) null else current.focusContext
+            )
+        }
+    }
+
+    fun setEnabled(enabled: Boolean, currentUiState: MaruUiState? = null) {
+        settingsStore.setEnabled(enabled)
+        if (!enabled) {
+            cancelActiveRequest(reasonMessage = null)
+            cancelTestRequest()
+            _state.update {
+                it.copy(
+                    isEnabled = false,
+                    isSending = false,
+                    isTestingConnection = false,
+                    lastErrorKind = null,
+                    lastErrorMessage = null,
+                    focusContext = null,
+                    connectionTestMessage = null,
+                    connectionTestIsError = false,
+                    knowledgeSummary = null
+                )
+            }
+        } else {
+            val prefs = settingsStore.load(clockMillis())
+            val knowledge = currentUiState?.let {
+                AskMaruContextBuilder.buildKnowledgeSummary(
+                    uiState = it,
+                    includeMemoryContext = prefs.includeMemoryContext,
+                    nowMs = clockMillis()
+                )
+            }
+            _state.update {
+                it.copy(
+                    isEnabled = true,
+                    hasApiKey = credentialStore.hasKey(),
+                    credentialError = credentialStore.lastError(),
+                    dailyRequestCount = prefs.dailyRequestCount,
+                    dailyDateUtc = prefs.dailyDateUtc,
+                    isOffline = !safeIsOnline(),
+                    knowledgeSummary = knowledge
+                )
+            }
+        }
+    }
+
+    fun saveApiKey(rawKey: String): Result<Unit> {
+        // Cancel any in-flight request using a previous key so late results cannot mix.
+        cancelActiveRequest(reasonMessage = null)
+        cancelTestRequest()
+        val result = credentialStore.saveKey(rawKey)
+        if (result.isSuccess) {
+            _state.update {
+                it.copy(
+                    hasApiKey = true,
+                    credentialError = null,
+                    lastErrorKind = null,
+                    lastErrorMessage = null,
+                    connectionTestMessage = "API key saved encrypted on this device.",
+                    connectionTestIsError = false
+                )
+            }
+        } else {
+            _state.update {
+                it.copy(
+                    hasApiKey = credentialStore.hasKey(),
+                    credentialError = result.exceptionOrNull()?.message ?: "Could not save API key.",
+                    connectionTestMessage = null,
+                    connectionTestIsError = false
+                )
+            }
+        }
+        return result
+    }
+
+    fun removeApiKey() {
+        cancelActiveRequest(reasonMessage = null)
+        cancelTestRequest()
+        credentialStore.clearKey()
+        _state.update {
+            it.copy(
+                hasApiKey = false,
+                credentialError = null,
+                isSending = false,
+                isTestingConnection = false,
+                connectionTestMessage = "API key removed from this device.",
+                connectionTestIsError = false
+            )
+        }
+    }
+
+    fun setModel(modelId: String) {
+        val resolved = AdvisorModelConfig.resolve(modelId).id
+        settingsStore.setSelectedModelId(resolved)
+        // Intentionally NEVER resets dailyRequestCount.
+        _state.update {
+            it.copy(
+                selectedModelId = resolved,
+                connectionTestMessage = null,
+                connectionTestIsError = false
+            )
+        }
+    }
+
+    fun setDailyLimit(limit: Int) {
+        settingsStore.setDailyLimit(limit)
+        val prefs = settingsStore.load(clockMillis())
+        _state.update {
+            it.copy(
+                dailyLimit = prefs.dailyLimit,
+                dailyRequestCount = prefs.dailyRequestCount,
+                dailyDateUtc = prefs.dailyDateUtc
+            )
+        }
+    }
+
+    fun setIncludeMemoryContext(include: Boolean, currentUiState: MaruUiState? = null) {
+        settingsStore.setIncludeMemoryContext(include)
+        val knowledge = if (_state.value.isEnabled && currentUiState != null) {
+            AskMaruContextBuilder.buildKnowledgeSummary(
+                uiState = currentUiState,
+                includeMemoryContext = include,
+                nowMs = clockMillis()
+            )
+        } else {
+            _state.value.knowledgeSummary
+        }
+        _state.update {
+            it.copy(
+                includeMemoryContext = include,
+                knowledgeSummary = knowledge
+            )
+        }
+    }
+
+    fun clearConnectionStatus() {
+        _state.update {
+            it.copy(connectionTestMessage = null, connectionTestIsError = false)
+        }
+    }
+
+    fun updateDraft(text: String) {
+        _state.update { it.copy(draftText = text.take(MAX_DRAFT_CHARS)) }
+    }
+
+    fun clearFocusContext() {
+        _state.update { it.copy(focusContext = null) }
+    }
+
+    fun requestOpenSettings() {
+        _state.update { it.copy(openSettingsRequestNonce = settingsNonceCounter.incrementAndGet()) }
+    }
+
+    fun consumeOpenSettingsRequest() {
+        _state.update { it.copy(openSettingsRequestNonce = 0L) }
+    }
+
+    /**
+     * Prefills an editable contextual question without ever sending a Gemini request automatically.
+     */
+    fun prepareContextualPrompt(
+        prompt: String,
+        focus: AskMaruFocusContext? = null
+    ) {
+        if (!_state.value.isEnabled) return
+        _state.update {
+            it.copy(
+                draftText = prompt.trim().take(MAX_DRAFT_CHARS),
+                focusContext = focus,
+                lastErrorKind = null,
+                lastErrorMessage = null
+            )
+        }
+    }
+
+    fun testConnection() {
+        val current = _state.value
+        if (!current.isEnabled) {
+            _state.update {
+                it.copy(
+                    connectionTestMessage = "Turn on Ask Maru before testing the connection.",
+                    connectionTestIsError = true
+                )
+            }
+            return
+        }
+        if (!safeIsOnline()) {
+            _state.update {
+                it.copy(
+                    isOffline = true,
+                    connectionTestMessage = "You appear to be offline. Connect to the internet to test Gemini.",
+                    connectionTestIsError = true
+                )
+            }
+            return
+        }
+        val prefs = settingsStore.load(clockMillis())
+        if (prefs.dailyLimit > 0 && prefs.dailyRequestCount >= prefs.dailyLimit) {
+            _state.update {
+                it.copy(
+                    dailyRequestCount = prefs.dailyRequestCount,
+                    dailyDateUtc = prefs.dailyDateUtc,
+                    connectionTestMessage = "Local daily limit reached (${prefs.dailyRequestCount}/${prefs.dailyLimit}). Adjust it above to test.",
+                    connectionTestIsError = true
+                )
+            }
+            return
+        }
+        val keyResult = credentialStore.readKey()
+        val apiKey = when (keyResult) {
+            is CredentialReadResult.Found -> keyResult.apiKey
+            CredentialReadResult.Missing -> {
+                _state.update {
+                    it.copy(
+                        hasApiKey = false,
+                        connectionTestMessage = "Save a Gemini API key first.",
+                        connectionTestIsError = true
+                    )
+                }
+                return
+            }
+            is CredentialReadResult.Unavailable -> {
+                _state.update {
+                    it.copy(
+                        hasApiKey = false,
+                        credentialError = keyResult.userMessage,
+                        connectionTestMessage = keyResult.userMessage,
+                        connectionTestIsError = true
+                    )
+                }
+                return
+            }
+        }
+
+        cancelTestRequest()
+        val gen = requestGeneration.incrementAndGet()
+        val (dateUtc, nextCount) = settingsStore.incrementDailyRequestCount(clockMillis())
+        _state.update {
+            it.copy(
+                isTestingConnection = true,
+                isOffline = false,
+                dailyRequestCount = nextCount,
+                dailyDateUtc = dateUtc,
+                connectionTestMessage = "Testing ${AdvisorModelConfig.resolve(prefs.selectedModelId).displayName}…",
+                connectionTestIsError = false
+            )
+        }
+
+        testJob = scope.launch {
+            val result = try {
+                remoteClient.testConnection(apiKey = apiKey, modelId = prefs.selectedModelId)
+            } catch (_: CancellationException) {
+                return@launch
+            }
+            if (requestGeneration.get() != gen || !_state.value.isEnabled) return@launch
+            when (result) {
+                is AdvisorRemoteResult.Success -> _state.update {
+                    it.copy(
+                        isTestingConnection = false,
+                        connectionTestMessage = "Connected to ${AdvisorModelConfig.resolve(prefs.selectedModelId).displayName}.",
+                        connectionTestIsError = false
+                    )
+                }
+                is AdvisorRemoteResult.Failure -> _state.update {
+                    it.copy(
+                        isTestingConnection = false,
+                        connectionTestMessage = result.userMessage,
+                        connectionTestIsError = true
+                    )
+                }
+            }
+        }
+    }
+
+    fun sendMessage(
+        uiState: MaruUiState,
+        rawPrompt: String? = null
+    ) {
+        val current = _state.value
+        if (!current.isEnabled) return
+
+        val question = (rawPrompt ?: current.draftText).trim()
+        if (question.isBlank() || current.isSending) return
+
+        val sessionKey = AskMaruSessionKey(
+            characterId = uiState.activeCharacter?.id ?: AskMaruSessionKey.NO_CHARACTER_ID,
+            regionCode = uiState.region.name,
+            rulesetName = uiState.ruleset.name,
+            factionName = uiState.faction.name
+        )
+
+        val userMessage = AskMaruMessage(
+            id = nextMessageId("u"),
+            role = AskMaruMessageRole.USER,
+            text = question,
+            timestampMs = clockMillis()
+        )
+        appendMessage(sessionKey, userMessage)
+
+        val online = safeIsOnline()
+        if (!online) {
+            appendErrorReply(
+                sessionKey = sessionKey,
+                kind = AskMaruErrorKind.OFFLINE,
+                message = "You're offline right now. Your local gear, gold, and market cards still work—try sending again when connected.",
+                retryPrompt = question
+            )
+            _state.update {
+                it.copy(
+                    draftText = "",
+                    isOffline = true,
+                    lastErrorKind = AskMaruErrorKind.OFFLINE,
+                    lastErrorMessage = "Offline"
+                )
+            }
+            return
+        }
+
+        val prefs = settingsStore.load(clockMillis())
+        if (prefs.dailyLimit > 0 && prefs.dailyRequestCount >= prefs.dailyLimit) {
+            val msg = "You've hit your local daily limit (${prefs.dailyRequestCount}/${prefs.dailyLimit}). Adjust it in Ask Maru Settings or wait until tomorrow (UTC)."
+            appendErrorReply(
+                sessionKey = sessionKey,
+                kind = AskMaruErrorKind.LOCAL_DAILY_LIMIT,
+                message = msg,
+                retryPrompt = question
+            )
+            _state.update {
+                it.copy(
+                    draftText = "",
+                    dailyRequestCount = prefs.dailyRequestCount,
+                    dailyDateUtc = prefs.dailyDateUtc,
+                    lastErrorKind = AskMaruErrorKind.LOCAL_DAILY_LIMIT,
+                    lastErrorMessage = msg
+                )
+            }
+            return
+        }
+
+        val keyResult = credentialStore.readKey()
+        val apiKey = when (keyResult) {
+            is CredentialReadResult.Found -> keyResult.apiKey
+            CredentialReadResult.Missing -> {
+                val msg = "Add your Gemini API key in Ask Maru Settings to send questions."
+                appendErrorReply(sessionKey, AskMaruErrorKind.MISSING_API_KEY, msg, question)
+                _state.update {
+                    it.copy(
+                        draftText = "",
+                        hasApiKey = false,
+                        lastErrorKind = AskMaruErrorKind.MISSING_API_KEY,
+                        lastErrorMessage = msg
+                    )
+                }
+                return
+            }
+            is CredentialReadResult.Unavailable -> {
+                appendErrorReply(sessionKey, AskMaruErrorKind.KEYSTORE_UNAVAILABLE, keyResult.userMessage, question)
+                _state.update {
+                    it.copy(
+                        draftText = "",
+                        hasApiKey = false,
+                        credentialError = keyResult.userMessage,
+                        lastErrorKind = AskMaruErrorKind.KEYSTORE_UNAVAILABLE,
+                        lastErrorMessage = keyResult.userMessage
+                    )
+                }
+                return
+            }
+        }
+
+        val focus = current.focusContext
+        val historySnapshot = sessions[sessionKey.storageKey]
+            ?.dropLast(1) // Exclude the just-appended user message from prior turns.
+            .orEmpty()
+        val contextBundle = AskMaruContextBuilder.build(
+            uiState = uiState,
+            question = question,
+            focusContext = focus,
+            includeMemoryContext = prefs.includeMemoryContext,
+            nowMs = clockMillis()
+        )
+
+        cancelActiveRequest(reasonMessage = null)
+        val gen = requestGeneration.incrementAndGet()
+        val modelOption = AdvisorModelConfig.resolve(prefs.selectedModelId)
+        val (dateUtc, nextCount) = settingsStore.incrementDailyRequestCount(clockMillis())
+
+        _state.update {
+            it.copy(
+                activeSessionKey = sessionKey,
+                messages = sessions[sessionKey.storageKey]?.toList().orEmpty(),
+                draftText = "",
+                focusContext = null,
+                isSending = true,
+                isOffline = false,
+                dailyRequestCount = nextCount,
+                dailyDateUtc = dateUtc,
+                lastErrorKind = null,
+                lastErrorMessage = null,
+                knowledgeSummary = contextBundle.knowledgeSummary,
+                hasAnySavedMessages = sessions.values.any { list -> list.isNotEmpty() }
+            )
+        }
+
+        activeJob = scope.launch {
+            val result = try {
+                remoteClient.generateAdvice(
+                    apiKey = apiKey,
+                    modelId = modelOption.id,
+                    contextBundle = contextBundle,
+                    recentHistory = historySnapshot,
+                    userQuestion = question
+                )
+            } catch (_: CancellationException) {
+                return@launch
+            }
+            if (requestGeneration.get() != gen || !_state.value.isEnabled) return@launch
+            if (_state.value.activeSessionKey != sessionKey) return@launch
+
+            when (result) {
+                is AdvisorRemoteResult.Success -> {
+                    val validated = AskMaruResponseValidator.validate(
+                        rawText = result.rawText,
+                        contextBundle = contextBundle,
+                        finishReason = result.finishReason
+                    )
+                    val maruMessage = AskMaruMessage(
+                        id = nextMessageId("m"),
+                        role = AskMaruMessageRole.MARU,
+                        text = validated.summary,
+                        answer = validated,
+                        timestampMs = clockMillis(),
+                        modelShortBadge = modelOption.shortBadge,
+                        intent = contextBundle.intent
+                    )
+                    appendMessage(sessionKey, maruMessage)
+                    _state.update {
+                        it.copy(
+                            isSending = false,
+                            messages = sessions[sessionKey.storageKey]?.toList().orEmpty(),
+                            lastErrorKind = null,
+                            lastErrorMessage = null,
+                            hasAnySavedMessages = true
+                        )
+                    }
+                }
+                is AdvisorRemoteResult.Failure -> {
+                    if (result.kind == AskMaruErrorKind.CANCELLED) {
+                        _state.update { it.copy(isSending = false) }
+                        return@launch
+                    }
+                    appendErrorReply(
+                        sessionKey = sessionKey,
+                        kind = result.kind,
+                        message = result.userMessage,
+                        retryPrompt = question
+                    )
+                    _state.update {
+                        it.copy(
+                            isSending = false,
+                            messages = sessions[sessionKey.storageKey]?.toList().orEmpty(),
+                            lastErrorKind = result.kind,
+                            lastErrorMessage = result.userMessage,
+                            hasAnySavedMessages = sessions.values.any { list -> list.isNotEmpty() }
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    fun retryLastError(uiState: MaruUiState, retryPrompt: String) {
+        if (retryPrompt.isBlank()) return
+        sendMessage(uiState = uiState, rawPrompt = retryPrompt)
+    }
+
+    fun stopActiveRequest() {
+        cancelActiveRequest(reasonMessage = "Stopped waiting for Maru's reply.")
+    }
+
+    fun clearActiveSession() {
+        cancelActiveRequest(reasonMessage = null)
+        val key = _state.value.activeSessionKey ?: return
+        sessions.remove(key.storageKey)
+        _state.update {
+            it.copy(
+                messages = emptyList(),
+                lastErrorKind = null,
+                lastErrorMessage = null,
+                focusContext = null,
+                hasAnySavedMessages = sessions.values.any { list -> list.isNotEmpty() }
+            )
+        }
+    }
+
+    fun clearAllSessions() {
+        cancelActiveRequest(reasonMessage = null)
+        sessions.clear()
+        _state.update {
+            it.copy(
+                messages = emptyList(),
+                lastErrorKind = null,
+                lastErrorMessage = null,
+                focusContext = null,
+                hasAnySavedMessages = false
+            )
+        }
+    }
+
+    fun onCharacterDeleted(characterId: String) {
+        val prefix = "$characterId|"
+        val removedActive = _state.value.activeSessionKey?.characterId == characterId
+        if (removedActive) cancelActiveRequest(reasonMessage = null)
+        val keysToRemove = sessions.keys.filter { it.startsWith(prefix) }
+        keysToRemove.forEach { sessions.remove(it) }
+        _state.update {
+            it.copy(
+                messages = if (removedActive) emptyList() else it.messages,
+                focusContext = if (removedActive) null else it.focusContext,
+                hasAnySavedMessages = sessions.values.any { list -> list.isNotEmpty() }
+            )
+        }
+    }
+
+    fun cancelAll() {
+        cancelActiveRequest(reasonMessage = null)
+        cancelTestRequest()
+    }
+
+    private fun cancelActiveRequest(reasonMessage: String?) {
+        requestGeneration.incrementAndGet()
+        activeJob?.cancel()
+        activeJob = null
+        _state.update {
+            if (it.isSending || reasonMessage != null) {
+                it.copy(
+                    isSending = false,
+                    lastErrorKind = if (reasonMessage != null) AskMaruErrorKind.CANCELLED else it.lastErrorKind,
+                    lastErrorMessage = reasonMessage ?: it.lastErrorMessage
+                )
+            } else {
+                it
+            }
+        }
+    }
+
+    private fun cancelTestRequest() {
+        testJob?.cancel()
+        testJob = null
+        _state.update { it.copy(isTestingConnection = false) }
+    }
+
+    private fun appendErrorReply(
+        sessionKey: AskMaruSessionKey,
+        kind: AskMaruErrorKind,
+        message: String,
+        retryPrompt: String
+    ) {
+        appendMessage(
+            sessionKey,
+            AskMaruMessage(
+                id = nextMessageId("e"),
+                role = AskMaruMessageRole.MARU,
+                text = message,
+                errorKind = kind,
+                errorMessage = message,
+                retryPrompt = retryPrompt,
+                timestampMs = clockMillis(),
+                isError = true
+            )
+        )
+        if (_state.value.activeSessionKey == sessionKey) {
+            _state.update {
+                it.copy(
+                    messages = sessions[sessionKey.storageKey]?.toList().orEmpty(),
+                    hasAnySavedMessages = true
+                )
+            }
+        }
+    }
+
+    private fun appendMessage(sessionKey: AskMaruSessionKey, message: AskMaruMessage) {
+        val key = sessionKey.storageKey
+        val list = sessions.remove(key) ?: mutableListOf()
+        list.add(message)
+        while (list.size > MAX_MESSAGES_PER_SESSION) {
+            list.removeAt(0)
+        }
+        sessions[key] = list
+        while (sessions.size > MAX_SESSIONS) {
+            val oldest = sessions.keys.firstOrNull() ?: break
+            sessions.remove(oldest)
+        }
+    }
+
+    private fun nextMessageId(prefix: String): String =
+        "${prefix}_${clockMillis()}_${messageIdCounter.incrementAndGet()}"
+
+    private fun safeIsOnline(): Boolean =
+        runCatching { isOnlineProvider() }.getOrDefault(true)
+
+    companion object {
+        const val MAX_MESSAGES_PER_SESSION = 24
+        const val MAX_SESSIONS = 12
+        const val MAX_DRAFT_CHARS = 600
+    }
+}

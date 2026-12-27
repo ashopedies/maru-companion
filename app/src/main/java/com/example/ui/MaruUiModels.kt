@@ -43,6 +43,7 @@ import com.example.domain.WatchedItemStatus
 import com.example.domain.WowFaction
 import com.example.domain.WowRegion
 import com.example.domain.WowRuleset
+import com.example.advisor.AskMaruUiState
 import com.example.domain.WowheadReagentLookupCacheEntry
 
 enum class MaruTab(val route: String, val label: String) {
@@ -50,7 +51,8 @@ enum class MaruTab(val route: String, val label: String) {
     MAKE_GOLD("make_gold", "Gold"),
     ARMORY("armory", "Armory"),
     SIM("sim", "Gear"),
-    GUILD("guild", "Guild")
+    GUILD("guild", "Guild"),
+    ASK_MARU("ask_maru", "Ask Maru")
 }
 
 data class CraftJumpTarget(
@@ -225,6 +227,7 @@ data class MaruUiState(
     val pinnedCampfireGreeting: CampfirePinnedGreeting? = null,
     val sourceFreshness: Map<String, PersistedSourceFreshness> = emptyMap(),
     val linkedLuaSourceModifiedMsByUri: Map<String, Long> = emptyMap(),
+    val askMaru: AskMaruUiState = AskMaruUiState(),
     val statusMessage: String? = null,
     val errorBanner: String? = null
 ) {

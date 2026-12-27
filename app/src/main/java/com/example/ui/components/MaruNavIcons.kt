@@ -210,4 +210,55 @@ object MaruNavIcons {
             }
         }.build()
     }
+
+    val AskMaru: ImageVector by lazy {
+        ImageVector.Builder(
+            name = "MaruNavAskMaru",
+            defaultWidth = 24.dp,
+            defaultHeight = 24.dp,
+            viewportWidth = 24f,
+            viewportHeight = 24f
+        ).apply {
+            val ink = SolidColor(Color.Black)
+            // Warm rounded Shiba-eared tavern speech lantern
+            path(
+                stroke = ink,
+                strokeLineWidth = 1.85f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round
+            ) {
+                moveTo(5.6f, 8.8f)
+                lineTo(6.3f, 4.1f)
+                lineTo(9.9f, 6.9f)
+                lineTo(14.1f, 6.9f)
+                lineTo(17.7f, 4.1f)
+                lineTo(18.4f, 8.8f)
+                curveTo(19.6f, 10.1f, 20.1f, 11.7f, 19.7f, 13.4f)
+                curveTo(19.2f, 15.8f, 17.0f, 17.6f, 14.3f, 17.6f)
+                lineTo(10.0f, 17.6f)
+                lineTo(6.3f, 20.3f)
+                lineTo(6.9f, 16.9f)
+                curveTo(5.0f, 15.7f, 4.1f, 13.8f, 4.3f, 11.7f)
+                curveTo(4.4f, 10.5f, 4.9f, 9.6f, 5.6f, 8.8f)
+                close()
+            }
+            // Small hearth-spark dot triad inside speech bubble
+            path(fill = ink) {
+                moveTo(9.4f, 12.2f)
+                arcTo(1.0f, 1.0f, 0f, isMoreThanHalf = true, isPositiveArc = true, 9.39f, 12.2f)
+                close()
+            }
+            path(fill = ink) {
+                moveTo(12.1f, 12.2f)
+                arcTo(1.0f, 1.0f, 0f, isMoreThanHalf = true, isPositiveArc = true, 12.09f, 12.2f)
+                close()
+            }
+            path(fill = ink) {
+                moveTo(14.8f, 12.2f)
+                arcTo(1.0f, 1.0f, 0f, isMoreThanHalf = true, isPositiveArc = true, 14.79f, 12.2f)
+                close()
+            }
+        }.build()
+    }
 }
+

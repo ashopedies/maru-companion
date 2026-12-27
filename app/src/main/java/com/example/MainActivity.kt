@@ -93,6 +93,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -100,6 +102,11 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import com.example.advisor.AndroidKeystoreCredentialStore
+import com.example.advisor.AskMaruFocusContext
+import com.example.advisor.AskMaruIntent
+import com.example.advisor.GeminiAdvisorClient
+import com.example.advisor.SharedPreferencesAskMaruSettingsStore
 import com.example.data.CloudBackupAndMigrationManager
 import com.example.data.ForeverArmoryLinkClient
 import com.example.data.MaruFirestoreRepository
@@ -183,6 +190,16 @@ private fun MaruRootApp() {
                     ?.takeIf { it.isNotBlank() }
 
                 val sharedAhLedger = com.example.data.AhLedgerMarket(appContext)
+                val askMaruSettings = SharedPreferencesAskMaruSettingsStore(appContext)
+                val askMaruCredentials = AndroidKeystoreCredentialStore(appContext)
+                val isOnlineCheck: () -> Boolean = {
+                    val cm = runCatching {
+                        appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                    }.getOrNull()
+                    val network = cm?.activeNetwork
+                    val caps = network?.let { cm.getNetworkCapabilities(it) }
+                    caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
+                }
                 MaruViewModel(
                     repository = localRepo,
                     marketClient = SaddlebagAndNewsClient(),
@@ -198,7 +215,11 @@ private fun MaruRootApp() {
                     savedVariablesReader = com.example.data.ContentResolverSavedVariablesReader(appContext),
                     enableAutoItemIconLookup = true,
                     computationContext = kotlinx.coroutines.Dispatchers.Default,
-                    ioContext = kotlinx.coroutines.Dispatchers.IO
+                    ioContext = kotlinx.coroutines.Dispatchers.IO,
+                    askMaruSettingsStore = askMaruSettings,
+                    askMaruCredentialStore = askMaruCredentials,
+                    advisorClient = GeminiAdvisorClient(),
+                    isOnlineProvider = isOnlineCheck
                 )
             }
         }
@@ -424,6 +445,44 @@ internal fun MaruCompanionShell(viewModel: MaruViewModel) {
     val armoryListState = rememberLazyListState()
     val simListState = rememberLazyListState()
     val guildListState = rememberLazyListState()
+    val askMaruListState = rememberLazyListState()
+
+    val askMaruShortcutReady = uiState.askMaru.isReadyToChat
+    val openAskMaruForItem: ((Int, String, Boolean, Boolean, Boolean) -> Unit)? =
+        if (askMaruShortcutReady) {
+            { itemId, itemName, isCraft, isFarm, isGearSwap ->
+                val intentHint = when {
+                    isCraft -> AskMaruIntent.CRAFTING
+                    isFarm -> AskMaruIntent.FARMING
+                    isGearSwap -> AskMaruIntent.GEAR
+                    else -> AskMaruIntent.GOLD_MARKET
+                }
+                val prompt = when {
+                    isCraft -> "Is crafting $itemName worth it right now based on my current snapshot?"
+                    isFarm -> "Is farming $itemName a good use of time for my character right now?"
+                    isGearSwap -> "Is $itemName worth buying as a gear upgrade for me right now?"
+                    else -> "What should I watch out for with $itemName on the market right now?"
+                }
+                viewModel.inspectMarketItem(null)
+                viewModel.openAskMaruWithPrompt(
+                    prompt = prompt,
+                    focus = AskMaruFocusContext(
+                        itemId = itemId,
+                        label = itemName,
+                        intentHint = intentHint,
+                        originLabel = "Item sheet"
+                    )
+                )
+            }
+        } else {
+            null
+        }
+
+    LaunchedEffect(uiState.askMaru.isEnabled) {
+        if (!uiState.askMaru.isEnabled && returnTab == MaruTab.ASK_MARU) {
+            returnTab = MaruTab.CAMPFIRE
+        }
+    }
     var guildSearchQuery by rememberSaveable(uiState.activeCharacter?.id, uiState.selectedManualGuildKey) {
         mutableStateOf("")
     }
@@ -527,7 +586,8 @@ internal fun MaruCompanionShell(viewModel: MaruViewModel) {
                         if (!isWideScreen) {
                             MaruBottomBar(
                                 selectedTab = uiState.selectedTab,
-                                onSelectTab = viewModel::selectTab
+                                onSelectTab = viewModel::selectTab,
+                                askMaruEnabled = uiState.askMaru.isEnabled
                             )
                         }
                     }
@@ -540,7 +600,8 @@ internal fun MaruCompanionShell(viewModel: MaruViewModel) {
                         if (isWideScreen) {
                             MaruSideRail(
                                 selectedTab = uiState.selectedTab,
-                                onSelectTab = viewModel::selectTab
+                                onSelectTab = viewModel::selectTab,
+                                askMaruEnabled = uiState.askMaru.isEnabled
                             )
                         }
 
@@ -617,7 +678,19 @@ internal fun MaruCompanionShell(viewModel: MaruViewModel) {
                                                 onSkipAttuneChain = viewModel::skipAttuneChain,
                                                 onRestoreSkippedAttuneChains = viewModel::clearSkippedAttuneChains,
                                                 nowMs = campfireNowMs,
-                                                listState = campfireListState
+                                                listState = campfireListState,
+                                                onAskMaru = if (askMaruShortcutReady) {
+                                                    { prompt, intentHint ->
+                                                        viewModel.openAskMaruWithPrompt(
+                                                            prompt = prompt,
+                                                            focus = AskMaruFocusContext(
+                                                                label = "Campfire",
+                                                                intentHint = intentHint,
+                                                                originLabel = "Campfire"
+                                                            )
+                                                        )
+                                                    }
+                                                } else null
                                             )
                                         }
 
@@ -645,7 +718,19 @@ internal fun MaruCompanionShell(viewModel: MaruViewModel) {
                                             onTogglePinRadarItem = viewModel::togglePinnedMarketAlertItem,
                                             onToggleWatchItem = viewModel::toggleWatchItem,
                                             onSnoozeRadarItem = { viewModel.snoozeMarketAlertItem(it) },
-                                            onClearRadarSnoozes = viewModel::clearMarketAlertSnoozes
+                                            onClearRadarSnoozes = viewModel::clearMarketAlertSnoozes,
+                                            onAskMaruGold = if (askMaruShortcutReady) {
+                                                { prompt, intentHint ->
+                                                    viewModel.openAskMaruWithPrompt(
+                                                        prompt = prompt,
+                                                        focus = AskMaruFocusContext(
+                                                            label = "Gold & Market",
+                                                            intentHint = intentHint,
+                                                            originLabel = "Gold"
+                                                        )
+                                                    )
+                                                }
+                                            } else null
                                         )
 
                                         MaruTab.ARMORY -> ArmoryScreen(
@@ -701,7 +786,20 @@ internal fun MaruCompanionShell(viewModel: MaruViewModel) {
                                             },
                                             onClearPoiseImportError = viewModel::clearPoiseImportError,
                                             onClearPoiseImportStatus = viewModel::clearPoiseImportStatus,
-                                            listState = simListState
+                                            listState = simListState,
+                                            onAskMaruUpgrades = if (askMaruShortcutReady) {
+                                                {
+                                                    viewModel.openAskMaruWithPrompt(
+                                                        prompt = "Which AH gear upgrade should I prioritize first for my character?",
+                                                        focus = AskMaruFocusContext(
+                                                            label = "Gear Upgrades",
+                                                            intentHint = AskMaruIntent.GEAR,
+                                                            originLabel = "Gear"
+                                                        )
+                                                    )
+                                                }
+                                            } else null,
+                                            onAskMaruAboutItem = openAskMaruForItem
                                         )
 
                                         MaruTab.GUILD -> {
@@ -735,6 +833,23 @@ internal fun MaruCompanionShell(viewModel: MaruViewModel) {
                                                 listState = guildListState,
                                                 nowMs = guildNowMs
                                             )
+                                        }
+
+                                        MaruTab.ASK_MARU -> {
+                                            if (uiState.askMaru.isEnabled) {
+                                                com.example.ui.screens.AskMaruScreen(
+                                                    uiState = uiState,
+                                                    onDraftChange = viewModel::updateAskMaruDraft,
+                                                    onSendMessage = viewModel::sendAskMaruMessage,
+                                                    onStopRequest = viewModel::stopAskMaruRequest,
+                                                    onRetryMessage = viewModel::retryAskMaruMessage,
+                                                    onClearConversation = viewModel::clearAskMaruConversation,
+                                                    onClearFocus = viewModel::clearAskMaruFocus,
+                                                    onOpenSettings = viewModel::requestOpenAskMaruSettings,
+                                                    onInspectMarketItem = viewModel::inspectMarketItem,
+                                                    listState = askMaruListState
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -813,7 +928,8 @@ internal fun MaruCompanionShell(viewModel: MaruViewModel) {
                 )
                 com.example.ui.components.MaruItemDetailSheet(
                     data = sheetData,
-                    onDismiss = { viewModel.inspectMarketItem(null) }
+                    onDismiss = { viewModel.inspectMarketItem(null) },
+                    onAskMaruAboutItem = openAskMaruForItem
                 )
             }
 
@@ -1034,7 +1150,17 @@ internal fun MaruCompanionShell(viewModel: MaruViewModel) {
                     onClearAttuneImportError = viewModel::clearAttuneImportError,
                     onClearAttuneImportStatus = viewModel::clearAttuneImportStatus,
                     skippedAttuneChainIds = uiState.skippedAttuneChainIds,
-                    onRestoreSkippedAttuneChains = viewModel::clearSkippedAttuneChains
+                    onRestoreSkippedAttuneChains = viewModel::clearSkippedAttuneChains,
+                    askMaruState = uiState.askMaru,
+                    onSetAskMaruEnabled = viewModel::setAskMaruEnabled,
+                    onSaveAskMaruApiKey = viewModel::saveAskMaruApiKey,
+                    onRemoveAskMaruApiKey = viewModel::removeAskMaruApiKey,
+                    onSetAskMaruModel = viewModel::setAskMaruModel,
+                    onSetAskMaruDailyLimit = viewModel::setAskMaruDailyLimit,
+                    onSetAskMaruIncludeMemory = viewModel::setAskMaruIncludeMemory,
+                    onTestAskMaruConnection = viewModel::testAskMaruConnection,
+                    onClearAllAskMaruConversations = viewModel::clearAllAskMaruConversations,
+                    onConsumeOpenAskMaruSettingsRequest = viewModel::consumeOpenAskMaruSettingsRequest
                 )
             }
 
@@ -1772,12 +1898,21 @@ internal fun MaruTopCommandBar(
     }
 }
 
+internal fun visiblePrimaryTabs(askMaruEnabled: Boolean): List<MaruTab> = buildList {
+    add(MaruTab.CAMPFIRE)
+    add(MaruTab.MAKE_GOLD)
+    add(MaruTab.SIM)
+    add(MaruTab.GUILD)
+    if (askMaruEnabled) add(MaruTab.ASK_MARU)
+}
+
 internal fun MaruTab.icon(): ImageVector = when (this) {
     MaruTab.CAMPFIRE -> com.example.ui.components.MaruNavIcons.Campfire
     MaruTab.MAKE_GOLD -> com.example.ui.components.MaruNavIcons.Gold
     MaruTab.ARMORY -> Icons.Filled.PersonSearch
     MaruTab.SIM -> com.example.ui.components.MaruNavIcons.Gear
     MaruTab.GUILD -> com.example.ui.components.MaruNavIcons.Guild
+    MaruTab.ASK_MARU -> com.example.ui.components.MaruNavIcons.AskMaru
 }
 
 internal data class MaruNavSelectionPalette(
@@ -1829,10 +1964,13 @@ private fun MaruNavTabLabel(
 @Composable
 internal fun MaruBottomBar(
     selectedTab: MaruTab,
-    onSelectTab: (MaruTab) -> Unit
+    onSelectTab: (MaruTab) -> Unit,
+    askMaruEnabled: Boolean = false
 ) {
     val isDarkSurface = MaterialTheme.colorScheme.surface.luminance() <= 0.5f
     val palette = maruNavSelectionPalette(isDarkSurface)
+    val configuration = androidx.compose.ui.platform.LocalConfiguration.current
+    val compactAskMaruLabel = configuration.screenWidthDp < 370 || configuration.fontScale >= 1.25f
     val itemColors = NavigationBarItemDefaults.colors(
         selectedIconColor = palette.selectedIconColor,
         selectedTextColor = palette.selectedTextColor,
@@ -1844,16 +1982,25 @@ internal fun MaruBottomBar(
         containerColor = MaterialTheme.colorScheme.surface,
         tonalElevation = 4.dp
     ) {
-        MaruTab.entries.filter { it != MaruTab.ARMORY }.forEach { tab ->
+        visiblePrimaryTabs(askMaruEnabled).forEach { tab ->
             val isSelected = selectedTab == tab
+            val useShortAskMaru = tab == MaruTab.ASK_MARU && compactAskMaruLabel
+            val displayLabel = if (useShortAskMaru) "Maru" else tab.label
+            val a11yModifier = if (useShortAskMaru) {
+                Modifier.semantics { contentDescription = MaruTab.ASK_MARU.label }
+            } else {
+                Modifier
+            }
             NavigationBarItem(
                 selected = isSelected,
                 onClick = { onSelectTab(tab) },
                 icon = { Icon(tab.icon(), contentDescription = null) },
-                label = { MaruNavTabLabel(label = tab.label, selected = isSelected) },
+                label = { MaruNavTabLabel(label = displayLabel, selected = isSelected) },
                 alwaysShowLabel = true,
                 colors = itemColors,
-                modifier = Modifier.testTag("nav_tab_${tab.route}")
+                modifier = Modifier
+                    .then(a11yModifier)
+                    .testTag("nav_tab_${tab.route}")
             )
         }
     }
@@ -1862,7 +2009,8 @@ internal fun MaruBottomBar(
 @Composable
 internal fun MaruSideRail(
     selectedTab: MaruTab,
-    onSelectTab: (MaruTab) -> Unit
+    onSelectTab: (MaruTab) -> Unit,
+    askMaruEnabled: Boolean = false
 ) {
     val isDarkSurface = MaterialTheme.colorScheme.surface.luminance() <= 0.5f
     val palette = maruNavSelectionPalette(isDarkSurface)
@@ -1880,7 +2028,7 @@ internal fun MaruSideRail(
             .navigationBarsPadding()
     ) {
         Spacer(modifier = Modifier.height(12.dp))
-        MaruTab.entries.filter { it != MaruTab.ARMORY }.forEach { tab ->
+        visiblePrimaryTabs(askMaruEnabled).forEach { tab ->
             val isSelected = selectedTab == tab
             NavigationRailItem(
                 selected = isSelected,

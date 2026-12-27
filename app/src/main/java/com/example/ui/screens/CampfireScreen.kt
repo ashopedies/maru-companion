@@ -311,7 +311,8 @@ fun CampfireScreen(
     initialBlinkPreview: Boolean = false,
     nowMs: Long? = null,
     attuneChainDefinition: AttuneChainDefinition? = null,
-    listState: androidx.compose.foundation.lazy.LazyListState = androidx.compose.foundation.lazy.rememberLazyListState()
+    listState: androidx.compose.foundation.lazy.LazyListState = androidx.compose.foundation.lazy.rememberLazyListState(),
+    onAskMaru: ((prompt: String, intentHint: com.example.advisor.AskMaruIntent) -> Unit)? = null
 ) {
     val context = LocalContext.current
     val activeHero = uiState.activeCharacter
@@ -1144,6 +1145,45 @@ fun CampfireScreen(
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        if (onAskMaru != null) {
+            item(key = "campfire_ask_maru_shortcut") {
+                val useMemoryPrompt = uiState.askMaru.includeMemoryContext && uiState.activeCharacter != null
+                OutlinedButton(
+                    onClick = {
+                        if (useMemoryPrompt) {
+                            onAskMaru(
+                                "Catch me up on my recent journey milestones.",
+                                com.example.advisor.AskMaruIntent.PERSONAL_MEMORY
+                            )
+                        } else {
+                            onAskMaru(
+                                "What should I focus on first for my character today?",
+                                com.example.advisor.AskMaruIntent.COMBINED
+                            )
+                        }
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 40.dp)
+                        .testTag("campfire_ask_maru_button")
+                ) {
+                    Icon(
+                        imageVector = com.example.ui.components.MaruNavIcons.AskMaru,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = if (useMemoryPrompt) {
+                            "Ask Maru about my journey"
+                        } else {
+                            "Ask Maru what to focus on"
+                        },
+                        style = MaterialTheme.typography.labelMedium
+                    )
+                }
+            }
+        }
         // 1. Hearth Ledger Focal Card: Interactive Maru + Active Character + One Useful Observation + One Next Tap
         item(key = "hearth_ledger_hero") {
             val mascot = LocalMaruMascot.current

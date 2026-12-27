@@ -2,6 +2,13 @@ package com.example.ui
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.advisor.AdvisorRemoteClient
+import com.example.advisor.AskMaruCredentialStore
+import com.example.advisor.AskMaruFocusContext
+import com.example.advisor.AskMaruSettingsStore
+import com.example.advisor.GeminiAdvisorClient
+import com.example.advisor.InMemoryAskMaruCredentialStore
+import com.example.advisor.InMemoryAskMaruSettingsStore
 import com.example.data.AhLedgerMarket
 import com.example.data.ArmoryCharacterSearchResult
 import com.example.data.ArmoryFetchResult
@@ -74,6 +81,7 @@ import com.example.domain.WowRuleset
 import com.example.domain.marketHistoryKey
 import com.example.domain.professionKey
 import com.example.ui.controllers.ArmoryCharacterController
+import com.example.ui.controllers.AskMaruController
 import com.example.ui.controllers.BackupTransferController
 import com.example.ui.controllers.CampfireController
 import com.example.ui.controllers.GearSimController
@@ -142,10 +150,23 @@ class MaruViewModel(
     private val savedVariablesParser: (String) -> SavedVariablesImportResult = SavedVariablesImportRouter::parse,
     private val enableAutoItemIconLookup: Boolean = false,
     private val computationContext: CoroutineContext = EmptyCoroutineContext,
-    private val ioContext: CoroutineContext = EmptyCoroutineContext
+    private val ioContext: CoroutineContext = EmptyCoroutineContext,
+    private val askMaruSettingsStore: AskMaruSettingsStore = InMemoryAskMaruSettingsStore(),
+    private val askMaruCredentialStore: AskMaruCredentialStore = InMemoryAskMaruCredentialStore(),
+    private val advisorClient: AdvisorRemoteClient = GeminiAdvisorClient(),
+    private val isOnlineProvider: () -> Boolean = { true }
 ) : ViewModel() {
 
     internal fun currentClockMillis(): Long = clockMillis()
+
+    private val askMaruController: AskMaruController = AskMaruController(
+        scope = viewModelScope,
+        settingsStore = askMaruSettingsStore,
+        credentialStore = askMaruCredentialStore,
+        remoteClient = advisorClient,
+        clockMillis = clockMillis,
+        isOnlineProvider = isOnlineProvider
+    )
 
     private val localState = MutableStateFlow(LocalWorkspaceState())
     private val localActiveCharOverride = MutableStateFlow<String?>(null)
@@ -805,8 +826,9 @@ class MaruViewModel(
             goldController.linkedLuaSourceModifiedMsFlow
         ) { rev, hist, histWindow, greetingSession, luaMod ->
             AuxMarketMeta(rev, hist, histWindow, greetingSession, luaMod)
-        }
-    ) { state, scanState, guildUi, auxMeta ->
+        },
+        askMaruController.state
+    ) { state, scanState, guildUi, auxMeta, askMaruState ->
         val histRevision = auxMeta.historyRevision
         val inspectedHistory = auxMeta.inspectedHistory
         val greetingSession = auxMeta.greetingSession
@@ -936,7 +958,13 @@ class MaruViewModel(
             watchStatuses = watchStatuses,
             deliberateQuietSyncToken = activeChar?.let { greetingSession.deliberateQuietSyncTokenByKey[CampfireMemory.key(it)] },
             pinnedCampfireGreeting = activeChar?.let { greetingSession.pinnedByKey[CampfireMemory.key(it)] },
-            linkedLuaSourceModifiedMsByUri = auxMeta.linkedLuaModifiedByUri
+            linkedLuaSourceModifiedMsByUri = auxMeta.linkedLuaModifiedByUri,
+            selectedTab = if (state.selectedTab == MaruTab.ASK_MARU && !askMaruState.isEnabled) {
+                MaruTab.CAMPFIRE
+            } else {
+                state.selectedTab
+            },
+            askMaru = askMaruState
         )
     }
         .flowOn(computationContext)
@@ -997,7 +1025,8 @@ class MaruViewModel(
                     marketRadarPrefs = snap.marketRadar,
                     watchedItems = snap.watchedItems,
                     poisePackage = snap.poisePackage,
-                    sourceFreshness = snap.sourceFreshness
+                    sourceFreshness = snap.sourceFreshness,
+                    askMaru = askMaruController.state.value
                 )
             }
         )
@@ -1010,6 +1039,32 @@ class MaruViewModel(
         if (existingUid != null && cloudBackupManager != null) {
             backupTransferController.runCloudMigration(existingUid, userInitiated = false)
         }
+        // Passive session/knowledge sync only — never triggers network requests.
+        viewModelScope.launch {
+            uiState
+                .map { state ->
+                    listOf(
+                        state.activeCharacter?.id,
+                        state.region.name,
+                        state.ruleset.name,
+                        state.faction.name,
+                        state.marketItems.size,
+                        state.marketLastSyncedMs,
+                        state.ahUpgradeScan?.positive,
+                        state.craftGoldOpportunities.size,
+                        state.farmGoldOpportunities.size,
+                        state.sketchbookMemories.size,
+                        state.askMaru.isEnabled,
+                        state.askMaru.includeMemoryContext
+                    )
+                }
+                .distinctUntilChanged()
+                .collect {
+                    if (askMaruController.state.value.isEnabled || askMaruController.state.value.activeSessionKey != null) {
+                        askMaruController.syncSessionAndKnowledge(uiState.value)
+                    }
+                }
+        }
     }
 
     fun probeLinkedLuaModifiedTimestamps() = goldController.probeLinkedLuaModifiedTimestamps()
@@ -1019,9 +1074,14 @@ class MaruViewModel(
     // -------------------------------------------------------------------------
 
     fun selectTab(tab: MaruTab) {
+        if (tab == MaruTab.ASK_MARU && !askMaruController.state.value.isEnabled) {
+            return
+        }
         localState.update { it.copy(selectedTab = tab) }
         if (tab == MaruTab.GUILD) {
             guildController.markActiveGuildEventSeen()
+        } else if (tab == MaruTab.ASK_MARU) {
+            askMaruController.syncSessionAndKnowledge(uiState.value)
         }
     }
 
@@ -1297,7 +1357,74 @@ class MaruViewModel(
 
     fun setMainCharacter(characterId: String) = armoryCharacterController.setMainCharacter(characterId)
 
-    fun deleteCharacter(characterId: String) = armoryCharacterController.deleteCharacter(characterId)
+    fun deleteCharacter(characterId: String) {
+        armoryCharacterController.deleteCharacter(characterId)
+        askMaruController.onCharacterDeleted(characterId)
+    }
+
+    // -------------------------------------------------------------------------
+    // Ask Maru Delegation (Strictly User-Initiated Network Calls)
+    // -------------------------------------------------------------------------
+
+    fun setAskMaruEnabled(enabled: Boolean) {
+        askMaruController.setEnabled(enabled, currentUiState = uiState.value)
+        if (!enabled && localState.value.selectedTab == MaruTab.ASK_MARU) {
+            localState.update { it.copy(selectedTab = MaruTab.CAMPFIRE) }
+        }
+    }
+
+    fun saveAskMaruApiKey(rawKey: String): Result<Unit> =
+        askMaruController.saveApiKey(rawKey)
+
+    fun removeAskMaruApiKey() = askMaruController.removeApiKey()
+
+    fun setAskMaruModel(modelId: String) = askMaruController.setModel(modelId)
+
+    fun setAskMaruDailyLimit(limit: Int) = askMaruController.setDailyLimit(limit)
+
+    fun setAskMaruIncludeMemory(include: Boolean) =
+        askMaruController.setIncludeMemoryContext(include, currentUiState = uiState.value)
+
+    fun testAskMaruConnection() = askMaruController.testConnection()
+
+    fun clearAskMaruConnectionStatus() = askMaruController.clearConnectionStatus()
+
+    fun sendAskMaruMessage(rawPrompt: String? = null) =
+        askMaruController.sendMessage(uiState = uiState.value, rawPrompt = rawPrompt)
+
+    fun stopAskMaruRequest() = askMaruController.stopActiveRequest()
+
+    fun retryAskMaruMessage(retryPrompt: String) =
+        askMaruController.retryLastError(uiState = uiState.value, retryPrompt = retryPrompt)
+
+    fun updateAskMaruDraft(text: String) = askMaruController.updateDraft(text)
+
+    fun clearAskMaruFocus() = askMaruController.clearFocusContext()
+
+    fun clearAskMaruConversation() = askMaruController.clearActiveSession()
+
+    fun clearAllAskMaruConversations() = askMaruController.clearAllSessions()
+
+    fun openAskMaruWithPrompt(prompt: String, focus: AskMaruFocusContext? = null) {
+        if (!askMaruController.state.value.isEnabled) return
+        askMaruController.prepareContextualPrompt(prompt = prompt, focus = focus)
+        localState.update { it.copy(selectedTab = MaruTab.ASK_MARU) }
+        askMaruController.syncSessionAndKnowledge(uiState.value)
+    }
+
+    fun requestOpenAskMaruSettings() {
+        askMaruController.requestOpenSettings()
+        settingsSheetOpenFlow.value = true
+    }
+
+    fun consumeOpenAskMaruSettingsRequest() {
+        askMaruController.consumeOpenSettingsRequest()
+    }
+
+    override fun onCleared() {
+        askMaruController.cancelAll()
+        super.onCleared()
+    }
 
     // -------------------------------------------------------------------------
     // Guild & Armory Search Delegation
