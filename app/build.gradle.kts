@@ -13,6 +13,8 @@ import org.gradle.api.tasks.OutputFile
 import org.gradle.api.tasks.PathSensitive
 import org.gradle.api.tasks.PathSensitivity
 import org.gradle.api.tasks.TaskAction
+import org.gradle.api.tasks.testing.logging.TestExceptionFormat
+import org.gradle.api.tasks.testing.logging.TestLogEvent
 import org.gradle.process.CommandLineArgumentProvider
 
 plugins {
@@ -139,6 +141,18 @@ android {
             generateRobolectricDeps.flatMap { task -> task.outputFile }
           )
         )
+        it.testLogging {
+          events(
+            TestLogEvent.STARTED,
+            TestLogEvent.FAILED,
+            TestLogEvent.SKIPPED
+          )
+          exceptionFormat = TestExceptionFormat.SHORT
+          showExceptions = true
+          showCauses = true
+          showStackTraces = true
+          showStandardStreams = false
+        }
       }
     }
   }
