@@ -571,10 +571,17 @@ object MaruVisitDirector {
         return moment.copy(record = moment.record?.copy(eventKey = eventKey, relatedEventKeys = about))
     }
 
-    /** Teases about a habit that has paused. It needs the habit, a real pause and the item still being worn. */
+    /** Teases about a habit that has paused. It needs the habit, a later check-in that saw the pause, and the item still being worn. */
     private fun habitRemark(input: MaruVisitInput): MaruMoment? {
         val ctx = input.quiet
         val worn = ctx.activeHero?.equippedItems.orEmpty()
+        // Time without a check-in proves nothing, so the pause only runs to the last look that still showed the item.
+        fun daysSeen(habit: MaruSlotHabit): Long = input.tenure
+            .filter {
+                it.characterKey == input.characterKey && it.itemId == habit.currentItemId &&
+                    it.slotGroup == habit.slotGroup && !it.isRetired
+            }
+            .maxOfOrNull { (it.lastObservedEpochMs - habit.lastSwapAtMs) / ONE_DAY_MS } ?: 0L
         val habit = input.familiarity.habits.values
             .sortedByDescending { it.swaps }
             .firstOrNull { habit ->
@@ -582,7 +589,7 @@ object MaruVisitDirector {
                     .filter { it.characterKey == input.characterKey && it.variantId.startsWith("habit.${habit.slotGroup}.") }
                     .maxOfOrNull { it.shownAtEpochMs } ?: 0L
                 habit.currentItemName != null &&
-                    (ctx.nowMs - habit.lastSwapAtMs) / ONE_DAY_MS >= HABIT_PAUSE_DAYS &&
+                    daysSeen(habit) >= HABIT_PAUSE_DAYS &&
                     ctx.nowMs - lastTeased >= HABIT_COOLDOWN_MS &&
                     // Once per pause. A bigger number of days is not a new remark.
                     ctx.memory.presentations.none {
@@ -591,7 +598,7 @@ object MaruVisitDirector {
                     } &&
                     worn.any { it.itemId == habit.currentItemId && EquipmentTenureRules.slotGroupFor(it.slot) == habit.slotGroup }
             } ?: return null
-        val line = MaruDialogue.habitPaused(habit, habit.currentItemName!!, (ctx.nowMs - habit.lastSwapAtMs) / ONE_DAY_MS)
+        val line = MaruDialogue.habitPaused(habit, habit.currentItemName!!, daysSeen(habit))
         return greetingMoment(
             input,
             MaruGreetingSelection(

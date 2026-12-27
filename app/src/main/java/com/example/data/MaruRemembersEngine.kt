@@ -25,6 +25,8 @@ object MaruRemembersEngine {
     private const val MULTI_DAY_VISIT_GAP_MS: Long = 3L * ONE_DAY_MS
     private const val LONG_ABSENCE_VISIT_GAP_MS: Long = 14L * ONE_DAY_MS
     internal const val MEMORY_IDEA_PREFIX = "memory."
+    /** Levels gained in the notes before he may talk about a long way. */
+    private const val LONG_WAY_LEVELS = 10
     private const val MEMORY_IDEA_COOLDOWN_WINDOW = 6
     private const val MEMORY_EVENT_COOLDOWN_WINDOW = 6
 
@@ -340,7 +342,7 @@ object MaruRemembersEngine {
                                 }
                                 EventAgeBucket.WHILE_BACK -> "Remember picking up $incomingName for $shortName?"
                                 EventAgeBucket.RECENT -> if (isCurrentlyEquipped) {
-                                    "$shortName's $incomingName. I've stopped sniffing it. Mostly."
+                                    "$shortName's $incomingName. I've stopped sniffing it. I know it now."
                                 } else {
                                     "$incomingName didn't last with $shortName. I'd only just drawn it."
                                 }
@@ -529,7 +531,7 @@ object MaruRemembersEngine {
                 if (isMilestone) {
                     when (newLv) {
                         60 -> add("v1" to "Sixty looked good on $shortName that day.")
-                        20 -> add("v1" to "Twenty looks cozy by the fire, $shortName. Worth a proper page.")
+                        20 -> add("v1" to "Twenty was worth a proper page, $shortName.")
                         10, 30 -> add("v1" to "Level $newLv earned its own page for $shortName.")
                         else -> add("v1" to "I still remember that trip to level $newLv.")
                     }
@@ -570,7 +572,14 @@ object MaruRemembersEngine {
             val linkedLatestLevelMem = levelMemories.firstOrNull()?.id
             val idea = "${MEMORY_IDEA_PREFIX}climb.$charKey"
             val variants = buildList {
-                add("v1" to "$shortName has come a long way since level $startLv.")
+                val isLongWay = hero.level - startLv >= LONG_WAY_LEVELS
+                add(
+                    "v1" to if (isLongWay) {
+                        "$shortName has come a long way since level $startLv."
+                    } else {
+                        "$shortName was level $startLv on my first page."
+                    }
+                )
                 when {
                     isMaxLevel ->
                         add("v2" to "Level $startLv to 60. I have the first page and the last one. The middle was all you.")
@@ -580,7 +589,13 @@ object MaruRemembersEngine {
                         add("v2" to "Level $startLv to ${hero.level}. I've used up a fair bit of pencil on you.")
                 }
                 if (isMultiDayReturn) {
-                    add("v3" to "Welcome back by the embers. $shortName has come a long way since level $startLv.")
+                    add(
+                        "v3" to if (isLongWay) {
+                            "Welcome back by the embers. $shortName has come a long way since level $startLv."
+                        } else {
+                            "Welcome back by the embers. $shortName was level $startLv on my first page."
+                        }
+                    )
                 }
             }
             variants.forEach { (suffix, text) ->
@@ -618,7 +633,14 @@ object MaruRemembersEngine {
                     if (newSkill != null && best.isMilestoneCrossing) {
                         add("v2" to "Still remember $shortName crossing $prof $newSkill.")
                     } else if (newSkill != null) {
-                        add("v2" to "$prof was at ${best.oldSkill ?: newSkill} when I noted it. $shortName spilled less after that, I expect.")
+                        val before = best.oldSkill?.takeIf { it < newSkill }
+                        add(
+                            "v2" to if (before != null) {
+                                "$prof went from $before to $newSkill in my notes. I supervised."
+                            } else {
+                                "$prof was at $newSkill when I noted it."
+                            }
+                        )
                     }
                 }
             }
@@ -674,7 +696,7 @@ object MaruRemembersEngine {
             )
             // Occasional understated Shiba observation tied to the same real keepsake & ideaGroup
             val shibaText = if (ks.professionName != null) {
-                "Still haven't chewed the ${ks.professionName} keepsake. Mostly."
+                "Left the ${ks.professionName} keepsake alone. You're welcome."
             } else {
                 "Napped near that ${ks.title.lowercase(Locale.ROOT)} earlier. Looked important."
             }
@@ -722,13 +744,20 @@ object MaruRemembersEngine {
             val eventKey = "horizon:60:$charKey"
             val anchorMem = earliestGearTriple?.first ?: earliestMem
             val anchorKs = observedKeepsakes.maxByOrNull { it.earnedAtEpochMs }
+            // Levels seen gained after the earliest gear page; an old item alone doesn't show any distance.
+            val levelsSinceEarliestGear = earliestGearTriple?.first?.observedAtEpochMs?.let { since ->
+                levelMemories.filter { it.observedAtEpochMs > since }.mapNotNull { it.oldLevel }.minOrNull()
+                    ?.let { hero.level - it }
+            } ?: 0
             val text = when {
-                earliestGearTriple != null ->
+                earliestGearTriple != null && levelsSinceEarliestGear >= LONG_WAY_LEVELS ->
                     "Hard to believe we've come this far since ${earliestGearTriple.third}—sixty is right around the bend."
+                earliestGearTriple != null ->
+                    "${earliestGearTriple.third} is still in my book, $shortName—sixty is right around the bend."
                 earliestMem != null ->
                     "Almost sixty, $shortName. I'm sharpening a pencil for the big page."
                 else ->
-                    "Almost sixty, $shortName. Making room on the mantel for the next crest."
+                    "Almost sixty, $shortName. Making room on the mantel for a crest."
             }
             result += MemoryCandidate(
                 lineId = "mem.horizon.60.$charKey.v1",

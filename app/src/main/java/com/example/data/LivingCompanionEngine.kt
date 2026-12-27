@@ -598,7 +598,7 @@ object LivingCompanionEngine {
                     pickVariant(
                         listOf(
                             "I think that's $oldName retired. I'm keeping its page. You weren't using it.",
-                            "$oldName is still off. I've stopped waiting for it. Mostly."
+                            "$oldName is still off. I've stopped waiting for it. I still look up."
                         ),
                         "$seed|retire|${recentlyRetired.itemId}"
                     )
@@ -769,7 +769,7 @@ object LivingCompanionEngine {
                         observationKey = "companion|guild_near60|${resolvedGuild.guildKey}|${nearSixtyMate.characterSlug}|${nearSixtyMate.level}",
                         kind = CompanionObservationKind.GUILDMATE_PROGRESS,
                         evidenceKind = CompanionEvidenceKind.BASELINE_OBSERVED,
-                        headline = "$mateName's getting rather close to sixty.",
+                        headline = "$mateName's at level ${nearSixtyMate.level} on the roster. Not far off sixty.",
                         followUpDetail = "Spotted $mateName at level ${nearSixtyMate.level} in ${resolvedGuild.name}'s roster.",
                         priority = 64,
                         reflectionTopic = CompanionReflectionTopic.JOURNEY,
@@ -943,7 +943,7 @@ object LivingCompanionEngine {
                     if (lv != null && mem.oldLevel != null) {
                         "I've still got the page from when $shortName stepped up from level ${mem.oldLevel} to $lv."
                     } else {
-                        "Still remember noting down: ${mem.headline}."
+                        "${mem.headline}. I've still got the page."
                     }
                 }
                 SketchbookMemoryKind.GEAR_CHANGE -> {
@@ -952,12 +952,12 @@ object LivingCompanionEngine {
                     when {
                         inName != null && outName != null -> "That swap from $outName to $inName is still tucked in my sketchbook."
                         inName != null -> "Still have the page where I first noted $inName on $shortName."
-                        else -> "I kept a page for ${mem.headline}."
+                        else -> "${mem.headline}. I kept the page."
                     }
                 }
                 SketchbookMemoryKind.PROFESSION_MILESTONE,
-                SketchbookMemoryKind.PROFESSION_GAIN -> "Still remember noting down ${mem.headline}."
-                SketchbookMemoryKind.BANK_INSIGHT -> "I kept a ledger note on ${mem.headline}."
+                SketchbookMemoryKind.PROFESSION_GAIN -> "${mem.headline}. I've still got the page."
+                SketchbookMemoryKind.BANK_INSIGHT -> "${mem.headline}. It's in the ledger."
                 SketchbookMemoryKind.FRIEND_PAIRED -> "${mem.headline}. I approve. Cautiously."
             }
             recalls += LivingCompanionObservation(

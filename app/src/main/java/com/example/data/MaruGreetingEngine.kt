@@ -380,7 +380,7 @@ object MaruGreetingCatalog {
             id = "sync.weapon.bite",
             trigger = MaruGreetingTrigger.QUIET_SYNC_ARMORY,
             ideaGroup = "sync_weapon",
-            text = "Same weapon on your hip. Still has bite.",
+            text = "Same weapon as last time. I checked.",
             specificity = 1,
             isEligible = { it.isVerifiedUnchangedMainHand }
         ),
@@ -388,7 +388,7 @@ object MaruGreetingCatalog {
             id = "sync.weapon.familiar",
             trigger = MaruGreetingTrigger.QUIET_SYNC_ARMORY,
             ideaGroup = "sync_weapon",
-            text = "Checked the Armory. Edge looks familiar.",
+            text = "Checked the Armory. That weapon looks familiar.",
             specificity = 1,
             isEligible = { it.isVerifiedUnchangedMainHand }
         ),
@@ -501,7 +501,7 @@ object MaruGreetingCatalog {
             id = "ambient.return.spot_warm",
             trigger = MaruGreetingTrigger.QUIET_AMBIENT,
             ideaGroup = "return_warmth",
-            text = "Ah, there you are. I've kept your spot warm.",
+            text = "There you are. Your spot's warm. I was using it.",
             specificity = 1,
             isEligible = { visitGapMs(it) >= OVERNIGHT_GAP_MS }
         ),
@@ -551,7 +551,7 @@ object MaruGreetingCatalog {
             id = "ambient.return.dust_embers",
             trigger = MaruGreetingTrigger.QUIET_AMBIENT,
             ideaGroup = "return_long",
-            text = "Good to see your face by the embers again.",
+            text = "Oh. You're back. Fire's still going.",
             specificity = 3,
             isEligible = { visitGapMs(it) >= LONG_ABSENCE_GAP_MS }
         ),

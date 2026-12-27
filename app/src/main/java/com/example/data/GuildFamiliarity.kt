@@ -53,7 +53,7 @@ object GuildFamiliarity {
         )
     }
 
-    /** The one fact shown when a member's plaque is tapped. */
+    /** The one fact shown when a member's plaque is tapped. The plaque already says the name, and the line has to fit a phone. */
     fun plaqueFact(record: GuildChronicleGuildRecord?, slug: String, shortName: String): String? {
         if (record == null) return null
         val history = memberHistory(record, slug) ?: return "Nothing in the ledger on $shortName yet. I'll get to it."
@@ -63,7 +63,7 @@ object GuildFamiliarity {
         val noted = member.highestObservedProfessionSkills.maxByOrNull { it.value }?.let { (key, skill) ->
             "${member.professionNamesByKey[key] ?: key.replaceFirstChar { it.titlecase(Locale.ROOT) }} $skill on record"
         } ?: member.firstSeenLevel?.let { "first level on record $it" }
-        return listOfNotNull(shortName, gain ?: noted, since(member.firstSeenEpochMs)?.let { "noted since $it" })
+        return listOfNotNull(gain ?: noted, since(member.firstSeenEpochMs)?.let { "noted since $it" })
             .joinToString(" · ")
     }
 
@@ -90,7 +90,7 @@ object GuildFamiliarity {
             .maxWithOrNull(compareBy({ it.observedAtEpochMs }, { it.evidence.strength }, { it.id }))
         if (recent != null) {
             val isDateKnown = recent.evidence != GuildChronicleEvidenceKind.DISCOVERED_LATER
-            return recent.headline + if (isDateKnown) "" else " · exact date unknown"
+            return recent.headline.removeSuffix(" (300/300)") + if (isDateKnown) "" else " · date unknown"
         }
 
         val since = since(record.firstObservedEpochMs)
@@ -100,13 +100,13 @@ object GuildFamiliarity {
             .flatMapTo(HashSet()) { gain -> (gain.from + 1..gain.to).map { gain.event.characterSlug to it } }.size
         return when {
             first60 != null && (levels == 0 || nowMs / ONE_DAY_MS % 2L == 0L) ->
-                "First Lv 60 in the ledger: ${first60.characterName}, ${since(first60.observedAtEpochMs)}"
+                "First Lv 60 in the ledger: ${first60.characterName}, noted ${HearthCompanion.formatHearthShortDate(first60.observedAtEpochMs)}"
             levels > 0 -> listOfNotNull(
                 since?.let { "In Maru's ledger since $it" }, "$levels ${if (levels == 1) "level" else "levels"} gained"
             ).joinToString(" · ")
             else -> {
                 val count = record.members.values.count { it.isCurrentlyInRoster }
-                listOfNotNull(since?.let { "First page $it" }, "$count ${if (count == 1) "member" else "members"} noted")
+                listOfNotNull(since?.let { "First page $it" }, "$count noted")
                     .joinToString(" · ") + ". Room for more."
             }
         }

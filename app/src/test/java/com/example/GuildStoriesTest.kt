@@ -136,8 +136,8 @@ class GuildStoriesTest {
         }
         assertEquals(
             mapOf(
-                "Mina, Lv 41 to 52 across 3 weeks of notes." to listOf(30, 31, 32),
-                "Mina, Lv 52 to 59 across 3 weeks of notes." to listOf(60, 61, 62)
+                "Mina, Lv 41 to 52 across 3 weeks." to listOf(30, 31, 32),
+                "Mina, Lv 52 to 59 across 3 weeks." to listOf(60, 61, 62)
             ),
             told(state)
         )
@@ -149,7 +149,7 @@ class GuildStoriesTest {
     fun aProfession_canBeAClimbToo() {
         val state = empty.roster(0, member("Mina", 60), lyra)
             .skill(1, "Mina", "Alchemy", 150).skill(2, "Mina", "Alchemy", 170).skill(28, "Mina", "Alchemy", 240)
-        assertEquals(setOf("Mina, Alchemy 150 to 240 across 3 weeks of notes."), told(state).keys)
+        assertEquals(setOf("Mina, Alchemy 150 to 240 across 3 weeks."), told(state).keys)
     }
 
     @Test

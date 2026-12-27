@@ -1769,7 +1769,7 @@ object HearthCompanion {
                     dogPose = HearthDogPose.ATTENTIVE_CLASS,
                     arrivalKey = arrivalKey,
                     headline = "${latestProfMilestone.professionName ?: "Profession"} crossed $crossedThreshold.",
-                    detail = "${latestProfMilestone.caption}. Kept a reminder on the mantel.",
+                    detail = "${latestProfMilestone.caption}." + if (shelfProp != null) " Kept a reminder on the mantel." else "",
                     actionLabel = "Check recipes in Gold",
                     keepsakeEarned = shelfProp,
                     memoryLinked = latestProfMilestone

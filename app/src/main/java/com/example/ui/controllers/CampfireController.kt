@@ -866,7 +866,7 @@ internal class CampfireController(
                         } else if (marketFailed) {
                             lines += "AH failed · saved prices ${ageText(previous.marketTime)}"
                         }
-                        reactionLine = "One level higher than last visit."
+                        reactionLine = levelGainReaction(levelGain.second - levelGain.first)
                         hasNewResult = true
                     }
 
@@ -1066,3 +1066,6 @@ internal class CampfireController(
         syncJobs[key] = job
     }
 }
+
+internal fun levelGainReaction(levels: Int): String =
+    if (levels == 1) "One level higher than last visit." else "$levels levels higher than last visit."

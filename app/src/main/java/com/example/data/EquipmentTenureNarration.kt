@@ -58,7 +58,7 @@ internal object EquipmentTenureNarration {
         return if (record.isRetirementConfirmed) {
             val later = record.laterReplacementCheckIns
             "$lookedOnce level ${record.replacedAtLevel ?: record.lastObservedLevel}, " +
-                "and it was still off at $later later ${if (later == 1) "check-in" else "check-ins"}."
+                "and ${record.itemName} was still off at $later later ${if (later == 1) "check-in" else "check-ins"}."
         } else {
             "$lookedOnce my last look. One swap isn't a goodbye, so I'm keeping its page open."
         }

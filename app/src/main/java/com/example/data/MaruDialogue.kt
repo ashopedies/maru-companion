@@ -405,12 +405,15 @@ object MaruDialogue {
         return MaruLine("habit.${habit.slotGroup}.${stage + 1}", stages[stage])
     }
 
-    /** The other half of the joke: the habit has stopped for a while, and he noticed that too. */
+    /**
+     * The other half of the joke: the habit has stopped for a while, and he noticed that too.
+     * [days] runs from the last swap to the last check-in that still showed the item, not to today.
+     */
     fun habitPaused(habit: MaruSlotHabit, itemName: String, days: Long): MaruLine =
         if (habit.slotGroup == GearSlot.FEET.name) {
-            MaruLine("habit.FEET.paused", "Same boots for $days days. Are you feeling all right?")
+            MaruLine("habit.FEET.paused", "Same boots in my notes, $days days on. Are you feeling all right?")
         } else {
-            MaruLine("habit.${habit.slotGroup}.paused", "$itemName has lasted $days days. I'm not getting my hopes up.")
+            MaruLine("habit.${habit.slotGroup}.paused", "Still $itemName in my notes, $days days on. I'm not getting my hopes up.")
         }
 
     // --- Guild -------------------------------------------------------------------------------------

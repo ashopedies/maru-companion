@@ -146,7 +146,7 @@ class RetirementShelfTest {
         assertEquals("First noted $first · Last seen on $last", EquipmentTenureNarration.dates(atBaseline.copy(wasPresentAtBaseline = false)))
         assertTrue(EquipmentTenureNarration.span(atBaseline.copy(returnCount = 1)).endsWith("came off and went back on in between"))
         assertEquals(
-            "Stoneslayer was in its place at level 45, and it was still off at 1 later check-in.",
+            "Stoneslayer was in its place at level 45, and Ravager was still off at 1 later check-in.",
             EquipmentTenureNarration.replacement(atBaseline)
         )
     }

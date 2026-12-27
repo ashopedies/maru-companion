@@ -88,7 +88,7 @@ class GuildFamiliarityTest {
 
     @Test
     fun baselineOnly_saysWhatWasNoted_andClaimsNoProgress() {
-        assertEquals("First page ${date(0)} · 3 members noted. Room for more.", line(baseline, 1))
+        assertEquals("First page ${date(0)} · 3 noted. Room for more.", line(baseline, 1))
         assertNull(GuildFamiliarity.hallLine(null, null, null, start))
     }
 
@@ -107,7 +107,7 @@ class GuildFamiliarityTest {
     fun aMilestoneCrossedUnseen_keepsItsUnknownDate() {
         val state = baseline.skill(1, "Mina", "Alchemy", 180).skill(9, "Mina", "Alchemy", 260)
         val crossed = state.record.copy(events = state.record.events.filterNot { it.id.startsWith("prof_prog") })
-        assertEquals("Mina crossed Alchemy 225 · exact date unknown", GuildFamiliarity.hallLine(crossed, null, null, start + 10 * day))
+        assertEquals("Mina crossed Alchemy 225 · date unknown", GuildFamiliarity.hallLine(crossed, null, null, start + 10 * day))
         assertEquals("the exact reading is preferred", "Mina · Alchemy 180 → 260", line(state, 10))
     }
 
@@ -115,7 +115,7 @@ class GuildFamiliarityTest {
     fun theFirstSixty_isNamedOnlyWhenItWasSeen() {
         val seen = GuildChronicleState().roster(0, member("Thorin", 58), member("Mina", 41)).roster(5, thorin, member("Mina", 41))
         val lines = setOf(line(seen, 20), line(seen, 21))
-        assertEquals(setOf("First Lv 60 in the ledger: Thorin, ${date(5)}", "In Maru's ledger since ${date(0)} · 2 levels gained"), lines)
+        assertEquals(setOf("First Lv 60 in the ledger: Thorin, noted ${date(5)}", "In Maru's ledger since ${date(0)} · 2 levels gained"), lines)
         assertFalse(line(baseline, 20)!!.contains("Lv 60"))
     }
 
@@ -124,9 +124,9 @@ class GuildFamiliarityTest {
     @Test
     fun plaqueFacts_sayOnlyWhatIsOnRecord() {
         val state = baseline.skill(1, "Lyra", "Herbalism", 300).roster(9, thorin, member("Mina", 52), member("Lyra", 30))
-        assertEquals("Mina · Lv 41 → 52 · noted since ${date(0)}", fact(state, "Mina"))
-        assertEquals("Lyra · Herbalism 300 on record · noted since ${date(0)}", fact(state, "Lyra"))
-        assertEquals("Thorin · first level on record 60 · noted since ${date(0)}", fact(state, "Thorin"))
+        assertEquals("Lv 41 → 52 · noted since ${date(0)}", fact(state, "Mina"))
+        assertEquals("Herbalism 300 on record · noted since ${date(0)}", fact(state, "Lyra"))
+        assertEquals("first level on record 60 · noted since ${date(0)}", fact(state, "Thorin"))
         assertEquals("Nothing in the ledger on Korga yet. I'll get to it.", fact(state, "Korga"))
         assertNull(GuildFamiliarity.plaqueFact(null, "mina", "Mina"))
     }

@@ -127,7 +127,7 @@ object GuildStories {
                     closed = Told(
                         CLIMB, atMs, member.characterSlug,
                         GuildStory(
-                            "${member.characterName}, $what $from to $highest across ${(atMs - startMs) / WEEK_MS} weeks of notes.",
+                            "${member.characterName}, $what $from to $highest across ${(atMs - startMs) / WEEK_MS} weeks.",
                             "First gain noted ${date(startMs)}, the latest of these ${date(atMs)}."
                         )
                     )

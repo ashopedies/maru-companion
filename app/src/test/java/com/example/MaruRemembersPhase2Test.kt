@@ -249,7 +249,7 @@ class MaruRemembersPhase2Test {
         )
         assertTrue(
             "Level 20 should get warm milestone phrasing",
-            witaCandidates.any { it.text.contains("Twenty looks cozy by the fire, Wita") }
+            witaCandidates.any { it.text.contains("Twenty was worth a proper page, Wita") }
         )
         // Replaced wand2 must never use present-tense loyalty phrasing
         val oldWandTexts = witaCandidates.filter { it.linkedMemoryId == "w_wand_1" }.map { it.text }

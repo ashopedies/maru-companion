@@ -311,9 +311,24 @@ class MaruVisitSimulationTest {
         }
         val remarks = (1..24).mapNotNull {
             fire.comeBackAfter(2L * dayMs)
-            fire.read().words?.takeIf { it.startsWith("Same boots for") }
+            fire.import(fire.active)
+            fire.read().words?.takeIf { it.startsWith("Same boots in my notes") }
         }
         assertEquals(remarks.toString(), 1, remarks.size)
+    }
+
+    @Test
+    fun aQuietHabit_isNotRemarkedOn_withoutALaterCheckIn() {
+        fire.import(hero(35, chest, boots(1)))
+        (2..4).forEach { id ->
+            fire.comeBackAfter(3L * dayMs)
+            fire.import(hero(35, chest, boots(id)))
+            fire.gotIt(fire.read())
+        }
+        repeat(24) {
+            fire.comeBackAfter(2L * dayMs)
+            assertFalse(fire.read().record?.variantId == "habit.FEET.paused")
+        }
     }
 
     @Test
