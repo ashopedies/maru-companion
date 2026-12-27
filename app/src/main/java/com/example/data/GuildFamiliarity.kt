@@ -27,9 +27,9 @@ object GuildFamiliarity {
     private const val RECENT_MS = 7L * 24L * 3_600_000L
     private const val ONE_DAY_MS = 24L * 3_600_000L
 
-    private class Gain(val event: GuildChronicleEvent, val track: String, val from: Int, val to: Int)
+    internal class Gain(val event: GuildChronicleEvent, val track: String, val from: Int, val to: Int)
 
-    private class Witnessed(
+    internal class Witnessed(
         val events: List<GuildChronicleEvent>,
         val gains: List<Gain>,
         val currentStay: List<Gain>,
@@ -115,7 +115,7 @@ object GuildFamiliarity {
     private fun since(epochMs: Long): String? = HearthCompanion.formatHearthShortDate(epochMs).ifBlank { null }
 
     /** One member's events, without the gains that reach across an absence. */
-    private fun witnessed(events: List<GuildChronicleEvent>): Witnessed {
+    internal fun witnessed(events: List<GuildChronicleEvent>): Witnessed {
         val gains = mutableListOf<Gain>()
         val currentStay = mutableListOf<Gain>()
         val dropped = HashSet<String>()
@@ -171,5 +171,5 @@ object GuildFamiliarity {
         return if (to > from) Gain(event, profession?.lowercase(Locale.ROOT) ?: LEVEL, from, to) else null
     }
 
-    private const val LEVEL = "level"
+    internal const val LEVEL = "level"
 }

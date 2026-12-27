@@ -1163,6 +1163,14 @@ private fun GuildLedgerSheet(
                 trailingPillText = "${ledgerSummary.totalPermanentHistoryCount} recorded",
                 modifier = Modifier.testTag("guild_ledger_history_section")
             )
+            ledgerSummary.story?.let { story ->
+                Text(
+                    text = "${story.line} ${story.dates}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.testTag("guild_ledger_story")
+                )
+            }
 
             if (ledgerSummary.permanentHistoryEntries.isEmpty()) {
                 HearthChronicleEmptyCard(

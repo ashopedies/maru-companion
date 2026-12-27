@@ -234,7 +234,9 @@ data class GuildLedgerSummary(
     val nowMs: Long = 0L,
     val recentEntries: List<GuildLedgerEntry> = emptyList(),
     val permanentHistoryEntries: List<GuildChronicleDisplayEntry> = emptyList(),
-    val totalPermanentHistoryCount: Int = 0
+    val totalPermanentHistoryCount: Int = 0,
+    /** The story the oak footer tells right now, if any. */
+    val story: GuildStory? = null
 )
 
 /**
@@ -734,7 +736,9 @@ object GuildHallSceneResolver {
         activeCharacterName: String? = null,
         acknowledgedArrivalKeys: Set<String> = emptySet(),
         guildChronicle: GuildChronicleGuildRecord? = null,
-        pairedMemberSlug: String? = null
+        pairedMemberSlug: String? = null,
+        /** False for a guild that was only picked by hand: its pages are there to read, but it gets no stories. */
+        isActiveCharactersGuild: Boolean = true
     ): GuildHallSceneState {
         val timeAmbience = resolveTimeAmbience(nowMs, timeZone)
         val lastCheckedMs = guild?.lastCheckedAtEpochMs ?: guild?.latest?.observedAtEpochMs
@@ -973,6 +977,11 @@ object GuildHallSceneResolver {
             lastCheckedMs = lastCheckedMs,
             guildChronicle = guildChronicle
         )
+        val story = if (isActiveCharactersGuild) {
+            GuildStories.storyFor(guildChronicle, activeCharacterName, recentConfirmedLevelUp, nowMs, timeZone)
+        } else {
+            null
+        }
         val ledgerSummary = resolveLedgerSummary(
             guild = guild,
             resolvedMembers = resolvedMembers,
@@ -980,7 +989,7 @@ object GuildHallSceneResolver {
             lastCheckedMs = lastCheckedMs,
             nowMs = nowMs,
             guildChronicle = guildChronicle
-        )
+        ).copy(story = story)
         val syncEventToken = if (guild.syncCount >= 1 || (lastCheckedMs != null && lastCheckedMs > 0L)) {
             "${guild.guildKey}|${guild.syncCount}|${lastCheckedMs ?: 0L}"
         } else {
@@ -1009,7 +1018,8 @@ object GuildHallSceneResolver {
             achievements = achievements,
             syncEventToken = syncEventToken,
             ledgerSummary = ledgerSummary,
-            familiarLine = GuildFamiliarity.hallLine(guildChronicle, activeCharacterName, recentConfirmedLevelUp, nowMs)
+            familiarLine = story?.line
+                ?: GuildFamiliarity.hallLine(guildChronicle, activeCharacterName, recentConfirmedLevelUp, nowMs)
         )
     }
 
