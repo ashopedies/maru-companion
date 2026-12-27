@@ -32,9 +32,11 @@ import com.example.data.LivingCompanionObservation
 import com.example.data.MaruFamiliarity
 import com.example.data.MaruGreetingContext
 import com.example.data.MaruGreetingMemory
+import com.example.data.MaruLine
 import com.example.data.MaruMoment
 import com.example.data.MaruPresentationKind
 import com.example.data.MaruPresentationRecord
+import com.example.data.MaruTapReaction
 import com.example.data.MaruTapReplies
 import com.example.data.MaruVisitDirector
 import com.example.data.MaruVisitInput
@@ -87,20 +89,35 @@ internal class CampfireMaruPresence(
         onRecord(MaruVisitDirector.requested(observation, characterKey, visitId, nextTimestamp()))
     }
 
-    /** The first tap always opens the tray. After that, how he answers is up to him. */
+    /**
+     * The first tap always opens the tray. After that, how he answers is up to him. Asleep, a first tap gets one
+     * eye open and a second one gets him up; see [CampfireWakeState].
+     */
     fun onTapped(
         tray: CampfireCompanionTrayState,
         reaction: HearthHeroReactionState,
+        wake: CampfireWakeState,
         isReflecting: Boolean,
         reducedMotion: Boolean,
         hasBlinkDrawable: Boolean
     ) {
+        val isAsleep = isQuietSleepMode && !wake.isAwake
         val isOpening = !tray.isOpen
-        if (!isOpening && !reaction.canAnswerTap(isQuietSleepMode, reducedMotion)) return
+        if (isAsleep && wake.isStirring) {
+            if (!wake.isReadyToWake) return
+            if (isOpening) tray.open(snapshot, isReflecting)
+            val line = MaruTapReplies.waking(history, visitId, tray.tapCount + 1)
+            tray.hear(line, isReflecting)
+            wake.wake()
+            record(line)
+            return
+        }
+        if (!isAsleep && !isOpening && !reaction.canAnswerTap(false, reducedMotion)) return
+        wake.touch()
         if (isOpening) tray.open(snapshot, isReflecting)
         val reply = MaruTapReplies.reply(
             tapNumber = tray.tapCount + 1,
-            isAsleep = isQuietSleepMode,
+            isAsleep = isAsleep,
             moment = moment,
             familiarity = familiarity,
             firstSeenLevel = firstSeenLevel,
@@ -108,9 +125,21 @@ internal class CampfireMaruPresence(
             visitId = visitId
         )
         tray.hear(reply.line, isReflecting)
-        reaction.answerTap(reply.reaction, isQuietSleepMode, reducedMotion, hasBlinkDrawable)
-        if (reply.line != null && characterKey != null) {
-            onRecord(MaruTapReplies.record(reply.line, characterKey, visitId, nextTimestamp()))
+        if (isAsleep) {
+            // Whatever he says about it, the first tap always shows one eye.
+            reaction.closePeek()
+            val peek = reply.reaction.takeUnless { it == MaruTapReaction.IGNORE } ?: MaruTapReaction.LOOK_UP
+            reaction.answerTap(peek, true, reducedMotion, hasBlinkDrawable)
+            wake.stir()
+        } else {
+            reaction.answerTap(reply.reaction, false, reducedMotion, hasBlinkDrawable)
+        }
+        record(reply.line)
+    }
+
+    private fun record(line: MaruLine?) {
+        if (line != null && characterKey != null) {
+            onRecord(MaruTapReplies.record(line, characterKey, visitId, nextTimestamp()))
         }
     }
 

@@ -574,7 +574,8 @@ fun CampfireScreen(
         callbacks = CampfireMaruCallbacks(onPinCampfireGreeting, onRecordMaruGreeting, onRecordMaruPresentation)
     )
     val arrivalVerdict = maru.arrivalVerdict
-    val isQuietSleepMode = maru.isQuietSleepMode
+    val wake = remember(activeHero?.id) { CampfireWakeState() }
+    val isQuietSleepMode = maru.isQuietSleepMode && !wake.isAwake
     val guildMoment = maru.moment.guildmate
 
     // State-specific Maru tap, petting, sync-flare & prop reactions stored in @Stable holder
@@ -605,6 +606,7 @@ fun CampfireScreen(
     val marketFullLabel = "$marketShortLabel · ${uiState.faction.label}"
 
     val companionTray = rememberCampfireCompanionTrayState(activeHero?.id)
+    wake.Effects(maru.isQuietSleepMode, companionTray.revealRequests, hearthReaction, reducedMotion)
 
     val openCompanionMemoryLink: (String?, String?) -> Unit = { memoryId, keepsakeId ->
         val mem = memoryId?.let { id -> uiState.sketchbookMemories.firstOrNull { it.id == id } }
@@ -1076,6 +1078,7 @@ fun CampfireScreen(
                         isOffline = isOffline,
                         activeHeroKeepsakes = roomVisibleKeepsakes,
                         hearthReaction = hearthReaction,
+                        onMaruPetted = wake::touch,
                         isSceneCovered = sketchbookOpen || attuneBreakdownOpen || activeItemSheet != null ||
                             directInspectedKeepsake != null,
                         onMaruTapped = { hasBlinkDrawable ->
@@ -1083,6 +1086,7 @@ fun CampfireScreen(
                                 maru.onTapped(
                                     tray = companionTray,
                                     reaction = hearthReaction,
+                                    wake = wake,
                                     isReflecting = uiState.askMaru.isSending,
                                     reducedMotion = reducedMotion,
                                     hasBlinkDrawable = hasBlinkDrawable
@@ -4115,6 +4119,7 @@ private fun CampfireHearthHeroArtworkSection(
     activeHeroKeepsakes: List<com.example.data.HearthKeepsakeRecord>,
     hearthReaction: HearthHeroReactionState,
     isSceneCovered: Boolean,
+    onMaruPetted: () -> Unit,
     onMaruTapped: (hasBlinkDrawable: Boolean) -> Unit
 ) {
     val showClassHero = mascot.matchClassLook &&
@@ -4233,6 +4238,7 @@ private fun CampfireHearthHeroArtworkSection(
                     onLongClick = {
                         dismissTapHint()
                         hearthReaction.onLongPressMaru(isQuietSleepMode, reducedMotion)
+                        onMaruPetted()
                     },
                     onClick = {
                         dismissTapHint()

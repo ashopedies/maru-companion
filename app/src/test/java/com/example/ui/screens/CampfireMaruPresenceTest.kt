@@ -156,13 +156,25 @@ class CampfireMaruPresenceTest {
         composeRule.onNodeWithTag("campfire_maru_tap_target").assertIsDisplayed()
 
         tap("campfire_maru_tap_target")
-        composeRule.onNodeWithTag("campfire_companion_speech_text").assertTextEquals("Yes. Still here.")
+        // The test clock has not moved, so this is a double tap: still one tap to a sleeping Maru.
+        composeRule.onNodeWithTag("campfire_companion_speech_text").assertTextEquals("I was sleeping.")
+        composeRule.mainClock.advanceTimeBy(WAKE_DOUBLE_TAP_MS + 100)
+        tap("campfire_maru_tap_target")
+        composeRule.onNodeWithTag("campfire_companion_speech_text").assertTextEquals("Fine. I'm awake.")
         repeat(5) { tap("campfire_maru_tap_target") }
         composeRule.onNodeWithTag("campfire_companion_choice_what_today").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("campfire_companion_today_list").assertExists()
         assertEquals("nothing here may call Gemini", 0, aiRequests)
         assertEquals("tapping is not a second announcement", 1, primaries.size)
+    }
+
+    @Test
+    fun levelSixty_keepsItsCelebration_andNeedsNoWaking() {
+        show(from = 59, to = 60)
+        tap("campfire_maru_tap_target")
+        composeRule.onNodeWithTag("campfire_maru_quiet_sleep", useUnmergedTree = true).assertDoesNotExist()
+        composeRule.onNodeWithTag("campfire_companion_speech_text").assertTextEquals("I stayed awake for this one.")
     }
 
     @Test

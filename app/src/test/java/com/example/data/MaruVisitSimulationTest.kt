@@ -494,7 +494,7 @@ class MaruVisitSimulationTest {
     @Test
     fun dialogue_neverLabelsScoldsOrGushes() {
         val everything = buildList {
-            addAll(MaruDialogue.woken + MaruDialogue.attending + MaruDialogue.again + MaruDialogue.ignoring)
+            addAll(MaruDialogue.woken + MaruDialogue.wakingUp + MaruDialogue.attending + MaruDialogue.again + MaruDialogue.ignoring)
             addAll(MaruDialogue.conceding + MaruDialogue.settling + MaruDialogue.oldHandsAttending + MaruDialogue.returning)
             addAll(MaruDialogue.levelSixty() + MaruDialogue.levelMilestone(40) + MaruDialogue.levelMilestone(20))
             addAll(MaruDialogue.celebration(60, null, 12) + MaruDialogue.celebration(null, "Alchemy", null))

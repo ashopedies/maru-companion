@@ -48,6 +48,14 @@ object MaruDialogue {
         "Mm. Is it morning."
     )
 
+    /** For the tap that actually gets him up. */
+    val wakingUp = lines(
+        "tap.wake",
+        "Fine. I'm awake.",
+        "Both eyes. I hope you're satisfied.",
+        "Up. Under protest."
+    )
+
     val attending = lines(
         "tap.attending",
         "Yes?",

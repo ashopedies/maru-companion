@@ -347,6 +347,13 @@ class HearthHeroReactionState(
         }
     }
 
+    /** Shuts the eye he opened, without any animation of its own. */
+    fun closePeek() {
+        isQuietPeeking = false
+        showQuietTapSleepyZs = false
+        quietPeekProgress = 0f
+    }
+
     /** False while he is still busy with the last tap. */
     fun canAnswerTap(isQuietSleepMode: Boolean, reducedMotion: Boolean): Boolean = when {
         reducedMotion -> true

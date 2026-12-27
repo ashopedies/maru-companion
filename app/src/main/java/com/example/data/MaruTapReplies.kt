@@ -74,6 +74,17 @@ object MaruTapReplies {
         }
     }
 
+    /**
+     * The tap that gets a sleeping Maru up. He complains the first time, and only now and then after that;
+     * otherwise getting up is answer enough.
+     */
+    fun waking(history: MaruGreetingMemory, visitId: Long, tapNumber: Int): MaruLine? {
+        val seed = "$visitId|wake|$tapNumber"
+        val hasComplained = MaruDialogue.wakingUp.any { history.lastShownAt(it.id) > 0L }
+        if (hasComplained && (seed.hashCode() and 0x7fffffff) % 3 != 0) return null
+        return MaruDialogue.pick(MaruDialogue.wakingUp, history, seed)
+    }
+
     fun record(reply: MaruLine, characterKey: String, visitId: Long, nowMs: Long) = MaruPresentationRecord(
         characterKey = characterKey,
         kind = MaruPresentationKind.TAP_REPLY,
