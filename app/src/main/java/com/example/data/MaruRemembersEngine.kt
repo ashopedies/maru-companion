@@ -20,9 +20,7 @@ object MaruRemembersEngine {
     private const val ONE_DAY_MS: Long = 24L * ONE_HOUR_MS
     private const val MULTI_GEAR_WINDOW_MS: Long = 12L * ONE_HOUR_MS
     private const val RECENT_MEMORY_WINDOW_MS: Long = 3L * ONE_DAY_MS
-    private const val MODERATE_SERVING_SPAN_MS: Long = 7L * ONE_DAY_MS
     private const val OLDER_MEMORY_WINDOW_MS: Long = 14L * ONE_DAY_MS
-    private const val LONG_SERVING_SPAN_MS: Long = 14L * ONE_DAY_MS
     private const val LONG_VISIT_GAP_MS: Long = 18L * ONE_HOUR_MS
     private const val MULTI_DAY_VISIT_GAP_MS: Long = 3L * ONE_DAY_MS
     private const val LONG_ABSENCE_VISIT_GAP_MS: Long = 14L * ONE_DAY_MS
@@ -45,6 +43,7 @@ object MaruRemembersEngine {
         val isResurfacing: Boolean = false
     )
 
+    /** Tenure read from Sketchbook pages, judged by the same [EquipmentTenureRules] as [EquipmentTenureRecord]. */
     internal data class EquipmentTenure(
         val firstSeenMs: Long?,
         val spanMs: Long,
@@ -53,11 +52,12 @@ object MaruRemembersEngine {
         val professionsGainedDuring: Int
     ) {
         val isMemorableLongServing: Boolean
-            get() = firstSeenMs != null && (
-                spanMs >= LONG_SERVING_SPAN_MS ||
-                    (priorObservationCount >= 2 && spanMs >= MODERATE_SERVING_SPAN_MS) ||
-                    levelsGainedDuring >= 5
-                )
+            get() = firstSeenMs != null && EquipmentTenureRules.isMeaningful(
+                // The page that shows it being replaced is a sighting too.
+                sightings = priorObservationCount + 1,
+                levelSpan = levelsGainedDuring,
+                durationMs = spanMs
+            )
     }
 
     private enum class AbsenceBucket {
@@ -234,7 +234,8 @@ object MaruRemembersEngine {
         val firstWandId = wandMemories.minByOrNull { it.observedAtEpochMs }?.id
 
         val gearMemories = heroMemories.filter { it.kind == SketchbookMemoryKind.GEAR_CHANGE }
-        val namedGearMemories = gearMemories.mapNotNull { mem ->
+        // Older pages may still record a fishing pole or riding trinket; those aren't worth reminiscing about.
+        val namedGearMemories = gearMemories.filterNot(NonMilestoneUtilityItems::isUtilitySwap).mapNotNull { mem ->
             val incoming = mem.incomingItem ?: return@mapNotNull null
             val incomingName = ItemDisplayResolver.displayName(incoming, ctx.marketItems)
                 .takeIf { it.isNotBlank() && !it.startsWith("Item #") }
@@ -288,7 +289,10 @@ object MaruRemembersEngine {
         }
 
         featuredGearMemories.forEach { (mem, incoming, incomingName) ->
-            val outgoingItem = mem.outgoingItem
+            // An item that is being worn again isn't gone, so don't reminisce about it.
+            val outgoingItem = mem.outgoingItem?.takeUnless { out ->
+                hero.equippedItems.any { it.slot in matchingSlotsFor(out.slot) && itemsMatch(it, out) }
+            }
             val outgoingName = outgoingItem
                 ?.let { ItemDisplayResolver.displayName(it, ctx.marketItems) }
                 ?.takeIf { it.isNotBlank() && !it.startsWith("Item #") }
@@ -315,7 +319,7 @@ object MaruRemembersEngine {
                             add("v1" to "Remember the first wand upgrade we saw for $shortName?")
                         }
                         if (outgoingName != null) {
-                            add("v2" to "That old $outgoingName earned its rest before $incomingName.")
+                            add("v2" to "I still have that old $outgoingName on the page before $incomingName.")
                         }
                         add(
                             "v3" to when (age) {
@@ -364,7 +368,7 @@ object MaruRemembersEngine {
                 isStaff && outgoingName != null -> {
                     val idea = "${MEMORY_IDEA_PREFIX}staff.${mem.id}"
                     val variants = buildList {
-                        add("v1" to "That old $outgoingName served us well.")
+                        add("v1" to "That old $outgoingName still has its page.")
                         add(
                             "v2" to when (age) {
                                 EventAgeBucket.LONG_AGO -> if (isPositiveUpgrade) {
@@ -979,6 +983,7 @@ object MaruRemembersEngine {
         val slotGroup = matchingSlotsFor(outgoingItem.slot)
         val earlierGear = heroMemories
             .filter { it.kind == SketchbookMemoryKind.GEAR_CHANGE && it.observedAtEpochMs < replacementMem.observedAtEpochMs }
+            .filterNot(NonMilestoneUtilityItems::isUtilitySwap)
             .sortedBy { it.observedAtEpochMs }
 
         var firstSeenMs: Long? = null
@@ -988,7 +993,8 @@ object MaruRemembersEngine {
             val eOut = earlier.outgoingItem
             val equippedOutgoing = eIn != null && eIn.slot in slotGroup && itemsMatch(eIn, outgoingItem)
             val replacedOutgoing = (eOut != null && eOut.slot in slotGroup && itemsMatch(eOut, outgoingItem)) ||
-                (slotGroup.size == 1 && eIn != null && eIn.slot == outgoingItem.slot && !itemsMatch(eIn, outgoingItem))
+                (!EquipmentTenureRules.hasEqualSlots(outgoingItem.slot) &&
+                    eIn != null && eIn.slot == outgoingItem.slot && !itemsMatch(eIn, outgoingItem))
 
             if (equippedOutgoing && firstSeenMs == null) {
                 firstSeenMs = earlier.observedAtEpochMs
@@ -1130,7 +1136,7 @@ object MaruRemembersEngine {
             } else if (laterOut != null && laterOut.slot in candidateSlots && itemsMatch(laterOut, incoming)) {
                 replaced = true
             } else if (
-                candidateSlots.size == 1 &&
+                !EquipmentTenureRules.hasEqualSlots(incoming.slot) &&
                 laterIn != null &&
                 laterIn.slot == incoming.slot &&
                 !itemsMatch(laterIn, incoming)
@@ -1141,11 +1147,7 @@ object MaruRemembersEngine {
         return !replaced
     }
 
-    private fun matchingSlotsFor(slot: GearSlot): Set<GearSlot> = when (slot) {
-        GearSlot.FINGER1, GearSlot.FINGER2 -> setOf(GearSlot.FINGER1, GearSlot.FINGER2)
-        GearSlot.TRINKET1, GearSlot.TRINKET2 -> setOf(GearSlot.TRINKET1, GearSlot.TRINKET2)
-        else -> setOf(slot)
-    }
+    private fun matchingSlotsFor(slot: GearSlot): Set<GearSlot> = EquipmentTenureRules.slotFamily(slot)
 
     private fun itemsMatch(a: EquippedSlotItem, b: EquippedSlotItem): Boolean {
         if (a.itemId > 0 && b.itemId > 0) return a.itemId == b.itemId

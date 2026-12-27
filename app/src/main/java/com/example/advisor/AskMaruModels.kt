@@ -18,7 +18,11 @@ data class AdvisorModelOption(
     val defaultThinkingLevel: String? = null,
     val testThinkingLevel: String? = null,
     val supportsResponseSchema: Boolean = true,
-    val maxOutputTokens: Int = 850
+    /** Ceiling, not a target. Thinking tokens count toward it, so it has to leave room for both. */
+    val maxOutputTokens: Int = 2_048,
+    /** Reflections are two or three sentences, so they think less and need far less room. */
+    val reflectionThinkingLevel: String? = null,
+    val reflectionMaxOutputTokens: Int = 1_024
 )
 
 object AdvisorModelConfig {
@@ -39,18 +43,18 @@ object AdvisorModelConfig {
             defaultThinkingLevel = "LOW",
             testThinkingLevel = "MINIMAL",
             supportsResponseSchema = true,
-            maxOutputTokens = 850
+            reflectionThinkingLevel = "MINIMAL"
         ),
         AdvisorModelOption(
             id = LIGHTWEIGHT_MODEL_ID,
             displayName = "Gemini 3.5 Flash-Lite",
             shortBadge = "Flash-Lite",
             description = "Lighter and faster replies to help stretch daily free-tier limits.",
-            supportsThinkingConfig = false,
-            defaultThinkingLevel = null,
-            testThinkingLevel = null,
+            supportsThinkingConfig = true,
+            defaultThinkingLevel = "MINIMAL",
+            testThinkingLevel = "MINIMAL",
             supportsResponseSchema = true,
-            maxOutputTokens = 750
+            reflectionThinkingLevel = "MINIMAL"
         )
     )
 
@@ -208,7 +212,9 @@ data class AskMaruMessage(
     val timestampMs: Long = 0L,
     val modelShortBadge: String? = null,
     val intent: AskMaruIntent? = null,
-    val isError: Boolean = false
+    val isError: Boolean = false,
+    /** Written while memory sharing was on, so it may repeat memories and can't be resent once sharing is off. */
+    val sentWithMemorySharing: Boolean = false
 )
 
 @Immutable
@@ -244,7 +250,9 @@ data class AskMaruContextBundle(
     val knowledgeSummary: AskMaruKnowledgeSummary,
     val memoryIncluded: Boolean,
     val approxCharCount: Int,
-    val focusContext: AskMaruFocusContext? = null
+    val focusContext: AskMaruFocusContext? = null,
+    /** The player's memory-sharing choice for this one request. Payload construction refuses memories without it. */
+    val memorySharingAllowed: Boolean = false
 )
 
 @Immutable
@@ -253,8 +261,6 @@ data class CompanionAiReflection(
     val topicLabel: String,
     val headline: String,
     val summary: String,
-    val recommendations: List<AskMaruRecommendation> = emptyList(),
-    val itemRefs: List<AskMaruItemRef> = emptyList(),
     val caveats: List<String> = emptyList(),
     val modelShortBadge: String? = null,
     val timestampMs: Long = 0L,
@@ -313,7 +319,9 @@ data class AskMaruUiState(
 }
 
 sealed class CredentialReadResult {
-    data class Found(val apiKey: String) : CredentialReadResult()
+    data class Found(val apiKey: String) : CredentialReadResult() {
+        override fun toString(): String = "Found(apiKey=redacted)"
+    }
     data object Missing : CredentialReadResult()
     data class Unavailable(val userMessage: String) : CredentialReadResult()
 }

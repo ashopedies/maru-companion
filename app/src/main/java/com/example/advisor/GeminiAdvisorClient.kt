@@ -26,6 +26,20 @@ interface AdvisorRemoteClient {
         userQuestion: String
     ): AdvisorRemoteResult
 
+    /** One Campfire reflection. Memory-derived wording is included only if the bundle carries consent. */
+    suspend fun generateReflection(
+        apiKey: String,
+        modelId: String,
+        contextBundle: AskMaruContextBundle,
+        reflection: CompanionReflectionPrompt
+    ): AdvisorRemoteResult = generateAdvice(
+        apiKey = apiKey,
+        modelId = modelId,
+        contextBundle = contextBundle,
+        recentHistory = emptyList(),
+        userQuestion = reflection.textFor(contextBundle.memorySharingAllowed)
+    )
+
     suspend fun testConnection(
         apiKey: String,
         modelId: String
@@ -39,6 +53,7 @@ interface AdvisorRemoteClient {
  * - Dedicated [OkHttpClient] with NO logging interceptor and redirects disabled.
  * - API key sent exclusively in the `x-goog-api-key` header (never in URL query parameters).
  * - Strict HTTPS host validation before sending any request.
+ * - Refuses a malformed key before building a request, so no exception text can quote it.
  * - Never includes API keys, raw headers, or stack traces in returned error messages.
  * - Cancels the in-flight OkHttp [Call] immediately when the coroutine is cancelled.
  */
@@ -56,40 +71,59 @@ class GeminiAdvisorClient(
         userQuestion: String
     ): AdvisorRemoteResult {
         val model = AdvisorModelConfig.resolve(modelId)
+        val payload = structuredPayload(
+            systemInstruction = AskMaruPromptAndPersonality.systemInstruction,
+            contents = AskMaruPromptAndPersonality.buildUserContents(
+                contextBundle = contextBundle,
+                recentHistory = recentHistory,
+                userQuestion = userQuestion
+            ),
+            responseSchema = AskMaruPromptAndPersonality.buildResponseSchema(),
+            maxOutputTokens = model.maxOutputTokens,
+            thinkingLevel = model.defaultThinkingLevel.takeIf { model.supportsThinkingConfig }
+        )
+        return executeRequest(apiKey = apiKey, modelId = model.id, bodyJson = payload)
+    }
+
+    override suspend fun generateReflection(
+        apiKey: String,
+        modelId: String,
+        contextBundle: AskMaruContextBundle,
+        reflection: CompanionReflectionPrompt
+    ): AdvisorRemoteResult {
+        val model = AdvisorModelConfig.resolve(modelId)
+        val payload = structuredPayload(
+            systemInstruction = AskMaruPromptAndPersonality.reflectionSystemInstruction,
+            contents = AskMaruPromptAndPersonality.buildReflectionContents(contextBundle, reflection),
+            responseSchema = AskMaruPromptAndPersonality.buildReflectionSchema(),
+            maxOutputTokens = model.reflectionMaxOutputTokens,
+            thinkingLevel = model.reflectionThinkingLevel.takeIf { model.supportsThinkingConfig }
+        )
+        return executeRequest(apiKey = apiKey, modelId = model.id, bodyJson = payload)
+    }
+
+    private fun structuredPayload(
+        systemInstruction: String,
+        contents: JSONArray,
+        responseSchema: JSONObject,
+        maxOutputTokens: Int,
+        thinkingLevel: String?
+    ): JSONObject {
         val generationConfig = JSONObject()
             .put("temperature", 0.35)
-            .put("maxOutputTokens", model.maxOutputTokens)
+            .put("maxOutputTokens", maxOutputTokens)
             .put("responseMimeType", "application/json")
-            .put("responseSchema", AskMaruPromptAndPersonality.buildResponseSchema())
-
-        if (model.supportsThinkingConfig && !model.defaultThinkingLevel.isNullOrBlank()) {
-            generationConfig.put(
-                "thinkingConfig",
-                JSONObject().put("thinkingLevel", model.defaultThinkingLevel)
-            )
+            .put("responseSchema", responseSchema)
+        if (!thinkingLevel.isNullOrBlank()) {
+            generationConfig.put("thinkingConfig", JSONObject().put("thinkingLevel", thinkingLevel))
         }
-
-        val payload = JSONObject()
+        return JSONObject()
             .put(
                 "systemInstruction",
-                JSONObject().put(
-                    "parts",
-                    JSONArray().put(
-                        JSONObject().put("text", AskMaruPromptAndPersonality.systemInstruction)
-                    )
-                )
+                JSONObject().put("parts", JSONArray().put(JSONObject().put("text", systemInstruction)))
             )
-            .put(
-                "contents",
-                AskMaruPromptAndPersonality.buildUserContents(
-                    contextBundle = contextBundle,
-                    recentHistory = recentHistory,
-                    userQuestion = userQuestion
-                )
-            )
+            .put("contents", contents)
             .put("generationConfig", generationConfig)
-
-        return executeRequest(apiKey = apiKey, modelId = model.id, bodyJson = payload)
     }
 
     override suspend fun testConnection(
@@ -99,7 +133,7 @@ class GeminiAdvisorClient(
         val model = AdvisorModelConfig.resolve(modelId)
         val generationConfig = JSONObject()
             .put("temperature", 0.0)
-            .put("maxOutputTokens", 16)
+            .put("maxOutputTokens", CONNECTION_TEST_MAX_OUTPUT_TOKENS)
 
         if (model.supportsThinkingConfig && !model.testThinkingLevel.isNullOrBlank()) {
             generationConfig.put(
@@ -119,21 +153,31 @@ class GeminiAdvisorClient(
             )
             .put("generationConfig", generationConfig)
 
-        return executeRequest(apiKey = apiKey, modelId = model.id, bodyJson = payload)
+        return executeRequest(
+            apiKey = apiKey,
+            modelId = model.id,
+            bodyJson = payload,
+            acceptTokenLimitWithoutText = true
+        )
     }
 
     private suspend fun executeRequest(
         apiKey: String,
         modelId: String,
-        bodyJson: JSONObject
+        bodyJson: JSONObject,
+        acceptTokenLimitWithoutText: Boolean = false
     ): AdvisorRemoteResult {
-        val cleanedKey = apiKey.trim()
-        if (cleanedKey.isBlank()) {
+        if (apiKey.isBlank()) {
             return AdvisorRemoteResult.Failure(
                 kind = AskMaruErrorKind.MISSING_API_KEY,
                 userMessage = "Add your Gemini API key in Ask Maru Settings first."
             )
         }
+        val cleanedKey = GeminiApiKeyFormat.normalizeOrNull(apiKey)
+            ?: return AdvisorRemoteResult.Failure(
+                kind = AskMaruErrorKind.INVALID_API_KEY,
+                userMessage = "Your saved Gemini API key isn't in a usable format. Enter it again in Ask Maru Settings."
+            )
 
         val rawUrl = endpointOverride?.invoke(modelId) ?: AdvisorModelConfig.endpointUrl(modelId)
         val parsedUrl = rawUrl.toHttpUrlOrNull()
@@ -190,7 +234,7 @@ class GeminiAdvisorClient(
                             continuation.resume(mapHttpError(resp.code, rawBody, modelId))
                             return
                         }
-                        continuation.resume(parseSuccessBody(rawBody))
+                        continuation.resume(parseSuccessBody(rawBody, acceptTokenLimitWithoutText))
                     }
                 }
             })
@@ -249,7 +293,7 @@ class GeminiAdvisorClient(
         }
     }
 
-    private fun parseSuccessBody(rawBody: String): AdvisorRemoteResult {
+    private fun parseSuccessBody(rawBody: String, acceptTokenLimitWithoutText: Boolean): AdvisorRemoteResult {
         val root = runCatching { JSONObject(rawBody) }.getOrNull()
             ?: return AdvisorRemoteResult.Failure(
                 kind = AskMaruErrorKind.MALFORMED_RESPONSE,
@@ -293,6 +337,17 @@ class GeminiAdvisorClient(
             }
         }
         val text = textBuilder.toString().trim()
+        if (text.isBlank() && finishReason.equals("MAX_TOKENS", ignoreCase = true)) {
+            // Thinking used the whole allowance. The key and model still worked, which is all a test asks.
+            return if (acceptTokenLimitWithoutText) {
+                AdvisorRemoteResult.Success(rawText = "", finishReason = finishReason)
+            } else {
+                AdvisorRemoteResult.Failure(
+                    kind = AskMaruErrorKind.MALFORMED_RESPONSE,
+                    userMessage = "Gemini ran out of room before finishing that reply."
+                )
+            }
+        }
         if (text.isBlank()) {
             return AdvisorRemoteResult.Failure(
                 kind = AskMaruErrorKind.BLOCKED_OR_EMPTY,
@@ -304,6 +359,7 @@ class GeminiAdvisorClient(
 
     companion object {
         const val HEADER_API_KEY = "x-goog-api-key"
+        private const val CONNECTION_TEST_MAX_OUTPUT_TOKENS = 256
         private const val JSON_CONTENT_TYPE = "application/json; charset=utf-8"
         private val JSON_MEDIA_TYPE = JSON_CONTENT_TYPE.toMediaType()
 

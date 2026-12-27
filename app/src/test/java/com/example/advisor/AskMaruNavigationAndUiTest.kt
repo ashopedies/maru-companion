@@ -115,6 +115,7 @@ class AskMaruNavigationAndUiTest {
     }
 
     @Test
+    @Config(qualifiers = "w412dp-h915dp-xxhdpi")
     fun campfireTapMaru_opensContextualChoices_whatToday_andOptionalExplicitGeminiChoice() {
         val anchorMs = 1_796_560_000_000L
         val heroKey = CampfireMemory.key(testHero)

@@ -8,7 +8,8 @@ import kotlin.math.abs
  * Validates and sanitizes raw Gemini responses against the exact local [AskMaruContextBundle].
  *
  * Enforces:
- * - Safe JSON parsing (strips accidental markdown fences; handles truncated MAX_TOKENS output).
+ * - Safe JSON parsing (strips accidental markdown fences). A reply that isn't complete JSON with a real
+ *   headline and summary is refused: raw model output and invented filler are never shown.
  * - Strict item ID allowlist: only IDs present in [AskMaruContextBundle.allowedItemIds] survive,
  *   and displayed names/rarities/badges are ALWAYS hydrated from local verified evidence.
  * - Strengthened numerical evidence validation: gold/silver/copper values, percentages, drop-rate
@@ -26,6 +27,7 @@ object AskMaruResponseValidator {
     private const val MAX_RECOMMENDATIONS = 4
     private const val MAX_ITEM_REFS = 6
     private const val MAX_CAVEATS = 5
+    private const val MAX_REFLECTION_CAVEATS = 2
     private const val MAX_FOLLOW_UPS = 3
     private const val MAX_FOLLOW_UP_CHARS = 64
 
@@ -37,45 +39,67 @@ object AskMaruResponseValidator {
     private val dpsClaimRegex = Regex("""(?i)[+-]?\d+(?:\.\d+)?\s*(?:dps|hps)\b""")
     private val dropClaimRegex = Regex("""(?i)(?:drop\s*rate|drop\s*chance|drops\s*at|\d+(?:\.\d+)?%\s*(?:drop|chance))""")
 
+    /**
+     * Strict check for a Campfire reflection. Null means the reply can't be trusted as a whole (not JSON,
+     * empty, wrong types, cut short or stopped early), and the caller shows Maru's local notes instead.
+     */
+    fun validateReflection(
+        rawText: String,
+        contextBundle: AskMaruContextBundle,
+        finishReason: String? = null
+    ): ValidatedReflection? {
+        if (!finishReason.isNullOrBlank() && !finishReason.equals("STOP", ignoreCase = true)) return null
+        val json = parseObject(rawText) ?: return null
+        val headline = displayText(json, "headline", MAX_HEADLINE_CHARS) ?: return null
+        val summary = displayText(json, "summary", MAX_SUMMARY_CHARS) ?: return null
+
+        val caveats = LinkedHashSet<String>()
+        // Our own honesty checks come first: the Campfire shows only the first few caveats.
+        val numericAudit = auditNumbers("$headline\n$summary", contextBundle.numberEvidence)
+        if (numericAudit.flaggedCount > 0) caveats.add(numericAudit.caveatMessage)
+        val caveatArray = json.optJSONArray("caveats") ?: JSONArray()
+        for (i in 0 until caveatArray.length()) {
+            (caveatArray.opt(i) as? String)
+                ?.let { sanitizePlainText(it, 160) }
+                ?.takeIf { it.isNotBlank() && !looksStructured(it) }
+                ?.let(caveats::add)
+        }
+        return ValidatedReflection(
+            headline = headline,
+            summary = summary,
+            caveats = caveats.take(MAX_REFLECTION_CAVEATS)
+        )
+    }
+
+    data class ValidatedReflection(
+        val headline: String,
+        val summary: String,
+        val caveats: List<String>
+    )
+
+    /** Like [validateOrNull], but always returns something displayable. Never contains raw model output. */
     fun validate(
         rawText: String,
         contextBundle: AskMaruContextBundle,
         finishReason: String? = null
-    ): AskMaruValidatedAnswer {
+    ): AskMaruValidatedAnswer =
+        validateOrNull(rawText, contextBundle, finishReason) ?: AskMaruValidatedAnswer(
+            headline = "Couldn't read that reply",
+            summary = "Maru received an incomplete answer and kept it out of your notes rather than guessing.",
+            caveats = listOf("Try asking again with a shorter question."),
+            isTruncated = finishReason.equals("MAX_TOKENS", ignoreCase = true)
+        )
+
+    /** Null when the reply isn't complete JSON with a real headline and summary. */
+    fun validateOrNull(
+        rawText: String,
+        contextBundle: AskMaruContextBundle,
+        finishReason: String? = null
+    ): AskMaruValidatedAnswer? {
         val isTruncated = finishReason.equals("MAX_TOKENS", ignoreCase = true)
-        val cleaned = stripMarkdownFence(rawText.trim())
-        val json = runCatching { JSONObject(cleaned) }.getOrNull()
-
-        if (json == null) {
-            // Graceful fallback when provider truncated or wrapped text unexpectedly.
-            val sanitizedFallback = sanitizePlainText(cleaned, MAX_SUMMARY_CHARS)
-            if (sanitizedFallback.isBlank()) {
-                return AskMaruValidatedAnswer(
-                    headline = "Couldn't read that reply",
-                    summary = "Maru received an incomplete answer and kept it out of your notes rather than guessing.",
-                    caveats = listOf("Try asking again with a shorter question."),
-                    isTruncated = isTruncated
-                )
-            }
-            val audit = auditNumbers(sanitizedFallback, contextBundle.numberEvidence)
-            val caveats = buildList {
-                if (isTruncated) add("Reply was shortened before finishing.")
-                if (audit.flaggedCount > 0) add(audit.caveatMessage)
-                addAll(contextBundle.stalenessWarnings.take(2))
-            }.distinct().take(MAX_CAVEATS)
-            return AskMaruValidatedAnswer(
-                headline = if (isTruncated) "Partial note from Maru" else "Note from Maru",
-                summary = sanitizedFallback,
-                caveats = caveats,
-                unverifiedClaimsFlagged = audit.flaggedCount,
-                isTruncated = isTruncated
-            )
-        }
-
-        val headline = sanitizePlainText(json.optString("headline", ""), MAX_HEADLINE_CHARS)
-            .ifBlank { "Maru's take" }
-        val summary = sanitizePlainText(json.optString("summary", ""), MAX_SUMMARY_CHARS)
-            .ifBlank { "Here is what fits your current local snapshot." }
+        val json = parseObject(rawText) ?: return null
+        val headline = displayText(json, "headline", MAX_HEADLINE_CHARS) ?: return null
+        val summary = displayText(json, "summary", MAX_SUMMARY_CHARS) ?: return null
 
         val hydratedRefs = LinkedHashMap<Int, AskMaruItemRef>()
         fun tryHydrateItem(rawId: Int?): AskMaruItemRef? {
@@ -268,6 +292,19 @@ object AskMaruResponseValidator {
             }
         }
     }
+
+    private fun parseObject(rawText: String): JSONObject? =
+        runCatching { JSONObject(stripMarkdownFence(rawText)) }.getOrNull()
+
+    /** A real, non-blank string field. Numbers, objects, nulls and nested JSON text are all refused. */
+    private fun displayText(json: JSONObject, field: String, maxChars: Int): String? =
+        (json.opt(field) as? String)
+            ?.let { sanitizePlainText(it, maxChars) }
+            ?.takeIf { it.any(Char::isLetterOrDigit) && !it.equals("null", ignoreCase = true) && !looksStructured(it) }
+
+    private fun looksStructured(text: String): Boolean =
+        text.startsWith("{") || text.startsWith("[") || text.startsWith("```") ||
+            text.contains("\"headline\"") || text.contains("\"summary\"")
 
     private fun stripMarkdownFence(raw: String): String {
         val trimmed = raw.trim()

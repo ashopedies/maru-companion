@@ -22,36 +22,50 @@ data class ResolvedGearChange(
 )
 
 /**
- * Explicit list of temporary riding/utility items whose equip or unequip transitions must not
- * surface as mention-worthy Campfire "That one's new" highlights or Sketchbook gear milestones.
+ * Explicit list of temporary riding, fishing and trade tools whose equip or unequip transitions must
+ * not surface as mention-worthy Campfire "That one's new" highlights or Sketchbook gear milestones,
+ * and never count as replacing ordinary equipment.
  *
- * Uses verified item IDs from project item data (`wow_classic_item_icons.tsv`) first, with a
- * normalized item name fallback when `itemId` is absent.
+ * Uses item IDs first (each present in `wow_classic_item_icons.tsv`), with a normalized item name
+ * fallback when `itemId` is absent.
  */
 object NonMilestoneUtilityItems {
-    // Verified in app/src/main/assets/wow_classic_item_icons.tsv (11122 -> Carrot on a Stick)
-    private val itemIds: Set<Int> = setOf(
-        11122 // Carrot on a Stick
+    private val itemNamesById: Map<Int, String> = mapOf(
+        11122 to "carrot on a stick",
+        // Fishing
+        6256 to "fishing pole",
+        6365 to "strong fishing pole",
+        6366 to "darkwood fishing pole",
+        6367 to "big iron fishing pole",
+        12225 to "blump family fishing pole",
+        19022 to "nat pagle's extreme angler fc-5000",
+        19970 to "arcanite fishing pole",
+        19969 to "nat pagle's extreme anglin' boots",
+        19972 to "lucky fishing hat",
+        // Trade tools that sit in a weapon slot
+        2901 to "mining pick",
+        5956 to "blacksmith hammer",
+        6219 to "arclight spanner",
+        7005 to "skinning knife"
     )
-
-    private val normalizedNames: Set<String> = setOf(
-        "carrot on a stick"
-    )
+    private val normalizedNames: Set<String> = itemNamesById.values.toSet()
 
     private val WHITESPACE_REGEX = Regex("\\s+")
 
     fun normalizeName(raw: String): String =
         raw.trim().lowercase(Locale.ROOT).replace(WHITESPACE_REGEX, " ")
 
-    fun isUtilityItem(item: EquippedSlotItem?): Boolean {
-        if (item == null) return false
-        if (item.itemId > 0 && item.itemId in itemIds) return true
-        val normalized = normalizeName(item.name)
-        return normalized.isNotEmpty() && normalized in normalizedNames
-    }
+    fun isUtilityItem(item: EquippedSlotItem?): Boolean =
+        item != null && isUtilityItem(item.itemId, item.name)
+
+    fun isUtilityItem(itemId: Int, name: String): Boolean =
+        itemId in itemNamesById || normalizeName(name) in normalizedNames
 
     fun isUtilitySwap(change: ResolvedGearChange): Boolean =
         isUtilityItem(change.incoming) || isUtilityItem(change.outgoing)
+
+    fun isUtilitySwap(page: SketchbookMemoryRecord): Boolean =
+        isUtilityItem(page.incomingItem) || isUtilityItem(page.outgoingItem)
 }
 
 data class GearChangeRoleVerdict(
@@ -82,7 +96,8 @@ data class CampfireMemory(
      * Newly equipped items paired with the exact item each replaced.
      * Matches retained items across paired ring/trinket slots first (exact instance, then by
      * `itemId` preserving duplicate counts), and ignores slots absent from [previous] so
-     * incomplete snapshots never manufacture false milestones.
+     * incomplete snapshots never manufacture false milestones. A weapon that only moved between main
+     * hand and off hand isn't newly equipped either.
      */
     fun resolvedChanges(): List<ResolvedGearChange> {
         val old = previous ?: return emptyList()
@@ -147,9 +162,13 @@ data class CampfireMemory(
 
         // 2. Non-paired slots: match directly by slot
         val oldBySlot = oldItems.filter { it.slot !in pairedSlots }.associateBy { it.slot }
+        val weaponSlots = EquipmentTenureRules.slotFamily(GearSlot.MAIN_HAND)
+        fun List<EquippedSlotItem>.heldCount(itemId: Int) = count { it.slot in weaponSlots && it.itemId == itemId }
         for (incoming in newItems.filter { it.slot !in pairedSlots && it.slot in recordedSlots }) {
             val outgoing = oldBySlot[incoming.slot]
-            if (outgoing != null && outgoing.itemId != incoming.itemId) {
+            val onlyChangedHands = incoming.slot in weaponSlots &&
+                newItems.heldCount(incoming.itemId) <= oldItems.heldCount(incoming.itemId)
+            if (outgoing != null && outgoing.itemId != incoming.itemId && !onlyChangedHands) {
                 result += ResolvedGearChange(incoming = incoming, outgoing = outgoing)
             }
         }

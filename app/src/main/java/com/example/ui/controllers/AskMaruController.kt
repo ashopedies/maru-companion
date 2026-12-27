@@ -15,6 +15,7 @@ import com.example.advisor.AskMaruSessionKey
 import com.example.advisor.AskMaruSettingsStore
 import com.example.advisor.AskMaruUiState
 import com.example.advisor.CompanionAiReflection
+import com.example.advisor.CompanionReflectionPrompt
 import com.example.advisor.CredentialReadResult
 import com.example.data.CompanionReflectionTopic
 import com.example.ui.MaruUiState
@@ -47,7 +48,9 @@ class AskMaruController(
     private val clockMillis: () -> Long = { System.currentTimeMillis() },
     private val isOnlineProvider: () -> Boolean = { true }
 ) {
+    // Counted separately, so testing the connection never disowns a reflection in progress or the reverse.
     private val requestGeneration = AtomicLong(0L)
+    private val testGeneration = AtomicLong(0L)
     private val messageIdCounter = AtomicLong(0L)
     private val settingsNonceCounter = AtomicLong(0L)
 
@@ -268,6 +271,8 @@ class AskMaruController(
 
     fun setModel(modelId: String) {
         val resolved = AdvisorModelConfig.resolve(modelId).id
+        // A test result for the previous model would be misleading here.
+        cancelTestRequest()
         settingsStore.setSelectedModelId(resolved)
         // Intentionally NEVER resets dailyRequestCount.
         _state.update {
@@ -293,6 +298,9 @@ class AskMaruController(
 
     fun setIncludeMemoryContext(include: Boolean, currentUiState: MaruUiState? = null) {
         settingsStore.setIncludeMemoryContext(include)
+        if (!include && _state.value.includeMemoryContext && _state.value.isSending) {
+            cancelActiveRequest(reasonMessage = "Stopped because Personal Memory sharing was turned off.")
+        }
         val knowledge = if (_state.value.isEnabled && currentUiState != null) {
             AskMaruContextBuilder.buildKnowledgeSummary(
                 uiState = currentUiState,
@@ -361,6 +369,7 @@ class AskMaruController(
             }
             return
         }
+        if (current.isTestingConnection) return
         if (!safeIsOnline()) {
             _state.update {
                 it.copy(
@@ -383,13 +392,12 @@ class AskMaruController(
             }
             return
         }
-        val keyResult = credentialStore.readKey()
+        val keyResult = readCredential()
         val apiKey = when (keyResult) {
             is CredentialReadResult.Found -> keyResult.apiKey
             CredentialReadResult.Missing -> {
                 _state.update {
                     it.copy(
-                        hasApiKey = false,
                         connectionTestMessage = "Save a Gemini API key first.",
                         connectionTestIsError = true
                     )
@@ -399,8 +407,6 @@ class AskMaruController(
             is CredentialReadResult.Unavailable -> {
                 _state.update {
                     it.copy(
-                        hasApiKey = false,
-                        credentialError = keyResult.userMessage,
                         connectionTestMessage = keyResult.userMessage,
                         connectionTestIsError = true
                     )
@@ -410,7 +416,7 @@ class AskMaruController(
         }
 
         cancelTestRequest()
-        val gen = requestGeneration.incrementAndGet()
+        val gen = testGeneration.incrementAndGet()
         val (dateUtc, nextCount) = settingsStore.incrementDailyRequestCount(clockMillis())
         _state.update {
             it.copy(
@@ -424,29 +430,67 @@ class AskMaruController(
         }
 
         testJob = scope.launch {
-            val result = try {
-                remoteClient.testConnection(apiKey = apiKey, modelId = prefs.selectedModelId)
-            } catch (_: CancellationException) {
-                return@launch
-            }
-            if (requestGeneration.get() != gen || !_state.value.isEnabled) return@launch
-            when (result) {
-                is AdvisorRemoteResult.Success -> _state.update {
-                    it.copy(
-                        isTestingConnection = false,
-                        connectionTestMessage = "Connected to ${AdvisorModelConfig.resolve(prefs.selectedModelId).displayName}.",
-                        connectionTestIsError = false
-                    )
+            try {
+                val result = callRemote {
+                    remoteClient.testConnection(apiKey = apiKey, modelId = prefs.selectedModelId)
                 }
-                is AdvisorRemoteResult.Failure -> _state.update {
-                    it.copy(
-                        isTestingConnection = false,
-                        connectionTestMessage = result.userMessage,
-                        connectionTestIsError = true
-                    )
+                if (testGeneration.get() != gen || !_state.value.isEnabled) return@launch
+                when (result) {
+                    is AdvisorRemoteResult.Success -> _state.update {
+                        it.copy(
+                            isTestingConnection = false,
+                            connectionTestMessage = "Connected to ${AdvisorModelConfig.resolve(prefs.selectedModelId).displayName}.",
+                            connectionTestIsError = false
+                        )
+                    }
+                    is AdvisorRemoteResult.Failure -> _state.update {
+                        it.copy(
+                            isTestingConnection = false,
+                            connectionTestMessage = result.userMessage,
+                            connectionTestIsError = true
+                        )
+                    }
+                }
+            } finally {
+                // Only still true if the test ended without publishing a result.
+                if (testGeneration.get() == gen) {
+                    _state.update {
+                        if (it.isTestingConnection) it.copy(isTestingConnection = false, connectionTestMessage = null) else it
+                    }
                 }
             }
         }
+    }
+
+    /** Turns unexpected client exceptions into a plain failure. The exception text is never shown or logged. */
+    private suspend fun callRemote(call: suspend () -> AdvisorRemoteResult): AdvisorRemoteResult =
+        try {
+            call()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            AdvisorRemoteResult.Failure(
+                kind = AskMaruErrorKind.PROVIDER_ERROR,
+                userMessage = "Couldn't complete the request to Google Gemini. Please try again."
+            )
+        }
+
+    /** However a request ended, its loading indicator must not outlive it. */
+    private fun finishSending(generation: Long) {
+        if (requestGeneration.get() != generation) return
+        _state.update { if (it.isSending) it.copy(isSending = false) else it }
+    }
+
+    /** A temporary Keystore failure keeps the key marked as saved, so the player isn't asked to enter it again. */
+    private fun readCredential(): CredentialReadResult {
+        val result = credentialStore.readKey()
+        _state.update {
+            it.copy(
+                hasApiKey = credentialStore.hasKey(),
+                credentialError = credentialStore.lastError()
+            )
+        }
+        return result
     }
 
     /**
@@ -454,6 +498,9 @@ class AskMaruController(
      * Never runs automatically. Falls back gracefully to local deterministic copy whenever
      * offline, disabled, unconfigured, rate-limited, or if Gemini returns an error.
      * Generated reflections are transient (in-memory only) and never stored as authoritative history.
+     *
+     * [prompt] may quote local memories. It is sent only while memory sharing is on; otherwise Gemini
+     * gets wording based on [topic] alone (see [CompanionReflectionPrompt]).
      */
     fun requestCompanionReflection(
         uiState: MaruUiState,
@@ -503,8 +550,7 @@ class AskMaruController(
         }
         if (current.isSending) return
 
-        val cleanedPrompt = prompt.trim().take(MAX_DRAFT_CHARS)
-        if (cleanedPrompt.isBlank()) return
+        val reflectionPrompt = CompanionReflectionPrompt(topic = topic, notedPrompt = prompt.trim())
 
         if (!safeIsOnline()) {
             _state.update { it.copy(isOffline = true) }
@@ -528,11 +574,10 @@ class AskMaruController(
             return
         }
 
-        val keyResult = credentialStore.readKey()
+        val keyResult = readCredential()
         val apiKey = when (keyResult) {
             is CredentialReadResult.Found -> keyResult.apiKey
             CredentialReadResult.Missing -> {
-                _state.update { it.copy(hasApiKey = false) }
                 publishLocalFallback(
                     kind = AskMaruErrorKind.MISSING_API_KEY,
                     reason = "Add a Gemini API key in AI-enhanced Maru Settings for optional reflections."
@@ -540,12 +585,6 @@ class AskMaruController(
                 return
             }
             is CredentialReadResult.Unavailable -> {
-                _state.update {
-                    it.copy(
-                        hasApiKey = false,
-                        credentialError = keyResult.userMessage
-                    )
-                }
                 publishLocalFallback(AskMaruErrorKind.KEYSTORE_UNAVAILABLE, keyResult.userMessage)
                 return
             }
@@ -555,22 +594,30 @@ class AskMaruController(
             intentHint = topic.intentHint,
             originLabel = "campfire_reflection"
         )
+        // Without memories, a memory topic falls back to the gear the character is wearing now.
+        val reflectionIntent = topic.intentHint.takeUnless {
+            it == AskMaruIntent.PERSONAL_MEMORY && !prefs.includeMemoryContext
+        } ?: AskMaruIntent.GEAR
         val contextBundle = AskMaruContextBuilder.build(
             uiState = uiState,
-            question = cleanedPrompt,
+            question = "",
             focusContext = effectiveFocus,
             includeMemoryContext = prefs.includeMemoryContext,
-            nowMs = clockMillis()
+            nowMs = clockMillis(),
+            fixedIntent = reflectionIntent
         )
 
         cancelActiveRequest(reasonMessage = null)
         val gen = requestGeneration.incrementAndGet()
         val modelOption = AdvisorModelConfig.resolve(prefs.selectedModelId)
         val (dateUtc, nextCount) = settingsStore.incrementDailyRequestCount(clockMillis())
+        // Otherwise stopping this request would bring back the previous topic's reflection.
+        synchronized(sessionsLock) { reflectionsBySession.remove(sessionKey.storageKey) }
 
         _state.update {
             it.copy(
                 activeSessionKey = sessionKey,
+                activeReflection = null,
                 isSending = true,
                 isOffline = false,
                 dailyRequestCount = nextCount,
@@ -582,60 +629,63 @@ class AskMaruController(
         }
 
         activeJob = scope.launch {
-            val result = try {
-                remoteClient.generateAdvice(
-                    apiKey = apiKey,
-                    modelId = modelOption.id,
-                    contextBundle = contextBundle,
-                    recentHistory = emptyList(),
-                    userQuestion = cleanedPrompt
-                )
-            } catch (_: CancellationException) {
-                return@launch
-            }
-            if (requestGeneration.get() != gen || !_state.value.isEnabled) return@launch
-            if (_state.value.activeSessionKey != sessionKey) return@launch
-
-            when (result) {
-                is AdvisorRemoteResult.Success -> {
-                    val validated = AskMaruResponseValidator.validate(
-                        rawText = result.rawText,
+            try {
+                val result = callRemote {
+                    remoteClient.generateReflection(
+                        apiKey = apiKey,
+                        modelId = modelOption.id,
                         contextBundle = contextBundle,
-                        finishReason = result.finishReason
+                        reflection = reflectionPrompt
                     )
-                    val reflection = CompanionAiReflection(
-                        id = nextMessageId("r"),
-                        topicLabel = topic.label,
-                        headline = validated.headline.ifBlank { localFallbackHeadline },
-                        summary = validated.summary.ifBlank { localFallbackSummary },
-                        recommendations = validated.recommendations,
-                        itemRefs = validated.itemRefs,
-                        caveats = validated.caveats,
-                        modelShortBadge = modelOption.shortBadge,
-                        timestampMs = clockMillis(),
-                        isFallbackLocal = false
-                    )
-                    storeReflection(sessionKey, reflection)
-                    _state.update {
-                        it.copy(
-                            isSending = false,
-                            activeReflection = reflection,
-                            lastErrorKind = null,
-                            lastErrorMessage = null,
-                            hasAnySavedMessages = true
+                }
+                if (requestGeneration.get() != gen || !_state.value.isEnabled) return@launch
+                if (_state.value.activeSessionKey != sessionKey) return@launch
+
+                when (result) {
+                    is AdvisorRemoteResult.Success -> {
+                        val validated = AskMaruResponseValidator.validateReflection(
+                            rawText = result.rawText,
+                            contextBundle = contextBundle,
+                            finishReason = result.finishReason
+                        )
+                        if (validated == null) {
+                            publishLocalFallback(
+                                kind = AskMaruErrorKind.MALFORMED_RESPONSE,
+                                reason = "Gemini's reply came back incomplete. Showing Maru's local notes instead."
+                            )
+                            return@launch
+                        }
+                        val reflection = CompanionAiReflection(
+                            id = nextMessageId("r"),
+                            topicLabel = topic.label,
+                            headline = validated.headline,
+                            summary = validated.summary,
+                            caveats = validated.caveats,
+                            modelShortBadge = modelOption.shortBadge,
+                            timestampMs = clockMillis(),
+                            isFallbackLocal = false
+                        )
+                        storeReflection(sessionKey, reflection)
+                        _state.update {
+                            it.copy(
+                                isSending = false,
+                                activeReflection = reflection,
+                                lastErrorKind = null,
+                                lastErrorMessage = null,
+                                hasAnySavedMessages = true
+                            )
+                        }
+                    }
+                    // Stopped on purpose, so there is nothing to explain or replace.
+                    is AdvisorRemoteResult.Failure -> if (result.kind != AskMaruErrorKind.CANCELLED) {
+                        publishLocalFallback(
+                            kind = result.kind,
+                            reason = "${result.userMessage} Showing Maru's local notes instead."
                         )
                     }
                 }
-                is AdvisorRemoteResult.Failure -> {
-                    if (result.kind == AskMaruErrorKind.CANCELLED) {
-                        _state.update { it.copy(isSending = false) }
-                        return@launch
-                    }
-                    publishLocalFallback(
-                        kind = result.kind,
-                        reason = "${result.userMessage} Showing Maru's local notes instead."
-                    )
-                }
+            } finally {
+                finishSending(gen)
             }
         }
     }
@@ -680,7 +730,8 @@ class AskMaruController(
             id = nextMessageId("u"),
             role = AskMaruMessageRole.USER,
             text = question,
-            timestampMs = clockMillis()
+            timestampMs = clockMillis(),
+            sentWithMemorySharing = settingsStore.load(clockMillis()).includeMemoryContext
         )
         appendMessage(sessionKey, userMessage)
 
@@ -724,7 +775,7 @@ class AskMaruController(
             return
         }
 
-        val keyResult = credentialStore.readKey()
+        val keyResult = readCredential()
         val apiKey = when (keyResult) {
             is CredentialReadResult.Found -> keyResult.apiKey
             CredentialReadResult.Missing -> {
@@ -733,7 +784,6 @@ class AskMaruController(
                 _state.update {
                     it.copy(
                         draftText = "",
-                        hasApiKey = false,
                         lastErrorKind = AskMaruErrorKind.MISSING_API_KEY,
                         lastErrorMessage = msg
                     )
@@ -745,8 +795,6 @@ class AskMaruController(
                 _state.update {
                     it.copy(
                         draftText = "",
-                        hasApiKey = false,
-                        credentialError = keyResult.userMessage,
                         lastErrorKind = AskMaruErrorKind.KEYSTORE_UNAVAILABLE,
                         lastErrorMessage = keyResult.userMessage
                     )
@@ -795,73 +843,85 @@ class AskMaruController(
         }
 
         activeJob = scope.launch {
-            val result = try {
-                remoteClient.generateAdvice(
-                    apiKey = apiKey,
-                    modelId = modelOption.id,
-                    contextBundle = contextBundle,
-                    recentHistory = historySnapshot,
-                    userQuestion = question
-                )
-            } catch (_: CancellationException) {
-                return@launch
-            }
-            if (requestGeneration.get() != gen || !_state.value.isEnabled) return@launch
-            if (_state.value.activeSessionKey != sessionKey) return@launch
-
-            when (result) {
-                is AdvisorRemoteResult.Success -> {
-                    val validated = AskMaruResponseValidator.validate(
-                        rawText = result.rawText,
+            try {
+                val result = callRemote {
+                    remoteClient.generateAdvice(
+                        apiKey = apiKey,
+                        modelId = modelOption.id,
                         contextBundle = contextBundle,
-                        finishReason = result.finishReason
+                        recentHistory = historySnapshot,
+                        userQuestion = question
                     )
-                    val maruMessage = AskMaruMessage(
-                        id = nextMessageId("m"),
-                        role = AskMaruMessageRole.MARU,
-                        text = validated.summary,
-                        answer = validated,
-                        timestampMs = clockMillis(),
-                        modelShortBadge = modelOption.shortBadge,
-                        intent = contextBundle.intent
-                    )
-                    appendMessage(sessionKey, maruMessage)
-                    val updatedMessages = messagesForSession(sessionKey)
-                    _state.update {
-                        it.copy(
-                            isSending = false,
-                            messages = updatedMessages,
-                            lastErrorKind = null,
-                            lastErrorMessage = null,
-                            hasAnySavedMessages = true
+                }
+                if (requestGeneration.get() != gen || !_state.value.isEnabled) return@launch
+                if (_state.value.activeSessionKey != sessionKey) return@launch
+
+                when (result) {
+                    is AdvisorRemoteResult.Success -> {
+                        val validated = AskMaruResponseValidator.validateOrNull(
+                            rawText = result.rawText,
+                            contextBundle = contextBundle,
+                            finishReason = result.finishReason
                         )
+                        if (validated == null) {
+                            publishSendError(
+                                sessionKey = sessionKey,
+                                kind = AskMaruErrorKind.MALFORMED_RESPONSE,
+                                message = "Gemini's reply came back incomplete, so Maru set it aside. Try asking again.",
+                                retryPrompt = question
+                            )
+                            return@launch
+                        }
+                        val maruMessage = AskMaruMessage(
+                            id = nextMessageId("m"),
+                            role = AskMaruMessageRole.MARU,
+                            text = validated.summary,
+                            answer = validated,
+                            timestampMs = clockMillis(),
+                            modelShortBadge = modelOption.shortBadge,
+                            intent = contextBundle.intent,
+                            sentWithMemorySharing = contextBundle.memorySharingAllowed
+                        )
+                        appendMessage(sessionKey, maruMessage)
+                        val updatedMessages = messagesForSession(sessionKey)
+                        _state.update {
+                            it.copy(
+                                isSending = false,
+                                messages = updatedMessages,
+                                lastErrorKind = null,
+                                lastErrorMessage = null,
+                                hasAnySavedMessages = true
+                            )
+                        }
+                    }
+                    is AdvisorRemoteResult.Failure -> if (result.kind != AskMaruErrorKind.CANCELLED) {
+                        publishSendError(sessionKey, result.kind, result.userMessage, question)
                     }
                 }
-                is AdvisorRemoteResult.Failure -> {
-                    if (result.kind == AskMaruErrorKind.CANCELLED) {
-                        _state.update { it.copy(isSending = false) }
-                        return@launch
-                    }
-                    appendErrorReply(
-                        sessionKey = sessionKey,
-                        kind = result.kind,
-                        message = result.userMessage,
-                        retryPrompt = question
-                    )
-                    val (updatedMessages, hasAnySaved) = synchronized(sessionsLock) {
-                        sessions[sessionKey.storageKey]?.toList().orEmpty() to sessions.values.any { list -> list.isNotEmpty() }
-                    }
-                    _state.update {
-                        it.copy(
-                            isSending = false,
-                            messages = updatedMessages,
-                            lastErrorKind = result.kind,
-                            lastErrorMessage = result.userMessage,
-                            hasAnySavedMessages = hasAnySaved
-                        )
-                    }
-                }
+            } finally {
+                finishSending(gen)
             }
+        }
+    }
+
+    private fun publishSendError(
+        sessionKey: AskMaruSessionKey,
+        kind: AskMaruErrorKind,
+        message: String,
+        retryPrompt: String
+    ) {
+        appendErrorReply(sessionKey, kind, message, retryPrompt)
+        val (updatedMessages, hasAnySaved) = synchronized(sessionsLock) {
+            sessions[sessionKey.storageKey]?.toList().orEmpty() to sessions.values.any { list -> list.isNotEmpty() }
+        }
+        _state.update {
+            it.copy(
+                isSending = false,
+                messages = updatedMessages,
+                lastErrorKind = kind,
+                lastErrorMessage = message,
+                hasAnySavedMessages = hasAnySaved
+            )
         }
     }
 
@@ -956,6 +1016,7 @@ class AskMaruController(
     }
 
     private fun cancelTestRequest() {
+        testGeneration.incrementAndGet()
         testJob?.cancel()
         testJob = null
         _state.update { it.copy(isTestingConnection = false) }

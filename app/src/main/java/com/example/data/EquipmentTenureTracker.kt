@@ -9,13 +9,13 @@ import com.example.domain.MarketItemSnapshot
 import org.json.JSONObject
 
 /**
- * Lightweight persistent tenure record for an equipped item observed on a specific character.
+ * What Maru's snapshots say about one item on one character.
  *
- * Tracks only verified observations (first/last level and timestamps, distinct observations,
- * and confirmed replacement). Never claims uninterrupted use unless directly supported by data.
+ * Holds observations only: when the item was first and last seen, how many separate check-ins showed
+ * it, and whether something else has since been seen in its place. It never claims uninterrupted use
+ * or an acquisition date.
  *
- * Paired slots (FINGER_1/FINGER_2 and TRINKET_1/TRINKET_2) share a canonical slot group so
- * reordering rings or trinkets never creates a false retirement or resets tenure.
+ * Ring, trinket and weapon slots share a [slotGroup], so moving an item between them keeps its history.
  */
 @Immutable
 data class EquipmentTenureRecord(
@@ -31,11 +31,21 @@ data class EquipmentTenureRecord(
     val firstObservedEpochMs: Long,
     val lastObservedEpochMs: Long,
     val distinctObservationCount: Int = 1,
+    /** When something else was first seen in this item's place. One sighting can still be a loan or a mistake. */
     val confirmedReplacedAtEpochMs: Long? = null,
     val replacedAtLevel: Int? = null,
     val replacedByItemId: Int? = null,
     val replacedByItemName: String? = null,
-    val wasPresentAtBaseline: Boolean = false
+    /** Already equipped when Maru first noted it, so its real start is unknown. */
+    val wasPresentAtBaseline: Boolean = false,
+    /** Separate later check-ins that still showed it replaced. */
+    val laterReplacementCheckIns: Int = 0,
+    /** Times it came back after being replaced. */
+    val returnCount: Int = 0,
+    /** The last sighting that counted as a separate check-in; null on records written before this was tracked. */
+    val lastCheckInEpochMs: Long? = null,
+    /** Blizzard's own profile timestamp for the last sighting, used to recognise an unchanged profile. */
+    val sourceUpdatedEpochMs: Long? = null
 ) {
     val levelsObservedSpan: Int
         get() = (lastObservedLevel - firstObservedLevel).coerceAtLeast(0)
@@ -43,50 +53,45 @@ data class EquipmentTenureRecord(
     val durationObservedMs: Long
         get() = (lastObservedEpochMs - firstObservedEpochMs).coerceAtLeast(0L)
 
+    /** Something else was in its place when Maru last looked. */
     val isRetired: Boolean
         get() = confirmedReplacedAtEpochMs != null
 
-    /**
-     * True when the item is still equipped and has been seen across meaningful progression
-     * (at least 2 distinct observations plus either >= 5 levels, >= 14 days, or >= 3 levels over >= 5 days).
-     */
+    /** Still replaced at a later, separate check-in. Only this supports calling the item retired. */
+    val isRetirementConfirmed: Boolean
+        get() = isRetired && laterReplacementCheckIns > 0
+
     val isLongServingActive: Boolean
         get() = !isRetired && hasMeaningfulTenure
 
-    /**
-     * True when a confirmed replacement retired an item with meaningful observed tenure.
-     */
     val isSignificantRetirement: Boolean
         get() = isRetired && hasMeaningfulTenure
 
     val hasMeaningfulTenure: Boolean
-        get() = distinctObservationCount >= 2 && (
-            levelsObservedSpan >= EquipmentTenureTracker.MIN_LONG_SERVING_LEVEL_SPAN ||
-                durationObservedMs >= EquipmentTenureTracker.MIN_LONG_SERVING_DURATION_MS ||
-                (levelsObservedSpan >= EquipmentTenureTracker.MODERATE_LEVEL_SPAN &&
-                    durationObservedMs >= EquipmentTenureTracker.MODERATE_DURATION_MS)
-            )
+        get() = !NonMilestoneUtilityItems.isUtilityItem(itemId, itemName) &&
+            EquipmentTenureRules.isMeaningful(distinctObservationCount, levelsObservedSpan, durationObservedMs)
 }
 
 data class EquipmentTenureUpdateResult(
     val updatedRecords: Map<String, EquipmentTenureRecord>,
+    /** Items with meaningful history that were first seen replaced in this snapshot. */
     val newlyRetiredLongServing: List<EquipmentTenureRecord> = emptyList(),
-    val retirementMemories: List<SketchbookMemoryRecord> = emptyList()
+    /**
+     * Items Maru has never noted before that went into a slot with nothing ordinary in it: an empty
+     * slot, or one that last held a fishing pole or riding trinket. There is nothing to compare them to.
+     */
+    val unpairedArrivals: List<EquippedSlotItem> = emptyList()
 )
 
 object EquipmentTenureTracker {
 
-    const val MIN_LONG_SERVING_LEVEL_SPAN = 5
-    const val MODERATE_LEVEL_SPAN = 3
-    const val MODERATE_DURATION_MS = 5L * 24L * 3_600_000L
-    const val MIN_LONG_SERVING_DURATION_MS = 14L * 24L * 3_600_000L
     private const val MAX_STORED_RECORDS_PER_CHARACTER = 80
 
-    fun slotGroupFor(slot: GearSlot): String = when (slot) {
-        GearSlot.FINGER_1, GearSlot.FINGER_2 -> "FINGER"
-        GearSlot.TRINKET_1, GearSlot.TRINKET_2 -> "TRINKET"
-        else -> slot.name
-    }
+    /** Below this the previous snapshot is too thin to trust that a slot was really empty. */
+    private const val MIN_TRUSTED_EQUIPPED_COUNT = 6
+    private const val MAX_BELIEVABLE_EMPTY_SLOT_FILLS = 2
+
+    fun slotGroupFor(slot: GearSlot): String = EquipmentTenureRules.slotGroupFor(slot)
 
     fun recordKey(characterKey: String, slot: GearSlot, itemId: Int): String =
         "$characterKey|${slotGroupFor(slot)}|$itemId"
@@ -94,13 +99,16 @@ object EquipmentTenureTracker {
     /**
      * Updates equipment tenure strictly from a complete, non-partial character snapshot.
      *
-     * Guards against false retirements from:
-     * - incomplete or partial imports (missing Equipment field or partial slot subset),
-     * - repeated identical imports (same or older timestamp & level),
-     * - ring/trinket slot swaps (paired slots share a canonical slot group),
-     * - enchantment-only changes (tracked by itemId, ignoring enchant text/id),
-     * - character switching (strictly scoped by [CampfireMemory.key]),
-     * - stale/out-of-order imports (older than latest observed timestamp or regressed level).
+     * Nothing changes for partial, out-of-order or unchanged imports, and characters never mix. An
+     * item only counts as replaced when an ordinary item that wasn't there before now sits in its
+     * place: not when it moved to its partner slot, not when the slot is merely empty, and not while
+     * a fishing pole or riding trinket is in the way.
+     *
+     * @param previousHero the last trusted snapshot, observed at [previousObservedAtEpochMs]. Any item
+     *   in it that has no record yet is written down first, so characters synced before this history
+     *   existed keep what they were wearing even if it was replaced by the first new sync.
+     * @param sketchbookMemories pages that may show an earlier sighting of those items.
+     * @param sourceUpdatedAtEpochMs Blizzard's own profile timestamp, when the Armory supplies one.
      */
     fun observeSnapshot(
         existing: Map<String, EquipmentTenureRecord>,
@@ -111,192 +119,297 @@ object EquipmentTenureTracker {
         isPartialSnapshot: Boolean = false,
         missingFields: List<String> = emptyList(),
         isInitialBaseline: Boolean = false,
-        emitStandaloneRetirementMemories: Boolean = false
+        previousObservedAtEpochMs: Long = 0L,
+        sketchbookMemories: List<SketchbookMemoryRecord> = emptyList(),
+        sourceUpdatedAtEpochMs: Long? = null
     ): EquipmentTenureUpdateResult {
-        if (observedAtEpochMs <= 0L) return EquipmentTenureUpdateResult(existing)
-        if (isPartialSnapshot) return EquipmentTenureUpdateResult(existing)
-        if (missingFields.any { it.contains("Equipment", ignoreCase = true) }) {
-            return EquipmentTenureUpdateResult(existing)
-        }
-        val validEquipped = hero.equippedItems.filter { it.itemId > 0 }
-        if (validEquipped.isEmpty()) return EquipmentTenureUpdateResult(existing)
+        val unchanged = EquipmentTenureUpdateResult(existing)
+        if (observedAtEpochMs <= 0L || isPartialSnapshot) return unchanged
+        if (missingFields.any { it.contains("Equipment", ignoreCase = true) }) return unchanged
+        val equipped = hero.equippedItems.filter { it.itemId > 0 }
+        if (equipped.isEmpty()) return unchanged
 
         val charKey = CampfireMemory.key(hero)
-        val sameCharacterPrior = previousHero?.takeIf { CampfireMemory.key(it) == charKey }
-        if (sameCharacterPrior != null) {
-            if (isPartialEquipmentSnapshot(sameCharacterPrior, hero)) {
-                return EquipmentTenureUpdateResult(existing)
+        val prior = previousHero?.takeIf { CampfireMemory.key(it) == charKey }
+        if (prior != null && (isPartialEquipmentSnapshot(prior, hero) || hero.level < prior.level)) return unchanged
+
+        val records = normalizeRecords(existing) { it.characterKey == charKey }.toMutableMap()
+        fun ownRecords() = records.values.filter { it.characterKey == charKey }
+        if (ownRecords().any { it.lastObservedEpochMs > observedAtEpochMs || it.lastObservedLevel > hero.level }) return unchanged
+
+        val hadRecords = ownRecords().isNotEmpty()
+        val sourceStamp = sourceUpdatedAtEpochMs?.takeIf { it > 0L }
+        val ordinary = equipped.filterNot(NonMilestoneUtilityItems::isUtilityItem).distinctBy { recordKey(charKey, it.slot, it.itemId) }
+        val isSameProfileAgain = sourceStamp != null && ordinary.isNotEmpty() && ordinary.all { item ->
+            records[recordKey(charKey, item.slot, item.itemId)].let { rec ->
+                rec != null && !rec.isRetired && rec.lastSlot == item.slot &&
+                    rec.sourceUpdatedEpochMs == sourceStamp && rec.lastObservedLevel == hero.level
             }
-            if (hero.level < sameCharacterPrior.level) {
-                return EquipmentTenureUpdateResult(existing)
+        }
+        if (isSameProfileAgain) return EquipmentTenureUpdateResult(if (records == existing) existing else records)
+
+        if (prior != null && previousObservedAtEpochMs in 1L until observedAtEpochMs) {
+            recordUnseenPriorItems(records, prior, charKey, previousObservedAtEpochMs, marketItems, sketchbookMemories)
+        }
+        val before = ownRecords().associateBy { it.key }
+        val priorItems = prior?.equippedItems.orEmpty().filter { it.itemId > 0 }
+        val priorKeys = if (prior != null) {
+            priorItems.mapTo(mutableSetOf()) { recordKey(charKey, it.slot, it.itemId) }
+        } else {
+            before.values.filterNot { it.isRetired }.mapTo(mutableSetOf()) { it.key }
+        }
+
+        // 1. Later check-ins that still show an earlier replacement.
+        val equippedKeys = equipped.mapTo(mutableSetOf()) { recordKey(charKey, it.slot, it.itemId) }
+        val occupantBySlot = equipped.associateBy { it.slot }
+        before.values.filter { it.isRetired && it.key !in equippedKeys }.forEach { rec ->
+            val occupant = occupantBySlot[rec.lastSlot] ?: return@forEach
+            if (NonMilestoneUtilityItems.isUtilityItem(occupant)) return@forEach
+            val replacedAt = rec.confirmedReplacedAtEpochMs ?: return@forEach
+            val isLaterCheckIn = EquipmentTenureRules.isDistinctCheckIn(
+                gainedLevel = rec.laterReplacementCheckIns == 0 && hero.level > (rec.replacedAtLevel ?: hero.level),
+                elapsedMs = observedAtEpochMs - maxOf(replacedAt, rec.lastCheckInEpochMs ?: replacedAt)
+            )
+            if (observedAtEpochMs > replacedAt && isLaterCheckIn) {
+                records[rec.key] = rec.copy(
+                    laterReplacementCheckIns = (rec.laterReplacementCheckIns + 1).coerceAtMost(999),
+                    lastCheckInEpochMs = observedAtEpochMs
+                )
             }
         }
 
-        val charExistingRecords = existing.values.filter { it.characterKey == charKey }
-        val maxKnownCharTimestamp = charExistingRecords.maxOfOrNull { it.lastObservedEpochMs } ?: 0L
-        val maxKnownCharLevel = charExistingRecords.maxOfOrNull { it.lastObservedLevel } ?: 0
-        // Out-of-order older snapshot or level regression: do not retire or corrupt newer observations.
-        if (maxKnownCharTimestamp > 0L && observedAtEpochMs < maxKnownCharTimestamp) {
-            return EquipmentTenureUpdateResult(existing)
-        }
-        if (maxKnownCharLevel > 0 && hero.level < maxKnownCharLevel) {
-            return EquipmentTenureUpdateResult(existing)
-        }
-
-        val nextMap = existing.toMutableMap()
-        val equippedByGroup: Map<String, List<EquippedSlotItem>> = validEquipped.groupBy { slotGroupFor(it.slot) }
-        val equippedIdsByGroup: Map<String, Set<Int>> = equippedByGroup.mapValues { (_, items) ->
-            items.mapTo(mutableSetOf()) { it.itemId }
-        }
-
-        // 1. Record / refresh all currently equipped items (ignoring enchant-only differences & ring/trinket slot order).
-        val processedKeys = mutableSetOf<String>()
-        validEquipped.forEach { item ->
-            val group = slotGroupFor(item.slot)
+        // 2. Everything equipped now. Enchants don't matter, and utility gear never gets a record.
+        val startsUnknown = isInitialBaseline || (prior == null && !hadRecords)
+        ordinary.forEach { item ->
             val key = recordKey(charKey, item.slot, item.itemId)
-            if (!processedKeys.add(key)) return@forEach
-            val resolvedName = ItemDisplayResolver.displayName(item, marketItems)
-                .takeIf { it.isNotBlank() && !it.startsWith("Item #") }
-                ?: item.name.takeIf { it.isNotBlank() }
-                ?: "Item #${item.itemId}"
-            val cur = nextMap[key]
-            if (cur == null) {
-                nextMap[key] = EquipmentTenureRecord(
-                    key = key,
-                    characterKey = charKey,
-                    characterId = hero.id,
-                    slotGroup = group,
-                    lastSlot = item.slot,
-                    itemId = item.itemId,
-                    itemName = resolvedName,
-                    firstObservedLevel = hero.level,
-                    lastObservedLevel = hero.level,
-                    firstObservedEpochMs = observedAtEpochMs,
-                    lastObservedEpochMs = observedAtEpochMs,
-                    distinctObservationCount = 1,
-                    wasPresentAtBaseline = isInitialBaseline
-                )
+            val name = resolveName(item, marketItems)
+            val cur = before[key]
+            records[key] = if (cur == null) {
+                newRecord(
+                    charKey = charKey,
+                    hero = hero,
+                    item = item,
+                    name = name,
+                    observedAtEpochMs = observedAtEpochMs,
+                    wasPresentAtBaseline = startsUnknown || key in priorKeys
+                ).copy(sourceUpdatedEpochMs = sourceStamp)
             } else {
-                // Identical repeated import (same timestamp & level) must NOT inflate observation count.
-                val isDistinctCheckpoint = observedAtEpochMs > cur.lastObservedEpochMs || hero.level > cur.lastObservedLevel
-                val nextCount = if (isDistinctCheckpoint) {
-                    (cur.distinctObservationCount + 1).coerceAtMost(999)
-                } else {
-                    cur.distinctObservationCount
-                }
-                val preferName = if (cur.itemName.startsWith("Item #") && !resolvedName.startsWith("Item #")) {
-                    resolvedName
-                } else if (!resolvedName.startsWith("Item #")) {
-                    resolvedName
-                } else {
-                    cur.itemName
-                }
-                nextMap[key] = cur.copy(
-                    characterId = hero.id.ifBlank { cur.characterId },
-                    lastSlot = item.slot,
-                    itemName = preferName,
-                    firstObservedLevel = minOf(cur.firstObservedLevel, hero.level),
-                    lastObservedLevel = maxOf(cur.lastObservedLevel, hero.level),
-                    firstObservedEpochMs = minOf(cur.firstObservedEpochMs, observedAtEpochMs),
-                    lastObservedEpochMs = maxOf(cur.lastObservedEpochMs, observedAtEpochMs),
-                    distinctObservationCount = nextCount,
-                    // If previously retired and later re-equipped at a newer timestamp, clear retirement cleanly.
-                    confirmedReplacedAtEpochMs = if (cur.confirmedReplacedAtEpochMs != null && observedAtEpochMs > cur.confirmedReplacedAtEpochMs) {
-                        null
-                    } else {
-                        cur.confirmedReplacedAtEpochMs
-                    },
-                    replacedAtLevel = if (cur.confirmedReplacedAtEpochMs != null && observedAtEpochMs > cur.confirmedReplacedAtEpochMs) {
-                        null
-                    } else {
-                        cur.replacedAtLevel
-                    },
-                    replacedByItemId = if (cur.confirmedReplacedAtEpochMs != null && observedAtEpochMs > cur.confirmedReplacedAtEpochMs) {
-                        null
-                    } else {
-                        cur.replacedByItemId
-                    },
-                    replacedByItemName = if (cur.confirmedReplacedAtEpochMs != null && observedAtEpochMs > cur.confirmedReplacedAtEpochMs) {
-                        null
-                    } else {
-                        cur.replacedByItemName
-                    }
-                )
+                refreshed(cur, hero, item, name, observedAtEpochMs, sourceStamp)
             }
         }
 
-        // 2. Detect confirmed replacements strictly for this character when a different item now occupies that slot group.
+        // 3. Items that something new has taken the place of.
+        fun isNewcomerTo(rec: EquipmentTenureRecord, item: EquippedSlotItem): Boolean {
+            if (NonMilestoneUtilityItems.isUtilityItem(item)) return false
+            val key = recordKey(charKey, item.slot, item.itemId)
+            return key !in priorKeys || (records[key]?.firstObservedEpochMs ?: 0L) > rec.lastObservedEpochMs
+        }
+        val missing = before.values
+            .filter { !it.isRetired && it.key !in equippedKeys && it.lastObservedEpochMs < observedAtEpochMs }
+            .sortedWith(compareBy({ it.lastSlot.ordinal }, { -it.lastObservedEpochMs }, { it.itemId }))
+        val replacements = mutableMapOf<String, EquippedSlotItem>()
+        missing.forEach { rec ->
+            occupantBySlot[rec.lastSlot]?.takeIf { isNewcomerTo(rec, it) }?.let { replacements[rec.key] = it }
+        }
+        missing.filter { it.key !in replacements }.forEach { rec ->
+            // Its partner slid into this slot, as when rings [A, B] become [B, C]: the newcomer is next door.
+            val occupant = occupantBySlot[rec.lastSlot]?.takeUnless(NonMilestoneUtilityItems::isUtilityItem) ?: return@forEach
+            val slidOver = before[recordKey(charKey, occupant.slot, occupant.itemId)]?.lastSlot.let { it != null && it != rec.lastSlot }
+            if (!slidOver) return@forEach
+            val takenSlots = replacements.values.mapTo(mutableSetOf()) { it.slot }
+            EquipmentTenureRules.slotFamily(rec.lastSlot)
+                .mapNotNull { occupantBySlot[it] }
+                .firstOrNull { it.slot !in takenSlots && isNewcomerTo(rec, it) }
+                ?.let { replacements[rec.key] = it }
+        }
         val newlyRetiredLongServing = mutableListOf<EquipmentTenureRecord>()
-        val retirementMemories = mutableListOf<SketchbookMemoryRecord>()
-
-        val activeForChar = nextMap.values.filter { it.characterKey == charKey && !it.isRetired }
-        activeForChar.forEach { rec ->
-            val currentIdsInGroup = equippedIdsByGroup[rec.slotGroup].orEmpty()
-            // Still equipped (even if moved between FINGER_1/FINGER_2 or TRINKET_1/TRINKET_2, or re-enchanted).
-            if (rec.itemId in currentIdsInGroup) return@forEach
-            // Slot group empty in this snapshot: do NOT assume confirmed replacement (could be unequipped or partial).
-            if (currentIdsInGroup.isEmpty()) return@forEach
-            // Never retire an item observed at the same or newer timestamp.
-            if (observedAtEpochMs <= rec.lastObservedEpochMs) return@forEach
-
-            val replacementCandidates = equippedByGroup[rec.slotGroup].orEmpty()
-                .filter { it.itemId != rec.itemId }
-            val priorIdsInGroup = sameCharacterPrior?.equippedItems
-                ?.filter { it.itemId > 0 && slotGroupFor(it.slot) == rec.slotGroup }
-                ?.mapTo(mutableSetOf()) { it.itemId }
-                .orEmpty()
-            val replacementItem = replacementCandidates.firstOrNull { it.itemId !in priorIdsInGroup }
-                ?: replacementCandidates.firstOrNull { it.slot == rec.lastSlot }
-                ?: replacementCandidates.firstOrNull()
-                ?: return@forEach
-
-            val replacementName = ItemDisplayResolver.displayName(replacementItem, marketItems)
-                .takeIf { it.isNotBlank() && !it.startsWith("Item #") }
-                ?: replacementItem.name.takeIf { it.isNotBlank() }
-                ?: "Item #${replacementItem.itemId}"
-
-            val retiredRecord = rec.copy(
+        replacements.forEach { (key, replacement) ->
+            val replaced = before.getValue(key).copy(
                 confirmedReplacedAtEpochMs = observedAtEpochMs,
                 replacedAtLevel = hero.level,
-                replacedByItemId = replacementItem.itemId,
-                replacedByItemName = replacementName
+                replacedByItemId = replacement.itemId,
+                replacedByItemName = resolveName(replacement, marketItems),
+                laterReplacementCheckIns = 0,
+                lastCheckInEpochMs = observedAtEpochMs
             )
-            nextMap[rec.key] = retiredRecord
+            records[key] = replaced
+            if (replaced.isSignificantRetirement) newlyRetiredLongServing += replaced
+        }
 
-            if (retiredRecord.isSignificantRetirement) {
-                newlyRetiredLongServing += retiredRecord
-                if (emitStandaloneRetirementMemories) {
-                    val shortName = hero.name.trim().substringBefore(' ').ifBlank { hero.name }
-                    val spanNote = when {
-                        retiredRecord.levelsObservedSpan >= 2 ->
-                            "Seen in Maru's notes from Lv ${retiredRecord.firstObservedLevel} to Lv ${retiredRecord.lastObservedLevel}"
-                        retiredRecord.durationObservedMs >= MIN_LONG_SERVING_DURATION_MS ->
-                            "Seen across ${retiredRecord.durationObservedMs / (24L * 3_600_000L)} days in Maru's notes"
-                        else -> "Long-serving piece in Maru's notes"
-                    }
-                    retirementMemories += SketchbookMemoryRecord(
-                        id = "sketch|tenure_retire|$charKey|${retiredRecord.itemId}|${replacementItem.itemId}",
-                        characterId = hero.id,
-                        characterKey = charKey,
-                        characterName = hero.name,
-                        wowClass = hero.wowClass,
-                        observedAtEpochMs = observedAtEpochMs,
-                        kind = SketchbookMemoryKind.GEAR_CHANGE,
-                        headline = "$shortName retired long-serving ${retiredRecord.itemName}",
-                        caption = "$spanNote · Replaced by $replacementName",
-                        incomingItem = replacementItem,
-                        outgoingItem = sameCharacterPrior?.equippedItems?.firstOrNull { it.itemId == retiredRecord.itemId }
+        return EquipmentTenureUpdateResult(
+            updatedRecords = prunePerCharacter(records, charKey),
+            newlyRetiredLongServing = newlyRetiredLongServing,
+            unpairedArrivals = findUnpairedArrivals(ordinary, priorItems, charKey, before.keys, sketchbookMemories)
+        )
+    }
+
+    /** Writes down previously equipped items that have no record yet, dated to when they were really seen. */
+    private fun recordUnseenPriorItems(
+        records: MutableMap<String, EquipmentTenureRecord>,
+        prior: ForeverCharacter,
+        charKey: String,
+        priorObservedAtEpochMs: Long,
+        marketItems: Map<Int, MarketItemSnapshot>,
+        memories: List<SketchbookMemoryRecord>
+    ) {
+        val pages = memories
+            .filter { it.characterKey == charKey && it.observedAtEpochMs in 1L..priorObservedAtEpochMs }
+            .sortedBy { it.observedAtEpochMs }
+        prior.equippedItems
+            .filter { it.itemId > 0 && !NonMilestoneUtilityItems.isUtilityItem(it) }
+            .forEach { item ->
+                val key = recordKey(charKey, item.slot, item.itemId)
+                if (key in records) return@forEach
+                val record = newRecord(
+                    charKey = charKey,
+                    hero = prior,
+                    item = item,
+                    name = resolveName(item, marketItems),
+                    observedAtEpochMs = priorObservedAtEpochMs,
+                    wasPresentAtBaseline = true
+                )
+                val arrival = findRecordedArrival(pages, item)
+                records[key] = if (arrival == null) {
+                    record
+                } else {
+                    val levelThen = pages
+                        .lastOrNull { it.kind == SketchbookMemoryKind.LEVEL_UP && it.newLevel != null && it.observedAtEpochMs <= arrival.observedAtEpochMs }
+                        ?.newLevel
+                        ?.coerceAtMost(prior.level)
+                    val isSeparate = EquipmentTenureRules.isDistinctCheckIn(
+                        gainedLevel = levelThen != null && levelThen < prior.level,
+                        elapsedMs = priorObservedAtEpochMs - arrival.observedAtEpochMs
+                    )
+                    record.copy(
+                        firstObservedLevel = levelThen ?: record.firstObservedLevel,
+                        firstObservedEpochMs = arrival.observedAtEpochMs,
+                        distinctObservationCount = if (isSeparate) 2 else 1,
+                        wasPresentAtBaseline = false
                     )
                 }
             }
-        }
+    }
 
-        val pruned = prunePerCharacter(nextMap, charKey)
-        return EquipmentTenureUpdateResult(
-            updatedRecords = pruned,
-            newlyRetiredLongServing = newlyRetiredLongServing,
-            retirementMemories = retirementMemories
+    /** The page on which [item] was last put on, unless a later page shows it coming off again. */
+    private fun findRecordedArrival(pages: List<SketchbookMemoryRecord>, item: EquippedSlotItem): SketchbookMemoryRecord? {
+        val family = EquipmentTenureRules.slotFamily(item.slot)
+        var arrival: SketchbookMemoryRecord? = null
+        pages.filter { it.kind == SketchbookMemoryKind.GEAR_CHANGE && !NonMilestoneUtilityItems.isUtilitySwap(it) }.forEach { page ->
+            fun shows(other: EquippedSlotItem?) = other != null && other.itemId == item.itemId && other.slot in family
+            if (shows(page.incomingItem)) arrival = arrival ?: page else if (shows(page.outgoingItem)) arrival = null
+        }
+        return arrival
+    }
+
+    private fun findUnpairedArrivals(
+        ordinary: List<EquippedSlotItem>,
+        priorItems: List<EquippedSlotItem>,
+        charKey: String,
+        knownKeys: Set<String>,
+        memories: List<SketchbookMemoryRecord>
+    ): List<EquippedSlotItem> {
+        if (priorItems.isEmpty()) return emptyList()
+        val priorBySlot = priorItems.associateBy { it.slot }
+        val seenOnPages = memories.filter { it.characterKey == charKey }
+            .flatMapTo(mutableSetOf()) { listOfNotNull(it.incomingItem?.itemId, it.outgoingItem?.itemId) }
+        val neverNoted = ordinary.filter {
+            recordKey(charKey, it.slot, it.itemId) !in knownKeys && it.itemId !in seenOnPages
+        }
+        val behindUtility = neverNoted.filter { NonMilestoneUtilityItems.isUtilityItem(priorBySlot[it.slot]) }
+        val intoEmptySlots = neverNoted.filter { it.slot !in priorBySlot }
+        // Many slots filling at once means the earlier snapshot was incomplete, not that everything is new.
+        val emptySlotsAreBelievable = priorItems.size >= MIN_TRUSTED_EQUIPPED_COUNT &&
+            intoEmptySlots.size <= MAX_BELIEVABLE_EMPTY_SLOT_FILLS
+        return behindUtility + if (emptySlotsAreBelievable) intoEmptySlots else emptyList()
+    }
+
+    private fun newRecord(
+        charKey: String,
+        hero: ForeverCharacter,
+        item: EquippedSlotItem,
+        name: String,
+        observedAtEpochMs: Long,
+        wasPresentAtBaseline: Boolean
+    ) = EquipmentTenureRecord(
+        key = recordKey(charKey, item.slot, item.itemId),
+        characterKey = charKey,
+        characterId = hero.id,
+        slotGroup = slotGroupFor(item.slot),
+        lastSlot = item.slot,
+        itemId = item.itemId,
+        itemName = name,
+        firstObservedLevel = hero.level,
+        lastObservedLevel = hero.level,
+        firstObservedEpochMs = observedAtEpochMs,
+        lastObservedEpochMs = observedAtEpochMs,
+        wasPresentAtBaseline = wasPresentAtBaseline,
+        lastCheckInEpochMs = observedAtEpochMs
+    )
+
+    private fun refreshed(
+        cur: EquipmentTenureRecord,
+        hero: ForeverCharacter,
+        item: EquippedSlotItem,
+        name: String,
+        observedAtEpochMs: Long,
+        sourceStamp: Long?
+    ): EquipmentTenureRecord {
+        val replacedAt = cur.confirmedReplacedAtEpochMs
+        val cameBack = replacedAt != null && observedAtEpochMs > replacedAt
+        val lastCheckIn = cur.lastCheckInEpochMs ?: cur.lastObservedEpochMs
+        val isDistinct = EquipmentTenureRules.isDistinctCheckIn(
+            gainedLevel = hero.level > cur.lastObservedLevel,
+            elapsedMs = observedAtEpochMs - lastCheckIn
         )
+        val seen = cur.copy(
+            characterId = hero.id.ifBlank { cur.characterId },
+            lastSlot = item.slot,
+            itemName = if (name.startsWith("Item #")) cur.itemName else name,
+            lastObservedLevel = maxOf(cur.lastObservedLevel, hero.level),
+            lastObservedEpochMs = maxOf(cur.lastObservedEpochMs, observedAtEpochMs),
+            distinctObservationCount = if (isDistinct) (cur.distinctObservationCount + 1).coerceAtMost(999) else cur.distinctObservationCount,
+            lastCheckInEpochMs = if (isDistinct) observedAtEpochMs else lastCheckIn,
+            sourceUpdatedEpochMs = sourceStamp ?: cur.sourceUpdatedEpochMs
+        )
+        return if (cameBack) seen.withoutReplacement().copy(returnCount = (cur.returnCount + 1).coerceAtMost(999)) else seen
+    }
+
+    private fun EquipmentTenureRecord.withoutReplacement() = copy(
+        confirmedReplacedAtEpochMs = null,
+        replacedAtLevel = null,
+        replacedByItemId = null,
+        replacedByItemName = null,
+        laterReplacementCheckIns = 0
+    )
+
+    private fun resolveName(item: EquippedSlotItem, marketItems: Map<Int, MarketItemSnapshot>): String =
+        ItemDisplayResolver.displayName(item, marketItems)
+            .takeIf { it.isNotBlank() && !it.startsWith("Item #") }
+            ?: item.name.takeIf { it.isNotBlank() }
+            ?: "Item #${item.itemId}"
+
+    /**
+     * Brings records written by earlier versions up to the current rules: main hand and off hand share
+     * one history, and a fishing pole or riding trinket never counts as a replacement.
+     */
+    private fun normalizeRecords(
+        records: Map<String, EquipmentTenureRecord>,
+        appliesTo: (EquipmentTenureRecord) -> Boolean = { true }
+    ): Map<String, EquipmentTenureRecord> {
+        val out = linkedMapOf<String, EquipmentTenureRecord>()
+        records.forEach { (key, rec) ->
+            if (!appliesTo(rec)) {
+                out[key] = rec
+                return@forEach
+            }
+            val group = slotGroupFor(rec.lastSlot)
+            val replacedByUtility = rec.isRetired &&
+                NonMilestoneUtilityItems.isUtilityItem(rec.replacedByItemId ?: 0, rec.replacedByItemName.orEmpty())
+            val normalized = (if (replacedByUtility) rec.withoutReplacement() else rec)
+                .copy(key = "${rec.characterKey}|$group|${rec.itemId}", slotGroup = group)
+            out[normalized.key] = out[normalized.key]?.let { mergePair(it, normalized) } ?: normalized
+        }
+        return out
     }
 
     /**
@@ -309,48 +422,50 @@ object EquipmentTenureTracker {
     ): Map<String, EquipmentTenureRecord> {
         if (incoming.isEmpty()) return current
         if (current.isEmpty()) return incoming
-        val merged = current.toMutableMap()
-        incoming.forEach { (key, inc) ->
-            val cur = merged[key]
-            if (cur == null) {
-                merged[key] = inc
-            } else {
-                val curRetired = cur.confirmedReplacedAtEpochMs
-                val incRetired = inc.confirmedReplacedAtEpochMs
-                val (retiredAt, retiredLevel, replacedId, replacedName) = when {
-                    curRetired != null && incRetired != null -> {
-                        if (incRetired > curRetired) {
-                            Quad(incRetired, inc.replacedAtLevel, inc.replacedByItemId, inc.replacedByItemName)
-                        } else {
-                            Quad(curRetired, cur.replacedAtLevel, cur.replacedByItemId, cur.replacedByItemName)
-                        }
-                    }
-                    curRetired != null -> Quad(curRetired, cur.replacedAtLevel, cur.replacedByItemId, cur.replacedByItemName)
-                    incRetired != null -> Quad(incRetired, inc.replacedAtLevel, inc.replacedByItemId, inc.replacedByItemName)
-                    else -> Quad(null, null, null, null)
-                }
-                val bestLastEpoch = maxOf(cur.lastObservedEpochMs, inc.lastObservedEpochMs)
-                val finalRetired = retiredAt?.takeIf { it >= bestLastEpoch }
-                merged[key] = cur.copy(
-                    characterId = cur.characterId.ifBlank { inc.characterId },
-                    itemName = when {
-                        cur.itemName.startsWith("Item #") && !inc.itemName.startsWith("Item #") -> inc.itemName
-                        else -> cur.itemName.ifBlank { inc.itemName }
-                    },
-                    firstObservedLevel = minOf(cur.firstObservedLevel, inc.firstObservedLevel),
-                    lastObservedLevel = maxOf(cur.lastObservedLevel, inc.lastObservedLevel),
-                    firstObservedEpochMs = minPositive(cur.firstObservedEpochMs, inc.firstObservedEpochMs),
-                    lastObservedEpochMs = bestLastEpoch,
-                    distinctObservationCount = maxOf(cur.distinctObservationCount, inc.distinctObservationCount),
-                    confirmedReplacedAtEpochMs = finalRetired,
-                    replacedAtLevel = if (finalRetired != null) retiredLevel else null,
-                    replacedByItemId = if (finalRetired != null) replacedId else null,
-                    replacedByItemName = if (finalRetired != null) replacedName else null,
-                    wasPresentAtBaseline = cur.wasPresentAtBaseline || inc.wasPresentAtBaseline
-                )
-            }
+        val merged = normalizeRecords(current).toMutableMap()
+        normalizeRecords(incoming).forEach { (key, inc) ->
+            merged[key] = merged[key]?.let { mergePair(it, inc) } ?: inc
         }
         return merged
+    }
+
+    private fun mergePair(cur: EquipmentTenureRecord, inc: EquipmentTenureRecord): EquipmentTenureRecord {
+        val latest = if (inc.lastObservedEpochMs > cur.lastObservedEpochMs) inc else cur
+        val earliest = if (inc.firstObservedEpochMs < cur.firstObservedEpochMs) inc else cur
+        // A replacement only stands if the other record didn't still see the item then or afterwards.
+        val replacement = listOf(cur to inc, inc to cur)
+            .filter { (rec, other) ->
+                val replacedAt = rec.confirmedReplacedAtEpochMs ?: return@filter false
+                replacedAt >= latest.lastObservedEpochMs && (other.isRetired || other.lastObservedEpochMs < replacedAt)
+            }
+            .map { it.first }
+            .maxWithOrNull(compareBy({ it.confirmedReplacedAtEpochMs }, { it.laterReplacementCheckIns }))
+        return cur.copy(
+            characterId = cur.characterId.ifBlank { inc.characterId },
+            lastSlot = latest.lastSlot,
+            itemName = when {
+                cur.itemName.startsWith("Item #") && !inc.itemName.startsWith("Item #") -> inc.itemName
+                else -> cur.itemName.ifBlank { inc.itemName }
+            },
+            firstObservedLevel = minOf(cur.firstObservedLevel, inc.firstObservedLevel),
+            lastObservedLevel = maxOf(cur.lastObservedLevel, inc.lastObservedLevel),
+            firstObservedEpochMs = earliest.firstObservedEpochMs,
+            lastObservedEpochMs = latest.lastObservedEpochMs,
+            distinctObservationCount = maxOf(cur.distinctObservationCount, inc.distinctObservationCount),
+            confirmedReplacedAtEpochMs = replacement?.confirmedReplacedAtEpochMs,
+            replacedAtLevel = replacement?.replacedAtLevel,
+            replacedByItemId = replacement?.replacedByItemId,
+            replacedByItemName = replacement?.replacedByItemName,
+            wasPresentAtBaseline = if (cur.firstObservedEpochMs == inc.firstObservedEpochMs) {
+                cur.wasPresentAtBaseline || inc.wasPresentAtBaseline
+            } else {
+                earliest.wasPresentAtBaseline
+            },
+            laterReplacementCheckIns = replacement?.laterReplacementCheckIns ?: 0,
+            returnCount = maxOf(cur.returnCount, inc.returnCount),
+            lastCheckInEpochMs = listOfNotNull(cur.lastCheckInEpochMs, inc.lastCheckInEpochMs).maxOrNull(),
+            sourceUpdatedEpochMs = latest.sourceUpdatedEpochMs
+        )
     }
 
     private fun prunePerCharacter(
@@ -371,19 +486,6 @@ object EquipmentTenureTracker {
         records.entries.removeAll { it.value.characterKey == charKey && it.key !in keepKeys }
         return records
     }
-
-    private fun minPositive(a: Long, b: Long): Long = when {
-        a <= 0L -> b
-        b <= 0L -> a
-        else -> minOf(a, b)
-    }
-
-    private data class Quad(
-        val a: Long?,
-        val b: Int?,
-        val c: Int?,
-        val d: String?
-    )
 }
 
 fun encodeEquipmentTenureRecordJson(record: EquipmentTenureRecord): JSONObject =
@@ -405,6 +507,10 @@ fun encodeEquipmentTenureRecordJson(record: EquipmentTenureRecord): JSONObject =
         .put("replacedByItemId", record.replacedByItemId ?: JSONObject.NULL)
         .put("replacedByItemName", record.replacedByItemName ?: JSONObject.NULL)
         .put("wasPresentAtBaseline", record.wasPresentAtBaseline)
+        .put("laterReplacementCheckIns", record.laterReplacementCheckIns)
+        .put("returnCount", record.returnCount)
+        .put("lastCheckInEpochMs", record.lastCheckInEpochMs ?: JSONObject.NULL)
+        .put("sourceUpdatedEpochMs", record.sourceUpdatedEpochMs ?: JSONObject.NULL)
 
 fun decodeEquipmentTenureRecordJson(obj: JSONObject): EquipmentTenureRecord? {
     val key = obj.optString("key").trim()
@@ -439,7 +545,11 @@ fun decodeEquipmentTenureRecordJson(obj: JSONObject): EquipmentTenureRecord? {
         replacedAtLevel = replacedLv,
         replacedByItemId = replacedId,
         replacedByItemName = replacedName,
-        wasPresentAtBaseline = obj.optBoolean("wasPresentAtBaseline", false)
+        wasPresentAtBaseline = obj.optBoolean("wasPresentAtBaseline", false),
+        laterReplacementCheckIns = obj.optInt("laterReplacementCheckIns", 0).coerceAtLeast(0),
+        returnCount = obj.optInt("returnCount", 0).coerceAtLeast(0),
+        lastCheckInEpochMs = obj.optLong("lastCheckInEpochMs", 0L).takeIf { it > 0L },
+        sourceUpdatedEpochMs = obj.optLong("sourceUpdatedEpochMs", 0L).takeIf { it > 0L }
     )
 }
 

@@ -78,7 +78,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -111,8 +110,8 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import com.example.advisor.CompanionAiReflection
 import com.example.data.AttuneCampfireEvaluation
 import com.example.data.AttuneCampfirePlanner
 import com.example.data.AttuneChainDefinition
@@ -120,20 +119,14 @@ import com.example.data.CampfireDestinationKind
 import com.example.data.CampfireMemory
 import com.example.data.CampfireSync
 import com.example.data.CompanionAmbientMood
-import com.example.data.CompanionChoiceId
-import com.example.data.CompanionInteractionChoice
 import com.example.data.CompanionReflectionTopic
-import com.example.data.CompanionSnapshot
 import com.example.data.CompanionSuggestionAction
-import com.example.data.CompanionTodaySuggestion
-import com.example.data.LivingCompanionEngine
-import com.example.data.LivingCompanionInput
-import com.example.data.LivingCompanionObservation
 import com.example.data.formatCraftVerdictComparison
 import com.example.data.resolveCraftVerdict
 import com.example.data.GearChangeEvaluation
 import com.example.data.GuildLedger
 import com.example.data.HearthArrivalKind
+import com.example.data.HearthArrivalVerdict
 import com.example.data.HearthCompanion
 import com.example.data.HearthDogPose
 import com.example.data.HearthKeepsakeEvalContext
@@ -150,6 +143,7 @@ import com.example.data.SyncSourceOutcome
 import com.example.data.filterCampfireGearFinds
 import com.example.data.gearScoreFor
 import com.example.data.matchingScoreProfile
+import com.example.domain.AggregateFreshnessEvaluation
 import com.example.domain.CatalogItem
 import com.example.domain.CharacterProfessionEntry
 import com.example.domain.EquippedSlotItem
@@ -780,68 +774,23 @@ fun CampfireScreen(
     val hasActiveHeroArrivalCelebration = arrivalVerdict.kind != HearthArrivalKind.FIRST_MEETING &&
         !arrivalVerdict.isQuietCaptionFree
     val isExplicitQuietSilence = activeQuietGreetingPin?.selection?.isSilence == true
-    val companionSnapshot = remember(
-        activeHero,
-        activeBaseline,
-        gearMemory,
-        levelGain,
-        uiState.sketchbookMemories,
-        hearthKeepsakesList,
-        uiState.equipmentTenure,
-        guildSelection,
-        uiState.guildChronicle,
-        activeHeroProfessions,
-        uiState.campfireGearFinds,
-        uiState.craftGoldOpportunities,
-        uiState.farmGoldOpportunities,
-        uiState.watchStatuses,
-        uiState.marketRadarSummary,
-        uiState.marketItems,
-        attuneEvaluation,
-        uiState.acknowledgedArrivalKeys,
-        uiState.maruGreetingHistory,
-        isQuietSleepMode,
-        hasActiveHeroArrivalCelebration,
-        guildMoment,
-        isOffline,
-        uiState.askMaru.isReadyForAiReflection,
-        currentNowMs
-    ) {
-        LivingCompanionEngine.evaluate(
-            LivingCompanionInput(
-                activeHero = activeHero,
-                baseline = activeBaseline,
-                gearMemory = gearMemory,
-                levelGain = levelGain,
-                sketchbookMemories = uiState.sketchbookMemories,
-                hearthKeepsakes = hearthKeepsakesList,
-                equipmentTenure = uiState.equipmentTenure,
-                guildSelection = guildSelection,
-                guildChronicle = uiState.guildChronicle,
-                activeProfessions = activeHeroProfessions,
-                campfireGearFinds = uiState.campfireGearFinds,
-                craftGoldOpportunities = uiState.craftGoldOpportunities,
-                farmGoldOpportunities = uiState.farmGoldOpportunities,
-                watchStatuses = uiState.watchStatuses,
-                marketRadarSummary = uiState.marketRadarSummary,
-                marketItems = uiState.marketItems,
-                attuneEvaluation = attuneEvaluation,
-                acknowledgedArrivalKeys = uiState.acknowledgedArrivalKeys,
-                greetingHistory = uiState.maruGreetingHistory,
-                isQuietSleepMode = isQuietSleepMode,
-                hasActiveArrivalCelebration = hasActiveHeroArrivalCelebration || guildMoment != null,
-                isOffline = isOffline,
-                isAiEnhancedReady = uiState.askMaru.isReadyForAiReflection && onRequestAiReflection != null,
-                nowMs = currentNowMs,
-                visitSeed = "${activeCharKey.orEmpty()}|${currentNowMs / 3_600_000L}"
-            )
-        )
-    }
-
-    var companionTrayOpen by rememberSaveable(activeHero?.id) { mutableStateOf(false) }
-    var companionTrayMode by rememberSaveable(activeHero?.id) { mutableStateOf(CompanionTrayMode.SPEECH) }
-    var selectedCompanionMemoryIndex by rememberSaveable(activeHero?.id) { mutableIntStateOf(0) }
-    var selectedCompanionObservationKey by rememberSaveable(activeHero?.id) { mutableStateOf<String?>(null) }
+    val companionSnapshot = rememberCampfireCompanionSnapshot(
+        uiState = uiState,
+        activeCharKey = activeCharKey,
+        baseline = activeBaseline,
+        gearMemory = gearMemory,
+        levelGain = levelGain,
+        hearthKeepsakes = hearthKeepsakesList,
+        guildSelection = guildSelection,
+        activeProfessions = activeHeroProfessions,
+        attuneEvaluation = attuneEvaluation,
+        isQuietSleepMode = isQuietSleepMode,
+        hasActiveArrivalCelebration = hasActiveHeroArrivalCelebration || guildMoment != null,
+        isOffline = isOffline,
+        isAiEnhancedReady = uiState.askMaru.isReadyForAiReflection && onRequestAiReflection != null,
+        nowMs = currentNowMs
+    )
+    val companionTray = rememberCampfireCompanionTrayState(activeHero?.id)
 
     val openCompanionMemoryLink: (String?, String?) -> Unit = { memoryId, keepsakeId ->
         val mem = memoryId?.let { id -> uiState.sketchbookMemories.firstOrNull { it.id == id } }
@@ -1317,12 +1266,13 @@ fun CampfireScreen(
                         hearthReaction = hearthReaction,
                         onMaruTapped = {
                             if (activeHero != null) {
-                                val opening = !companionTrayOpen
-                                companionTrayOpen = opening
-                                if (opening) {
-                                    companionTrayMode = CompanionTrayMode.SPEECH
-                                    selectedCompanionObservationKey = companionSnapshot.unsolicitedObservation?.observationKey
-                                        ?: companionSnapshot.allObservations.firstOrNull()?.observationKey
+                                if (companionTray.isOpen) {
+                                    companionTray.close()
+                                } else {
+                                    companionTray.open(
+                                        snapshot = companionSnapshot,
+                                        isReflecting = uiState.askMaru.isSending
+                                    )
                                     if (companionSnapshot.ambientMood == CompanionAmbientMood.WARM_MILESTONE) {
                                         hearthReaction.triggerMilestoneWarmth(reducedMotion)
                                     } else {
@@ -1339,126 +1289,22 @@ fun CampfireScreen(
                         ?.text
                         ?.takeIf { it.isNotBlank() }
 
-                    // Dedicated readable character identity surface BELOW the artwork + above-the-fold Hearth Sync button
-                    BoxWithConstraints(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(
-                                start = 16.dp,
-                                end = 14.dp,
-                                top = 12.dp,
-                                bottom = if (arrivalVerdict.isQuietCaptionFree && quietGreetingText == null) 12.dp else 6.dp
-                            )
-                    ) {
-                        val density = LocalDensity.current
-                        val stackSyncBelow = maxWidth < 332.dp || density.fontScale >= 1.2f
-                        val heroMetaLine = if (activeHero != null) {
-                            val normalizedSpec = activeHero.spec.trim().takeIf { it.isNotBlank() }?.let { raw ->
-                                ItemDisplayResolver.canonicalSpecName(raw).takeUnless {
-                                    it.equals("Unknown", ignoreCase = true)
-                                }
-                            }
-                            listOfNotNull(normalizedSpec, marketFullLabel).joinToString(" · ")
-                        } else {
-                            "Add a character to start your Hearth Ledger"
+                    CampfireHeroIdentityHeader(
+                        activeHero = activeHero,
+                        marketFullLabel = marketFullLabel,
+                        headerFreshnessLabel = headerFreshnessLabel,
+                        syncScopeLabel = syncScopeLabel,
+                        syncAllFreshness = syncAllFreshness,
+                        busySyncing = busySyncing,
+                        isOffline = isOffline,
+                        isDarkSurface = isDarkSurface,
+                        reducedMotion = reducedMotion,
+                        bottomPadding = if (arrivalVerdict.isQuietCaptionFree && quietGreetingText == null) 12.dp else 6.dp,
+                        onSync = {
+                            hearthReaction.onSyncRequested(isQuietSleepMode, reducedMotion)
+                            onSync()
                         }
-                        val statusColor = if (busySyncing) {
-                            if (isDarkSurface) AmberHighlight else Color(0xFFA8540D)
-                        } else {
-                            MaterialTheme.maruColors.mutedText
-                        }
-
-                        val identityColumn: @Composable (Modifier) -> Unit = { colModifier ->
-                            Column(
-                                modifier = colModifier,
-                                verticalArrangement = Arrangement.spacedBy(2.dp)
-                            ) {
-                                Text(
-                                    text = activeHero?.name ?: "Hearth Ledger",
-                                    style = MaterialTheme.typography.titleLarge,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.testTag("campfire_active_character_title")
-                                )
-                                Text(
-                                    text = heroMetaLine,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.testTag("campfire_active_character_meta")
-                                )
-                                if (activeHero != null) {
-                                    Text(
-                                        text = headerFreshnessLabel,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = statusColor,
-                                        fontWeight = if (busySyncing) FontWeight.SemiBold else FontWeight.Normal,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.testTag("campfire_header_sync_status")
-                                    )
-                                }
-                            }
-                        }
-
-                        if (stackSyncBelow) {
-                            Column(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                identityColumn(Modifier.fillMaxWidth())
-                                if (activeHero != null) {
-                                    CampfireSyncAllPillButton(
-                                        busySyncing = busySyncing,
-                                        activeClass = activeHero.wowClass,
-                                        reducedMotion = reducedMotion,
-                                        syncScopeLabel = syncScopeLabel,
-                                        showSuccessOnComplete = !isOffline,
-                                        heroKey = activeHero.id,
-                                        fillMaxWidth = true,
-                                        idleSubtitle = if (isOffline) null else syncAllFreshness.buttonSubLabel,
-                                        freshnessTier = if (isOffline) null else syncAllFreshness.tier,
-                                        onClick = {
-                                            hearthReaction.onSyncRequested(isQuietSleepMode, reducedMotion)
-                                            onSync()
-                                        },
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .testTag("campfire_header_sync_all")
-                                    )
-                                }
-                            }
-                        } else {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                identityColumn(Modifier.weight(1f))
-                                if (activeHero != null) {
-                                    CampfireSyncAllPillButton(
-                                        busySyncing = busySyncing,
-                                        activeClass = activeHero.wowClass,
-                                        reducedMotion = reducedMotion,
-                                        syncScopeLabel = syncScopeLabel,
-                                        showSuccessOnComplete = !isOffline,
-                                        heroKey = activeHero.id,
-                                        fillMaxWidth = false,
-                                        idleSubtitle = if (isOffline) null else syncAllFreshness.buttonSubLabel,
-                                        freshnessTier = if (isOffline) null else syncAllFreshness.tier,
-                                        onClick = {
-                                            hearthReaction.onSyncRequested(isQuietSleepMode, reducedMotion)
-                                            onSync()
-                                        },
-                                        modifier = Modifier.testTag("campfire_header_sync_all")
-                                    )
-                                }
-                            }
-                        }
-                    }
+                    )
 
                     when {
                         arrivalVerdict.isQuietCaptionFree -> {
@@ -1475,512 +1321,141 @@ fun CampfireScreen(
                                     null
                                 }
                                 val canOpenRememberedDetail = linkedMemory != null || linkedKeepsake != null
-                                val openRememberedDetail: () -> Unit = {
-                                    when {
-                                        linkedMemory != null &&
-                                            linkedMemory.kind == SketchbookMemoryKind.GEAR_CHANGE &&
-                                            linkedMemory.incomingItem != null -> {
-                                            selectedSketchMemoryId = linkedMemory.id
-                                            reopenSketchbookAfterDetailDismiss = false
-                                            activeItemSheet = buildImmutableSketchComparisonSheetData(
-                                                sketch = linkedMemory,
-                                                marketItems = uiState.marketItems,
-                                                marketPoolLabel = marketFullLabel,
-                                                nowMs = currentNowMs,
-                                                allMemories = uiState.sketchbookMemories,
-                                                campfireMemoryForCharacter = uiState.campfireMemoriesByKey[linkedMemory.characterKey]
-                                                    ?: uiState.campfireMemory
-                                            ) to true
-                                        }
-                                        linkedMemory != null -> {
-                                            selectedSketchMemoryId = linkedMemory.id
-                                            sketchbookFilterByActiveHero = activeHero != null &&
-                                                linkedMemory.characterId == activeHero.id
-                                            unseenKeepsakesAtSheetOpen = unseenKeepsakeIds
-                                            sketchbookOpen = true
-                                        }
-                                        linkedKeepsake != null -> {
-                                            directInspectedKeepsake = linkedKeepsake
-                                        }
+                                CampfireQuietGreetingCard(
+                                    text = quietGreetingText,
+                                    canOpenRememberedDetail = canOpenRememberedDetail,
+                                    onOpenRememberedDetail = {
+                                        openCompanionMemoryLink(linkedMemory?.id, linkedKeepsake?.id)
+                                    },
+                                    onOpenSketchbook = {
+                                        unseenKeepsakesAtSheetOpen = unseenKeepsakeIds
+                                        sketchbookOpen = true
                                     }
-                                }
-                                Column(
-                                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 12.dp),
-                                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
-                                    Surface(
-                                        shape = RoundedCornerShape(14.dp),
-                                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.36f),
-                                        border = BorderStroke(
-                                            1.dp,
-                                            if (canOpenRememberedDetail) {
-                                                MaterialTheme.colorScheme.primary.copy(alpha = 0.34f)
-                                            } else {
-                                                MaterialTheme.maruColors.cardBorder
-                                            }
-                                        ),
-                                        tonalElevation = 0.dp,
-                                        shadowElevation = 0.dp,
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .testTag("campfire_quiet_greeting")
-                                    ) {
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(start = 12.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                        ) {
-                                            val textContainerModifier = if (canOpenRememberedDetail) {
-                                                Modifier
-                                                    .weight(1f)
-                                                    .clip(RoundedCornerShape(8.dp))
-                                                    .clickable(
-                                                        role = Role.Button,
-                                                        onClickLabel = "Open remembered moment",
-                                                        onClick = openRememberedDetail
-                                                    )
-                                                    .heightIn(min = 36.dp)
-                                                    .padding(vertical = 3.dp)
-                                                    .testTag("campfire_quiet_memory_tap")
-                                            } else {
-                                                Modifier
-                                                    .weight(1f)
-                                                    .padding(vertical = 3.dp)
-                                            }
-                                            Box(
-                                                modifier = textContainerModifier,
-                                                contentAlignment = Alignment.CenterStart
-                                            ) {
-                                                Text(
-                                                    text = quietGreetingText,
-                                                    style = MaterialTheme.typography.bodyMedium,
-                                                    color = MaterialTheme.colorScheme.onSurface,
-                                                    maxLines = 2,
-                                                    overflow = TextOverflow.Ellipsis,
-                                                    modifier = Modifier.testTag("campfire_quiet_greeting_text")
-                                                )
-                                            }
-                                            Row(
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(2.dp),
-                                                modifier = Modifier
-                                                    .clip(RoundedCornerShape(ChronicleBadgeCornerRadius))
-                                                    .clickable(
-                                                        role = Role.Button,
-                                                        onClickLabel = if (canOpenRememberedDetail) {
-                                                            "Open remembered moment"
-                                                        } else {
-                                                            "Open Sketchbook"
-                                                        },
-                                                        onClick = {
-                                                            if (canOpenRememberedDetail) {
-                                                                openRememberedDetail()
-                                                            } else {
-                                                                unseenKeepsakesAtSheetOpen = unseenKeepsakeIds
-                                                                sketchbookOpen = true
-                                                            }
-                                                        }
-                                                    )
-                                                    .heightIn(min = 36.dp)
-                                                    .padding(horizontal = 6.dp, vertical = 4.dp)
-                                                    .testTag("campfire_quiet_open_sketchbook")
-                                            ) {
-                                                Text(
-                                                    text = if (canOpenRememberedDetail) "Memory" else "Sketchbook",
-                                                    style = MaterialTheme.typography.labelMedium,
-                                                    fontWeight = FontWeight.Medium,
-                                                    color = if (canOpenRememberedDetail) {
-                                                        MaterialTheme.colorScheme.primary
-                                                    } else {
-                                                        MaterialTheme.maruColors.mutedText
-                                                    },
-                                                    maxLines = 1
-                                                )
-                                                Icon(
-                                                    imageVector = Icons.Filled.ChevronRight,
-                                                    contentDescription = null,
-                                                    tint = if (canOpenRememberedDetail) {
-                                                        MaterialTheme.colorScheme.primary
-                                                    } else {
-                                                        MaterialTheme.maruColors.mutedText
-                                                    },
-                                                    modifier = Modifier.size(15.dp)
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                            } else if (!companionTrayOpen &&
+                                )
+                            } else if (!companionTray.isOpen &&
                                 !isExplicitQuietSilence &&
                                 guildMoment == null &&
                                 companionSnapshot.unsolicitedObservation != null
                             ) {
                                 val obs = companionSnapshot.unsolicitedObservation
-                                Column(
-                                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 12.dp),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Surface(
-                                        shape = RoundedCornerShape(14.dp),
-                                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f),
-                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.36f)),
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .testTag("campfire_living_observation_bubble")
-                                    ) {
-                                        Column(
-                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                                        ) {
-                                            Text(
-                                                text = obs.headline,
-                                                style = MaterialTheme.typography.bodyMedium,
-                                                color = MaterialTheme.colorScheme.onSurface
-                                            )
-                                            Row(
-                                                modifier = Modifier.fillMaxWidth(),
-                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                                verticalAlignment = Alignment.CenterVertically
-                                            ) {
-                                                TextButton(
-                                                    onClick = {
-                                                        selectedCompanionObservationKey = obs.observationKey
-                                                        companionTrayMode = CompanionTrayMode.OBSERVATION_DETAIL
-                                                        companionTrayOpen = true
-                                                        hearthReaction.triggerCompanionAttentive(reducedMotion)
-                                                    },
-                                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                                                    modifier = Modifier.testTag("campfire_living_observation_respond")
-                                                ) {
-                                                    Text("Talk with Maru", style = MaterialTheme.typography.labelMedium)
-                                                }
-                                                Spacer(modifier = Modifier.weight(1f))
-                                                TextButton(
-                                                    onClick = { onAcknowledgeArrival(obs.observationKey) },
-                                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                                                    modifier = Modifier.testTag("campfire_living_observation_ack")
-                                                ) {
-                                                    Text(
-                                                        "Got it",
-                                                        style = MaterialTheme.typography.labelMedium,
-                                                        color = MaterialTheme.maruColors.mutedText
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
+                                CampfireLivingObservationBubble(
+                                    observation = obs,
+                                    onRespond = {
+                                        companionTray.openObservation(obs.observationKey)
+                                        hearthReaction.triggerCompanionAttentive(reducedMotion)
+                                    },
+                                    onAcknowledge = { onAcknowledgeArrival(obs.observationKey) }
+                                )
                             }
                         }
 
                         arrivalVerdict.kind != HearthArrivalKind.FIRST_MEETING -> {
-                            // One winning dry, affectionate greeting moment
-                            Column(
-                                modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 14.dp),
-                                verticalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Surface(
-                                    shape = RoundedCornerShape(14.dp),
-                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.52f),
-                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .testTag("campfire_arrival_greeting")
-                                ) {
-                                    Column(
-                                        modifier = Modifier.padding(12.dp),
-                                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                                    ) {
-                                        if (arrivalVerdict.kind == HearthArrivalKind.WATCH_PRICE_SWING) {
-                                            Text(
-                                                text = "Watched market move",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                fontWeight = FontWeight.SemiBold,
-                                                color = MaterialTheme.colorScheme.primary,
-                                                modifier = Modifier.testTag("campfire_watch_swing_badge")
-                                            )
+                            CampfireArrivalGreetingCard(
+                                verdict = arrivalVerdict,
+                                onDismiss = onAcknowledgeArrival,
+                                onAction = {
+                                    arrivalVerdict.arrivalKey?.let(onAcknowledgeArrival)
+                                    when (arrivalVerdict.kind) {
+                                        HearthArrivalKind.CONFIRMED_GEAR -> {
+                                            resolveArrivalGearSheet(
+                                                verdict = arrivalVerdict,
+                                                uiState = uiState,
+                                                gearMemory = gearMemory,
+                                                marketFullLabel = marketFullLabel,
+                                                fallbackProfileLabel = activeProfileLabel,
+                                                nowMs = currentNowMs
+                                            )?.let { sheet -> activeItemSheet = sheet to true }
                                         }
-                                        Text(
-                                            text = arrivalVerdict.headline.orEmpty(),
-                                            style = MaterialTheme.typography.titleSmall,
-                                            fontWeight = FontWeight.Bold,
-                                            color = MaterialTheme.colorScheme.onSurface
-                                        )
-                                        arrivalVerdict.detail?.takeIf { it.isNotBlank() }?.let { detail ->
-                                            Text(
-                                                text = detail,
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
+
+                                        HearthArrivalKind.PROFESSION_MILESTONE -> onOpenGold(MakeGoldSegment.CRAFT)
+
+                                        HearthArrivalKind.WATCH_PRICE_SWING -> {
+                                            onOpenWatchItem(arrivalVerdict.watchAlert?.itemId)
                                         }
-                                        arrivalVerdict.keepsakeEarned?.let { ks ->
-                                            Text(
-                                                text = "Mantel keepsake: ${ks.title}",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.primary,
-                                                fontWeight = FontWeight.SemiBold,
-                                                modifier = Modifier.testTag("campfire_arrival_keepsake_pill")
-                                            )
+
+                                        HearthArrivalKind.BANK_INSIGHT -> {
+                                            onOpenGold(MakeGoldSegment.PROFESSIONS)
                                         }
-                                    }
-                                }
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    val actionLabel = arrivalVerdict.actionLabel
-                                    if (!actionLabel.isNullOrBlank()) {
-                                        Button(
-                                            onClick = {
-                                                arrivalVerdict.arrivalKey?.let(onAcknowledgeArrival)
-                                                when (arrivalVerdict.kind) {
-                                                    HearthArrivalKind.CONFIRMED_GEAR -> {
-                                                        val memForChange = uiState.sketchbookMemories.firstOrNull {
-                                                            it.kind == SketchbookMemoryKind.GEAR_CHANGE &&
-                                                                it.characterId == activeHero?.id &&
-                                                                it.incomingItem?.itemId == arrivalVerdict.gearChange?.incoming?.itemId
-                                                        }
-                                                        if (memForChange?.incomingItem != null) {
-                                                            activeItemSheet = buildImmutableSketchComparisonSheetData(
-                                                                sketch = memForChange,
-                                                                marketItems = uiState.marketItems,
-                                                                marketPoolLabel = marketFullLabel,
-                                                                nowMs = currentNowMs,
-                                                                allMemories = uiState.sketchbookMemories,
-                                                                campfireMemoryForCharacter = uiState.campfireMemoriesByKey[memForChange.characterKey]
-                                                                    ?: uiState.campfireMemory
-                                                            ) to true
-                                                        } else {
-                                                            val chg = arrivalVerdict.gearChange
-                                                            val eval = arrivalVerdict.gearEvaluation
-                                                            if (chg != null) {
-                                                                val notes = buildList {
-                                                                    eval?.primaryVerdict?.breakdown
-                                                                        ?.sortedByDescending { kotlin.math.abs(it.second) }
-                                                                        ?.forEach { (stat, pts) -> add("$stat ${"%+.2f".format(pts)} pts") }
-                                                                    eval?.primaryVerdict?.unavailableReason?.let { add(it) }
-                                                                }
-                                                                val slotHist = com.example.data.GearSlotHistoryResolver.resolveForCharacterSlot(
-                                                                    character = activeHero,
-                                                                    slot = chg.incoming.slot,
-                                                                    sketchbookMemories = uiState.sketchbookMemories,
-                                                                    campfireMemory = gearMemory,
-                                                                    marketItems = uiState.marketItems
-                                                                )
-                                                                activeItemSheet = buildEquippedItemSheetData(
-                                                                    equipped = chg.incoming,
-                                                                    replacedItem = chg.outgoing,
-                                                                    marketPoolLabel = marketFullLabel,
-                                                                    marketItem = uiState.marketItems[chg.incoming.itemId],
-                                                                    profileLabel = eval?.primaryVerdict?.roleLabel ?: activeProfileLabel,
-                                                                    deltaPoints = eval?.primaryVerdict?.deltaPoints,
-                                                                    scoreNotes = notes,
-                                                                    nowMs = currentNowMs,
-                                                                    slotHistory = slotHist
-                                                                ) to true
-                                                            }
-                                                        }
-                                                    }
 
-                                                    HearthArrivalKind.PROFESSION_MILESTONE -> onOpenGold(MakeGoldSegment.CRAFT)
-
-                                                    HearthArrivalKind.WATCH_PRICE_SWING -> {
-                                                        onOpenWatchItem(arrivalVerdict.watchAlert?.itemId)
-                                                    }
-
-                                                    HearthArrivalKind.BANK_INSIGHT -> {
-                                                        onOpenGold(MakeGoldSegment.PROFESSIONS)
-                                                    }
-
-                                                    HearthArrivalKind.LUA_PROGRESS -> when (summary?.destinationKind) {
-                                                        CampfireDestinationKind.VIEW_GEAR -> onNavigateTab(MaruTab.SIM)
-                                                        CampfireDestinationKind.VIEW_CRAFT -> onOpenGold(MakeGoldSegment.CRAFT)
-                                                        CampfireDestinationKind.VIEW_GOLD -> onOpenGold(MakeGoldSegment.PROFESSIONS)
-                                                        CampfireDestinationKind.NONE, null -> {
-                                                            unseenKeepsakesAtSheetOpen = unseenKeepsakeIds
-                                                            sketchbookOpen = true
-                                                        }
-                                                    }
-
-                                                    HearthArrivalKind.FIRST_PAIRING -> onOpenGuild()
-
-                                                    HearthArrivalKind.MILESTONE_LEVEL,
-                                                    HearthArrivalKind.STANDARD_LEVEL,
-                                                    HearthArrivalKind.WELCOME_BACK,
-                                                    HearthArrivalKind.FIRST_MEETING,
-                                                    HearthArrivalKind.QUIET_SLEEP -> {
-                                                        unseenKeepsakesAtSheetOpen = unseenKeepsakeIds
-                                                        sketchbookOpen = true
-                                                    }
-                                                }
-                                            },
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .heightIn(min = 48.dp)
-                                                .testTag("campfire_arrival_action")
-                                        ) {
-                                            Text(actionLabel)
+                                        HearthArrivalKind.LUA_PROGRESS -> when (summary?.destinationKind) {
+                                            CampfireDestinationKind.VIEW_GEAR -> onNavigateTab(MaruTab.SIM)
+                                            CampfireDestinationKind.VIEW_CRAFT -> onOpenGold(MakeGoldSegment.CRAFT)
+                                            CampfireDestinationKind.VIEW_GOLD -> onOpenGold(MakeGoldSegment.PROFESSIONS)
+                                            CampfireDestinationKind.NONE, null -> {
+                                                unseenKeepsakesAtSheetOpen = unseenKeepsakeIds
+                                                sketchbookOpen = true
+                                            }
                                         }
-                                    }
-                                    arrivalVerdict.arrivalKey?.let { key ->
-                                        TextButton(
-                                            onClick = { onAcknowledgeArrival(key) },
-                                            modifier = Modifier
-                                                .heightIn(min = 48.dp)
-                                                .testTag("campfire_arrival_dismiss")
-                                        ) {
-                                            Text("Got it")
+
+                                        HearthArrivalKind.FIRST_PAIRING -> onOpenGuild()
+
+                                        HearthArrivalKind.MILESTONE_LEVEL,
+                                        HearthArrivalKind.STANDARD_LEVEL,
+                                        HearthArrivalKind.WELCOME_BACK,
+                                        HearthArrivalKind.FIRST_MEETING,
+                                        HearthArrivalKind.QUIET_SLEEP -> {
+                                            unseenKeepsakesAtSheetOpen = unseenKeepsakeIds
+                                            sketchbookOpen = true
                                         }
                                     }
                                 }
-                            }
+                            )
                         }
 
                         else -> {
                             // First meeting (no baseline yet): preserve initial onboarding/sync prompt
-                            Column(
-                                modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 14.dp),
-                                verticalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                val observation = resolvePrimaryObservation(
-                                    activeHero = activeHero,
-                                    summary = summary,
-                                    arrivals = arrivals,
-                                    levelGain = levelGain,
-                                    topFind = null,
-                                    scorer = activeScorer,
-                                    currentHit = activeSaved?.reportedStats?.hitPct,
-                                    marketItems = uiState.marketItems,
-                                    marketShortLabel = marketShortLabel,
-                                    quoteAgeLabel = quoteAgeLabel,
-                                    isOffline = isOffline,
-                                    busySyncing = busySyncing,
-                                    nowMs = currentNowMs,
-                                    ahSupersededAfterSyncFailure = connectivityStatus.ahSupersededAfterSyncFailure
-                                )
-
-                                Surface(
-                                    shape = RoundedCornerShape(14.dp),
-                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.48f),
-                                    border = BorderStroke(1.dp, MaterialTheme.maruColors.cardBorder),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .testTag("campfire_primary_observation")
-                                ) {
-                                    Column(
-                                        modifier = Modifier.padding(12.dp),
-                                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                                    ) {
-                                        Text(
-                                            text = observation.headline,
-                                            style = MaterialTheme.typography.titleSmall,
-                                            color = MaterialTheme.colorScheme.onSurface
-                                        )
-                                        Text(
-                                            text = observation.detail,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
+                            val observation = resolvePrimaryObservation(
+                                activeHero = activeHero,
+                                summary = summary,
+                                arrivals = arrivals,
+                                levelGain = levelGain,
+                                topFind = null,
+                                scorer = activeScorer,
+                                currentHit = activeSaved?.reportedStats?.hitPct,
+                                marketItems = uiState.marketItems,
+                                marketShortLabel = marketShortLabel,
+                                quoteAgeLabel = quoteAgeLabel,
+                                isOffline = isOffline,
+                                busySyncing = busySyncing,
+                                nowMs = currentNowMs,
+                                ahSupersededAfterSyncFailure = connectivityStatus.ahSupersededAfterSyncFailure
+                            )
+                            CampfireFirstMeetingCard(
+                                observation = observation,
+                                showAction = observation.actionKind != ObservationActionKind.SYNC_COMPARE || activeHero == null,
+                                busySyncing = busySyncing,
+                                onAction = {
+                                    when (observation.actionKind) {
+                                        ObservationActionKind.ADD_HERO -> onNavigateTab(MaruTab.ARMORY)
+                                        ObservationActionKind.SYNC_COMPARE -> {
+                                            hearthReaction.onSyncRequested(isQuietSleepMode, reducedMotion)
+                                            onSync()
+                                        }
+                                        ObservationActionKind.OPEN_FIND -> {
+                                            activePrompt = CampfirePromptMode.FIND_SOMETHING
+                                        }
+                                        ObservationActionKind.OPEN_ACCOMPLISHMENTS -> {
+                                            activePrompt = CampfirePromptMode.ACCOMPLISHMENTS
+                                        }
                                     }
                                 }
-
-                                if (observation.actionKind != ObservationActionKind.SYNC_COMPARE || activeHero == null) {
-                                    Button(
-                                        onClick = {
-                                            when (observation.actionKind) {
-                                                ObservationActionKind.ADD_HERO -> onNavigateTab(MaruTab.ARMORY)
-                                                ObservationActionKind.SYNC_COMPARE -> {
-                                                    hearthReaction.onSyncRequested(isQuietSleepMode, reducedMotion)
-                                                    onSync()
-                                                }
-                                                ObservationActionKind.OPEN_FIND -> {
-                                                    activePrompt = CampfirePromptMode.FIND_SOMETHING
-                                                }
-                                                ObservationActionKind.OPEN_ACCOMPLISHMENTS -> {
-                                                    activePrompt = CampfirePromptMode.ACCOMPLISHMENTS
-                                                }
-                                            }
-                                        },
-                                        enabled = !(observation.actionKind == ObservationActionKind.SYNC_COMPARE && busySyncing),
-                                        colors = ButtonDefaults.buttonColors(
-                                            containerColor = MaterialTheme.colorScheme.primary,
-                                            contentColor = MaterialTheme.colorScheme.onPrimary
-                                        ),
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .heightIn(min = 48.dp)
-                                            .testTag(
-                                                if (observation.actionKind == ObservationActionKind.SYNC_COMPARE) "campfire_sync_compare"
-                                                else "campfire_primary_cta"
-                                            )
-                                    ) {
-                                        Icon(
-                                            imageVector = when (observation.actionKind) {
-                                                ObservationActionKind.ADD_HERO -> Icons.Filled.PersonAdd
-                                                ObservationActionKind.SYNC_COMPARE -> Icons.Filled.Refresh
-                                                ObservationActionKind.OPEN_FIND -> Icons.Filled.Explore
-                                                ObservationActionKind.OPEN_ACCOMPLISHMENTS -> Icons.Filled.History
-                                            },
-                                            contentDescription = null,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                        Spacer(modifier = Modifier.width(8.dp))
-                                        Text(observation.actionLabel)
-                                    }
-                                }
-                            }
+                            )
                         }
                     }
 
-                    if (companionTrayOpen && activeHero != null) {
-                        CampfireCompanionFiresideTray(
+                    if (companionTray.isOpen && activeHero != null) {
+                        CampfireCompanionFireside(
+                            trayState = companionTray,
+                            activeHero = activeHero,
                             snapshot = companionSnapshot,
-                            mode = companionTrayMode,
-                            selectedObservationKey = selectedCompanionObservationKey,
-                            selectedMemoryIndex = selectedCompanionMemoryIndex,
-                            aiReflection = uiState.askMaru.activeReflection,
-                            isAiSending = uiState.askMaru.isSending,
-                            isAiReady = uiState.askMaru.isReadyForAiReflection && onRequestAiReflection != null,
-                            onSelectMode = { nextMode -> companionTrayMode = nextMode },
-                            onCycleMemory = {
-                                val count = companionSnapshot.recallableMemories.size
-                                if (count > 0) {
-                                    selectedCompanionMemoryIndex = (selectedCompanionMemoryIndex + 1) % count
-                                }
-                            },
-                            onAcknowledgeObservation = { obsKey ->
-                                onAcknowledgeArrival(obsKey)
-                            },
+                            askMaru = uiState.askMaru,
+                            onAcknowledgeObservation = onAcknowledgeArrival,
                             onOpenMemoryLink = openCompanionMemoryLink,
                             onSuggestionAction = handleCompanionSuggestionAction,
-                            onRequestGeminiReflection = { topic, focusedObs ->
-                                val req = onRequestAiReflection ?: return@CampfireCompanionFiresideTray
-                                companionTrayMode = CompanionTrayMode.AI_REFLECTION
-                                val prompt = LivingCompanionEngine.buildGeminiReflectionPrompt(
-                                    topic = topic,
-                                    focusedObservation = focusedObs,
-                                    hero = activeHero,
-                                    todaySuggestions = companionSnapshot.todaySuggestions
-                                )
-                                val fallbackHeadline = focusedObs?.headline ?: companionSnapshot.todayIntroLine
-                                val fallbackSummary = focusedObs?.followUpDetail
-                                    ?: companionSnapshot.todaySuggestions.firstOrNull()?.whyRelevant
-                                    ?: companionSnapshot.quietLine
-                                req(topic, prompt, fallbackHeadline, fallbackSummary)
-                            },
+                            onRequestAiReflection = onRequestAiReflection,
                             onStopAiReflection = onStopAiReflection,
-                            onDismissAiReflection = {
-                                onDismissAiReflection?.invoke()
-                                companionTrayMode = CompanionTrayMode.SPEECH
-                            },
-                            onOpenAiSettings = onOpenAiSettings,
-                            onClose = {
-                                companionTrayOpen = false
-                                companionTrayMode = CompanionTrayMode.SPEECH
-                            }
+                            onDismissAiReflection = onDismissAiReflection,
+                            onOpenAiSettings = onOpenAiSettings
                         )
                     }
                 }
@@ -2074,203 +1549,21 @@ fun CampfireScreen(
                     uiState.sketchbookMemories.size + hearthKeepsakesList.size
                 }
                 val sketchLabel = if (sketchCount > 0) "Sketchbook ($sketchCount)" else "Sketchbook"
-                val sketchBadge = if (unseenKeepsakeIds.isNotEmpty()) "New" else null
-                val entryKeepsakeKinds = remember(activeHero?.id, unlockedKeepsakeKinds, hearthKeepsakesList) {
-                    if (activeHero != null) {
-                        unlockedKeepsakeKinds
-                    } else {
-                        hearthKeepsakesList.mapTo(mutableSetOf()) { it.kind }
+                CampfirePromptControls(
+                    hasActiveHero = activeHero != null,
+                    heroId = activeHero?.id,
+                    activePrompt = activePrompt,
+                    onSelectPrompt = { activePrompt = it },
+                    sketchLabel = sketchLabel,
+                    hasUnseenKeepsakes = unseenKeepsakeIds.isNotEmpty(),
+                    unlockedKeepsakeKinds = unlockedKeepsakeKinds,
+                    keepsakes = hearthKeepsakesList,
+                    sketchbookOpen = sketchbookOpen,
+                    onOpenSketchbook = {
+                        unseenKeepsakesAtSheetOpen = unseenKeepsakeIds
+                        sketchbookOpen = true
                     }
-                }
-                val totalVisibleKeepsakeKinds = remember(entryKeepsakeKinds) {
-                    HearthKeepsakeKind.visibleEntries(entryKeepsakeKinds).size
-                }
-                val keepsakeCountPill = "${entryKeepsakeKinds.size}/$totalVisibleKeepsakeKinds"
-                val openSketchbookAction = {
-                    unseenKeepsakesAtSheetOpen = unseenKeepsakeIds
-                    sketchbookOpen = true
-                }
-                BoxWithConstraints(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("campfire_prompt_controls_group")
-                ) {
-                    val fontScale = LocalDensity.current.fontScale
-                    when {
-                        activeHero == null -> {
-                            HearthPromptButton(
-                                label = sketchLabel,
-                                icon = Icons.Filled.AutoStories,
-                                selected = sketchbookOpen,
-                                badgeText = sketchBadge,
-                                badgeTag = "campfire_sketchbook_new_badge",
-                                chronicleCountPill = keepsakeCountPill,
-                                chronicleCountPillTag = "campfire_sketchbook_keepsake_pill",
-                                useSplitChronicleLayout = true,
-                                isChronicleAccent = true,
-                                onClick = openSketchbookAction,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("campfire_sketchbook_btn")
-                            )
-                        }
-
-                        maxWidth >= 520.dp && fontScale <= 1.15f -> {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(IntrinsicSize.Max),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                HearthPromptButton(
-                                    label = "Find me something",
-                                    icon = Icons.Filled.Explore,
-                                    selected = activePrompt == CampfirePromptMode.FIND_SOMETHING,
-                                    onClick = {
-                                        activePrompt = if (activePrompt == CampfirePromptMode.FIND_SOMETHING) null
-                                        else CampfirePromptMode.FIND_SOMETHING
-                                    },
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .fillMaxHeight()
-                                        .testTag("campfire_find_something_btn")
-                                )
-                                HearthPromptButton(
-                                    label = "What did I accomplish?",
-                                    icon = Icons.Filled.History,
-                                    selected = activePrompt == CampfirePromptMode.ACCOMPLISHMENTS,
-                                    onClick = {
-                                        activePrompt = if (activePrompt == CampfirePromptMode.ACCOMPLISHMENTS) null
-                                        else CampfirePromptMode.ACCOMPLISHMENTS
-                                    },
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .fillMaxHeight()
-                                        .testTag("campfire_accomplish_btn")
-                                )
-                                HearthPromptButton(
-                                    label = sketchLabel,
-                                    icon = Icons.Filled.AutoStories,
-                                    selected = sketchbookOpen,
-                                    badgeText = sketchBadge,
-                                    badgeTag = "campfire_sketchbook_new_badge",
-                                    chronicleCountPill = keepsakeCountPill,
-                                    chronicleCountPillTag = "campfire_sketchbook_keepsake_pill",
-                                    useSplitChronicleLayout = false,
-                                    isChronicleAccent = true,
-                                    onClick = openSketchbookAction,
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .fillMaxHeight()
-                                        .testTag("campfire_sketchbook_btn")
-                                )
-                            }
-                        }
-
-                        maxWidth < 260.dp && fontScale >= 1.35f -> {
-                            Column(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                HearthPromptButton(
-                                    label = "Find me something",
-                                    icon = Icons.Filled.Explore,
-                                    selected = activePrompt == CampfirePromptMode.FIND_SOMETHING,
-                                    onClick = {
-                                        activePrompt = if (activePrompt == CampfirePromptMode.FIND_SOMETHING) null
-                                        else CampfirePromptMode.FIND_SOMETHING
-                                    },
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .testTag("campfire_find_something_btn")
-                                )
-                                HearthPromptButton(
-                                    label = "What did I accomplish?",
-                                    icon = Icons.Filled.History,
-                                    selected = activePrompt == CampfirePromptMode.ACCOMPLISHMENTS,
-                                    onClick = {
-                                        activePrompt = if (activePrompt == CampfirePromptMode.ACCOMPLISHMENTS) null
-                                        else CampfirePromptMode.ACCOMPLISHMENTS
-                                    },
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .testTag("campfire_accomplish_btn")
-                                )
-                                HearthPromptButton(
-                                    label = sketchLabel,
-                                    icon = Icons.Filled.AutoStories,
-                                    selected = sketchbookOpen,
-                                    badgeText = sketchBadge,
-                                    badgeTag = "campfire_sketchbook_new_badge",
-                                    chronicleCountPill = keepsakeCountPill,
-                                    chronicleCountPillTag = "campfire_sketchbook_keepsake_pill",
-                                    useSplitChronicleLayout = true,
-                                    isChronicleAccent = true,
-                                    onClick = openSketchbookAction,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .testTag("campfire_sketchbook_btn")
-                                )
-                            }
-                        }
-
-                        else -> {
-                            Column(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(IntrinsicSize.Max),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    HearthPromptButton(
-                                        label = "Find me something",
-                                        icon = Icons.Filled.Explore,
-                                        selected = activePrompt == CampfirePromptMode.FIND_SOMETHING,
-                                        onClick = {
-                                            activePrompt = if (activePrompt == CampfirePromptMode.FIND_SOMETHING) null
-                                            else CampfirePromptMode.FIND_SOMETHING
-                                        },
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .fillMaxHeight()
-                                            .testTag("campfire_find_something_btn")
-                                    )
-                                    HearthPromptButton(
-                                        label = "What did I accomplish?",
-                                        icon = Icons.Filled.History,
-                                        selected = activePrompt == CampfirePromptMode.ACCOMPLISHMENTS,
-                                        onClick = {
-                                            activePrompt = if (activePrompt == CampfirePromptMode.ACCOMPLISHMENTS) null
-                                            else CampfirePromptMode.ACCOMPLISHMENTS
-                                        },
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .fillMaxHeight()
-                                            .testTag("campfire_accomplish_btn")
-                                    )
-                                }
-                                HearthPromptButton(
-                                    label = sketchLabel,
-                                    icon = Icons.Filled.AutoStories,
-                                    selected = sketchbookOpen,
-                                    badgeText = sketchBadge,
-                                    badgeTag = "campfire_sketchbook_new_badge",
-                                    chronicleCountPill = keepsakeCountPill,
-                                    chronicleCountPillTag = "campfire_sketchbook_keepsake_pill",
-                                    useSplitChronicleLayout = true,
-                                    isChronicleAccent = true,
-                                    onClick = openSketchbookAction,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .testTag("campfire_sketchbook_btn")
-                                )
-                            }
-                        }
-                    }
-                }
+                )
             }
         }
 
@@ -2367,72 +1660,30 @@ fun CampfireScreen(
                             busySyncing = busySyncing,
                             nowMs = currentNowMs,
                             onTapGearItem = { item, prior, eval ->
-                                val notes = buildList {
-                                    eval?.primaryVerdict?.breakdown
-                                        ?.sortedByDescending { kotlin.math.abs(it.second) }
-                                        ?.forEach { (stat, pts) -> add("$stat ${"%+.2f".format(pts)} pts") }
-                                    eval?.primaryVerdict?.unavailableReason?.let { add(it) }
-                                    eval?.alternateVerdict?.let { alt ->
-                                        if (eval.unknownRole || eval.rolesDisagree) {
-                                            val altText = alt.deltaPoints?.let { "%+.2f pts".format(it) } ?: "unavailable"
-                                            add("${alt.roleLabel}: $altText")
-                                        }
-                                    }
-                                    eval?.talentDisclosure?.let { add(it) }
-                                }
-                                val slotHist = com.example.data.GearSlotHistoryResolver.resolveForCharacterSlot(
-                                    character = activeHero,
-                                    slot = item.slot,
-                                    sketchbookMemories = uiState.sketchbookMemories,
-                                    campfireMemory = gearMemory,
-                                    marketItems = uiState.marketItems
-                                )
-                                val sheet = buildEquippedItemSheetData(
-                                    equipped = item,
-                                    replacedItem = prior,
-                                    marketPoolLabel = marketFullLabel,
-                                    marketItem = uiState.marketItems[item.itemId],
-                                    profileLabel = eval?.primaryVerdict?.roleLabel ?: activeProfileLabel,
-                                    deltaPoints = eval?.primaryVerdict?.deltaPoints,
-                                    scoreNotes = notes,
-                                    nowMs = currentNowMs,
-                                    slotHistory = slotHist
-                                )
-                                activeItemSheet = sheet to false
+                                activeItemSheet = buildAccomplishedGearSheet(
+                                    item = item,
+                                    prior = prior,
+                                    evaluation = eval,
+                                    hero = activeHero,
+                                    uiState = uiState,
+                                    gearMemory = gearMemory,
+                                    marketFullLabel = marketFullLabel,
+                                    fallbackProfileLabel = activeProfileLabel,
+                                    nowMs = currentNowMs
+                                ) to false
                             },
                             onTapCompareGear = { item, prior, eval ->
-                                val notes = buildList {
-                                    eval?.primaryVerdict?.breakdown
-                                        ?.sortedByDescending { kotlin.math.abs(it.second) }
-                                        ?.forEach { (stat, pts) -> add("$stat ${"%+.2f".format(pts)} pts") }
-                                    eval?.primaryVerdict?.unavailableReason?.let { add(it) }
-                                    eval?.alternateVerdict?.let { alt ->
-                                        if (eval.unknownRole || eval.rolesDisagree) {
-                                            val altText = alt.deltaPoints?.let { "%+.2f pts".format(it) } ?: "unavailable"
-                                            add("${alt.roleLabel}: $altText")
-                                        }
-                                    }
-                                    eval?.talentDisclosure?.let { add(it) }
-                                }
-                                val slotHist = com.example.data.GearSlotHistoryResolver.resolveForCharacterSlot(
-                                    character = activeHero,
-                                    slot = item.slot,
-                                    sketchbookMemories = uiState.sketchbookMemories,
-                                    campfireMemory = gearMemory,
-                                    marketItems = uiState.marketItems
-                                )
-                                val sheet = buildEquippedItemSheetData(
-                                    equipped = item,
-                                    replacedItem = prior,
-                                    marketPoolLabel = marketFullLabel,
-                                    marketItem = uiState.marketItems[item.itemId],
-                                    profileLabel = eval?.primaryVerdict?.roleLabel ?: activeProfileLabel,
-                                    deltaPoints = eval?.primaryVerdict?.deltaPoints,
-                                    scoreNotes = notes,
-                                    nowMs = currentNowMs,
-                                    slotHistory = slotHist
-                                )
-                                activeItemSheet = sheet to true
+                                activeItemSheet = buildAccomplishedGearSheet(
+                                    item = item,
+                                    prior = prior,
+                                    evaluation = eval,
+                                    hero = activeHero,
+                                    uiState = uiState,
+                                    gearMemory = gearMemory,
+                                    marketFullLabel = marketFullLabel,
+                                    fallbackProfileLabel = activeProfileLabel,
+                                    nowMs = currentNowMs
+                                ) to true
                             },
                             onOpenCraft = onOpenCraft,
                             onSync = onSync
@@ -2526,6 +1777,696 @@ fun CampfireScreen(
 
         item { Spacer(modifier = Modifier.height(12.dp)) }
     }
+}
+
+/** Character name, spec and market, freshness line and the Gather Latest button under Maru's artwork. */
+@Composable
+private fun CampfireHeroIdentityHeader(
+    activeHero: ForeverCharacter?,
+    marketFullLabel: String,
+    headerFreshnessLabel: String,
+    syncScopeLabel: String,
+    syncAllFreshness: AggregateFreshnessEvaluation,
+    busySyncing: Boolean,
+    isOffline: Boolean,
+    isDarkSurface: Boolean,
+    reducedMotion: Boolean,
+    bottomPadding: Dp,
+    onSync: () -> Unit
+) {
+    BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(
+                start = 16.dp,
+                end = 14.dp,
+                top = 12.dp,
+                bottom = bottomPadding
+            )
+    ) {
+        val density = LocalDensity.current
+        val stackSyncBelow = maxWidth < 332.dp || density.fontScale >= 1.2f
+        val heroMetaLine = if (activeHero != null) {
+            val normalizedSpec = activeHero.spec.trim().takeIf { it.isNotBlank() }?.let { raw ->
+                ItemDisplayResolver.canonicalSpecName(raw).takeUnless {
+                    it.equals("Unknown", ignoreCase = true)
+                }
+            }
+            listOfNotNull(normalizedSpec, marketFullLabel).joinToString(" · ")
+        } else {
+            "Add a character to start your Hearth Ledger"
+        }
+        val statusColor = if (busySyncing) {
+            if (isDarkSurface) AmberHighlight else Color(0xFFA8540D)
+        } else {
+            MaterialTheme.maruColors.mutedText
+        }
+
+        val identityColumn: @Composable (Modifier) -> Unit = { colModifier ->
+            Column(
+                modifier = colModifier,
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = activeHero?.name ?: "Hearth Ledger",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.testTag("campfire_active_character_title")
+                )
+                Text(
+                    text = heroMetaLine,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.testTag("campfire_active_character_meta")
+                )
+                if (activeHero != null) {
+                    Text(
+                        text = headerFreshnessLabel,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = statusColor,
+                        fontWeight = if (busySyncing) FontWeight.SemiBold else FontWeight.Normal,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.testTag("campfire_header_sync_status")
+                    )
+                }
+            }
+        }
+
+        if (stackSyncBelow) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                identityColumn(Modifier.fillMaxWidth())
+                if (activeHero != null) {
+                    CampfireSyncAllPillButton(
+                        busySyncing = busySyncing,
+                        activeClass = activeHero.wowClass,
+                        reducedMotion = reducedMotion,
+                        syncScopeLabel = syncScopeLabel,
+                        showSuccessOnComplete = !isOffline,
+                        heroKey = activeHero.id,
+                        fillMaxWidth = true,
+                        idleSubtitle = if (isOffline) null else syncAllFreshness.buttonSubLabel,
+                        freshnessTier = if (isOffline) null else syncAllFreshness.tier,
+                        onClick = onSync,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("campfire_header_sync_all")
+                    )
+                }
+            }
+        } else {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                identityColumn(Modifier.weight(1f))
+                if (activeHero != null) {
+                    CampfireSyncAllPillButton(
+                        busySyncing = busySyncing,
+                        activeClass = activeHero.wowClass,
+                        reducedMotion = reducedMotion,
+                        syncScopeLabel = syncScopeLabel,
+                        showSuccessOnComplete = !isOffline,
+                        heroKey = activeHero.id,
+                        fillMaxWidth = false,
+                        idleSubtitle = if (isOffline) null else syncAllFreshness.buttonSubLabel,
+                        freshnessTier = if (isOffline) null else syncAllFreshness.tier,
+                        onClick = onSync,
+                        modifier = Modifier.testTag("campfire_header_sync_all")
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CampfireQuietGreetingCard(
+    text: String,
+    canOpenRememberedDetail: Boolean,
+    onOpenRememberedDetail: () -> Unit,
+    onOpenSketchbook: () -> Unit
+) {
+    Column(
+        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.36f),
+            border = BorderStroke(
+                1.dp,
+                if (canOpenRememberedDetail) {
+                    MaterialTheme.colorScheme.primary.copy(alpha = 0.34f)
+                } else {
+                    MaterialTheme.maruColors.cardBorder
+                }
+            ),
+            tonalElevation = 0.dp,
+            shadowElevation = 0.dp,
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("campfire_quiet_greeting")
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 12.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                val textContainerModifier = if (canOpenRememberedDetail) {
+                    Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable(
+                            role = Role.Button,
+                            onClickLabel = "Open remembered moment",
+                            onClick = onOpenRememberedDetail
+                        )
+                        .heightIn(min = 36.dp)
+                        .padding(vertical = 3.dp)
+                        .testTag("campfire_quiet_memory_tap")
+                } else {
+                    Modifier
+                        .weight(1f)
+                        .padding(vertical = 3.dp)
+                }
+                Box(
+                    modifier = textContainerModifier,
+                    contentAlignment = Alignment.CenterStart
+                ) {
+                    Text(
+                        text = text,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.testTag("campfire_quiet_greeting_text")
+                    )
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(ChronicleBadgeCornerRadius))
+                        .clickable(
+                            role = Role.Button,
+                            onClickLabel = if (canOpenRememberedDetail) {
+                                "Open remembered moment"
+                            } else {
+                                "Open Sketchbook"
+                            },
+                            onClick = if (canOpenRememberedDetail) onOpenRememberedDetail else onOpenSketchbook
+                        )
+                        .heightIn(min = 36.dp)
+                        .padding(horizontal = 6.dp, vertical = 4.dp)
+                        .testTag("campfire_quiet_open_sketchbook")
+                ) {
+                    Text(
+                        text = if (canOpenRememberedDetail) "Memory" else "Sketchbook",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Medium,
+                        color = if (canOpenRememberedDetail) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.maruColors.mutedText
+                        },
+                        maxLines = 1
+                    )
+                    Icon(
+                        imageVector = Icons.Filled.ChevronRight,
+                        contentDescription = null,
+                        tint = if (canOpenRememberedDetail) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.maruColors.mutedText
+                        },
+                        modifier = Modifier.size(15.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CampfireArrivalGreetingCard(
+    verdict: HearthArrivalVerdict,
+    onAction: () -> Unit,
+    onDismiss: (String) -> Unit
+) {
+    // One winning dry, affectionate greeting moment
+    Column(
+        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.52f),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("campfire_arrival_greeting")
+        ) {
+            Column(
+                modifier = Modifier.padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                if (verdict.kind == HearthArrivalKind.WATCH_PRICE_SWING) {
+                    Text(
+                        text = "Watched market move",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.testTag("campfire_watch_swing_badge")
+                    )
+                }
+                Text(
+                    text = verdict.headline.orEmpty(),
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                verdict.detail?.takeIf { it.isNotBlank() }?.let { detail ->
+                    Text(
+                        text = detail,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                verdict.keepsakeEarned?.let { ks ->
+                    Text(
+                        text = "Mantel keepsake: ${ks.title}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.testTag("campfire_arrival_keepsake_pill")
+                    )
+                }
+            }
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            val actionLabel = verdict.actionLabel
+            if (!actionLabel.isNullOrBlank()) {
+                Button(
+                    onClick = onAction,
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                        .testTag("campfire_arrival_action")
+                ) {
+                    Text(actionLabel)
+                }
+            }
+            verdict.arrivalKey?.let { key ->
+                TextButton(
+                    onClick = { onDismiss(key) },
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("campfire_arrival_dismiss")
+                ) {
+                    Text("Got it")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CampfireFirstMeetingCard(
+    observation: PrimaryObservation,
+    showAction: Boolean,
+    busySyncing: Boolean,
+    onAction: () -> Unit
+) {
+    Column(
+        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.48f),
+            border = BorderStroke(1.dp, MaterialTheme.maruColors.cardBorder),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("campfire_primary_observation")
+        ) {
+            Column(
+                modifier = Modifier.padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Text(
+                    text = observation.headline,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = observation.detail,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+
+        if (showAction) {
+            Button(
+                onClick = onAction,
+                enabled = !(observation.actionKind == ObservationActionKind.SYNC_COMPARE && busySyncing),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .testTag(
+                        if (observation.actionKind == ObservationActionKind.SYNC_COMPARE) "campfire_sync_compare"
+                        else "campfire_primary_cta"
+                    )
+            ) {
+                Icon(
+                    imageVector = when (observation.actionKind) {
+                        ObservationActionKind.ADD_HERO -> Icons.Filled.PersonAdd
+                        ObservationActionKind.SYNC_COMPARE -> Icons.Filled.Refresh
+                        ObservationActionKind.OPEN_FIND -> Icons.Filled.Explore
+                        ObservationActionKind.OPEN_ACCOMPLISHMENTS -> Icons.Filled.History
+                    },
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(observation.actionLabel)
+            }
+        }
+    }
+}
+
+/** Find / Accomplish / Sketchbook controls, laid out for the available width and font scale. */
+@Composable
+private fun CampfirePromptControls(
+    hasActiveHero: Boolean,
+    heroId: String?,
+    activePrompt: CampfirePromptMode?,
+    onSelectPrompt: (CampfirePromptMode?) -> Unit,
+    sketchLabel: String,
+    hasUnseenKeepsakes: Boolean,
+    unlockedKeepsakeKinds: Set<HearthKeepsakeKind>,
+    keepsakes: List<HearthKeepsakeRecord>,
+    sketchbookOpen: Boolean,
+    onOpenSketchbook: () -> Unit
+) {
+    val sketchBadge = if (hasUnseenKeepsakes) "New" else null
+    val entryKeepsakeKinds = remember(heroId, unlockedKeepsakeKinds, keepsakes) {
+        if (hasActiveHero) {
+            unlockedKeepsakeKinds
+        } else {
+            keepsakes.mapTo(mutableSetOf()) { it.kind }
+        }
+    }
+    val totalVisibleKeepsakeKinds = remember(entryKeepsakeKinds) {
+        HearthKeepsakeKind.visibleEntries(entryKeepsakeKinds).size
+    }
+    val keepsakeCountPill = "${entryKeepsakeKinds.size}/$totalVisibleKeepsakeKinds"
+    val toggleFind = {
+        onSelectPrompt(CampfirePromptMode.FIND_SOMETHING.takeUnless { activePrompt == it })
+    }
+    val toggleAccomplishments = {
+        onSelectPrompt(CampfirePromptMode.ACCOMPLISHMENTS.takeUnless { activePrompt == it })
+    }
+    BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("campfire_prompt_controls_group")
+    ) {
+        val fontScale = LocalDensity.current.fontScale
+        when {
+            !hasActiveHero -> {
+                HearthPromptButton(
+                    label = sketchLabel,
+                    icon = Icons.Filled.AutoStories,
+                    selected = sketchbookOpen,
+                    badgeText = sketchBadge,
+                    badgeTag = "campfire_sketchbook_new_badge",
+                    chronicleCountPill = keepsakeCountPill,
+                    chronicleCountPillTag = "campfire_sketchbook_keepsake_pill",
+                    useSplitChronicleLayout = true,
+                    isChronicleAccent = true,
+                    onClick = onOpenSketchbook,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("campfire_sketchbook_btn")
+                )
+            }
+
+            maxWidth >= 520.dp && fontScale <= 1.15f -> {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(IntrinsicSize.Max),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    HearthPromptButton(
+                        label = "Find me something",
+                        icon = Icons.Filled.Explore,
+                        selected = activePrompt == CampfirePromptMode.FIND_SOMETHING,
+                        onClick = toggleFind,
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .testTag("campfire_find_something_btn")
+                    )
+                    HearthPromptButton(
+                        label = "What did I accomplish?",
+                        icon = Icons.Filled.History,
+                        selected = activePrompt == CampfirePromptMode.ACCOMPLISHMENTS,
+                        onClick = toggleAccomplishments,
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .testTag("campfire_accomplish_btn")
+                    )
+                    HearthPromptButton(
+                        label = sketchLabel,
+                        icon = Icons.Filled.AutoStories,
+                        selected = sketchbookOpen,
+                        badgeText = sketchBadge,
+                        badgeTag = "campfire_sketchbook_new_badge",
+                        chronicleCountPill = keepsakeCountPill,
+                        chronicleCountPillTag = "campfire_sketchbook_keepsake_pill",
+                        useSplitChronicleLayout = false,
+                        isChronicleAccent = true,
+                        onClick = onOpenSketchbook,
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .testTag("campfire_sketchbook_btn")
+                    )
+                }
+            }
+
+            maxWidth < 260.dp && fontScale >= 1.35f -> {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    HearthPromptButton(
+                        label = "Find me something",
+                        icon = Icons.Filled.Explore,
+                        selected = activePrompt == CampfirePromptMode.FIND_SOMETHING,
+                        onClick = toggleFind,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("campfire_find_something_btn")
+                    )
+                    HearthPromptButton(
+                        label = "What did I accomplish?",
+                        icon = Icons.Filled.History,
+                        selected = activePrompt == CampfirePromptMode.ACCOMPLISHMENTS,
+                        onClick = toggleAccomplishments,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("campfire_accomplish_btn")
+                    )
+                    HearthPromptButton(
+                        label = sketchLabel,
+                        icon = Icons.Filled.AutoStories,
+                        selected = sketchbookOpen,
+                        badgeText = sketchBadge,
+                        badgeTag = "campfire_sketchbook_new_badge",
+                        chronicleCountPill = keepsakeCountPill,
+                        chronicleCountPillTag = "campfire_sketchbook_keepsake_pill",
+                        useSplitChronicleLayout = true,
+                        isChronicleAccent = true,
+                        onClick = onOpenSketchbook,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("campfire_sketchbook_btn")
+                    )
+                }
+            }
+
+            else -> {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(IntrinsicSize.Max),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        HearthPromptButton(
+                            label = "Find me something",
+                            icon = Icons.Filled.Explore,
+                            selected = activePrompt == CampfirePromptMode.FIND_SOMETHING,
+                            onClick = toggleFind,
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                                .testTag("campfire_find_something_btn")
+                        )
+                        HearthPromptButton(
+                            label = "What did I accomplish?",
+                            icon = Icons.Filled.History,
+                            selected = activePrompt == CampfirePromptMode.ACCOMPLISHMENTS,
+                            onClick = toggleAccomplishments,
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                                .testTag("campfire_accomplish_btn")
+                        )
+                    }
+                    HearthPromptButton(
+                        label = sketchLabel,
+                        icon = Icons.Filled.AutoStories,
+                        selected = sketchbookOpen,
+                        badgeText = sketchBadge,
+                        badgeTag = "campfire_sketchbook_new_badge",
+                        chronicleCountPill = keepsakeCountPill,
+                        chronicleCountPillTag = "campfire_sketchbook_keepsake_pill",
+                        useSplitChronicleLayout = true,
+                        isChronicleAccent = true,
+                        onClick = onOpenSketchbook,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("campfire_sketchbook_btn")
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** Comparison sheet for a just-confirmed gear change: the saved Sketchbook page when there is one, else the live evaluation. */
+private fun resolveArrivalGearSheet(
+    verdict: HearthArrivalVerdict,
+    uiState: MaruUiState,
+    gearMemory: CampfireMemory?,
+    marketFullLabel: String,
+    fallbackProfileLabel: String,
+    nowMs: Long
+): MaruItemSheetData? {
+    val activeHero = uiState.activeCharacter
+    val change = verdict.gearChange
+    val memoryForChange = uiState.sketchbookMemories.firstOrNull {
+        it.kind == SketchbookMemoryKind.GEAR_CHANGE &&
+            it.characterId == activeHero?.id &&
+            it.incomingItem?.itemId == change?.incoming?.itemId
+    }
+    if (memoryForChange?.incomingItem != null) {
+        return buildImmutableSketchComparisonSheetData(
+            sketch = memoryForChange,
+            marketItems = uiState.marketItems,
+            marketPoolLabel = marketFullLabel,
+            nowMs = nowMs,
+            allMemories = uiState.sketchbookMemories,
+            campfireMemoryForCharacter = uiState.campfireMemoriesByKey[memoryForChange.characterKey]
+                ?: uiState.campfireMemory
+        )
+    }
+    if (change == null) return null
+    val primary = verdict.gearEvaluation?.primaryVerdict
+    return buildEquippedItemSheetData(
+        equipped = change.incoming,
+        replacedItem = change.outgoing,
+        marketPoolLabel = marketFullLabel,
+        marketItem = uiState.marketItems[change.incoming.itemId],
+        profileLabel = primary?.roleLabel ?: fallbackProfileLabel,
+        deltaPoints = primary?.deltaPoints,
+        scoreNotes = buildList {
+            primary?.breakdown
+                ?.sortedByDescending { kotlin.math.abs(it.second) }
+                ?.forEach { (stat, pts) -> add("$stat ${"%+.2f".format(pts)} pts") }
+            primary?.unavailableReason?.let { add(it) }
+        },
+        nowMs = nowMs,
+        slotHistory = com.example.data.GearSlotHistoryResolver.resolveForCharacterSlot(
+            character = activeHero,
+            slot = change.incoming.slot,
+            sketchbookMemories = uiState.sketchbookMemories,
+            campfireMemory = gearMemory,
+            marketItems = uiState.marketItems
+        )
+    )
+}
+
+private fun buildAccomplishedGearSheet(
+    item: EquippedSlotItem,
+    prior: EquippedSlotItem?,
+    evaluation: GearChangeEvaluation?,
+    hero: ForeverCharacter,
+    uiState: MaruUiState,
+    gearMemory: CampfireMemory?,
+    marketFullLabel: String,
+    fallbackProfileLabel: String,
+    nowMs: Long
+): MaruItemSheetData {
+    val notes = buildList {
+        evaluation?.primaryVerdict?.breakdown
+            ?.sortedByDescending { kotlin.math.abs(it.second) }
+            ?.forEach { (stat, pts) -> add("$stat ${"%+.2f".format(pts)} pts") }
+        evaluation?.primaryVerdict?.unavailableReason?.let { add(it) }
+        evaluation?.alternateVerdict?.let { alt ->
+            if (evaluation.unknownRole || evaluation.rolesDisagree) {
+                val altText = alt.deltaPoints?.let { "%+.2f pts".format(it) } ?: "unavailable"
+                add("${alt.roleLabel}: $altText")
+            }
+        }
+        evaluation?.talentDisclosure?.let { add(it) }
+    }
+    val slotHist = com.example.data.GearSlotHistoryResolver.resolveForCharacterSlot(
+        character = hero,
+        slot = item.slot,
+        sketchbookMemories = uiState.sketchbookMemories,
+        campfireMemory = gearMemory,
+        marketItems = uiState.marketItems
+    )
+    return buildEquippedItemSheetData(
+        equipped = item,
+        replacedItem = prior,
+        marketPoolLabel = marketFullLabel,
+        marketItem = uiState.marketItems[item.itemId],
+        profileLabel = evaluation?.primaryVerdict?.roleLabel ?: fallbackProfileLabel,
+        deltaPoints = evaluation?.primaryVerdict?.deltaPoints,
+        scoreNotes = notes,
+        nowMs = nowMs,
+        slotHistory = slotHist
+    )
 }
 
 private enum class ObservationActionKind {
@@ -5107,515 +5048,3 @@ private fun CampfireLedgerMilestoneRow(
         }
     }
 }
-
-private enum class CompanionTrayMode {
-    SPEECH,
-    OBSERVATION_DETAIL,
-    REMEMBERED,
-    WHAT_TODAY,
-    AI_REFLECTION
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun CampfireCompanionFiresideTray(
-    snapshot: CompanionSnapshot,
-    mode: CompanionTrayMode,
-    selectedObservationKey: String?,
-    selectedMemoryIndex: Int,
-    aiReflection: CompanionAiReflection?,
-    isAiSending: Boolean,
-    isAiReady: Boolean,
-    onSelectMode: (CompanionTrayMode) -> Unit,
-    onCycleMemory: () -> Unit,
-    onAcknowledgeObservation: (String) -> Unit,
-    onOpenMemoryLink: (memoryId: String?, keepsakeId: String?) -> Unit,
-    onSuggestionAction: (CompanionSuggestionAction) -> Unit,
-    onRequestGeminiReflection: (CompanionReflectionTopic, LivingCompanionObservation?) -> Unit,
-    onStopAiReflection: (() -> Unit)?,
-    onDismissAiReflection: () -> Unit,
-    onOpenAiSettings: (() -> Unit)?,
-    onClose: () -> Unit
-) {
-    val activeObservation = snapshot.allObservations.firstOrNull { it.observationKey == selectedObservationKey }
-        ?: snapshot.unsolicitedObservation
-        ?: snapshot.allObservations.firstOrNull()
-    val recalledMemories = snapshot.recallableMemories
-    val currentRecalled = if (recalledMemories.isNotEmpty()) {
-        recalledMemories[selectedMemoryIndex % recalledMemories.size]
-    } else {
-        null
-    }
-
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 14.dp)
-            .testTag("campfire_companion_tray"),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        Surface(
-            shape = RoundedCornerShape(16.dp),
-            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.48f),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.34f)),
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("campfire_companion_speech_bubble")
-        ) {
-            Column(
-                modifier = Modifier.padding(12.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text(
-                        text = when (mode) {
-                            CompanionTrayMode.SPEECH -> "By the fire"
-                            CompanionTrayMode.OBSERVATION_DETAIL -> "What Maru noticed"
-                            CompanionTrayMode.REMEMBERED -> "From the Sketchbook"
-                            CompanionTrayMode.WHAT_TODAY -> "What shall we do today?"
-                            CompanionTrayMode.AI_REFLECTION ->
-                                aiReflection?.let {
-                                    if (it.isFallbackLocal) "Maru · Local notes"
-                                    else "Maru · Gemini ${it.modelShortBadge ?: ""}".trim()
-                                } ?: "Reflecting with Gemini…"
-                        },
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                    IconButton(
-                        onClick = onClose,
-                        modifier = Modifier
-                            .size(28.dp)
-                            .testTag("campfire_companion_tray_close")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Close,
-                            contentDescription = "Return to quiet hearth",
-                            tint = MaterialTheme.maruColors.mutedText,
-                            modifier = Modifier.size(16.dp)
-                        )
-                    }
-                }
-
-                when (mode) {
-                    CompanionTrayMode.SPEECH -> {
-                        val headline = snapshot.unsolicitedObservation?.headline ?: snapshot.quietLine
-                        Text(
-                            text = headline,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.testTag("campfire_companion_speech_text")
-                        )
-                        snapshot.unsolicitedObservation?.let { obs ->
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.End
-                            ) {
-                                TextButton(
-                                    onClick = { onAcknowledgeObservation(obs.observationKey) },
-                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
-                                ) {
-                                    Text(
-                                        "Got it",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.maruColors.mutedText
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    CompanionTrayMode.OBSERVATION_DETAIL -> {
-                        if (activeObservation != null) {
-                            Text(
-                                text = activeObservation.headline,
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.testTag("campfire_companion_speech_text")
-                            )
-                            activeObservation.followUpDetail?.takeIf { it.isNotBlank() }?.let { detail ->
-                                Text(
-                                    text = detail,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                if (activeObservation.linkedMemoryId != null) {
-                                    TextButton(
-                                        onClick = { onOpenMemoryLink(activeObservation.linkedMemoryId, null) },
-                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                                        modifier = Modifier.testTag("campfire_companion_show_page")
-                                    ) {
-                                        Text("Show me that page.", style = MaterialTheme.typography.labelMedium)
-                                    }
-                                } else if (activeObservation.linkedKeepsakeId != null) {
-                                    TextButton(
-                                        onClick = { onOpenMemoryLink(null, activeObservation.linkedKeepsakeId) },
-                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                                        modifier = Modifier.testTag("campfire_companion_show_keepsake")
-                                    ) {
-                                        Text("Show me that keepsake.", style = MaterialTheme.typography.labelMedium)
-                                    }
-                                }
-                                Spacer(modifier = Modifier.weight(1f))
-                                TextButton(
-                                    onClick = { onAcknowledgeObservation(activeObservation.observationKey) },
-                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
-                                ) {
-                                    Text(
-                                        "Got it",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.maruColors.mutedText
-                                    )
-                                }
-                            }
-                        } else {
-                            Text(
-                                text = "Nothing new in my notes yet — just a quiet hearth for now.",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.testTag("campfire_companion_speech_text")
-                            )
-                        }
-                    }
-
-                    CompanionTrayMode.REMEMBERED -> {
-                        if (currentRecalled != null) {
-                            Text(
-                                text = currentRecalled.headline,
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.testTag("campfire_companion_speech_text")
-                            )
-                            currentRecalled.followUpDetail?.takeIf { it.isNotBlank() }?.let { detail ->
-                                Text(
-                                    text = detail,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                if (currentRecalled.linkedMemoryId != null) {
-                                    TextButton(
-                                        onClick = { onOpenMemoryLink(currentRecalled.linkedMemoryId, null) },
-                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                                        modifier = Modifier.testTag("campfire_companion_show_page")
-                                    ) {
-                                        Text("Show me that page.", style = MaterialTheme.typography.labelMedium)
-                                    }
-                                } else if (currentRecalled.linkedKeepsakeId != null) {
-                                    TextButton(
-                                        onClick = { onOpenMemoryLink(null, currentRecalled.linkedKeepsakeId) },
-                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                                        modifier = Modifier.testTag("campfire_companion_show_keepsake")
-                                    ) {
-                                        Text("Show me that keepsake.", style = MaterialTheme.typography.labelMedium)
-                                    }
-                                }
-                                if (recalledMemories.size > 1) {
-                                    Spacer(modifier = Modifier.weight(1f))
-                                    TextButton(
-                                        onClick = onCycleMemory,
-                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                                        modifier = Modifier.testTag("campfire_companion_next_memory")
-                                    ) {
-                                        Text("Another memory", style = MaterialTheme.typography.labelSmall)
-                                    }
-                                }
-                            }
-                        } else {
-                            Text(
-                                text = "Our Sketchbook is still early. Sync after a few adventures and I'll have stories to flip back to.",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.testTag("campfire_companion_speech_text")
-                            )
-                        }
-                    }
-
-                    CompanionTrayMode.WHAT_TODAY -> {
-                        Text(
-                            text = snapshot.todayIntroLine,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.testTag("campfire_companion_speech_text")
-                        )
-                        Column(
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier.testTag("campfire_companion_today_list")
-                        ) {
-                            snapshot.todaySuggestions.forEach { suggestion ->
-                                CampfireCompanionSuggestionRow(
-                                    suggestion = suggestion,
-                                    onAction = { onSuggestionAction(suggestion.action) }
-                                )
-                            }
-                        }
-                    }
-
-                    CompanionTrayMode.AI_REFLECTION -> {
-                        when {
-                            isAiSending -> {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .testTag("campfire_companion_ai_loading"),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    CircularProgressIndicator(
-                                        strokeWidth = 2.dp,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    Text(
-                                        text = "Maru is thinking it over with Gemini…",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    if (onStopAiReflection != null) {
-                                        TextButton(
-                                            onClick = onStopAiReflection,
-                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                                            modifier = Modifier.testTag("campfire_companion_ai_stop")
-                                        ) {
-                                            Text("Stop", style = MaterialTheme.typography.labelSmall)
-                                        }
-                                    }
-                                }
-                            }
-                            aiReflection != null -> {
-                                Column(
-                                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                                    modifier = Modifier.testTag("campfire_companion_ai_reflection")
-                                ) {
-                                    Text(
-                                        text = aiReflection.headline,
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                    Text(
-                                        text = aiReflection.summary,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                    aiReflection.fallbackReason?.takeIf { it.isNotBlank() }?.let { reason ->
-                                        Text(
-                                            text = reason,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.maruColors.volatilityAmber
-                                        )
-                                    }
-                                    aiReflection.caveats.take(2).forEach { caveat ->
-                                        Text(
-                                            text = "Note: $caveat",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.maruColors.mutedText
-                                        )
-                                    }
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        if (aiReflection.isFallbackLocal && onOpenAiSettings != null) {
-                                            TextButton(
-                                                onClick = onOpenAiSettings,
-                                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
-                                            ) {
-                                                Text("AI Settings", style = MaterialTheme.typography.labelSmall)
-                                            }
-                                        }
-                                        Spacer(modifier = Modifier.weight(1f))
-                                        TextButton(
-                                            onClick = onDismissAiReflection,
-                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                                            modifier = Modifier.testTag("campfire_companion_ai_dismiss")
-                                        ) {
-                                            Text("Done", style = MaterialTheme.typography.labelSmall)
-                                        }
-                                    }
-                                }
-                            }
-                            else -> {
-                                Text(
-                                    text = snapshot.quietLine,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        // Focused 2–3 contextual choices (plus explicit Gemini reflection only when AI-enhanced Maru is ready)
-        val displayedChoices = remember(snapshot, mode, isAiReady, activeObservation, currentRecalled) {
-            val base = snapshot.defaultChoices.filter { choice ->
-                when (mode) {
-                    CompanionTrayMode.WHAT_TODAY -> choice.id != CompanionChoiceId.WHAT_TODAY
-                    CompanionTrayMode.REMEMBERED -> choice.id != CompanionChoiceId.REMEMBER_ANYTHING
-                    CompanionTrayMode.OBSERVATION_DETAIL ->
-                        choice.id != CompanionChoiceId.TELL_ME_MORE && choice.id != CompanionChoiceId.WHAT_NOTICED
-                    CompanionTrayMode.SPEECH, CompanionTrayMode.AI_REFLECTION -> true
-                }
-            }
-            buildList {
-                addAll(base)
-                if (mode != CompanionTrayMode.WHAT_TODAY && none { it.id == CompanionChoiceId.WHAT_TODAY }) {
-                    add(CompanionInteractionChoice(CompanionChoiceId.WHAT_TODAY, "What shall we do today?"))
-                }
-                if (mode != CompanionTrayMode.REMEMBERED &&
-                    snapshot.recallableMemories.isNotEmpty() &&
-                    none { it.id == CompanionChoiceId.REMEMBER_ANYTHING }
-                ) {
-                    add(CompanionInteractionChoice(CompanionChoiceId.REMEMBER_ANYTHING, "Remember anything interesting?"))
-                }
-            }.let { list ->
-                val nonAi = list.filterNot { it.usesGemini }.distinctBy { it.id }.take(3)
-                val aiChoice = if (isAiReady && mode != CompanionTrayMode.AI_REFLECTION) {
-                    val topic = when (mode) {
-                        CompanionTrayMode.WHAT_TODAY -> CompanionReflectionTopic.WHAT_TODAY
-                        CompanionTrayMode.REMEMBERED -> currentRecalled?.reflectionTopic ?: CompanionReflectionTopic.MEMORY_RECALL
-                        CompanionTrayMode.OBSERVATION_DETAIL -> activeObservation?.reflectionTopic ?: CompanionReflectionTopic.MILESTONE
-                        else -> activeObservation?.reflectionTopic ?: CompanionReflectionTopic.JOURNEY
-                    }
-                    CompanionInteractionChoice(
-                        id = CompanionChoiceId.REFLECT_WITH_GEMINI,
-                        label = "Reflect with Gemini",
-                        usesGemini = true,
-                        reflectionTopic = topic
-                    )
-                } else {
-                    null
-                }
-                if (aiChoice != null) nonAi + aiChoice else nonAi
-            }
-        }
-
-        if (displayedChoices.isNotEmpty()) {
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("campfire_companion_choices")
-            ) {
-                displayedChoices.forEach { choice ->
-                    FilterChip(
-                        selected = false,
-                        onClick = {
-                            when (choice.id) {
-                                CompanionChoiceId.WHAT_NOTICED,
-                                CompanionChoiceId.TELL_ME_MORE -> onSelectMode(CompanionTrayMode.OBSERVATION_DETAIL)
-                                CompanionChoiceId.REMEMBER_ANYTHING -> onSelectMode(CompanionTrayMode.REMEMBERED)
-                                CompanionChoiceId.WHAT_TODAY -> onSelectMode(CompanionTrayMode.WHAT_TODAY)
-                                CompanionChoiceId.SHOW_PAGE -> onOpenMemoryLink(choice.linkedMemoryId, null)
-                                CompanionChoiceId.SHOW_KEEPSAKE -> onOpenMemoryLink(null, choice.linkedKeepsakeId)
-                                CompanionChoiceId.REFLECT_WITH_GEMINI -> {
-                                    val topic = choice.reflectionTopic ?: CompanionReflectionTopic.JOURNEY
-                                    val focused = when (mode) {
-                                        CompanionTrayMode.REMEMBERED -> currentRecalled
-                                        else -> activeObservation
-                                    }
-                                    onRequestGeminiReflection(topic, focused)
-                                }
-                            }
-                        },
-                        leadingIcon = if (choice.usesGemini) {
-                            {
-                                Icon(
-                                    imageVector = Icons.Filled.AutoAwesome,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(15.dp)
-                                )
-                            }
-                        } else {
-                            null
-                        },
-                        label = {
-                            Text(
-                                text = choice.label,
-                                style = MaterialTheme.typography.labelMedium
-                            )
-                        },
-                        modifier = Modifier.testTag("campfire_companion_choice_${choice.id.name.lowercase()}")
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun CampfireCompanionSuggestionRow(
-    suggestion: CompanionTodaySuggestion,
-    onAction: () -> Unit
-) {
-    Surface(
-        shape = RoundedCornerShape(12.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.maruColors.cardBorder),
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("campfire_today_suggestion_${suggestion.id}")
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 10.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(2.dp)
-            ) {
-                Text(
-                    text = suggestion.title,
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                Text(
-                    text = suggestion.whyRelevant,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                suggestion.caveat?.takeIf { it.isNotBlank() }?.let { caveat ->
-                    Text(
-                        text = caveat,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.maruColors.mutedText
-                    )
-                }
-            }
-            TextButton(
-                onClick = onAction,
-                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                modifier = Modifier.testTag("campfire_today_action_${suggestion.id}")
-            ) {
-                Text(suggestion.actionLabel, style = MaterialTheme.typography.labelMedium)
-            }
-        }
-    }
-}
-

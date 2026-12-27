@@ -24,7 +24,7 @@ import com.example.data.SketchbookMemoryKind
 import com.example.data.SketchbookMemoryRecord
 import com.example.data.decodeEquipmentTenureMapJson
 import com.example.data.encodeEquipmentTenureMapJson
-import com.example.data.mergePersonalLocalState
+import com.example.data.mergePersonalStateIdempotent
 import com.example.domain.CatalogItem
 import com.example.domain.CharacterProfessionEntry
 import com.example.domain.CharacterSourceType
@@ -105,18 +105,19 @@ class LivingCompanionTest {
     @Test
     fun equipmentTenure_tracksProgressionAndRetirement_andPreventsFalseRetirements() {
         val weaponA = slotItem(GearSlot.MAIN_HAND, 7717, "Ravager")
-        val ringA = slotItem(GearSlot.FINGER_1, 10710, "Linken's Boomerang Band")
-        val ringB = slotItem(GearSlot.FINGER_2, 11824, "Cyclopean Band")
-        val trinketA = slotItem(GearSlot.TRINKET_1, 11815, "Hand of Justice")
-        val trinketB = slotItem(GearSlot.TRINKET_2, 13965, "Blackhand's Breadth")
+        val ringA = slotItem(GearSlot.FINGER1, 10710, "Linken's Boomerang Band")
+        val ringB = slotItem(GearSlot.FINGER2, 11824, "Cyclopean Band")
+        val trinketA = slotItem(GearSlot.TRINKET1, 11815, "Hand of Justice")
+        val trinketB = slotItem(GearSlot.TRINKET2, 13965, "Blackhand's Breadth")
 
         // 1. Initial baseline observation at Lv 37
         val heroLv37 = makeHero(level = 37, equipped = listOf(weaponA, ringA, ringB, trinketA, trinketB))
         val r1 = EquipmentTenureTracker.observeSnapshot(
             existing = emptyMap(),
-            character = heroLv37,
+            hero = heroLv37,
             observedAtEpochMs = anchorMs - 20L * dayMs,
-            hasEquipmentField = true,
+            isInitialBaseline = true,
+            missingFields = emptyList(),
             isPartialSnapshot = false
         )
         assertEquals(5, r1.updatedRecords.size)
@@ -128,9 +129,9 @@ class LivingCompanionTest {
         // 2. Repeated identical import at same timestamp/level is idempotent
         val rIdentical = EquipmentTenureTracker.observeSnapshot(
             existing = r1.updatedRecords,
-            character = heroLv37,
+            hero = heroLv37,
             observedAtEpochMs = anchorMs - 20L * dayMs,
-            hasEquipmentField = true,
+            missingFields = emptyList(),
             isPartialSnapshot = false
         )
         assertEquals(1, rIdentical.updatedRecords.values.first { it.itemId == 7717 }.distinctObservationCount)
@@ -138,9 +139,9 @@ class LivingCompanionTest {
         // 3. Partial snapshot missing weapon MUST NOT retire weapon
         val rPartial = EquipmentTenureTracker.observeSnapshot(
             existing = r1.updatedRecords,
-            character = makeHero(level = 42, equipped = listOf(ringA, ringB)),
+            hero = makeHero(level = 42, equipped = listOf(ringA, ringB)),
             observedAtEpochMs = anchorMs - 10L * dayMs,
-            hasEquipmentField = true,
+            missingFields = emptyList(),
             isPartialSnapshot = true
         )
         assertFalse(rPartial.updatedRecords.values.first { it.itemId == 7717 }.isRetired)
@@ -148,28 +149,28 @@ class LivingCompanionTest {
         // 4. Snapshot without equipment field MUST NOT retire anything
         val rNoEquip = EquipmentTenureTracker.observeSnapshot(
             existing = r1.updatedRecords,
-            character = makeHero(level = 42, equipped = emptyList()),
+            hero = makeHero(level = 42, equipped = emptyList()),
             observedAtEpochMs = anchorMs - 9L * dayMs,
-            hasEquipmentField = false,
+            missingFields = listOf("Equipment"),
             isPartialSnapshot = false
         )
         assertFalse(rNoEquip.updatedRecords.values.first { it.itemId == 7717 }.isRetired)
 
         // 5. Reordering paired rings & trinkets + adding enchant to Ravager at Lv 44 -> NO false retirements, tenure advances!
         val weaponAEnchanted = slotItem(GearSlot.MAIN_HAND, 7717, "Ravager", enchant = "Crusader")
-        val ringASwapped = ringA.copy(slot = GearSlot.FINGER_2)
-        val ringBSwapped = ringB.copy(slot = GearSlot.FINGER_1)
-        val trinketASwapped = trinketA.copy(slot = GearSlot.TRINKET_2)
-        val trinketBSwapped = trinketB.copy(slot = GearSlot.TRINKET_1)
+        val ringASwapped = ringA.copy(slot = GearSlot.FINGER2)
+        val ringBSwapped = ringB.copy(slot = GearSlot.FINGER1)
+        val trinketASwapped = trinketA.copy(slot = GearSlot.TRINKET2)
+        val trinketBSwapped = trinketB.copy(slot = GearSlot.TRINKET1)
         val heroLv44 = makeHero(
             level = 44,
             equipped = listOf(weaponAEnchanted, ringASwapped, ringBSwapped, trinketASwapped, trinketBSwapped)
         )
         val rSwapped = EquipmentTenureTracker.observeSnapshot(
             existing = r1.updatedRecords,
-            character = heroLv44,
+            hero = heroLv44,
             observedAtEpochMs = anchorMs - 5L * dayMs,
-            hasEquipmentField = true,
+            missingFields = emptyList(),
             isPartialSnapshot = false
         )
         assertTrue("Reordering paired slots or enchanting must never cause false retirements", rSwapped.newlyRetiredLongServing.isEmpty())
@@ -182,9 +183,9 @@ class LivingCompanionTest {
         // 6. Older out-of-order snapshot timestamp MUST NOT overwrite or falsely retire newer state
         val rOlder = EquipmentTenureTracker.observeSnapshot(
             existing = rSwapped.updatedRecords,
-            character = makeHero(level = 36, equipped = listOf(slotItem(GearSlot.MAIN_HAND, 1111, "Old Axe"))),
+            hero = makeHero(level = 36, equipped = listOf(slotItem(GearSlot.MAIN_HAND, 1111, "Old Axe"))),
             observedAtEpochMs = anchorMs - 25L * dayMs,
-            hasEquipmentField = true,
+            missingFields = emptyList(),
             isPartialSnapshot = false
         )
         assertFalse(rOlder.updatedRecords.values.first { it.itemId == 7717 }.isRetired)
@@ -194,9 +195,9 @@ class LivingCompanionTest {
         val heroLv46 = makeHero(level = 46, equipped = listOf(weaponB, ringASwapped, ringBSwapped, trinketASwapped, trinketBSwapped))
         val rRetired = EquipmentTenureTracker.observeSnapshot(
             existing = rSwapped.updatedRecords,
-            character = heroLv46,
+            hero = heroLv46,
             observedAtEpochMs = anchorMs - 1L * dayMs,
-            hasEquipmentField = true,
+            missingFields = emptyList(),
             isPartialSnapshot = false
         )
         assertEquals(1, rRetired.newlyRetiredLongServing.size)
@@ -245,9 +246,9 @@ class LivingCompanionTest {
         assertEquals(rec, decodedBundle.personalState.equipmentTenure[rec.key])
 
         // Merge prefers richer/retired progress cleanly
-        val merged = mergePersonalLocalState(
-            local = PersonalLocalState(equipmentTenure = emptyMap()),
-            remote = PersonalLocalState(equipmentTenure = mapOf(rec.key to rec))
+        val merged = mergePersonalStateIdempotent(
+            current = PersonalLocalState(equipmentTenure = emptyMap()),
+            incoming = PersonalLocalState(equipmentTenure = mapOf(rec.key to rec))
         )
         assertEquals(rec, merged.equipmentTenure[rec.key])
     }
@@ -395,7 +396,7 @@ class LivingCompanionTest {
             bossOrQuestName = "BoE",
             suitableClasses = setOf(WowClass.SHAMAN),
             expectedOutscaleLevel = 60,
-            stats = CharacterStats(strength = 18, stamina = 20)
+            stats = CharacterStats(strength = 18.0, stamina = 20.0)
         )
         val upgrade = UpgradeCandidateResult(
             item = upgradeItem,
@@ -435,7 +436,7 @@ class LivingCompanionTest {
                 MarketAlert(
                     itemId = 13444,
                     itemName = "Major Mana Potion",
-                    kind = MarketAlertKind.UNDERPRICED_SNIPE,
+                    kind = MarketAlertKind.SNIPE,
                     currentBuyoutCopper = 21_000L,
                     baselineCopper = 30_000L,
                     ratioVsBaseline = 0.70,

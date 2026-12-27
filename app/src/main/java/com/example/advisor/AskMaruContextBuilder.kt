@@ -3,14 +3,19 @@ package com.example.advisor
 import com.example.data.AttuneCampfirePlanner
 import com.example.data.AttuneCharacterMatch
 import com.example.data.CampfireMemory
+import com.example.data.EquipmentTenureRecord
+import com.example.data.EquipmentTenureRules
 import com.example.data.GuildChronicleEvidenceKind
 import com.example.data.HearthKeepsakeRecord
 import com.example.data.PersonalJourneyResolver
 import com.example.data.SketchbookMemoryRecord
+import com.example.data.evidenceKind
 import com.example.domain.CraftGoldOpportunity
 import com.example.domain.FarmGoldOpportunity
 import com.example.domain.ForeverCharacter
 import com.example.domain.ItemRarity
+import com.example.domain.MakeGoldEngine
+import com.example.domain.MakeGoldSort
 import com.example.domain.UpgradeCandidateResult
 import com.example.domain.formatGoldCompact
 import com.example.domain.formatRelativeAge
@@ -33,6 +38,7 @@ import kotlin.math.abs
 object AskMaruContextBuilder {
 
     const val MAX_CONTEXT_CHARS = 10_000
+    const val PERSONAL_MEMORY_KEY = "personalMemory"
     private const val STALE_MARKET_THRESHOLD_MS = 6L * 60L * 60L * 1000L // 6 hours
     private const val MAX_GEAR_UPGRADES = 8
     private const val MAX_LAGGING_SLOTS = 5
@@ -177,8 +183,14 @@ object AskMaruContextBuilder {
         question: String,
         focusContext: AskMaruFocusContext? = null,
         includeMemoryContext: Boolean = false,
-        nowMs: Long = System.currentTimeMillis()
+        nowMs: Long = System.currentTimeMillis(),
+        /** Set when the topic is already known, so gear words in a quoted note can't steer the data selection. */
+        fixedIntent: AskMaruIntent? = null
     ): AskMaruContextBundle {
+        if (focusContext?.memoryId != null && !includeMemoryContext) {
+            // A shortcut opened from a memory is itself memory-derived.
+            return build(uiState, question, null, false, nowMs, fixedIntent)
+        }
         val hero = uiState.activeCharacter
         val sessionKey = AskMaruSessionKey(
             characterId = hero?.id ?: AskMaruSessionKey.NO_CHARACTER_ID,
@@ -186,7 +198,7 @@ object AskMaruContextBuilder {
             rulesetName = uiState.ruleset.name,
             factionName = uiState.faction.name
         )
-        val intent = AskMaruIntentRouter.classify(question, focusContext)
+        val intent = fixedIntent ?: AskMaruIntentRouter.classify(question, focusContext)
         val knowledgeSummary = buildKnowledgeSummary(uiState, includeMemoryContext, nowMs)
 
         val allowedItemIds = LinkedHashSet<Int>()
@@ -392,7 +404,7 @@ object AskMaruContextBuilder {
 
         // Crafting opportunities & owned materials
         if (wantsCraft) {
-            val crafts = uiState.craftGoldOpportunities
+            val crafts = MakeGoldEngine.sortCraftOpportunitiesForGain(uiState.craftGoldOpportunities)
                 .filter { it.spec.finishedItemId > 0 }
                 .take(MAX_CRAFT_OPPS)
             if (crafts.isNotEmpty()) {
@@ -462,7 +474,7 @@ object AskMaruContextBuilder {
 
         // Farming opportunities (strict Forever drop-rate transparency)
         if (wantsFarm) {
-            val farms = uiState.farmGoldOpportunities
+            val farms = MakeGoldEngine.sortFarmOpportunities(uiState.farmGoldOpportunities, MakeGoldSort.READINESS)
                 .filter { it.spec.primaryItemId > 0 }
                 .take(MAX_FARM_OPPS)
             if (farms.isNotEmpty()) {
@@ -661,11 +673,10 @@ object AskMaruContextBuilder {
                 if (recentMemories.isNotEmpty()) {
                     val mArr = JSONArray()
                     for (m in recentMemories) {
-                        val evidenceKind = GuildChronicleEvidenceKind.CONFIRMED_PROGRESSION.name
                         mArr.put(
                             JSONObject()
                                 .put("kind", m.kind.name)
-                                .put("evidenceKind", evidenceKind)
+                                .put("evidenceKind", m.evidenceKind.name)
                                 .put("headline", m.headline)
                                 .put("caption", m.caption.take(120))
                                 .put("age", formatRelativeAge(m.observedAtEpochMs, nowMs))
@@ -721,7 +732,7 @@ object AskMaruContextBuilder {
                             .put("firstObservedLevel", rec.firstObservedLevel)
                             .put("lastObservedLevel", rec.lastObservedLevel)
                             .put("distinctObservations", rec.distinctObservationCount)
-                            .put("retired", rec.isRetired)
+                            .put("status", tenureStatus(rec, hero))
                             .put("evidenceKind", evidenceKind)
                         rec.replacedByItemName?.let { tObj.put("replacedBy", it) }
                         rec.replacedByItemId?.let { replacedId ->
@@ -768,7 +779,7 @@ object AskMaruContextBuilder {
             }
 
             if (memoryActuallyIncluded) {
-                root.put("personalMemory", memObj)
+                root.put(PERSONAL_MEMORY_KEY, memObj)
             }
         } else if (!includeMemoryContext && intent == AskMaruIntent.PERSONAL_MEMORY) {
             root.put("personalMemoryNote", "Personal memory sharing is currently turned OFF by the user.")
@@ -786,16 +797,23 @@ object AskMaruContextBuilder {
             if (root.has(key)) {
                 root.remove(key)
                 jsonString = root.toString()
-            } else if (root.has("personalMemory")) {
-                val pm = root.getJSONObject("personalMemory")
+            } else if (root.has(PERSONAL_MEMORY_KEY)) {
+                val pm = root.getJSONObject(PERSONAL_MEMORY_KEY)
                 if (pm.has(key)) {
                     pm.remove(key)
                     jsonString = root.toString()
                 }
             }
         }
+        // Still too long: drop whole entries from the end of the longest list, so the JSON stays valid
+        // and the most relevant entries (listed first) survive.
+        while (jsonString.length > MAX_CONTEXT_CHARS) {
+            val longest = collectArrays(root).filter { it.length() > 0 }.maxByOrNull { it.toString().length } ?: break
+            longest.remove(longest.length() - 1)
+            jsonString = root.toString()
+        }
         if (jsonString.length > MAX_CONTEXT_CHARS) {
-            jsonString = jsonString.take(MAX_CONTEXT_CHARS)
+            jsonString = "{}"
         }
 
         return AskMaruContextBundle(
@@ -816,9 +834,19 @@ object AskMaruContextBuilder {
             knowledgeSummary = knowledgeSummary,
             memoryIncluded = memoryActuallyIncluded,
             approxCharCount = jsonString.length,
-            focusContext = focusContext
+            focusContext = focusContext,
+            memorySharingAllowed = includeMemoryContext
         )
     }
+
+    private fun collectArrays(node: JSONObject): List<JSONArray> =
+        node.keys().asSequence().toList().flatMap { key ->
+            when (val value = node.get(key)) {
+                is JSONArray -> listOf(value)
+                is JSONObject -> collectArrays(value)
+                else -> emptyList()
+            }
+        }
 
     private fun registerUpgradeEvidence(
         up: UpgradeCandidateResult,
@@ -880,6 +908,18 @@ object AskMaruContextBuilder {
                 badgeText = f.dropChancePct?.let { "${String.format(java.util.Locale.US, "%.1f", it)}% drop" }
             )
         )
+    }
+
+    /** Says no more than the snapshots do, so a single swap isn't passed on as a permanent retirement. */
+    private fun tenureStatus(record: EquipmentTenureRecord, hero: ForeverCharacter): String {
+        val family = EquipmentTenureRules.slotFamily(record.lastSlot)
+        return when {
+            hero.equippedItems.any { it.itemId == record.itemId && it.slot in family } -> "EQUIPPED_AT_LAST_CHECK_IN"
+            record.isRetirementConfirmed -> "REPLACED_AND_STILL_OFF_AT_LATER_CHECK_IN"
+            record.isRetired -> "REPLACED_AT_ONE_CHECK_IN_MAY_BE_TEMPORARY"
+            hero.equippedItems.isEmpty() -> "LAST_SEEN_EQUIPPED"
+            else -> "NOT_EQUIPPED_AT_LAST_CHECK_IN"
+        }
     }
 
     private fun collectScopedGuildEvents(uiState: MaruUiState) =

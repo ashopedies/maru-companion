@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
@@ -45,6 +46,7 @@ import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
@@ -2214,7 +2216,7 @@ fun SettingsBottomSheet(
                                     }
                                 }
 
-                                if (!askMaruState.credentialError.isNullOrBlank()) {
+                                if (!askMaruState.credentialError.isNullOrBlank() && askMaruState.credentialError != keyFeedback) {
                                     Text(
                                         text = askMaruState.credentialError,
                                         style = MaterialTheme.typography.bodySmall,
@@ -2231,6 +2233,7 @@ fun SettingsBottomSheet(
                                         },
                                         label = { Text(if (askMaruState.hasApiKey) "Replace Gemini API key" else "Gemini API key") },
                                         singleLine = true,
+                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                                         visualTransformation = if (keyVisible) {
                                             VisualTransformation.None
                                         } else {

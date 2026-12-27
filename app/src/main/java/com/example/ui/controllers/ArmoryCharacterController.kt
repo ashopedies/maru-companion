@@ -321,6 +321,16 @@ internal class ArmoryCharacterController(
                             blizzardLastUpdatedIso = preview.blizzardLastUpdatedIso,
                             lastSuccessfulImportMs = preview.fetchedAtEpochMs
                         )
+                        // Read the last trusted snapshot before saving: saveArmoryProfile makes the new one "latest",
+                        // and comparing the new snapshot with itself would lose every change it contains.
+                        val refreshKey = CampfireMemory.key(savedChar)
+                        val stateBeforeSave = personalStore.state.value
+                        val syncBeforeSave = stateBeforeSave.syncs[refreshKey]?.takeIf { it.gear != null }
+                        val campfireBeforeSave = stateBeforeSave.campfire[refreshKey]
+                        val priorBaseline = syncBeforeSave?.gear ?: campfireBeforeSave?.latest ?: old
+                        val priorBaselineObservedMs = syncBeforeSave?.gearObserved?.takeIf { it > 0L }
+                            ?: campfireBeforeSave?.observed?.takeIf { it > 0L }
+                            ?: existingImportMs
                         personalStore.saveArmoryProfile(updatedRecord)
                         val refreshedNowMs = clockMillis()
                         personalStore.recordSourceFreshness(
@@ -331,14 +341,11 @@ internal class ArmoryCharacterController(
                                 dataObservedAtMs = preview.fetchedAtEpochMs.takeIf { it > 0L } ?: refreshedNowMs
                             )
                         )
-                        val refreshKey = CampfireMemory.key(savedChar)
-                        val priorBaseline = personalStore.state.value.campfire[refreshKey]?.latest
-                            ?: personalStore.state.value.syncs[refreshKey]?.gear
-                            ?: old
                         val hasCompleteEquipment = savedChar.equippedItems.any { it.itemId > 0 } &&
                             preview.missingFields.none { it.contains("Equipment", ignoreCase = true) }
                         val observedMs = preview.fetchedAtEpochMs.takeIf { it > 0L } ?: refreshedNowMs
-                        val isPartialRefresh = priorBaseline != null && isPartialEquipmentSnapshot(priorBaseline, savedChar)
+                        val isPartialRefresh = priorBaseline != null &&
+                            (isPartialEquipmentSnapshot(priorBaseline, savedChar) || savedChar.level < priorBaseline.level)
                         val tenureResult = if (hasCompleteEquipment && !isPartialRefresh) {
                             com.example.data.EquipmentTenureTracker.observeSnapshot(
                                 existing = personalStore.state.value.equipmentTenure,
@@ -348,7 +355,10 @@ internal class ArmoryCharacterController(
                                 marketItems = marketItemsProvider(),
                                 isPartialSnapshot = false,
                                 missingFields = preview.missingFields,
-                                isInitialBaseline = priorBaseline == null
+                                isInitialBaseline = priorBaseline == null,
+                                previousObservedAtEpochMs = priorBaselineObservedMs,
+                                sketchbookMemories = personalStore.state.value.sketchbookMemories,
+                                sourceUpdatedAtEpochMs = DataFreshnessPolicy.parseIsoTimestampMillis(preview.blizzardLastUpdatedIso)
                             ).also { res ->
                                 personalStore.saveEquipmentTenureRecords(res.updatedRecords)
                             }
@@ -357,7 +367,8 @@ internal class ArmoryCharacterController(
                             withContext(computationContext) {
                                 val deltaMemory = CampfireMemory(savedChar, priorBaseline, observedMs, preview.armoryUrl)
                                 val resolvedDelta = deltaMemory.mentionWorthyGearChanges()
-                                if (resolvedDelta.isNotEmpty() || deltaMemory.levelGain != null) {
+                                val unpairedArrivals = tenureResult?.unpairedArrivals.orEmpty()
+                                if (resolvedDelta.isNotEmpty() || deltaMemory.levelGain != null || unpairedArrivals.isNotEmpty()) {
                                     val refreshConfig = uiStateProvider().simConfig.let { cfg ->
                                         val leveling = cfg.levelingMode ?: (cfg.leveling || savedChar.level < 60)
                                         cfg.copy(leveling = leveling, levelingMode = leveling, bossLevelDelta = if (leveling) 0 else 3)
@@ -376,7 +387,8 @@ internal class ArmoryCharacterController(
                                         marketItems = marketItemsProvider(),
                                         poisePackage = personalNow.poisePackage,
                                         poiseSelection = personalNow.poiseSelectionFor(savedChar.id),
-                                        retiredLongServingByItemId = retiredByItemId
+                                        retiredLongServingByItemId = retiredByItemId,
+                                        unpairedArrivals = unpairedArrivals
                                     )
                                     personalStore.recordSketchbookMemories(gearMems)
                                     personalStore.recordHearthKeepsakes(gearKeepsakes)

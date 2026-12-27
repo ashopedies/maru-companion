@@ -1465,7 +1465,8 @@ object HearthCompanion {
         marketItems: Map<Int, MarketItemSnapshot>,
         poisePackage: PoiseWeightPackage? = null,
         poiseSelection: CharacterPoiseSelection? = null,
-        retiredLongServingByItemId: Map<Int, EquipmentTenureRecord> = emptyMap()
+        retiredLongServingByItemId: Map<Int, EquipmentTenureRecord> = emptyMap(),
+        unpairedArrivals: List<EquippedSlotItem> = emptyList()
     ): Pair<List<SketchbookMemoryRecord>, List<HearthKeepsakeRecord>> {
         if (gearMemory.previous == null) return emptyList<SketchbookMemoryRecord>() to emptyList()
         val hero = gearMemory.latest
@@ -1492,7 +1493,7 @@ object HearthCompanion {
                 hero.wowClass in setOf(WowClass.PRIEST, WowClass.MAGE, WowClass.WARLOCK)
             val headline = when {
                 retiredTenure != null && outgoingName != null ->
-                    "$shortName retired long-serving $outgoingName for $incomingName"
+                    "$shortName swapped long-serving $outgoingName for $incomingName"
                 isWand && change.outgoing != null ->
                     "$shortName replaced a wand with $incomingName"
                 else ->
@@ -1529,6 +1530,22 @@ object HearthCompanion {
                 alternateRoleLabel = eval.alternateVerdict?.roleLabel,
                 alternateDeltaPoints = eval.alternateVerdict?.deltaPoints,
                 scoringContextLabel = eval.scoringContextLabel
+            )
+        }
+
+        // First sightings with nothing ordinary in the slot beforehand: noted, but with nothing to compare them to.
+        unpairedArrivals.filterNot(NonMilestoneUtilityItems::isUtilityItem).forEach { item ->
+            memories += SketchbookMemoryRecord(
+                id = "sketch|gear|$charKey|${gearMemory.observed}|${item.slot.name}|${item.itemId}",
+                characterId = hero.id,
+                characterKey = charKey,
+                characterName = hero.name,
+                wowClass = hero.wowClass,
+                observedAtEpochMs = gearMemory.observed,
+                kind = SketchbookMemoryKind.GEAR_CHANGE,
+                headline = "$shortName equipped ${ItemDisplayResolver.displayName(item, marketItems)}",
+                caption = "First noted in the ${item.slot.label.lowercase(Locale.ROOT)} slot",
+                incomingItem = item
             )
         }
 

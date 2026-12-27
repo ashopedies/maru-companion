@@ -2,17 +2,17 @@ package com.example.data
 
 import androidx.compose.runtime.Immutable
 import com.example.advisor.AskMaruIntent
+import com.example.advisor.CompanionReflectionPrompt
 import com.example.domain.CharacterProfessionEntry
 import com.example.domain.CraftGoldOpportunity
+import com.example.domain.EquippedSlotItem
 import com.example.domain.FarmGoldOpportunity
 import com.example.domain.ForeverCharacter
 import com.example.domain.GearSlot
 import com.example.domain.ItemDisplayResolver
 import com.example.domain.MakeGoldSegment
-import com.example.domain.MarketAlertKind
 import com.example.domain.MarketAlertSummary
 import com.example.domain.MarketItemSnapshot
-import com.example.domain.OpportunityReadiness
 import com.example.domain.UpgradeCandidateResult
 import com.example.domain.WatchedItemStatus
 import java.util.Locale
@@ -145,6 +145,14 @@ data class LivingCompanionInput(
     val marketRadarSummary: MarketAlertSummary = MarketAlertSummary(),
     val marketItems: Map<Int, MarketItemSnapshot> = emptyMap(),
     val attuneEvaluation: AttuneCampfireEvaluation = AttuneCampfireEvaluation.Hidden,
+    /** Newest known age of the loaded auction data, for quotes that carry no timestamp of their own. */
+    val marketObservedAtMs: Long? = null,
+    /** When the upgrade scan behind [campfireGearFinds] saw its prices. */
+    val gearScanObservedAtMs: Long? = null,
+    /** False while another region, ruleset or faction's auction house is loaded than this hero's. */
+    val isMarketForHero: Boolean = true,
+    /** Coin last seen on this character, when an addon import supplied it. */
+    val characterMoneyCopper: Long? = null,
     val acknowledgedArrivalKeys: Set<String> = emptySet(),
     val greetingHistory: MaruGreetingMemory = MaruGreetingMemory(),
     val isQuietSleepMode: Boolean = true,
@@ -168,6 +176,7 @@ data class LivingCompanionInput(
  */
 object LivingCompanionEngine {
 
+    private const val LOCAL_NOTES_HEADER = "\nLocal notes:"
     private const val ONE_DAY_MS: Long = 24L * 3_600_000L
     private const val RECENT_OBSERVATION_WINDOW_MS: Long = 10L * ONE_DAY_MS
     private const val LONG_SERVING_RETIRE_WINDOW_MS: Long = 14L * ONE_DAY_MS
@@ -278,8 +287,14 @@ object LivingCompanionEngine {
                 }
         }
 
-        val todaySuggestions = buildTodaySuggestions(input = input, hero = hero)
-        val todayIntro = buildTodayIntroLine(shortName = shortName, suggestions = todaySuggestions, isOffline = input.isOffline)
+        val rankedSuggestions = CompanionTodayRanker.rank(input = input, hero = hero)
+        val todaySuggestions = rankedSuggestions.ifEmpty { buildFallbackSuggestions(input = input, hero = hero) }
+        val todayIntro = buildTodayIntroLine(
+            shortName = shortName,
+            suggestions = todaySuggestions,
+            hasStrongLead = rankedSuggestions.isNotEmpty(),
+            isOffline = input.isOffline
+        )
 
         val quietPool = if (input.isQuietSleepMode) QUIET_SLEEP_LINES else QUIET_AWAKE_LINES
         val quietLine = pickVariant(quietPool, seed)
@@ -386,6 +401,10 @@ object LivingCompanionEngine {
     /**
      * Builds a grounded user-initiated prompt for an explicit Gemini reflection without
      * ever running automatically or fabricating facts.
+     *
+     * The text quotes local observations, so it is memory-derived: callers must send it through
+     * [com.example.advisor.CompanionReflectionPrompt], which withholds it while memory sharing is off.
+     * Instructions come first and notes are only ever added whole, so nothing is cut mid-sentence.
      */
     fun buildGeminiReflectionPrompt(
         topic: CompanionReflectionTopic,
@@ -394,36 +413,60 @@ object LivingCompanionEngine {
         todaySuggestions: List<CompanionTodaySuggestion>
     ): String {
         val heroName = hero?.name?.takeIf { it.isNotBlank() } ?: "my character"
-        return when (topic) {
-            CompanionReflectionTopic.MILESTONE -> buildString {
-                append("Give a brief, warm campfire reflection as Maru on $heroName's verified progression milestone. ")
-                focusedObservation?.let { append("Focus specifically on this verified observation: ${it.headline}. ") }
-                append("Keep it concise, honest about what was witnessed vs baseline, and never invent unverified events.")
+        val instructions = when (topic) {
+            CompanionReflectionTopic.MILESTONE ->
+                "Give a brief, warm campfire reflection as Maru on $heroName's verified progression milestone. " +
+                    "Keep it concise, honest about what was witnessed vs baseline, and never invent unverified events."
+            CompanionReflectionTopic.EQUIPMENT_FAREWELL ->
+                "Give a brief, warm, dryly affectionate farewell as Maru for the replaced equipment noted for $heroName. " +
+                    "Do not invent drop sources, boss kills, or claim uninterrupted use beyond what is recorded. " +
+                    "If the notes only show it replaced once, treat that as possibly temporary."
+            CompanionReflectionTopic.MEMORY_RECALL ->
+                "Share a brief fireside reflection as Maru connecting $heroName's verified recorded memories to where they stand now. " +
+                    "Respect BASELINE_OBSERVED vs CONFIRMED_PROGRESSION strictly."
+            CompanionReflectionTopic.WHAT_TODAY ->
+                "Offer a short, practical campfire reflection as Maru on what $heroName might enjoy focusing on today based strictly on the provided local snapshot. " +
+                    "Do not invent prices, gold per hour, drop rates, or completion times."
+            CompanionReflectionTopic.JOURNEY ->
+                "Give a brief, grounded fireside reflection as Maru on $heroName's verified journey so far. " +
+                    "Stay warm, observant, and concise; never invent events outside the provided data."
+        }
+        val notes = if (topic == CompanionReflectionTopic.WHAT_TODAY) {
+            todaySuggestions.map { suggestion ->
+                listOfNotNull("${suggestion.title}: ${suggestion.whyRelevant}", suggestion.caveat).joinToString(" ")
             }
-            CompanionReflectionTopic.EQUIPMENT_FAREWELL -> buildString {
-                append("Give a brief, warm, dryly affectionate farewell as Maru for the retired equipment noted for $heroName. ")
-                focusedObservation?.let { append("Verified context: ${it.headline}. ${it.followUpDetail.orEmpty()} ") }
-                append("Do not invent drop sources, boss kills, or claim uninterrupted use beyond what is recorded.")
-            }
-            CompanionReflectionTopic.MEMORY_RECALL -> buildString {
-                append("Share a brief fireside reflection as Maru connecting $heroName's verified recorded memories to where they stand now. ")
-                focusedObservation?.let { append("Anchor on: ${it.headline}. ") }
-                append("Respect BASELINE_OBSERVED vs CONFIRMED_PROGRESSION strictly.")
-            }
-            CompanionReflectionTopic.WHAT_TODAY -> buildString {
-                append("Offer a short, practical campfire reflection as Maru on what $heroName might enjoy focusing on today based strictly on the provided local snapshot. ")
-                if (todaySuggestions.isNotEmpty()) {
-                    append("Current local highlights: ")
-                    append(todaySuggestions.joinToString("; ") { "${it.title} (${it.whyRelevant})" })
-                    append(". ")
+        } else {
+            listOfNotNull(
+                focusedObservation?.let { obs ->
+                    listOfNotNull("[${obs.evidenceKind.name}]", obs.headline, obs.followUpDetail).joinToString(" ")
                 }
-                append("Do not invent prices, gold per hour, drop rates, or completion times.")
+            )
+        }
+        return buildString {
+            append(instructions)
+            for (note in notes) {
+                val line = "\n- ${note.trim()}"
+                val header = if (contains(LOCAL_NOTES_HEADER)) "" else LOCAL_NOTES_HEADER
+                if (length + header.length + line.length > CompanionReflectionPrompt.MAX_NOTED_PROMPT_CHARS) break
+                append(header).append(line)
             }
-            CompanionReflectionTopic.JOURNEY -> buildString {
-                append("Give a brief, grounded fireside reflection as Maru on $heroName's verified journey so far. ")
-                focusedObservation?.let { append("Current note: ${it.headline}. ") }
-                append("Stay warm, observant, and concise; never invent events outside the provided data.")
-            }
+        }
+    }
+
+    /** Maru's own headline and note for a topic, shown whenever Gemini can't answer or answers badly. */
+    fun buildLocalReflection(
+        topic: CompanionReflectionTopic,
+        focusedObservation: LivingCompanionObservation?,
+        snapshot: CompanionSnapshot
+    ): Pair<String, String> {
+        val suggestions = snapshot.todaySuggestions.take(2)
+        return when {
+            topic == CompanionReflectionTopic.WHAT_TODAY && suggestions.isNotEmpty() ->
+                snapshot.todayIntroLine to suggestions.joinToString("\n") { "${it.title}: ${it.whyRelevant}" }
+            focusedObservation != null ->
+                focusedObservation.headline to (focusedObservation.followUpDetail?.takeIf { it.isNotBlank() } ?: snapshot.quietLine)
+            else ->
+                snapshot.todayIntroLine to (suggestions.firstOrNull()?.whyRelevant ?: snapshot.quietLine)
         }
     }
 
@@ -498,6 +541,7 @@ object LivingCompanionEngine {
             .filter { rec ->
                 rec.isSignificantRetirement &&
                     rec.confirmedReplacedAtEpochMs != null &&
+                    !isWorn(hero, rec.itemId, rec.lastSlot) &&
                     isWithinWindow(rec.confirmedReplacedAtEpochMs, nowMs, LONG_SERVING_RETIRE_WINDOW_MS)
             }
             .sortedByDescending { it.confirmedReplacedAtEpochMs ?: 0L }
@@ -505,39 +549,24 @@ object LivingCompanionEngine {
         if (recentlyRetired != null) {
             val oldName = recentlyRetired.itemName
             val newName = recentlyRetired.replacedByItemName
-            val slotNoun = slotFriendlyNoun(recentlyRetired.lastSlot)
+            val isConfirmed = recentlyRetired.isRetirementConfirmed
             val headline = when {
-                recentlyRetired.lastSlot == GearSlot.FEET ->
+                recentlyRetired.lastSlot == GearSlot.FEET && !isConfirmed ->
                     "New boots? I was getting rather fond of $oldName."
-                newName != null ->
+                isConfirmed ->
                     pickVariant(
                         listOf(
-                            "Goodbye to $oldName—that $slotNoun sat in my notebook for quite a few pages.",
-                            "$oldName finally got a rest. Hard to replace a piece I've sketched that many times."
+                            "I think that's $oldName retired. I'll give it a proper page.",
+                            "$oldName is still off. Looks like it's earned its rest."
                         ),
                         "$seed|retire|${recentlyRetired.itemId}"
                     )
-                else -> "$oldName finally earned a shelf after all those pages."
+                newName != null -> "$newName where $oldName used to be? I'll keep the old page open for now."
+                else -> "$oldName wasn't on at my last look."
             }
-            val spanPhrase = when {
-                recentlyRetired.levelsObservedSpan >= 2 ->
-                    "I noted $oldName on $shortName from level ${recentlyRetired.firstObservedLevel} through level ${recentlyRetired.lastObservedLevel}"
-                else ->
-                    "I noted $oldName across ${recentlyRetired.distinctObservationCount} check-ins"
-            }
-            val detail = buildString {
-                append(spanPhrase)
-                if (newName != null) {
-                    append(", now replaced by $newName.")
-                } else {
-                    append(".")
-                }
-            }
-            val linkedMem = heroMemories.firstOrNull { mem ->
-                mem.kind == SketchbookMemoryKind.GEAR_CHANGE &&
-                    (mem.outgoingItem?.itemId == recentlyRetired.itemId ||
-                        mem.incomingItem?.itemId == recentlyRetired.replacedByItemId)
-            }
+            val detail = EquipmentTenureNarration.sightings(recentlyRetired, shortName) + " " +
+                EquipmentTenureNarration.replacement(recentlyRetired)
+            val linkedMem = findReplacementPage(heroMemories, recentlyRetired)
             list += LivingCompanionObservation(
                 id = "comp.retire.$charKey.${recentlyRetired.itemId}.${recentlyRetired.replacedByItemId ?: 0}",
                 observationKey = "companion|retire|$charKey|${recentlyRetired.itemId}|${recentlyRetired.replacedByItemId ?: 0}",
@@ -554,19 +583,45 @@ object LivingCompanionEngine {
         }
 
         // 3. Recent confirmed gear swap (boots, weapon, wand, or notable upgrade)
-        val recentSwap = input.gearMemory?.mentionWorthyGearChanges()?.firstOrNull()
-        val recentGearMem = heroMemories.firstOrNull { mem ->
+        val recentSwap = input.gearMemory
+            ?.takeIf { it.observed <= 0L || isWithinWindow(it.observed, nowMs, RECENT_OBSERVATION_WINDOW_MS) }
+            ?.mentionWorthyGearChanges()
+            ?.firstOrNull()
+        val recentGearPages = heroMemories.filter { mem ->
             mem.kind == SketchbookMemoryKind.GEAR_CHANGE &&
                 mem.incomingItem != null &&
+                !NonMilestoneUtilityItems.isUtilitySwap(mem) &&
                 isWithinWindow(mem.observedAtEpochMs, nowMs, RECENT_OBSERVATION_WINDOW_MS)
         }
+        // The page (and its score) must describe this exact replacement, not whichever change was noted last.
+        val recentGearMem = if (recentSwap != null) {
+            recentGearPages.firstOrNull { mem ->
+                mem.incomingItem?.itemId == recentSwap.incoming.itemId &&
+                    mem.outgoingItem?.itemId == recentSwap.outgoing?.itemId &&
+                    mem.incomingItem.slot in EquipmentTenureRules.slotFamily(recentSwap.incoming.slot)
+            }
+        } else {
+            recentGearPages.firstOrNull { mem ->
+                mem.incomingItem != null &&
+                    (hero.equippedItems.isEmpty() || isWorn(hero, mem.incomingItem.itemId, mem.incomingItem.slot))
+            }
+        }
         val swapIncoming = recentSwap?.incoming ?: recentGearMem?.incomingItem
-        val swapOutgoing = recentSwap?.outgoing ?: recentGearMem?.outgoingItem
-        if (swapIncoming != null && swapOutgoing?.itemId != recentlyRetired?.itemId) {
+        val swapOutgoing = if (recentSwap != null) recentSwap.outgoing else recentGearMem?.outgoingItem
+        val isAlreadyToldAsRetirement = recentlyRetired != null && swapOutgoing?.itemId == recentlyRetired.itemId
+        if (swapIncoming != null && !isAlreadyToldAsRetirement) {
             val inName = ItemDisplayResolver.displayName(swapIncoming, input.marketItems)
             val outName = swapOutgoing?.let { ItemDisplayResolver.displayName(it, input.marketItems) }
-            val headline = when (swapIncoming.slot) {
-                GearSlot.FEET -> "New boots? I was getting rather fond of the old ones."
+            fun tenureOf(item: EquippedSlotItem?) = heroTenure.firstOrNull { rec ->
+                item != null && rec.itemId == item.itemId && rec.lastSlot in EquipmentTenureRules.slotFamily(item.slot)
+            }
+            val cameBack = (tenureOf(swapIncoming)?.returnCount ?: 0) > 0
+            val headline = if (cameBack) "Back to $inName, then. I never closed its page." else when (swapIncoming.slot) {
+                GearSlot.FEET -> if (tenureOf(swapOutgoing)?.hasMeaningfulTenure == true) {
+                    "New boots? I was getting rather fond of the old ones."
+                } else {
+                    "New boots, I see. $inName."
+                }
                 GearSlot.MAIN_HAND, GearSlot.OFF_HAND -> pickVariant(
                     listOf(
                         "New steel in hand—$inName looks right at home.",
@@ -583,19 +638,23 @@ object LivingCompanionEngine {
             }
             val detail = buildString {
                 if (outName != null) {
-                    append("Replaced $outName with $inName in the ${swapIncoming.slot.label.lowercase(Locale.ROOT)} slot.")
+                    append("$inName was where $outName used to be: ${swapIncoming.slot.label.lowercase(Locale.ROOT)} slot.")
                 } else {
-                    append("Observed $inName in the ${swapIncoming.slot.label.lowercase(Locale.ROOT)} slot.")
+                    append("First noted $inName in the ${swapIncoming.slot.label.lowercase(Locale.ROOT)} slot. I had nothing there to compare it with.")
                 }
                 recentGearMem?.scoreDeltaPoints?.takeIf { it > 0.05 }?.let { pts ->
-                    append(" Scored ${"%+.1f".format(pts)} pts at the time of observation.")
+                    append(" That swap scored ${"%+.1f".format(pts)} pts when I noted it.")
                 }
             }
             list += LivingCompanionObservation(
                 id = "comp.gear.$charKey.${swapIncoming.itemId}.${swapOutgoing?.itemId ?: 0}",
                 observationKey = "companion|gear|$charKey|${swapIncoming.itemId}|${swapOutgoing?.itemId ?: 0}",
                 kind = CompanionObservationKind.RECENT_GEAR_SWAP,
-                evidenceKind = CompanionEvidenceKind.CONFIRMED_PROGRESSION,
+                evidenceKind = if (swapOutgoing != null) {
+                    CompanionEvidenceKind.CONFIRMED_PROGRESSION
+                } else {
+                    CompanionEvidenceKind.DISCOVERED_LATER
+                },
                 headline = headline,
                 followUpDetail = detail,
                 priority = 84,
@@ -673,7 +732,7 @@ object LivingCompanionEngine {
                 id = "comp.prof.$charKey.${recentProfMem.id}",
                 observationKey = "companion|prof|${recentProfMem.id}",
                 kind = CompanionObservationKind.PROFESSION_MILESTONE,
-                evidenceKind = CompanionEvidenceKind.CONFIRMED_PROGRESSION,
+                evidenceKind = companionEvidence(recentProfMem),
                 headline = "${recentProfMem.headline}. Hands are getting steadier.",
                 followUpDetail = recentProfMem.caption.ifBlank { "Recorded in $shortName's Sketchbook." },
                 priority = 76,
@@ -684,7 +743,7 @@ object LivingCompanionEngine {
 
         // 6. Currently equipped long-serving item (honest notebook phrasing, never claiming uninterrupted use)
         val topActiveLongServing = heroTenure
-            .filter { it.isLongServingActive }
+            .filter { it.isLongServingActive && (hero.equippedItems.isEmpty() || isWorn(hero, it.itemId, it.lastSlot)) }
             .sortedWith(
                 compareByDescending<EquipmentTenureRecord> {
                     it.lastSlot == GearSlot.MAIN_HAND || it.lastSlot == GearSlot.RANGED
@@ -694,21 +753,12 @@ object LivingCompanionEngine {
             )
             .firstOrNull()
         if (topActiveLongServing != null) {
-            val noun = slotFriendlyNoun(topActiveLongServing.lastSlot)
-            val headline = when {
-                topActiveLongServing.lastSlot == GearSlot.MAIN_HAND || topActiveLongServing.lastSlot == GearSlot.OFF_HAND ->
-                    "That ${topActiveLongServing.itemName} has been in my notebook for quite a few pages."
-                topActiveLongServing.levelsObservedSpan >= EquipmentTenureTracker.MIN_LONG_SERVING_LEVEL_SPAN ->
-                    "Your ${topActiveLongServing.itemName} has been in my notes since level ${topActiveLongServing.firstObservedLevel}."
-                else ->
-                    "That $noun—${topActiveLongServing.itemName}—has turned up across quite a few pages now."
-            }
-            val detail = if (topActiveLongServing.levelsObservedSpan >= 2) {
-                "Observed on $shortName from level ${topActiveLongServing.firstObservedLevel} up to level ${topActiveLongServing.lastObservedLevel} across ${topActiveLongServing.distinctObservationCount} check-ins."
+            val headline = if (topActiveLongServing.levelsObservedSpan >= EquipmentTenureRules.MODERATE_LEVEL_SPAN) {
+                "Your ${topActiveLongServing.itemName} has been in my notes since level ${topActiveLongServing.firstObservedLevel}."
             } else {
-                val days = (topActiveLongServing.durationObservedMs / ONE_DAY_MS).coerceAtLeast(1L)
-                "Observed on $shortName across $days days and ${topActiveLongServing.distinctObservationCount} check-ins."
+                "That ${topActiveLongServing.itemName} keeps turning up. ${topActiveLongServing.distinctObservationCount} check-ins so far."
             }
+            val detail = EquipmentTenureNarration.sightings(topActiveLongServing, shortName)
             list += LivingCompanionObservation(
                 id = "comp.longserving.$charKey.${topActiveLongServing.itemId}.${topActiveLongServing.lastObservedLevel}",
                 observationKey = "companion|longserving|$charKey|${topActiveLongServing.itemId}",
@@ -737,9 +787,9 @@ object LivingCompanionEngine {
                 kind = CompanionObservationKind.JOURNEY_MEMORY,
                 evidenceKind = CompanionEvidenceKind.CONFIRMED_PROGRESSION,
                 headline = "From level ${baseline.firstSeenLevel} when I opened this ledger to level ${hero.level} now—$climbed levels on the page.",
-                followUpDetail = "Everything between those covers was observed directly after your first check-in.",
+                followUpDetail = "I only see you at check-ins, so the road in between is yours to tell.",
                 priority = 56,
-                linkedMemoryId = heroMemories.firstOrNull()?.id,
+                linkedMemoryId = heroMemories.firstOrNull { it.kind == SketchbookMemoryKind.LEVEL_UP }?.id,
                 reflectionTopic = CompanionReflectionTopic.JOURNEY
             )
         }
@@ -748,7 +798,7 @@ object LivingCompanionEngine {
         if (featuredKeepsake != null) {
             val isBaseline = featuredKeepsake.isBaselineSighting
             val headline = if (isBaseline) {
-                "I've kept the ${featuredKeepsake.title} on the mantel since you first sat down here."
+                "The ${featuredKeepsake.title} on the mantel was already yours when I first noted it."
             } else {
                 "Still fond of that ${featuredKeepsake.title} on the mantel."
             }
@@ -787,22 +837,22 @@ object LivingCompanionEngine {
 
         // Retired long-serving equipment memories
         heroTenure
-            .filter { it.isSignificantRetirement }
+            .filter { it.isSignificantRetirement && !isWorn(hero, it.itemId, it.lastSlot) }
             .sortedByDescending { it.confirmedReplacedAtEpochMs ?: 0L }
             .take(2)
             .forEach { rec ->
-                val linkedMem = heroMemories.firstOrNull { mem ->
-                    mem.kind == SketchbookMemoryKind.GEAR_CHANGE &&
-                        (mem.outgoingItem?.itemId == rec.itemId || mem.incomingItem?.itemId == rec.replacedByItemId)
-                }
+                val linkedMem = findReplacementPage(heroMemories, rec)
                 recalls += LivingCompanionObservation(
                     id = "recall.retire.$charKey.${rec.itemId}",
                     observationKey = "recall|retire|$charKey|${rec.itemId}",
                     kind = CompanionObservationKind.LONG_SERVING_RETIRED,
                     evidenceKind = CompanionEvidenceKind.CONFIRMED_PROGRESSION,
-                    headline = "Remember ${rec.itemName}? I had it in $shortName's notes from level ${rec.firstObservedLevel} to ${rec.lastObservedLevel}.",
-                    followUpDetail = rec.replacedByItemName?.let { "Eventually gave way to $it." }
-                        ?: "Retired after a long stretch in the ledger.",
+                    headline = if (rec.levelsObservedSpan > 0) {
+                        "Remember ${rec.itemName}? It's in $shortName's notes at level ${rec.firstObservedLevel} and again at ${rec.lastObservedLevel}."
+                    } else {
+                        "Remember ${rec.itemName}? It turned up at ${rec.distinctObservationCount} of my check-ins with $shortName."
+                    },
+                    followUpDetail = EquipmentTenureNarration.replacement(rec),
                     priority = 90,
                     linkedMemoryId = linkedMem?.id,
                     linkedItemId = rec.replacedByItemId,
@@ -827,7 +877,7 @@ object LivingCompanionEngine {
                     val outName = mem.outgoingItem?.let { ItemDisplayResolver.displayName(it, marketItems) }
                     when {
                         inName != null && outName != null -> "That swap from $outName to $inName is still tucked in my sketchbook."
-                        inName != null -> "Still have the sketch of $shortName picking up $inName."
+                        inName != null -> "Still have the page where I first noted $inName on $shortName."
                         else -> "I kept a page for ${mem.headline}."
                     }
                 }
@@ -840,7 +890,7 @@ object LivingCompanionEngine {
                 id = "recall.mem.${mem.id}",
                 observationKey = "recall|mem|${mem.id}",
                 kind = CompanionObservationKind.JOURNEY_MEMORY,
-                evidenceKind = CompanionEvidenceKind.CONFIRMED_PROGRESSION,
+                evidenceKind = companionEvidence(mem),
                 headline = headline,
                 followUpDetail = mem.caption.takeIf { it.isNotBlank() },
                 priority = 80 - idx,
@@ -853,7 +903,7 @@ object LivingCompanionEngine {
         // Keepsakes (honest baseline vs earned)
         heroKeepsakes.take(2).forEachIndexed { idx, ks ->
             val headline = if (ks.isBaselineSighting) {
-                "That ${ks.title} on the mantel was already yours when we first met—still glad to keep it dusted."
+                "That ${ks.title} on the mantel was already yours when I first noted it. Still glad to keep it dusted."
             } else {
                 "Every time I glance at the ${ks.title} on the mantel, it brings that page right back."
             }
@@ -884,7 +934,7 @@ object LivingCompanionEngine {
                 headline = "Opened $shortName's ledger at level ${baseline.firstSeenLevel}. Sitting at level ${hero.level} now.",
                 followUpDetail = "Quiet miles still count.",
                 priority = 60,
-                linkedMemoryId = heroMemories.lastOrNull()?.id,
+                linkedMemoryId = heroMemories.lastOrNull { it.kind == SketchbookMemoryKind.LEVEL_UP }?.id,
                 reflectionTopic = CompanionReflectionTopic.JOURNEY
             )
         }
@@ -893,190 +943,61 @@ object LivingCompanionEngine {
         return recalls.distinctBy { it.observationKey }
     }
 
-    private fun buildTodaySuggestions(
+    /** Quiet, honest options for when nothing in the current data is worth recommending. */
+    private fun buildFallbackSuggestions(
         input: LivingCompanionInput,
         hero: ForeverCharacter
-    ): List<CompanionTodaySuggestion> {
-        val suggestions = mutableListOf<CompanionTodaySuggestion>()
-
-        // 1. Verified AH gear upgrade candidate (no invented DPS or prices)
-        val topUpgrade = input.campfireGearFinds.firstOrNull { it.metricDelta > 0.05 }
-        if (topUpgrade != null) {
-            val itemName = ItemDisplayResolver.displayOfferName(topUpgrade, input.marketItems)
-            val priceText = topUpgrade.ahPriceCopper?.takeIf { it > 0L }?.let { formatCopperCompact(it) }
-            val why = buildString {
-                append("${topUpgrade.item.slot.label} scored ${"%+.1f".format(topUpgrade.metricDelta)} ${topUpgrade.metricUnit} for your current setup")
-                if (priceText != null) append(" at $priceText on the last scan.") else append(".")
-            }
-            suggestions += CompanionTodaySuggestion(
-                id = "today_gear_${topUpgrade.item.itemId}",
-                title = "Check $itemName",
-                whyRelevant = why,
-                actionLabel = "Inspect item",
-                action = CompanionSuggestionAction.OpenItemSheet(topUpgrade.item.itemId, itemName),
-                caveat = if (input.isOffline) "Offline — using your last saved scan." else null
-            )
-        }
-
-        // 2. Verified Attune next step (when available and actionable)
-        val attune = input.attuneEvaluation
-        if (attune is AttuneCampfireEvaluation.VerifiedStepAvailable) {
-            val why = buildString {
-                append("${attune.chain.chainName}: ${attune.nextStep.questTitle} (${attune.completedCount}/${attune.totalCount} steps done).")
-            }
-            suggestions += CompanionTodaySuggestion(
-                id = "today_attune_${attune.chain.chainId}",
-                title = "Continue ${attune.chain.chainName}",
-                whyRelevant = why,
-                actionLabel = "Open steps",
-                action = CompanionSuggestionAction.OpenAttuneBreakdown,
-                caveat = if (attune.isStale) "Survey is stale (${attune.surveyAgeLabel}); re-sync Attune.lua if you've progressed." else null
-            )
-        }
-
-        // 3. Watched item market alert
-        val topAlert = input.marketRadarSummary.alerts.firstOrNull()
-        if (topAlert != null && suggestions.size < 3) {
-            val priceNow = formatCopperCompact(topAlert.currentBuyoutCopper)
-            val alertKindText = when (topAlert.kind) {
-                MarketAlertKind.UNDERPRICED_SNIPE -> "Dip spotted at $priceNow (${"%+.0f".format(topAlert.pctVsBaseline)}% ${topAlert.baselineSource.shortLabel})."
-                MarketAlertKind.OVERPRICED_SPIKE -> "Spike spotted at $priceNow (${"%+.0f".format(topAlert.pctVsBaseline)}% ${topAlert.baselineSource.shortLabel})."
-            }
-            suggestions += CompanionTodaySuggestion(
-                id = "today_watch_${topAlert.itemId}",
-                title = "Check watched ${topAlert.itemName}",
-                whyRelevant = alertKindText,
-                actionLabel = "View watch",
-                action = CompanionSuggestionAction.OpenWatchItem(topAlert.itemId),
-                caveat = if (input.isOffline) "Based on cached market quotes." else null
-            )
-        }
-
-        // 4. Verified profitable craft matching active character
-        val topCraft = input.craftGoldOpportunities
-            .firstOrNull { (it.estimatedEconomicMarginCopper ?: 0L) > 0L && it.readiness == OpportunityReadiness.READY_NOW }
-            ?: input.craftGoldOpportunities.firstOrNull { (it.estimatedEconomicMarginCopper ?: 0L) > 0L }
-        if (topCraft != null && suggestions.size < 3) {
-            val marginCopper = topCraft.estimatedEconomicMarginCopper ?: 0L
-            val margin = formatCopperCompact(marginCopper)
-            val ownedMatchCount = topCraft.reagents.count { it.ownedQty > 0 }
-            val ownedNote = if (ownedMatchCount > 0) {
-                " You already have $ownedMatchCount of the materials in your snapshot."
-            } else {
-                ""
-            }
-            suggestions += CompanionTodaySuggestion(
-                id = "today_craft_${topCraft.spec.finishedItemId}",
-                title = "Look at ${topCraft.spec.name}",
-                whyRelevant = "Last market snapshot showed $margin est. margin (${topCraft.spec.profession}).$ownedNote",
-                actionLabel = "Open craft",
-                action = CompanionSuggestionAction.OpenCraft(
-                    recipeId = topCraft.spec.finishedItemId,
-                    recipeName = topCraft.spec.name,
-                    isTransmute = topCraft.spec.cooldownMinutes != null
-                ),
-                caveat = if (input.isOffline) "Prices are from your last cached AH scan." else null
-            )
-        }
-
-        // 5. Verified farm opportunity (strictly verified zone/drop observation, zero invented gold/hr)
-        val topFarm = input.farmGoldOpportunities.firstOrNull()
-        if (topFarm != null && suggestions.size < 3) {
-            val zone = topFarm.dropObservation.zone.ifBlank { topFarm.dropObservation.sourceName }
-            val why = if (zone.isNotBlank()) {
-                "${topFarm.spec.primaryItemName} drops in $zone (verified against your current market snapshot)."
-            } else {
-                "${topFarm.spec.primaryItemName} is tracked in your local farm snapshot."
-            }
-            suggestions += CompanionTodaySuggestion(
-                id = "today_farm_${topFarm.spec.primaryItemId}",
-                title = "Consider ${topFarm.spec.primaryItemName}",
-                whyRelevant = why,
-                actionLabel = "Inspect item",
-                action = CompanionSuggestionAction.OpenItemSheet(
-                    itemId = topFarm.spec.primaryItemId,
-                    itemName = topFarm.spec.primaryItemName
-                )
-            )
-        }
-
-        // 6. Profession progression check when under 300
-        val levelingProf = input.activeProfessions
-            .firstOrNull { it.skillLevel in 1..299 }
-        if (levelingProf != null && suggestions.size < 3) {
-            suggestions += CompanionTodaySuggestion(
-                id = "today_prof_${levelingProf.name.lowercase(Locale.ROOT)}",
-                title = "Work on ${levelingProf.name}",
-                whyRelevant = "Currently at ${levelingProf.skillLevel}/300—check recipe costs before buying mats.",
-                actionLabel = "Open Gold",
-                action = CompanionSuggestionAction.OpenGoldSegment(MakeGoldSegment.PROFESSIONS)
-            )
-        }
-
-        // 7. Guild check-in if followed guild has near-level or active members
-        val guild = input.guildSelection?.resolvedGuild
-        if (guild != null && suggestions.size < 3) {
-            val nearPeer = guild.latest?.members.orEmpty()
-                .firstOrNull { !it.name.equals(hero.name, ignoreCase = true) && kotlin.math.abs(it.level - hero.level) <= 4 }
-            val why = if (nearPeer != null) {
-                "${nearPeer.name} (Lv ${nearPeer.level}) is right around your level in ${guild.name}."
-            } else {
-                "See how ${guild.name}'s roster has been moving since your last check."
-            }
-            suggestions += CompanionTodaySuggestion(
-                id = "today_guild_${guild.guildKey}",
-                title = "Check in on ${guild.name}",
-                whyRelevant = why,
-                actionLabel = "Open Guild",
-                action = CompanionSuggestionAction.OpenGuildTab
-            )
-        }
-
-        // 8. Honest fallback if very little local data is present yet
-        if (suggestions.isEmpty()) {
-            suggestions += CompanionTodaySuggestion(
+    ): List<CompanionTodaySuggestion> = buildList {
+        add(
+            CompanionTodaySuggestion(
                 id = "today_gear_review",
                 title = "Review ${firstWordName(hero.name)}'s gear",
                 whyRelevant = "Check your current slots and scan AH upgrades whenever you're ready.",
                 actionLabel = "Open Gear",
                 action = CompanionSuggestionAction.OpenGearTab
             )
-            if (input.sketchbookMemories.isNotEmpty() || input.hearthKeepsakes.isNotEmpty()) {
-                suggestions += CompanionTodaySuggestion(
+        )
+        if (input.sketchbookMemories.isNotEmpty() || input.hearthKeepsakes.isNotEmpty()) {
+            add(
+                CompanionTodaySuggestion(
                     id = "today_sketchbook",
                     title = "Flip through the Sketchbook",
                     whyRelevant = "All your recorded pages and keepsakes are ready offline.",
                     actionLabel = "Open Sketchbook",
                     action = CompanionSuggestionAction.OpenSketchbook
                 )
-            }
+            )
         }
-
-        return suggestions.take(3)
     }
 
     private fun buildTodayIntroLine(
         shortName: String,
         suggestions: List<CompanionTodaySuggestion>,
+        hasStrongLead: Boolean,
         isOffline: Boolean
     ): String = when {
         suggestions.isEmpty() -> "Nothing urgent on the board for $shortName. Take the road you fancy."
+        !hasStrongLead -> "Nothing in my notes stands out for $shortName today. If you'd like something quiet:"
         isOffline -> "Here's what stood out from my last saved notes while we're offline:"
         suggestions.size == 1 -> "One thing caught my eye for $shortName today:"
         else -> "A couple of sensible ideas from $shortName's ledger today:"
     }
 
-    private fun slotFriendlyNoun(slot: GearSlot): String = when (slot) {
-        GearSlot.MAIN_HAND -> "weapon"
-        GearSlot.OFF_HAND -> "off-hand"
-        GearSlot.RANGED -> "ranged piece"
-        GearSlot.FEET -> "pair of boots"
-        GearSlot.HANDS -> "pair of gloves"
-        GearSlot.FINGER_1, GearSlot.FINGER_2 -> "ring"
-        GearSlot.TRINKET_1, GearSlot.TRINKET_2 -> "trinket"
-        GearSlot.BACK -> "cloak"
-        GearSlot.HEAD -> "helm"
-        else -> slot.label.lowercase(Locale.ROOT)
+    private fun isWorn(hero: ForeverCharacter, itemId: Int, slot: GearSlot): Boolean =
+        hero.equippedItems.any { it.itemId == itemId && it.slot in EquipmentTenureRules.slotFamily(slot) }
+
+    /** The Sketchbook page for this exact replacement, if there is one. */
+    private fun findReplacementPage(memories: List<SketchbookMemoryRecord>, record: EquipmentTenureRecord): SketchbookMemoryRecord? =
+        memories.firstOrNull { mem ->
+            mem.kind == SketchbookMemoryKind.GEAR_CHANGE &&
+                mem.outgoingItem?.itemId == record.itemId &&
+                mem.incomingItem?.itemId == record.replacedByItemId
+        }
+
+    private fun companionEvidence(memory: SketchbookMemoryRecord): CompanionEvidenceKind = when (memory.evidenceKind) {
+        GuildChronicleEvidenceKind.BASELINE_OBSERVED -> CompanionEvidenceKind.BASELINE_OBSERVED
+        GuildChronicleEvidenceKind.DISCOVERED_LATER -> CompanionEvidenceKind.DISCOVERED_LATER
+        GuildChronicleEvidenceKind.CONFIRMED_PROGRESSION -> CompanionEvidenceKind.CONFIRMED_PROGRESSION
     }
 
     private fun isWithinWindow(observedMs: Long, nowMs: Long, windowMs: Long): Boolean {
@@ -1087,20 +1008,6 @@ object LivingCompanionEngine {
 
     private fun firstWordName(name: String): String =
         name.trim().substringBefore(' ').ifBlank { name.trim().ifBlank { "friend" } }
-
-    private fun formatCopperCompact(copper: Long): String {
-        val absVal = kotlin.math.abs(copper)
-        val sign = if (copper < 0L) "-" else ""
-        val gold = absVal / 10_000L
-        val silver = (absVal % 10_000L) / 100L
-        val remCopper = absVal % 100L
-        return when {
-            gold > 0L && silver > 0L -> "$sign${gold}g ${silver}s"
-            gold > 0L -> "$sign${gold}g"
-            silver > 0L -> "$sign${silver}s"
-            else -> "$sign${remCopper}c"
-        }
-    }
 
     private fun pickVariant(options: List<String>, seed: String): String {
         if (options.isEmpty()) return ""

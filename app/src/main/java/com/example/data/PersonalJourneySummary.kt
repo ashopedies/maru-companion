@@ -1412,7 +1412,7 @@ object CharacterStoryResolver {
                     incomingName
                 }
                 val gearTitle = if (isLongServing && outgoingName != null) {
-                    "Retired $outgoingName"
+                    "Replaced $outgoingName"
                 } else {
                     naturalGearChangeHeadlineForSlot(incoming.slot, hasOutgoing = outgoingName != null)
                 }
@@ -1855,7 +1855,7 @@ object CharacterStoryResolver {
         }
         val extraCount = group.size - 1
         if (isLongServing && outgoingName != null) {
-            return "Retired $outgoingName & $extraCount more" to ""
+            return "Replaced $outgoingName & $extraCount more" to ""
         }
 
         val anchorItem = anchor.incomingItem

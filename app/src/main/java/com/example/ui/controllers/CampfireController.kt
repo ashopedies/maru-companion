@@ -334,6 +334,9 @@ internal class CampfireController(
                     startPersonal.campfire[key]?.observed ?: 0L,
                     saved?.lastSuccessfulImportMs ?: 0L
                 )
+                // When priorGearBaseline itself was seen, which can be earlier than the newest import.
+                val priorBaselineObserved = previous.gearObserved.takeIf { previous.gear != null && it > 0L }
+                    ?: priorGearObserved
 
                 var nextGear = priorGearBaseline
                 var nextGearObserved = priorGearObserved
@@ -429,7 +432,10 @@ internal class CampfireController(
                                             marketItems = goldController.marketAndNews.value.items,
                                             isPartialSnapshot = isPartialGear,
                                             missingFields = p.missingFields,
-                                            isInitialBaseline = priorGearBaseline == null
+                                            isInitialBaseline = priorGearBaseline == null,
+                                            previousObservedAtEpochMs = priorBaselineObserved,
+                                            sketchbookMemories = personalStore.state.value.sketchbookMemories,
+                                            sourceUpdatedAtEpochMs = DataFreshnessPolicy.parseIsoTimestampMillis(p.blizzardLastUpdatedIso)
                                         )
                                         personalStore.saveEquipmentTenureRecords(tenureResult.updatedRecords)
                                         val nowBaseline = personalStore.state.value.characterHearthBaselines[key]
@@ -470,7 +476,7 @@ internal class CampfireController(
                                                     poiseSelection = poiseSelection
                                                 )
                                             }
-                                            if (resolved.isNotEmpty() || memory.levelGain != null) {
+                                            if (resolved.isNotEmpty() || memory.levelGain != null || tenureResult.unpairedArrivals.isNotEmpty()) {
                                                 val retiredByItemId = tenureResult.newlyRetiredLongServing.associateBy { it.itemId }
                                                 withContext(computationContext) {
                                                     val (gearMems, gearKeepsakes) = HearthCompanion.recordMemoryFromGearDelta(
@@ -481,7 +487,8 @@ internal class CampfireController(
                                                         marketItems = goldController.marketAndNews.value.items,
                                                         poisePackage = poisePackage,
                                                         poiseSelection = poiseSelection,
-                                                        retiredLongServingByItemId = retiredByItemId
+                                                        retiredLongServingByItemId = retiredByItemId,
+                                                        unpairedArrivals = tenureResult.unpairedArrivals
                                                     )
                                                     personalStore.recordSketchbookMemories(gearMems)
                                                     personalStore.recordHearthKeepsakes(gearKeepsakes)

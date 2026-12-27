@@ -285,6 +285,74 @@ class ArmoryAndAuctionsTest {
     }
 
     @Test
+    fun armoryRefresh_comparesWithTheSnapshotBeforeIt_soChangesReachTheSketchbookAndHistory() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        Dispatchers.setMain(dispatcher)
+        try {
+            val store = SharedPreferencesPersonalStore(
+                ApplicationProvider.getApplicationContext<Context>(), "maru_test_armory_history_${System.nanoTime()}"
+            )
+            var nowMs = 1_796_555_100_000L
+            var html = buildArmoryHtmlFixture("Drug", "Freeyth", 51, includeOffHand = true)
+            val vm = MaruViewModel(
+                repository = ArmoryTestFakeRepo(),
+                marketClient = SaddlebagAndNewsClient(ioDispatcher = dispatcher),
+                currentUserId = "u1",
+                personalStore = store,
+                armoryLinkClient = ForeverArmoryLinkClient(
+                    clockMillis = { nowMs },
+                    ioDispatcher = dispatcher,
+                    htmlFetcher = { Result.success(ArmoryHttpResponse(200, html)) }
+                ),
+                clockMillis = { nowMs },
+                autoFetchOnInit = false
+            )
+            val job = backgroundScope.launch { vm.uiState.collect() }
+            runCurrent()
+            vm.previewArmoryUrl(realDrugFreeythUrl)
+            runCurrent()
+            vm.confirmSaveArmoryPreview()
+            runCurrent()
+
+            // Two days and one level later the shield is a different one.
+            val firstSeenMs = nowMs
+            nowMs += 2L * 24L * 3_600_000L
+            html = buildArmoryHtmlFixture("Drug", "Freeyth", 52, includeOffHand = true)
+                .replace("\"id\":12345", "\"id\":12346").replace("Test Shield", "Newer Shield")
+                .replace("1796554057000", "1796726857000").replace("2026-12-06T10:47:37Z", "2026-12-08T10:47:37Z")
+            vm.refreshSavedArmoryProfile()
+            val deadline = System.nanoTime() + 20_000_000_000L
+            while (System.nanoTime() < deadline &&
+                store.state.value.sketchbookMemories.none { it.outgoingItem?.itemId == 12345 }
+            ) {
+                runCurrent()
+                Thread.sleep(10)
+            }
+
+            val page = store.state.value.sketchbookMemories.single { it.outgoingItem?.itemId == 12345 }
+            assertEquals(12346, page.incomingItem?.itemId)
+            assertTrue(store.state.value.sketchbookMemories.any { it.oldLevel == 51 && it.newLevel == 52 })
+            val old = store.state.value.equipmentTenure.values.single { it.itemId == 12345 }
+            assertEquals(12346, old.replacedByItemId)
+            assertEquals(firstSeenMs, old.firstObservedEpochMs)
+            assertTrue(old.wasPresentAtBaseline)
+            assertFalse(old.isRetirementConfirmed)
+
+            // Refreshing the same profile again changes nothing.
+            val pages = store.state.value.sketchbookMemories
+            val records = store.state.value.equipmentTenure
+            nowMs += 60_000L
+            vm.refreshSavedArmoryProfile()
+            repeat(20) { runCurrent(); Thread.sleep(10) }
+            assertEquals(pages, store.state.value.sketchbookMemories)
+            assertEquals(records, store.state.value.equipmentTenure)
+            job.cancel()
+        } finally {
+            Dispatchers.resetMain()
+        }
+    }
+
+    @Test
     fun armoryPreviewConfirmOfflineReopenAndFailedRefreshPreservesGoodSnapshot() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         Dispatchers.setMain(dispatcher)
