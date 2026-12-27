@@ -16,6 +16,7 @@ import com.example.data.HearthKeepsakeKind
 import com.example.data.HearthKeepsakeRecord
 import com.example.data.LivingCompanionEngine
 import com.example.data.LivingCompanionInput
+import com.example.data.SavedArmoryProfileRecord
 import com.example.data.SketchbookMemoryKind
 import com.example.data.SketchbookMemoryRecord
 import com.example.domain.GearSlot
@@ -141,6 +142,13 @@ class AskMaruOutgoingPayloadTest {
         ruleset = WowRuleset.Normal,
         faction = WowFaction.HORDE,
         activeCharacter = hero,
+        savedArmoryProfile = SavedArmoryProfileRecord(
+            armoryUrl = "https://worldofwarcraft.blizzard.com/en-gb/forever/eu/armory/character/toren",
+            locale = "en-gb",
+            characterId = hero.id,
+            cachedCharacter = hero,
+            guildName = "Zzguildhall"
+        ),
         sketchbookMemories = memories,
         hearthKeepsakes = mapOf(keepsake.id to keepsake),
         equipmentTenure = mapOf(retiredAxe.key to retiredAxe),

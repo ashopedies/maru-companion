@@ -91,6 +91,12 @@ class AskMaruClientAndLifecycleTest {
     }
 
     @Test
+    fun defaultOkHttpClient_disablesConnectionFailureRetries() {
+        val client = GeminiAdvisorClient.createDefaultClient()
+        assertFalse(client.retryOnConnectionFailure)
+    }
+
+    @Test
     fun geminiClient_sendsApiKeyInHeaderNotUrl_andMapsHttpErrorsSafely() = runTest {
         val secretKey = "AIzaSy_HEADER_ONLY_TEST_KEY_12345"
         var capturedUrl = ""
