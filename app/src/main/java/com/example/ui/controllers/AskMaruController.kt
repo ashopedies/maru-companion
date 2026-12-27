@@ -14,6 +14,7 @@ import com.example.advisor.AskMaruResponseValidator
 import com.example.advisor.AskMaruSessionKey
 import com.example.advisor.AskMaruSettingsStore
 import com.example.advisor.AskMaruUiState
+import com.example.advisor.ReflectionFallbackText
 import com.example.advisor.CompanionAiReflection
 import com.example.advisor.CompanionReflectionPrompt
 import com.example.advisor.CredentialReadResult
@@ -518,7 +519,7 @@ class AskMaruController(
             factionName = uiState.faction.name
         )
 
-        fun publishLocalFallback(kind: AskMaruErrorKind, reason: String) {
+        fun publishLocalFallback(kind: AskMaruErrorKind, reason: String, diagnostic: String? = null) {
             val fallback = CompanionAiReflection(
                 id = nextMessageId("rf"),
                 topicLabel = topic.label,
@@ -535,7 +536,7 @@ class AskMaruController(
                     activeReflection = fallback,
                     isSending = false,
                     lastErrorKind = kind,
-                    lastErrorMessage = reason,
+                    lastErrorMessage = diagnostic?.let { d -> "$reason [$d]" } ?: reason,
                     hasAnySavedMessages = true
                 )
             }
@@ -680,7 +681,8 @@ class AskMaruController(
                     is AdvisorRemoteResult.Failure -> if (result.kind != AskMaruErrorKind.CANCELLED) {
                         publishLocalFallback(
                             kind = result.kind,
-                            reason = "${result.userMessage} Showing Maru's local notes instead."
+                            reason = ReflectionFallbackText.reason(result),
+                            diagnostic = ReflectionFallbackText.diagnostic(result)
                         )
                     }
                 }

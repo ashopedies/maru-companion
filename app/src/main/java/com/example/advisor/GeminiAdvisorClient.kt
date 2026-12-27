@@ -249,11 +249,25 @@ class GeminiAdvisorClient(
         val modelLabel = AdvisorModelConfig.resolve(modelId).displayName
         val normalizedBody = rawBody.lowercase()
         return when (code) {
-            401, 403 -> AdvisorRemoteResult.Failure(
+            401 -> AdvisorRemoteResult.Failure(
                 kind = AskMaruErrorKind.INVALID_API_KEY,
                 userMessage = "Google Gemini rejected this API key. Check it in Ask Maru Settings.",
                 httpCode = code
             )
+            // 403 is usually a project, region or API-enablement restriction, not a bad key.
+            403 -> if (looksLikeKeyProblem(normalizedBody)) {
+                AdvisorRemoteResult.Failure(
+                    kind = AskMaruErrorKind.INVALID_API_KEY,
+                    userMessage = "Google Gemini rejected this API key. Check it in Ask Maru Settings.",
+                    httpCode = code
+                )
+            } else {
+                AdvisorRemoteResult.Failure(
+                    kind = AskMaruErrorKind.PERMISSION_DENIED,
+                    userMessage = "Google Gemini denied access for this key or project. Check that the Gemini API is enabled and available for your account or region.",
+                    httpCode = code
+                )
+            }
             404 -> AdvisorRemoteResult.Failure(
                 kind = AskMaruErrorKind.MODEL_UNAVAILABLE,
                 userMessage = "$modelLabel isn't available for this Google project right now. Try switching models in Ask Maru Settings.",
@@ -261,12 +275,11 @@ class GeminiAdvisorClient(
             )
             429 -> AdvisorRemoteResult.Failure(
                 kind = AskMaruErrorKind.RATE_LIMITED,
-                userMessage = "Your Gemini API quota or rate limit was hit. Wait a bit or try Gemini 3.5 Flash-Lite.",
+                userMessage = rateLimitMessage(modelId, modelLabel),
                 httpCode = code
             )
             400 -> {
-                val isKeyIssue = normalizedBody.contains("api_key_invalid") || normalizedBody.contains("api key not valid")
-                if (isKeyIssue) {
+                if (looksLikeKeyProblem(normalizedBody)) {
                     AdvisorRemoteResult.Failure(
                         kind = AskMaruErrorKind.INVALID_API_KEY,
                         userMessage = "That Gemini API key isn't valid. Double-check it in Ask Maru Settings.",
@@ -280,18 +293,36 @@ class GeminiAdvisorClient(
                     )
                 }
             }
+            503 -> AdvisorRemoteResult.Failure(
+                kind = AskMaruErrorKind.PROVIDER_ERROR,
+                userMessage = "Gemini is busy right now. Try again in a moment.",
+                httpCode = code
+            )
             in 500..599 -> AdvisorRemoteResult.Failure(
                 kind = AskMaruErrorKind.PROVIDER_ERROR,
-                userMessage = "Google Gemini is having a temporary hiccup (HTTP $code). Try again shortly.",
+                userMessage = "Gemini hit a temporary problem. Try again shortly.",
                 httpCode = code
             )
             else -> AdvisorRemoteResult.Failure(
                 kind = AskMaruErrorKind.PROVIDER_ERROR,
-                userMessage = "Gemini returned an unexpected status (HTTP $code).",
+                userMessage = "Gemini sent an unexpected response. Try again later.",
                 httpCode = code
             )
         }
     }
+
+    private fun looksLikeKeyProblem(normalizedBody: String): Boolean =
+        normalizedBody.contains("api_key_invalid") ||
+            normalizedBody.contains("api key not valid") ||
+            normalizedBody.contains("api key expired") ||
+            normalizedBody.contains("api_key_expired")
+
+    private fun rateLimitMessage(modelId: String, modelLabel: String): String =
+        if (modelId == AdvisorModelConfig.LIGHTWEIGHT_MODEL_ID) {
+            "$modelLabel has reached its rate limit or daily quota. Wait a while, or check your quota in Google AI Studio."
+        } else {
+            "$modelLabel has reached its rate limit or daily quota. Wait a bit, or try Gemini 3.5 Flash-Lite in Ask Maru Settings."
+        }
 
     private fun parseSuccessBody(rawBody: String, acceptTokenLimitWithoutText: Boolean): AdvisorRemoteResult {
         val root = runCatching { JSONObject(rawBody) }.getOrNull()
