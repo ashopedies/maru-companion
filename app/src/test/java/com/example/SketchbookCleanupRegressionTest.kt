@@ -111,7 +111,6 @@ class SketchbookCleanupRegressionTest {
         kind = SketchbookMemoryKind.GEAR_CHANGE,
         headline = "Equipped ${incoming.name}",
         caption = outgoing?.let { "Replaced ${it.name}" } ?: "New ${slot.label} item",
-        slot = slot,
         outgoingItem = outgoing,
         incomingItem = incoming,
         scoreRoleLabel = "Enhancement Shaman",
@@ -359,7 +358,7 @@ class SketchbookCleanupRegressionTest {
             memories = storedMemories,
             nowMs = anchorMs
         )
-        assertEquals(1, journey.confirmedGearChanges)
+        assertEquals(1, journey.equipmentChangesCount)
 
         val story = CharacterStoryResolver.resolve(
             activeCharacter = toren,
