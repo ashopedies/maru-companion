@@ -65,6 +65,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
@@ -245,6 +246,43 @@ fun HearthRoomKeepsakeOverlay(
             }
         }
     }
+}
+
+private val CatchingTheLight = ColorFilter.colorMatrix(
+    ColorMatrix(
+        floatArrayOf(
+            1.40f, 0f, 0f, 0f, 14f,
+            0f, 1.30f, 0f, 0f, 9f,
+            0f, 0f, 1.12f, 0f, 2f,
+            0f, 0f, 0f, 1f, 0f
+        )
+    )
+)
+
+/**
+ * Lets the keepsake the player is looking at catch the light: its own painting, a little brighter, over itself.
+ * [strength] is read while drawing. It keeps to the object, because the overlays carry scraps of the table too.
+ */
+@Composable
+internal fun HearthKeepsakeHighlight(prop: HearthSceneProp, strength: () -> Float, modifier: Modifier = Modifier) {
+    val drawableRes = prop.keepsake?.let(MaruMascotResolver::legacyQuietKeepsakeOverlayRes) ?: return
+    Image(
+        painter = painterResource(drawableRes),
+        contentDescription = null,
+        contentScale = ContentScale.Crop,
+        alignment = Alignment.Center,
+        colorFilter = CatchingTheLight,
+        modifier = modifier
+            .fillMaxSize()
+            .onlyAt(
+                area = Rect(
+                    prop.xFraction - 0.047f, prop.yFraction - 0.092f, prop.xFraction + 0.047f, prop.yFraction + 0.092f
+                ),
+                aspectRatio = HEARTH_QUIET_ARTWORK_ASPECT_RATIO,
+                alpha = strength
+            )
+            .testTag("campfire_keepsake_highlight_${prop.id}")
+    )
 }
 
 /**

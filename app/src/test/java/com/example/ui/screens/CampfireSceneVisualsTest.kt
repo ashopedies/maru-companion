@@ -48,19 +48,28 @@ import com.example.domain.WowRegion
 import com.example.domain.WowRuleset
 import com.example.ui.MaruUiState
 import com.example.ui.components.CampfireHearthPropTouchLayer
-import com.example.ui.components.HearthAmbientStyle
+
+import com.example.ui.components.EBB_REACH
 import com.example.ui.components.HearthArtFrame
 import com.example.ui.components.HearthFire
 import com.example.ui.components.HearthHeroReactionState
+import com.example.ui.components.HearthPropMemoryNote
 import com.example.ui.components.HearthSceneProp
 import com.example.ui.components.LocalMaruMascot
-import com.example.ui.components.MaruIdleBlinkEffect
+import com.example.ui.components.MaruIdleLifeEffect
 import com.example.ui.components.MaruMascotContext
 import com.example.ui.components.hearthGlowAlpha
 import com.example.ui.components.hearthGlowFalloff
-import com.example.ui.components.idleBlinkDelayMs
-import com.example.ui.components.resolveHearthAmbientParticles
+import com.example.ui.components.STOKE_SECONDS
+import com.example.ui.components.UNIMPRESSED_MS
+import com.example.ui.components.candlelightAt
+import com.example.ui.components.firelightAt
+import com.example.ui.components.hearthEbbAlpha
+import com.example.ui.components.hearthEmbersAt
+import com.example.ui.components.idleBlink
+import com.example.ui.components.idlePeek
 import com.example.ui.theme.MaruTheme
+import kotlin.math.abs
 import kotlin.math.hypot
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -82,6 +91,7 @@ class CampfireSceneVisualsTest {
     val composeRule = createComposeRule()
 
     private val nowMs = 1_796_560_000_000L
+    private val seed = (nowMs / 1000L).toInt()
     /** Sleeping Maru in the 1280×714 painting, tail included. */
     private val sleepingMaru = Rect(458f / 1280f, 378f / 714f, 706f / 1280f, 528f / 714f)
 
@@ -333,18 +343,18 @@ class CampfireSceneVisualsTest {
     @Test
     fun embers_areFewSmallAndInsideThePaintedOpening() {
         everyFire.forEach { fire ->
-            for (step in 0..40) {
-                val embers = resolveHearthAmbientParticles(
-                    HearthAmbientStyle.CAMPFIRE, step / 40f, reducedMotion = false, emberArea = fire.emberArea
-                )
-                assertTrue(embers.size <= 5)
+            for (step in 0..1_200) {
+                val embers = hearthEmbersAt(step / 10f, fire.emberArea, stokedAt = 60f)
+                assertTrue(embers.size <= if (step in 600..(600 + STOKE_SECONDS * 10).toInt()) 6 else 2)
                 embers.forEach { ember ->
                     val area = fire.emberArea!!
-                    assertTrue(ember.xFraction in area.left..area.right && ember.yFraction in area.top..area.bottom)
-                    assertTrue(ember.radiusDp <= 1.3f)
+                    assertTrue(ember.x in area.left..area.right && ember.y in area.top..area.bottom)
+                    assertTrue(ember.alpha in 0f..1f && ember.radiusDp <= 1.1f)
                 }
             }
         }
+        val quiet = (0..6_000).count { hearthEmbersAt(it / 10f, HearthFire.Sleeping.emberArea).isEmpty() } / 6_000f
+        assertTrue("mostly there is no spark at all, was $quiet", quiet in 0.5f..0.9f)
         assertEquals("his hat covers the fire", null, HearthFire.awake(WowClass.MAGE, true).emberArea)
         assertFalse(HearthFire.Sleeping.emberArea!!.overlaps(sleepingMaru))
     }
@@ -355,6 +365,12 @@ class CampfireSceneVisualsTest {
             val distance = hypot(x - fire.centerX, (y - fire.centerY) / fire.aspectRatio) / fire.glowRadius
             return hearthGlowAlpha(isAwake, pulse = 1f, flare = 0f) * hearthGlowFalloff(distance)
         }
+        fun ebbAt(fire: HearthFire, x: Float, y: Float): Float {
+            val distance = hypot(x - fire.centerX, (y - fire.centerY) / fire.aspectRatio) / (fire.glowRadius * EBB_REACH)
+            return hearthEbbAlpha(firelight = 0f, flare = 0f) * hearthGlowFalloff(distance)
+        }
+        assertTrue("sleeping back never darkens", ebbAt(HearthFire.Sleeping, 0.44f, 0.54f) < 0.05f)
+        assertEquals("warrior eyes", 0f, ebbAt(HearthFire.awake(WowClass.WARRIOR, true), 0.49f, 0.33f), 0f)
         assertTrue(glowAt(HearthFire.Sleeping, 0.428f, 0.40f, isAwake = false) > 0.18f)
         assertTrue("sleeping back", glowAt(HearthFire.Sleeping, 0.44f, 0.54f, isAwake = false) < 0.07f)
         assertEquals("sleeping face", 0f, glowAt(HearthFire.Sleeping, 0.42f, 0.66f, isAwake = false), 0.005f)
@@ -368,7 +384,7 @@ class CampfireSceneVisualsTest {
     fun awakeMaru_blinksOnHisOwn_withoutAnnouncingIt() {
         show(WowClass.SHAMAN, isKnown = false)
         assertGone("campfire_maru_blink_frame")
-        advance(idleBlinkDelayMs(0) - 20)
+        advance(idleBlink(seed, 0).waitMs - 20)
         assertShown("campfire_maru_blink_frame")
         assertEquals("Maru watching by the hearth", stateDescription)
         advance(200)
@@ -395,7 +411,7 @@ class CampfireSceneVisualsTest {
         assertNoBlinkForAWhile()
     }
 
-    private fun assertNoBlinkForAWhile() = repeat(170) {
+    private fun assertNoBlinkForAWhile() = repeat(250) {
         advance(100)
         assertGone("campfire_maru_blink_frame")
     }
@@ -409,15 +425,17 @@ class CampfireSceneVisualsTest {
         composeRule.runOnUiThread { owner.lifecycle.currentState = Lifecycle.State.STARTED }
         composeRule.mainClock.autoAdvance = false
         composeRule.setContent {
-            CompositionLocalProvider(LocalLifecycleOwner provides owner) { MaruIdleBlinkEffect(state, enabled = true) }
+            CompositionLocalProvider(LocalLifecycleOwner provides owner) {
+                MaruIdleLifeEffect(enabled = true, seed, ::idleBlink, onChange = { state.isIdleBlinking = it })
+            }
         }
-        repeat(200) {
+        repeat(250) {
             advance(100)
             assertFalse(state.isIdleBlinking)
         }
         composeRule.runOnUiThread { owner.lifecycle.currentState = Lifecycle.State.RESUMED }
         advance(30)
-        advance(idleBlinkDelayMs(0) + 40)
+        advance(idleBlink(seed, 0).waitMs + 40)
         assertTrue(state.isIdleBlinking)
         assertTrue("a blink never holds up a tap", state.canAnswerTap(isQuietSleepMode = false, reducedMotion = false))
         composeRule.runOnUiThread { owner.lifecycle.currentState = Lifecycle.State.STARTED }
@@ -427,9 +445,170 @@ class CampfireSceneVisualsTest {
 
     @Test
     fun blinks_areOccasionalAndUneven() {
-        val delays = (0 until 60).map(::idleBlinkDelayMs)
-        assertTrue(delays.all { it in 6_000L..15_000L })
-        assertTrue(delays.zipWithNext().count { (a, b) -> kotlin.math.abs(a - b) > 500L } > 45)
+        for (seed in 0 until 50) {
+            val blinks = (0 until 60).map { idleBlink(seed, it) }
+            assertTrue(blinks.all { it.waitMs in 8_000L..50_000L && it.lastsMs in 140L..460L })
+            assertTrue("no rhythm", blinks.zipWithNext().count { (a, b) -> abs(a.waitMs - b.waitMs) > 500L } > 45)
+            assertTrue("sometimes he just looks", blinks.any { it.waitMs > 28_000L })
+        }
+    }
+
+    // --- Asleep, of his own accord ---
+
+    @Test
+    fun peeks_areRare_andOnlySometimesUnimpressed() {
+        val long = (0 until 50).sumOf { seed ->
+            val peeks = (0 until 20).map { idlePeek(seed, it) }
+            assertTrue(peeks.first().waitMs >= 25_000L && peeks.first().lastsMs < UNIMPRESSED_MS)
+            assertTrue(peeks.drop(1).all { it.waitMs >= 70_000L })
+            peeks.count { it.lastsMs >= UNIMPRESSED_MS }
+        }
+        assertTrue("one in five or so, was $long in 1000", long in 120..280)
+    }
+
+    @Test
+    fun sleepingMaru_opensAnEyeByHimself_quietly_andNotRightAfterATouch() {
+        show(WowClass.WARRIOR)
+        val first = idlePeek(seed, 0)
+        advance(first.waitMs - 5_000)
+        composeRule.onNodeWithTag("campfire_maru_tap_target").performTouchInput { longClick() }
+        advance(6_000)
+        assertGone("campfire_maru_quiet_peek")
+        advance(first.waitMs - 6_000 + 500)
+        assertShown("campfire_maru_quiet_peek")
+        assertEquals("nothing to announce", "Maru curled asleep by the hearth", stateDescription)
+        advance(first.lastsMs + 500)
+        assertGone("campfire_maru_quiet_peek")
+    }
+
+    @Test
+    fun reducedMotion_neverPeeksByItself() {
+        show(WowClass.WARRIOR, reducedMotion = true)
+        repeat(60) {
+            advance(1_000)
+            assertGone("campfire_maru_quiet_peek")
+        }
+    }
+
+    @Test
+    fun botheringHim_earnsALongLook_butDoesNotWakeHim() {
+        show(WowClass.WARRIOR)
+        val fire = composeRule.onNodeWithTag("campfire_prop_hotspot_fire", useUnmergedTree = true)
+        repeat(2) {
+            fire.performClick()
+            advance(500)
+        }
+        assertGone("campfire_maru_quiet_peek")
+        fire.performClick()
+        advance(500)
+        assertShown("campfire_maru_quiet_peek")
+        advance(UNIMPRESSED_MS - 700)
+        assertShown("campfire_maru_quiet_peek")
+        advance(1_200)
+        assertGone("campfire_maru_quiet_peek")
+        assertShown("campfire_maru_quiet_sleep")
+    }
+
+    @Test
+    fun botheringHimNowAndThen_isForgotten() {
+        show(WowClass.WARRIOR)
+        repeat(4) {
+            composeRule.onNodeWithTag("campfire_prop_hotspot_fire", useUnmergedTree = true).performClick()
+            advance(HearthHeroReactionState.BOTHER_MEMORY_MS + 100)
+            assertGone("campfire_maru_quiet_peek")
+        }
+    }
+
+    // --- Both rooms ---
+
+    @Test
+    fun theFire_canBeTappedInEveryRoom_withoutTakingTapsFromMaru() {
+        // Read off the paintings: where he begins, at the height of the fire.
+        fun leftEdgeOfMaru(wowClass: WowClass?) = when (wowClass) {
+            null, WowClass.SHAMAN -> 640f / 1280f
+            WowClass.PRIEST -> 610f / 1280f
+            WowClass.MAGE -> 590f / 1376f
+            else -> 595f / 1376f
+        }
+        var look by mutableStateOf<WowClass?>(null)
+        var width by mutableStateOf(328.dp)
+        composeRule.setContent {
+            val alignment = resolveCampfireHeroAlignment(look, matchClassLook = look != null)
+            Box(Modifier.size(width, 190.dp).testTag("scene")) {
+                CampfireHearthPropTouchLayer(
+                    emptySet(), {}, fire = HearthFire.awake(look, look != null),
+                    horizontalBias = alignment.horizontalBias, verticalBias = alignment.verticalBias
+                )
+            }
+        }
+        for (next in listOf(null) + WowClass.entries) for (nextWidth in listOf(288.dp, 328.dp, 360.dp)) {
+            look = next
+            width = nextWidth
+            composeRule.waitForIdle()
+            val fire = HearthFire.awake(next, next != null)
+            val alignment = resolveCampfireHeroAlignment(next, next != null)
+            val frame = HearthArtFrame.crop(
+                Size(nextWidth.value, 190f), fire.aspectRatio, alignment.horizontalBias, alignment.verticalBias
+            )
+            val spot = bounds("campfire_prop_hotspot_fire").toRect()
+            assertTrue("$next: reaches the flames", spot.contains(frame.at(fire.centerX - 0.01f, fire.centerY)))
+            val reach = (spot.right - frame.left) / frame.width
+            assertTrue("$next at $nextWidth: reaches $reach", reach <= leftEdgeOfMaru(next) + 0.02f)
+            assertFalse(spot.inflate(1.5f).contains(Offset(nextWidth.value / 2f, 95f)))
+        }
+    }
+
+    @Test
+    fun everyLight_isOnSomethingThatIsPaintedBright() {
+        val rooms = listOf(
+            HearthFire.Sleeping to R.drawable.img_maru_campfire_quiet_sleep,
+            HearthFire.awake(null, false) to R.drawable.img_maru_anime_hero_1796557522390
+        ) + WowClass.entries.map {
+            HearthFire.awake(it, true) to resolveCampfireSceneDrawableRes(CampfireScenePose.AWAKE_IDLE, MaruMascotContext(it, true))
+        }
+        rooms.forEach { (fire, res) ->
+            val painting = decode(res)
+            assertEquals(fire.aspectRatio, painting.width / painting.height.toFloat(), 0.01f)
+            fire.lights.forEach { light ->
+                val reach = (light.radius * 0.6f * painting.width).toInt()
+                val x = (light.x * painting.width).toInt()
+                val y = (light.y * painting.height).toInt()
+                val brightest = (-reach..reach step 2).maxOf { dy ->
+                    (-reach..reach step 2).maxOf { dx ->
+                        val pixel = painting.getPixel(
+                            (x + dx).coerceIn(0, painting.width - 1), (y + dy).coerceIn(0, painting.height - 1)
+                        )
+                        (pixel shr 16 and 0xff) + (pixel shr 8 and 0xff)
+                    }
+                }
+                assertTrue("$light in ${fire.lights.size}", brightest > 360)
+            }
+        }
+    }
+
+    @Test
+    fun firelight_wandersWithoutAPulse() {
+        for (light in listOf(::firelightAt, { s: Float -> candlelightAt(s, 0) }, { s: Float -> candlelightAt(s, 3) })) {
+            val seen = (0..6_000).map { light(it / 20f) }
+            assertTrue(seen.all { it in 0f..1f } && seen.max() - seen.min() > 0.7f)
+            assertTrue("never jumps", seen.zipWithNext().all { (a, b) -> abs(a - b) < 0.2f })
+            // Time between brightenings: a pulse would make these all alike.
+            val rises = (1 until seen.size).filter { seen[it - 1] < 0.5f && seen[it] >= 0.5f }
+            val gaps = rises.zipWithNext { a, b -> b - a }
+            assertTrue(gaps.size > 10 && gaps.max() > 3 * gaps.min())
+        }
+        assertTrue((0..2_000).any { abs(candlelightAt(it / 10f, 0) - candlelightAt(it / 10f, 1)) > 0.5f })
+    }
+
+    @Test
+    fun aKeepsake_catchesTheLightBrieflyWhenInspected() {
+        val state = sleepingState()
+        val note = HearthPropMemoryNote(HearthSceneProp.ALCHEMY_VIAL, "", "")
+        state.onTapSceneProp(HearthSceneProp.ALCHEMY_VIAL, note, isQuietSleepMode = true)
+        assertEquals(HearthSceneProp.ALCHEMY_VIAL to 1, state.inspectedProp to state.inspectNonce)
+        state.onTapSceneProp(HearthSceneProp.ALCHEMY_VIAL, note, isQuietSleepMode = true)
+        assertEquals("putting it back is not looking at it", 1, state.inspectNonce)
+        assertEquals("nor does it touch the fire", 0, state.stokeNonce + state.hearthFlareNonce)
     }
 
     private fun sleepingState() = HearthHeroReactionState(false, 0f, false, false, null)

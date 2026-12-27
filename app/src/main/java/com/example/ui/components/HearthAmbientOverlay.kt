@@ -13,7 +13,6 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalInspectionMode
@@ -21,34 +20,12 @@ import androidx.compose.ui.unit.dp
 import kotlin.math.PI
 import kotlin.math.sin
 
-/**
- * Lightweight atmospheric style modes for [HearthAmbientOverlay], complementing
- * static painterly Campfire and Guild illustrations without altering their art style.
- */
-enum class HearthAmbientStyle {
-    /** Firelight held to the painted fireplace + a few tiny sparks above the logs. */
-    CAMPFIRE,
-
-    /** Subtle warm hearth/lantern glow + slow drifting warm dust/light motes. */
-    GUILD
-}
-
 @Immutable
 internal data class HearthAmbientParticle(
-    /** Of the whole box for the Guild Hall, of the artwork itself for the Campfire. */
     val xFraction: Float,
     val yFraction: Float,
     val radiusDp: Float,
     val alpha: Float,
-    val isGoldTint: Boolean
-)
-
-private data class CampfireEmberSeed(
-    /** Across the open space above the logs, 0 to 1. */
-    val x: Float,
-    val phaseOffset: Float,
-    val sway: Float,
-    val radiusDp: Float,
     val isGoldTint: Boolean
 )
 
@@ -60,15 +37,6 @@ private data class GuildDustMoteSeed(
     val phaseOffset: Float,
     val radiusDp: Float,
     val isGoldTint: Boolean
-)
-
-// Few and small: the painted flame is only about 20dp wide on a phone.
-private val CAMPFIRE_EMBER_SEEDS = listOf(
-    CampfireEmberSeed(0.30f, 0.04f, 0.10f, 0.9f, isGoldTint = true),
-    CampfireEmberSeed(0.56f, 0.27f, -0.12f, 1.1f, isGoldTint = false),
-    CampfireEmberSeed(0.42f, 0.46f, 0.08f, 0.7f, isGoldTint = true),
-    CampfireEmberSeed(0.70f, 0.68f, -0.10f, 0.8f, isGoldTint = false),
-    CampfireEmberSeed(0.36f, 0.85f, 0.12f, 1.0f, isGoldTint = true)
 )
 
 // 12 staggered warm hearth embers & drifting tavern dust motes across the fireplace and table lantern.
@@ -95,11 +63,9 @@ private val GUILD_DUST_MOTE_SEEDS = listOf(
  * so reduced-motion mode renders strictly the static warm glow with zero particle motion.
  */
 internal fun resolveHearthAmbientParticles(
-    style: HearthAmbientStyle,
     phase: Float,
     reducedMotion: Boolean,
     animateParticles: Boolean = !reducedMotion,
-    emberArea: Rect? = HearthFire.Sleeping.emberArea,
     isRoomActive: Boolean = true,
     flareIntensity: Float = 0f
 ): List<HearthAmbientParticle> {
@@ -107,44 +73,22 @@ internal fun resolveHearthAmbientParticles(
     val clampedPhase = ((phase % 1f) + 1f) % 1f
     val clampedFlare = flareIntensity.coerceIn(0f, 1f)
 
-    return when (style) {
-        HearthAmbientStyle.CAMPFIRE -> {
-            if (emberArea == null) return emptyList()
-            val baseIntensity = (if (isRoomActive) 0.80f else 0.66f) + 0.16f * clampedFlare
-            CAMPFIRE_EMBER_SEEDS.mapNotNull { seed ->
-                val t = (clampedPhase + seed.phaseOffset) % 1f
-                val alpha = baseIntensity * sin(t * PI).toFloat().coerceIn(0f, 1f)
-                if (alpha <= 0.02f) return@mapNotNull null
-                val x = (seed.x + seed.sway * sin((t * 2.2 + seed.phaseOffset) * PI).toFloat()).coerceIn(0f, 1f)
-                HearthAmbientParticle(
-                    xFraction = emberArea.left + emberArea.width * x,
-                    yFraction = emberArea.bottom - emberArea.height * t,
-                    radiusDp = seed.radiusDp * (1.10f - 0.34f * t),
-                    alpha = alpha,
-                    isGoldTint = seed.isGoldTint
-                )
-            }
-        }
-
-        HearthAmbientStyle.GUILD -> {
-            val baseIntensity = (if (isRoomActive) 0.84f else 0.64f) + 0.16f * clampedFlare
-            GUILD_DUST_MOTE_SEEDS.mapNotNull { seed ->
-                val t = (clampedPhase + seed.phaseOffset) % 1f
-                val fade = sin(t * PI).toFloat().coerceIn(0f, 1f)
-                val alpha = (baseIntensity * fade).coerceIn(0f, 0.92f)
-                if (alpha <= 0.015f) return@mapNotNull null
-                val swayX = seed.driftXFraction * sin((t * 1.8 + seed.phaseOffset) * PI).toFloat()
-                val x = (seed.baseXFraction + swayX).coerceIn(0.06f, 0.94f)
-                val y = (seed.baseYFraction + seed.driftYFraction * t).coerceIn(0.08f, 0.90f)
-                HearthAmbientParticle(
-                    xFraction = x,
-                    yFraction = y,
-                    radiusDp = seed.radiusDp * (0.94f + 0.20f * fade),
-                    alpha = alpha,
-                    isGoldTint = seed.isGoldTint
-                )
-            }
-        }
+    val baseIntensity = (if (isRoomActive) 0.84f else 0.64f) + 0.16f * clampedFlare
+    return GUILD_DUST_MOTE_SEEDS.mapNotNull { seed ->
+        val t = (clampedPhase + seed.phaseOffset) % 1f
+        val fade = sin(t * PI).toFloat().coerceIn(0f, 1f)
+        val alpha = (baseIntensity * fade).coerceIn(0f, 0.92f)
+        if (alpha <= 0.015f) return@mapNotNull null
+        val swayX = seed.driftXFraction * sin((t * 1.8 + seed.phaseOffset) * PI).toFloat()
+        val x = (seed.baseXFraction + swayX).coerceIn(0.06f, 0.94f)
+        val y = (seed.baseYFraction + seed.driftYFraction * t).coerceIn(0.08f, 0.90f)
+        HearthAmbientParticle(
+            xFraction = x,
+            yFraction = y,
+            radiusDp = seed.radiusDp * (0.94f + 0.20f * fade),
+            alpha = alpha,
+            isGoldTint = seed.isGoldTint
+        )
     }
 }
 
@@ -304,7 +248,6 @@ fun HearthAmbientOverlay(
         )
 
         val particles = resolveHearthAmbientParticles(
-            style = HearthAmbientStyle.GUILD,
             phase = particlePhase,
             reducedMotion = reducedMotion,
             animateParticles = animateParticles,

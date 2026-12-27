@@ -633,8 +633,9 @@ class PolishAndCleanupTest {
             composeRule.onAllNodesWithTag("campfire_sleep_blink_effect", useUnmergedTree = true).assertCountEquals(0)
 
             // 3. When real progress wakes Maru (newly found AH upgrade), tapping triggers ~800ms awake reaction and stays awake
+            // (the room darkens for 250ms before the painting changes)
             composeRule.runOnIdle { latestNewUpgradeMs = nowMs }
-            composeRule.mainClock.advanceTimeBy(260L)
+            composeRule.mainClock.advanceTimeBy(400L)
             composeRule.mainClock.advanceTimeByFrame()
             composeRule.onNodeWithTag("campfire_class_maru_art", useUnmergedTree = true).assertIsDisplayed()
 

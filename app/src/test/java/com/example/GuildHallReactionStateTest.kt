@@ -9,8 +9,8 @@ import com.example.data.GuildRosterMemberSnapshot
 import com.example.domain.WowClass
 import com.example.ui.components.CampfireMaruMood
 import com.example.ui.components.GuildHallSceneReactionState
-import com.example.ui.components.HearthAmbientStyle
-import com.example.ui.components.HearthFire
+
+
 import com.example.ui.components.MaruMascotContext
 import com.example.ui.components.resolveHearthAmbientParticles
 import com.example.ui.screens.CampfireScenePose
@@ -233,26 +233,10 @@ class GuildHallReactionStateTest {
     }
 
     @Test
-    fun hearthAmbientOverlayParticles_respectReducedMotionAndStyleBounds() {
+    fun guildAmbientParticles_respectReducedMotionAndBounds() {
         for (phase in listOf(0.05f, 0.25f, 0.55f, 0.85f)) {
-            val campfireParticles = resolveHearthAmbientParticles(
-                style = HearthAmbientStyle.CAMPFIRE,
-                phase = phase,
-                reducedMotion = false
-            )
-            assertTrue(
-                "Expected 3..5 small campfire embers at phase=$phase, was ${campfireParticles.size}",
-                campfireParticles.size in 3..5
-            )
-            val fireOpening = HearthFire.Sleeping.emberArea!!
-            campfireParticles.forEach { p ->
-                assertTrue(p.xFraction in fireOpening.left..fireOpening.right)
-                assertTrue(p.yFraction in fireOpening.top..fireOpening.bottom)
-                assertTrue(p.alpha in 0f..1f)
-            }
 
             val guildParticles = resolveHearthAmbientParticles(
-                style = HearthAmbientStyle.GUILD,
                 phase = phase,
                 reducedMotion = false
             )
@@ -266,23 +250,15 @@ class GuildHallReactionStateTest {
                 assertTrue(p.alpha in 0f..1f)
             }
 
+
             assertTrue(
                 resolveHearthAmbientParticles(
-                    style = HearthAmbientStyle.CAMPFIRE,
                     phase = phase,
                     reducedMotion = true
                 ).isEmpty()
             )
             assertTrue(
                 resolveHearthAmbientParticles(
-                    style = HearthAmbientStyle.GUILD,
-                    phase = phase,
-                    reducedMotion = true
-                ).isEmpty()
-            )
-            assertTrue(
-                resolveHearthAmbientParticles(
-                    style = HearthAmbientStyle.GUILD,
                     phase = phase,
                     reducedMotion = false,
                     animateParticles = false

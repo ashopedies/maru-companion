@@ -55,7 +55,7 @@ import com.example.ui.components.GUILD_HALL_EVENT_AWAKE_STATUS_CAPTION
 import com.example.ui.components.GUILD_HALL_IDLE_DRAWABLE_NAME
 import com.example.ui.components.GuildHallSceneCard
 import com.example.ui.components.GuildHallSemantics
-import com.example.ui.components.HearthAmbientStyle
+
 import com.example.ui.components.LocalMotionDurationScale
 import com.example.ui.components.LocalReducedMotion
 import com.example.ui.components.isAnimatorDurationScaleDisabled
@@ -1752,22 +1752,9 @@ class GuildHallSceneTest {
     }
 
     @Test
-    fun hearthAmbientOverlay_suppressesParticlesUnderReducedMotionForBothStyles() {
-        for (style in HearthAmbientStyle.entries) {
-            val activeParticles = resolveHearthAmbientParticles(
-                style = style,
-                phase = 0.35f,
-                reducedMotion = false
-            )
-            assertTrue("Expected subtle ambient particles for $style when motion is enabled", activeParticles.isNotEmpty())
-
-            val reducedParticles = resolveHearthAmbientParticles(
-                style = style,
-                phase = 0.35f,
-                reducedMotion = true
-            )
-            assertTrue("Expected zero ambient particles for $style when reducedMotion is enabled", reducedParticles.isEmpty())
-        }
+    fun hearthAmbientOverlay_suppressesParticlesUnderReducedMotion() {
+        assertTrue(resolveHearthAmbientParticles(phase = 0.35f, reducedMotion = false).isNotEmpty())
+        assertTrue(resolveHearthAmbientParticles(phase = 0.35f, reducedMotion = true).isEmpty())
     }
 
     @Test

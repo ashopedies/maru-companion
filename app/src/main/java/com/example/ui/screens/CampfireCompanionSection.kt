@@ -107,6 +107,8 @@ internal class CampfireCompanionTrayState(
         private set
     var isReplyGesture by mutableStateOf(isReplyGesture)
         private set
+    /** Something he is about to say, once he can be seen saying it. */
+    private var heldBack: MaruLine? = null
     /** Goes up whenever the player asks for something in the tray, so it can be scrolled into view. Not restored. */
     var revealRequests by mutableIntStateOf(0)
         private set
@@ -127,17 +129,26 @@ internal class CampfireCompanionTrayState(
         revealRequests++
     }
 
-    /** Counts a tap and shows his answer to it. A null [line] leaves the last thing he said standing. */
-    fun hear(line: MaruLine?, isReflecting: Boolean) {
+    /**
+     * Counts a tap and shows his answer to it. A null [line] leaves the last thing he said standing, and so does
+     * [isHeldBack] until [sayHeldBack].
+     */
+    fun hear(line: MaruLine?, isReflecting: Boolean, isHeldBack: Boolean = false) {
         tapCount++
-        if (line != null) {
-            replyText = line.text
-            isReplyGesture = line.isGesture
-        }
+        heldBack = line
+        if (!isHeldBack) sayHeldBack()
         if (!isReflecting) mode = CompanionTrayMode.SPEECH
     }
 
+    fun sayHeldBack() {
+        val line = heldBack ?: return
+        heldBack = null
+        replyText = line.text
+        isReplyGesture = line.isGesture
+    }
+
     private fun clearReply() {
+        heldBack = null
         replyText = null
         isReplyGesture = false
     }
@@ -171,7 +182,7 @@ internal class CampfireCompanionTrayState(
             save = {
                 listOf(
                     it.isOpen, it.mode.name, it.memoryIndex, it.observationKey,
-                    it.tapCount, it.replyText, it.isReplyGesture
+                    it.tapCount, it.heldBack?.text ?: it.replyText, it.heldBack?.isGesture ?: it.isReplyGesture
                 )
             },
             restore = { saved ->

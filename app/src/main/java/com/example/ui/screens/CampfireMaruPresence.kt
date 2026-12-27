@@ -101,13 +101,15 @@ internal class CampfireMaruPresence(
         reducedMotion: Boolean,
         hasBlinkDrawable: Boolean
     ) {
+        if (wake.isRising) return
         val isAsleep = isQuietSleepMode && !wake.isAwake
         val isOpening = !tray.isOpen
         if (isAsleep && wake.isStirring) {
             if (!wake.isReadyToWake) return
             if (isOpening) tray.open(snapshot, isReflecting)
             val line = MaruTapReplies.waking(history, visitId, tray.tapCount + 1)
-            tray.hear(line, isReflecting)
+            // Not from the dark, unless there is nothing else in the tray to look at meanwhile.
+            tray.hear(line, isReflecting, isHeldBack = !isOpening)
             wake.wake()
             record(line)
             return

@@ -19,6 +19,9 @@ internal const val WAKE_DOUBLE_TAP_MS = 400L
 /** How long after the first tap a second one still wakes him. */
 internal const val WAKE_WINDOW_MS = 5_000L
 
+/** He speaks once he can be seen again: the room is dark for [WAKE_DARKEN_MS] and then comes back. */
+internal const val WAKE_SPEAKS_MS = WAKE_DARKEN_MS + 150L
+
 /** How long he stays up after the player last did something with him. */
 internal const val WAKE_LINGER_MS = 60_000L
 
@@ -36,6 +39,10 @@ internal class CampfireWakeState {
         private set
     var isReadyToWake by mutableStateOf(false)
         private set
+    /** On his way up and still out of sight. Taps that land now were meant for the dog who was asleep. */
+    var isRising by mutableStateOf(false)
+        private set
+    private var rises by mutableIntStateOf(0)
     private var stirs by mutableIntStateOf(0)
     private var touches by mutableIntStateOf(0)
 
@@ -49,6 +56,8 @@ internal class CampfireWakeState {
         isStirring = false
         isReadyToWake = false
         isAwake = true
+        isRising = true
+        rises++
         touches++
     }
 
@@ -64,16 +73,27 @@ internal class CampfireWakeState {
     }
 
     /**
-     * The only clocks involved. Both end with the screen.
+     * The only clocks involved. All of them end with the screen.
      *
      * [isRestingByHimself] is false while real news has him up, which outranks anything done here.
      */
     @Composable
-    fun Effects(isRestingByHimself: Boolean, trayRequests: Int, reaction: HearthHeroReactionState, reducedMotion: Boolean) {
+    fun Effects(
+        isRestingByHimself: Boolean,
+        tray: CampfireCompanionTrayState,
+        reaction: HearthHeroReactionState,
+        reducedMotion: Boolean
+    ) {
         val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
         val isInFront = lifecycle.isAtLeast(Lifecycle.State.STARTED)
         LaunchedEffect(this, isRestingByHimself, isInFront) {
             if (!isRestingByHimself || !isInFront) settle()
+        }
+        LaunchedEffect(this, rises) {
+            if (!isRising) return@LaunchedEffect
+            if (!reducedMotion) delay(WAKE_SPEAKS_MS)
+            tray.sayHeldBack()
+            isRising = false
         }
         LaunchedEffect(this, stirs) {
             if (!isStirring) return@LaunchedEffect
@@ -85,7 +105,7 @@ internal class CampfireWakeState {
             // The still peek does not close by itself.
             if (reducedMotion) reaction.closePeek()
         }
-        LaunchedEffect(this, isAwake, touches, trayRequests) {
+        LaunchedEffect(this, isAwake, touches, tray.revealRequests) {
             if (!isAwake) return@LaunchedEffect
             delay(WAKE_LINGER_MS)
             settle()

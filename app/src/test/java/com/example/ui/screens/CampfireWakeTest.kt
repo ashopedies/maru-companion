@@ -1,16 +1,20 @@
 package com.example.ui.screens
 
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getBoundsInRoot
+
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
@@ -31,6 +35,7 @@ import com.example.ui.components.LocalMaruMascot
 import com.example.ui.components.MaruMascotContext
 import com.example.ui.theme.MaruTheme
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -58,13 +63,16 @@ class CampfireWakeTest {
         sourceType = CharacterSourceType.BLIZZARD_ARMORY
     )
 
-    private fun show(reducedMotion: Boolean = false) {
+    private fun show(
+        reducedMotion: Boolean = false,
+        setContent: (@Composable () -> Unit) -> Unit = composeRule::setContent
+    ) {
         val baselines = WowClass.entries.map(::hero).associate {
             CampfireMemory.key(it) to
                 CharacterHearthBaseline(CampfireMemory.key(it), it.id, nowMs - 90L * 86_400_000L, 35, 35)
         }
         composeRule.mainClock.autoAdvance = false
-        composeRule.setContent {
+        setContent {
             val hero = hero(wowClass)
             MaruTheme(darkTheme = true, activeClass = wowClass, useClassColor = false) {
                 CompositionLocalProvider(LocalMaruMascot provides MaruMascotContext(wowClass, true)) {
@@ -126,6 +134,100 @@ class CampfireWakeTest {
     private fun assertAwake() {
         composeRule.onAllNodesWithTag("campfire_maru_quiet_sleep", useUnmergedTree = true).assertCountEquals(0)
         composeRule.onNodeWithTag("campfire_class_maru_art", useUnmergedTree = true).assertExists()
+    }
+
+    private fun isShown(text: String) =
+        composeRule.onAllNodesWithText(text, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+
+
+    private fun paintingUp(): String = if (isAsleep) "asleep" else "awake"
+
+    @Test
+    fun waking_changesThePaintingInTheDark_andOnlyThenDoesHeSpeak() {
+        show()
+        tap()
+        maru.performClick()
+        val line = MaruDialogue.wakingUp.first().text
+        advance(WAKE_DARKEN_MS - 80L)
+        assertEquals("asleep", paintingUp())
+        assertFalse("not from the dark", isShown(line))
+        advance(150)
+        assertEquals("awake", paintingUp())
+        advance(200)
+        assertTrue(isShown(line))
+    }
+
+    @Test
+    fun hammeringOnHim_wakesHimOnce_andLeavesHisWordsAlone() {
+        show()
+        tap()
+        repeat(6) {
+            maru.performClick()
+            advance(40)
+        }
+        advance(600)
+        assertAwake()
+        assertTrue(isShown(MaruDialogue.wakingUp.first().text))
+        assertEquals(1, recorded.count { record -> MaruDialogue.wakingUp.any { it.id == record.variantId } })
+    }
+
+    @Test
+    fun rotatingHalfWay_losesNothingHeSaid_andLeavesNoShadow() {
+        var isUp by mutableStateOf(true)
+        show(setContent = { screen ->
+            composeRule.setContent {
+                val saved = rememberSaveableStateHolder()
+                if (isUp) saved.SaveableStateProvider("campfire") { screen() }
+            }
+        })
+        tap()
+        maru.performClick()
+        advance(100)
+        isUp = false
+        composeRule.waitForIdle()
+        advance(50)
+        maru.assertDoesNotExist()
+        isUp = true
+        composeRule.waitForIdle()
+        advance(600)
+        // The wake belongs to the screen, so he is back on his rug, but not mid-sentence.
+        assertTrue(isAsleep)
+        assertTrue(isShown(MaruDialogue.wakingUp.first().text))
+        tap()
+        tap()
+        assertAwake()
+    }
+
+    @Test
+    fun switchingCharacterHalfWay_showsTheNewOneAsleepAtOnce() {
+        show()
+        tap()
+        maru.performClick()
+        advance(100)
+        wowClass = WowClass.DRUID
+        advance(20)
+        assertTrue(isAsleep)
+        composeRule.onNodeWithTag("campfire_quiet_class_overlay_druid", useUnmergedTree = true).assertExists()
+        composeRule.onAllNodesWithTag("campfire_quiet_class_overlay_shaman", useUnmergedTree = true).assertCountEquals(0)
+        advance(2_000)
+        assertTrue(isAsleep)
+    }
+
+    @Test
+    fun betweenTwoPaintings_thereIsNothingToTap() {
+        show()
+        val fire = "campfire_prop_hotspot_fire"
+        composeRule.onNodeWithTag(fire, useUnmergedTree = true).assertExists()
+        tap()
+        maru.performClick()
+        advance(100)
+        composeRule.onAllNodesWithTag(fire, useUnmergedTree = true).assertCountEquals(0)
+        advance(600)
+        composeRule.onNodeWithTag(fire, useUnmergedTree = true).assertExists()
+        composeRule.onNodeWithTag(fire, useUnmergedTree = true).performClick()
+        advance(400)
+        assertAwake()
+        assertTrue(isShown("Tavern Hearth"))
     }
 
     @Test
@@ -193,6 +295,18 @@ class CampfireWakeTest {
         advance(11_000)
         assertTrue(isAsleep)
         assertEquals("Maru curled asleep by the hearth", description)
+    }
+
+    @Test
+    fun pokingTheFire_alsoKeepsHimUp() {
+        show()
+        wakeHim()
+        advance(WAKE_LINGER_MS - 10_000)
+        composeRule.onNodeWithTag("campfire_prop_hotspot_fire", useUnmergedTree = true).performClick()
+        advance(WAKE_LINGER_MS - 10_000)
+        assertAwake()
+        advance(11_000)
+        assertTrue(isAsleep)
     }
 
     @Test
