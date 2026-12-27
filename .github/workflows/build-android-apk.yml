@@ -292,7 +292,7 @@ jobs:
           mkdir -p "${RUNNER_TEMP:-/tmp}/maru-ci"
           LOG_FILE="${RUNNER_TEMP:-/tmp}/maru-ci/unit-tests.log"
           set +e
-          ./gradlew :app:testDebugUnitTest --parallel --no-daemon --stacktrace 2>&1 | tee "${LOG_FILE}"
+          ./gradlew :app:testCompanionDebugUnitTest --parallel --no-daemon --stacktrace 2>&1 | tee "${LOG_FILE}"
           GRADLE_EXIT=${PIPESTATUS[0]}
           set -e
           printf 'GRADLE_LOG_FILE=%s\n' "${LOG_FILE}" >> "${GITHUB_ENV}"
@@ -305,7 +305,7 @@ jobs:
           TESTED_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           python3 tools/report_unit_test_results.py \
-            --xml-dir app/build/test-results/testDebugUnitTest \
+            --xml-dir app/build/test-results/testCompanionDebugUnitTest \
             --log-file "${GRADLE_LOG_FILE:-}" \
             --exit-code "${GRADLE_EXIT:-}" \
             --step-outcome "${{ steps.run_unit_tests.outcome }}" \
@@ -361,22 +361,25 @@ jobs:
           echo "KEY_ALIAS=androiddebugkey" >> "$GITHUB_ENV"
           echo "KEY_PASSWORD=android" >> "$GITHUB_ENV"
 
-      - name: Assemble debug APK
+      - name: Assemble Companion debug APK
         run: |
           set -euo pipefail
           chmod +x ./gradlew
-          ./gradlew :app:assembleDebug --parallel --no-daemon --stacktrace
+          ./gradlew :app:assembleCompanionDebug --parallel --no-daemon --stacktrace
 
-      - name: Verify debug APK signature (never publishes)
+      - name: Verify Companion debug APK signature and application ID (never publishes)
         run: |
           set -euo pipefail
           python3 tools/verify_apk_signing.py verify-apk \
-            --apk app/build/outputs/apk/debug/app-debug.apk \
+            --apk app/build/outputs/apk/companion/debug/app-companion-debug.apk \
             --mode pr-verify \
             --variant debug \
             --signing-key-type ephemeral \
             --signing-key-source "Disposable CI-only test key (PR check, not published)" \
             --summary-file "${GITHUB_STEP_SUMMARY:-}"
+
+      - name: Compile Maru Journey (never packaged or published)
+        run: ./gradlew :app:compileJourneyDebugKotlin --parallel --no-daemon --stacktrace
 
   build-apk:
     name: Build APK
@@ -416,7 +419,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Configure app/google-services.json
+      - name: Configure app/src/companion/google-services.json
         env:
           GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
         run: |
@@ -425,14 +428,14 @@ jobs:
           import os
           import sys
 
-          config_file = "app/google-services.json"
+          config_file = "app/src/companion/google-services.json"
           raw = os.environ.get("GOOGLE_SERVICES_JSON", "").strip()
 
           if not raw:
               # Path 1: Local-only mode (clean CI without secret)
               if os.path.exists(config_file):
                   os.remove(config_file)
-              print("GOOGLE_SERVICES_JSON secret is absent. Configured for local-only build (app/google-services.json removed). Google sign-in/cloud backup disabled.")
+              print("GOOGLE_SERVICES_JSON secret is absent. Configured for local-only build (app/src/companion/google-services.json removed). Google sign-in/cloud backup disabled.")
               sys.exit(0)
 
           # Path 2: Cloud configuration with secret provided
@@ -467,7 +470,7 @@ jobs:
               print(f"::error::GOOGLE_SERVICES_JSON does not contain a client configuration under client[*].client_info.android_client_info.package_name for package '{target_pkg}'.")
               sys.exit(1)
 
-          os.makedirs("app", exist_ok=True)
+          os.makedirs(os.path.dirname(config_file), exist_ok=True)
           with open(config_file, "w", encoding="utf-8") as f:
               f.write(raw)
 
@@ -569,14 +572,14 @@ jobs:
           set -euo pipefail
           chmod +x ./gradlew
           if [ "${BUILD_VARIANT}" = "release" ]; then
-            ./gradlew :app:assembleRelease --parallel --no-daemon --stacktrace
-            echo "APK_PATH=app/build/outputs/apk/release/app-release.apk" >> "$GITHUB_ENV"
+            ./gradlew :app:assembleCompanionRelease --parallel --no-daemon --stacktrace
+            echo "APK_PATH=app/build/outputs/apk/companion/release/app-companion-release.apk" >> "$GITHUB_ENV"
           else
-            ./gradlew :app:assembleDebug --parallel --no-daemon --stacktrace
-            echo "APK_PATH=app/build/outputs/apk/debug/app-debug.apk" >> "$GITHUB_ENV"
+            ./gradlew :app:assembleCompanionDebug --parallel --no-daemon --stacktrace
+            echo "APK_PATH=app/build/outputs/apk/companion/debug/app-companion-debug.apk" >> "$GITHUB_ENV"
           fi
 
-      - name: Verify APK signature before publishing
+      - name: Verify APK signature and Companion application ID before publishing
         id: verify_apk
         env:
           MARU_EXPECTED_SIGNING_CERT_SHA256: ${{ vars.MARU_EXPECTED_SIGNING_CERT_SHA256 }}

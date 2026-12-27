@@ -124,12 +124,9 @@ COMPILE_LOG_SIGNALS = (
     "Kotlin: ",
     "e: file://",
     "AAPT: error:",
-    ":compileDebugKotlin FAILED",
-    ":compileDebugUnitTestKotlin FAILED",
-    ":compileDebugJavaWithJavac FAILED",
-    ":kspDebugKotlin FAILED",
-    ":kspDebugUnitTestKotlin FAILED",
 )
+# Matches any variant, e.g. :compileCompanionDebugKotlin or :kspJourneyDebugUnitTestKotlin.
+COMPILE_TASK_FAILED_RE = re.compile(r":(?:compile|ksp)\w*(?:Kotlin|JavaWithJavac) FAILED")
 INFRA_LOG_SIGNALS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"OutOfMemoryError|Java heap space|GC overhead limit exceeded|Metaspace", re.I),
      "JVM/Gradle ran out of memory"),
@@ -782,7 +779,7 @@ def classify_run(
     )
     has_compile_signal = bool(log_analysis.compile_errors) or any(
         sig in log_raw_text for sig in COMPILE_LOG_SIGNALS
-    )
+    ) or bool(COMPILE_TASK_FAILED_RE.search(log_raw_text))
 
     if (has_compile_task or has_compile_signal) and not log_analysis.infra_reasons:
         return "compilation_failure", "COMPILATION FAILURE"
@@ -911,7 +908,7 @@ def render_markdown_report(ctx: ReportContext) -> str:
 
     if ctx.classification == "no_tests_found":
         lines.append(
-            "Gradle exited `0`, but no JUnit XML test results were found in `app/build/test-results/testDebugUnitTest`."
+            "Gradle exited `0`, but no JUnit XML test results were found in `app/build/test-results/testCompanionDebugUnitTest`."
         )
         lines.append("")
 
@@ -1087,7 +1084,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument(
         "--xml-dir",
-        default="app/build/test-results/testDebugUnitTest",
+        default="app/build/test-results/testCompanionDebugUnitTest",
         help="Directory containing JUnit XML files.",
     )
     parser.add_argument("--log-file", default="", help="Captured Gradle output log file.")
