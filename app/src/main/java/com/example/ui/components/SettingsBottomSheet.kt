@@ -2393,7 +2393,7 @@ fun SettingsBottomSheet(
                                         Text(
                                             text = askMaruState.dailyUsageLabel,
                                             style = MaterialTheme.typography.labelSmall,
-                                            fontFamily = maruTabularFontFamily,
+                                            fontFamily = maruTabularFontFamily(),
                                             color = MaterialTheme.maruColors.mutedText
                                         )
                                     }

@@ -391,7 +391,7 @@ private fun AskMaruHeaderBar(
                     Text(
                         text = askState.dailyUsageLabel,
                         style = MaterialTheme.typography.labelSmall,
-                        fontFamily = maruTabularFontFamily,
+                        fontFamily = maruTabularFontFamily(),
                         color = if (askState.isDailyLimitReached) {
                             MaterialTheme.maruColors.alertRed
                         } else {
@@ -1191,7 +1191,7 @@ private fun VerifiedItemRefChip(
                 Text(
                     text = itemRef.localBadge,
                     style = MaterialTheme.typography.labelSmall,
-                    fontFamily = maruTabularFontFamily,
+                    fontFamily = maruTabularFontFamily(),
                     color = if (itemRef.isStale) MaterialTheme.maruColors.volatilityAmber else MaterialTheme.maruColors.mutedText,
                     maxLines = 1
                 )
