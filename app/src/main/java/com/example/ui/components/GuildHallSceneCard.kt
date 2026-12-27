@@ -650,7 +650,6 @@ fun GuildHallSceneCard(
 
                     // Pulsing iron brazier & tabletop brass lantern glow + slow-drifting warm dust motes on top of artwork & props
                     HearthAmbientOverlay(
-                        style = HearthAmbientStyle.GUILD,
                         reducedMotion = effectiveReducedMotion,
                         isActive = isAmbientRunning,
                         isRoomActive = sceneState.isActiveHall || reactionState.mood == GuildHallMood.EVENT_AWAKE,

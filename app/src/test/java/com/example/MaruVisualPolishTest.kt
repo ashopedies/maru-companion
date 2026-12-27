@@ -329,9 +329,7 @@ class MaruVisualPolishTest {
         val vialNote = resolveHearthPropMemoryNote(
             prop = HearthSceneProp.ALCHEMY_VIAL,
             hero = sampleHero(),
-            campfireMemory = CampfireMemory(sampleHero(), null, anchorMs - hourMs, null),
-            keepsakes = listOf(keepsake),
-            nowMs = anchorMs
+            keepsakes = listOf(keepsake)
         )
         assertEquals("Master Alchemist Vial", vialNote.title)
         assertEquals("Brewed in Scholomance.", vialNote.body)
@@ -386,16 +384,13 @@ class MaruVisualPolishTest {
         composeRule.onAllNodesWithTag("campfire_maru_reaction", useUnmergedTree = true).assertCountEquals(0)
         composeRule.onAllNodesWithTag("campfire_prop_memory_note", useUnmergedTree = true).assertCountEquals(0)
 
-        // Tap illustrated Mug prop -> shows Warm Hearth Mug note below artwork
-        composeRule.onNodeWithTag("campfire_prop_hotspot_mug", useUnmergedTree = true).performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("campfire_prop_memory_note", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNodeWithTag("campfire_prop_memory_title", useUnmergedTree = true)
-            .assertTextEquals("Warm Hearth Mug")
+        // There is no mug in the painting, so there is nothing to tap where it used to be
+        composeRule.onAllNodesWithTag("campfire_prop_hotspot_mug", useUnmergedTree = true).assertCountEquals(0)
 
-        // Tap Fireplace prop -> switches note cleanly to Tavern Hearth
+        // Tap Fireplace prop -> shows the Tavern Hearth note below artwork
         composeRule.onNodeWithTag("campfire_prop_hotspot_fire", useUnmergedTree = true).performClick()
         composeRule.waitForIdle()
+        composeRule.onNodeWithTag("campfire_prop_memory_note", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithTag("campfire_prop_memory_title", useUnmergedTree = true)
             .assertTextEquals("Tavern Hearth")
     }

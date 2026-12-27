@@ -315,7 +315,7 @@ class HearthCompanionRedesignTest {
             composeRule.onNodeWithTag("campfire_arrival_greeting", useUnmergedTree = true).assertDoesNotExist()
             captureUiPng("01_hearth_quiet_sleeping_360dp.png")
 
-            // Tap sleeping Maru -> triggers ~900ms sleepy blink/peek reaction WITHOUT waking Maru or showing captions
+            // Tap sleeping Maru -> triggers ~1.6s sleepy blink/peek reaction WITHOUT waking Maru or showing captions
             composeRule.onNodeWithTag("campfire_maru_tap_target").performClick()
             composeRule.mainClock.advanceTimeBy(120L)
             composeRule.mainClock.advanceTimeByFrame()
@@ -327,9 +327,9 @@ class HearthCompanionRedesignTest {
             )
             composeRule.onNodeWithText("Oh, it's you", substring = true, useUnmergedTree = true).assertDoesNotExist()
 
-            // Rapid second tap during sleepy peek must not queue or wake; settles cleanly back into Quiet Sleep after ~900ms
+            // Rapid second tap during sleepy peek must not queue or wake; settles cleanly back into Quiet Sleep after ~1.6s
             composeRule.onNodeWithTag("campfire_maru_tap_target").performClick()
-            composeRule.mainClock.advanceTimeBy(880L)
+            composeRule.mainClock.advanceTimeBy(1_760L)
             composeRule.mainClock.advanceTimeByFrame()
             composeRule.onNodeWithTag("campfire_maru_quiet_sleep", useUnmergedTree = true).assertIsDisplayed()
             composeRule.onAllNodesWithTag("campfire_sleep_blink_effect", useUnmergedTree = true).assertCountEquals(0)

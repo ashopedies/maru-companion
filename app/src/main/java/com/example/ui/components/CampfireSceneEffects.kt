@@ -2,8 +2,6 @@ package com.example.ui.components
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
@@ -21,37 +19,24 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.BlendMode
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.StrokeJoin
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.currentStateAsState
 import com.example.data.MaruTapReaction
-import com.example.R
-import com.example.data.CampfireMemory
 import com.example.data.HearthKeepsakeKind
 import com.example.data.HearthKeepsakeRecord
 import com.example.domain.ForeverCharacter
-import com.example.domain.formatRelativeAge
-import kotlin.math.PI
-import kotlin.math.sin
+import kotlinx.coroutines.delay
 
 /**
- * Interactive props painted inside the Quiet Sleep Campfire tavern scene, using normalized
+ * Interactive props visible in the Quiet Sleep Campfire tavern scene, clear of Maru himself, using normalized
  * coordinates inside the `1280×714` base illustration (`img_maru_campfire_quiet_sleep.webp`).
  */
 enum class HearthSceneProp(
@@ -59,10 +44,9 @@ enum class HearthSceneProp(
     val label: String,
     val xFraction: Float,
     val yFraction: Float,
-    val hitRadiusDp: Dp
+    val touchSize: Dp
 ) {
-    FIREPLACE("fire", "Tavern hearth fire", 0.42f, 0.42f, 52.dp),
-    MUG("mug", "Steaming tavern mug", 0.495f, 0.755f, 44.dp),
+    FIREPLACE("fire", "Tavern hearth fire", 0.415f, 0.330f, 48.dp),
     MOUNT_MEDALLION("mount", "Bronze mount medallion", 0.685f, 0.755f, 44.dp),
     ALCHEMY_VIAL("alchemy", "Alchemist's crystal vial", 0.80f, 0.67f, 46.dp),
     LEVEL60_CREST("level60", "Guildmaster's wax seal", 0.79f, 0.855f, 44.dp)
@@ -75,43 +59,16 @@ data class HearthPropMemoryNote(
 )
 
 /**
- * Builds a warm, understated sketchbook memory note from `CampfireMemory`, keepsake unlock records,
+ * Builds a warm, understated sketchbook memory note from keepsake unlock records
  * and active character state when the user taps an illustrated prop in the hearth scene.
  */
 fun resolveHearthPropMemoryNote(
     prop: HearthSceneProp,
     hero: ForeverCharacter?,
-    campfireMemory: CampfireMemory?,
-    keepsakes: List<HearthKeepsakeRecord>,
-    nowMs: Long
+    keepsakes: List<HearthKeepsakeRecord>
 ): HearthPropMemoryNote {
-    val latestChange = campfireMemory?.mentionWorthyGearChanges()?.firstOrNull()
     val byKind = keepsakes.associateBy { it.kind }
     return when (prop) {
-        HearthSceneProp.MUG -> {
-            val gearLine = when {
-                latestChange != null -> {
-                    val prev = latestChange.outgoing
-                    val age = formatRelativeAge(campfireMemory.observed, nowMs)
-                    if (prev != null) {
-                        "Last ink entry: ${prev.name} → ${latestChange.incoming.name} ($age)."
-                    } else {
-                        "Last ink entry: Equipped ${latestChange.incoming.name} ($age)."
-                    }
-                }
-                campfireMemory != null ->
-                    "Hearth log steady for ${hero?.name ?: campfireMemory.latest.name} (${formatRelativeAge(campfireMemory.observed, nowMs)})."
-                hero != null ->
-                    "A warm mug set beside ${hero.name}'s resting place."
-                else ->
-                    "A warm spiced cider resting by the hearth embers."
-            }
-            HearthPropMemoryNote(
-                prop = prop,
-                title = "Warm Hearth Mug",
-                body = gearLine
-            )
-        }
         HearthSceneProp.ALCHEMY_VIAL -> {
             val ks = byKind[HearthKeepsakeKind.PROF_ALCHEMY_300]
             HearthPropMemoryNote(
@@ -154,187 +111,9 @@ fun resolveHearthPropMemoryNote(
 }
 
 /**
- * Pure atmospheric Canvas particles & light accents bound directly to existing painted hearth props:
- * - Subtle rising steam wisps from the hearth mug (intensifying briefly on tap)
- * - Faint emerald shimmer around the Alchemy 300 vial when unlocked
- * - Soft golden gleam when the mount medallion or Lv 60 seal is tapped
- * - Gentle ambient late-night `z Z` wisps when sleeping late at night
- * - Post-sync warm aura halo when Maru perks up after a sync
- */
-@Composable
-fun CampfireAtmosphericPropEffects(
-    isQuietSleepMode: Boolean,
-    unlockedKinds: Set<HearthKeepsakeKind>,
-    ambientPhase: Float,
-    mood: CampfireMaruMood,
-    reducedMotion: Boolean,
-    activePropReaction: HearthSceneProp?,
-    propReactionProgress: Float,
-    postSyncGlowStrength: Float,
-    modifier: Modifier = Modifier
-) {
-    val activeReaction = propReactionProgress.coerceIn(0f, 1f)
-    val reactionEnvelope = if (reducedMotion) {
-        if (activePropReaction != null) 0.7f else 0f
-    } else {
-        sin(activeReaction * PI).toFloat().coerceIn(0f, 1f)
-    }
-
-    if (isQuietSleepMode) {
-        Image(
-            painter = painterResource(R.drawable.overlay_keepsake_mug),
-            contentDescription = null,
-            contentScale = ContentScale.Crop,
-            alignment = Alignment.Center,
-            modifier = Modifier
-                .fillMaxSize()
-                .alpha(0.95f)
-                .testTag("campfire_quiet_mug_prop")
-        )
-    }
-
-    Canvas(modifier = modifier.fillMaxSize()) {
-        val w = size.width
-        val h = size.height
-        if (w <= 0f || h <= 0f) return@Canvas
-
-        // Match ContentScale.Crop + Alignment.Center frame of 1280x714 Quiet Sleep canvas
-        val containerRatio = w / h
-        val artW: Float
-        val artH: Float
-        if (containerRatio >= HEARTH_QUIET_ARTWORK_ASPECT_RATIO) {
-            artW = w
-            artH = w / HEARTH_QUIET_ARTWORK_ASPECT_RATIO
-        } else {
-            artH = h
-            artW = h * HEARTH_QUIET_ARTWORK_ASPECT_RATIO
-        }
-        val originX = (w - artW) / 2f
-        val originY = (h - artH) / 2f
-        fun artOffset(xFraction: Float, yFraction: Float): Offset = Offset(
-            x = originX + artW * xFraction,
-            y = originY + artH * yFraction
-        )
-
-        if (isQuietSleepMode) {
-            // 1. Delicate rising translucent steam wisps above the hearth mug
-            val mugTop = artOffset(HearthSceneProp.MUG.xFraction - 0.008f, HearthSceneProp.MUG.yFraction - 0.048f)
-            val steamBoost = if (activePropReaction == HearthSceneProp.MUG) reactionEnvelope else 0f
-            val baseSteamAlpha = if (reducedMotion) 0.14f else 0.18f
-            val wispCount = if (steamBoost > 0.05f) 3 else 2
-            for (i in 0 until wispCount) {
-                val drift = if (reducedMotion) 0.42f + i * 0.16f else (ambientPhase + i * 0.43f) % 1f
-                val alpha = (if (reducedMotion) 0.14f else sin(drift * PI).toFloat().coerceIn(0f, 1f)) *
-                    (baseSteamAlpha + 0.16f * steamBoost)
-                if (alpha > 0.01f) {
-                    val rise = artH * (0.075f + 0.03f * steamBoost) * drift
-                    val sway = artW * 0.009f * sin((drift * 2f + i * 0.6f) * PI).toFloat()
-                    val startX = mugTop.x + (i - 0.5f) * (artW * 0.009f)
-                    val steamPath = Path().apply {
-                        moveTo(startX, mugTop.y - rise * 0.15f)
-                        quadraticTo(
-                            startX + sway,
-                            mugTop.y - rise * 0.55f,
-                            startX - sway * 0.7f,
-                            mugTop.y - rise
-                        )
-                    }
-                    drawPath(
-                        path = steamPath,
-                        color = Color(0xFFFFEBD0).copy(alpha = alpha),
-                        style = Stroke(
-                            width = (artW * 0.0024f).coerceAtLeast(1.8f),
-                            cap = StrokeCap.Round
-                        )
-                    )
-                }
-            }
-
-            // 2. Faint emerald shimmer around unlocked Alchemy 300 crystal vial
-            if (HearthKeepsakeKind.PROF_ALCHEMY_300 in unlockedKinds) {
-                val vialCenter = artOffset(HearthSceneProp.ALCHEMY_VIAL.xFraction, HearthSceneProp.ALCHEMY_VIAL.yFraction)
-                val emeraldBoost = if (activePropReaction == HearthSceneProp.ALCHEMY_VIAL) reactionEnvelope else 0f
-                val emeraldPulse = if (reducedMotion) 0.5f else (0.5f + 0.5f * sin(ambientPhase * 2.0 * PI).toFloat())
-                val emeraldAlpha = (0.09f + 0.06f * emeraldPulse + 0.16f * emeraldBoost).coerceIn(0f, 0.34f)
-                val vialRadius = artH * (0.075f + 0.035f * emeraldBoost)
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(
-                            AlchemyEmerald.copy(alpha = emeraldAlpha),
-                            AlchemyEmerald.copy(alpha = emeraldAlpha * 0.35f),
-                            Color.Transparent
-                        ),
-                        center = vialCenter,
-                        radius = vialRadius
-                    ),
-                    radius = vialRadius,
-                    center = vialCenter,
-                    blendMode = BlendMode.Screen
-                )
-            }
-
-            // 3. Soft golden gleam on tapped unlocked keepsake medallion / crest
-            if (activePropReaction == HearthSceneProp.MOUNT_MEDALLION &&
-                HearthKeepsakeKind.LEVEL_40_BRIDLE in unlockedKinds &&
-                reactionEnvelope > 0.02f
-            ) {
-                val mountCenter = artOffset(HearthSceneProp.MOUNT_MEDALLION.xFraction, HearthSceneProp.MOUNT_MEDALLION.yFraction)
-                val r = artH * (0.07f + 0.03f * reactionEnvelope)
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(WarmHearthGold.copy(alpha = 0.24f * reactionEnvelope), Color.Transparent),
-                        center = mountCenter,
-                        radius = r
-                    ),
-                    radius = r,
-                    center = mountCenter,
-                    blendMode = BlendMode.Screen
-                )
-            }
-            if (activePropReaction == HearthSceneProp.LEVEL60_CREST &&
-                HearthKeepsakeKind.LEVEL_60_CREST in unlockedKinds &&
-                reactionEnvelope > 0.02f
-            ) {
-                val crestCenter = artOffset(HearthSceneProp.LEVEL60_CREST.xFraction, HearthSceneProp.LEVEL60_CREST.yFraction)
-                val r = artH * (0.07f + 0.03f * reactionEnvelope)
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(WarmHearthAmber.copy(alpha = 0.26f * reactionEnvelope), Color.Transparent),
-                        center = crestCenter,
-                        radius = r
-                    ),
-                    radius = r,
-                    center = crestCenter,
-                    blendMode = BlendMode.Screen
-                )
-            }
-        }
-
-        // 4. Post-sync perk aura around Maru right after a sync completes
-        if (postSyncGlowStrength > 0.02f) {
-            val auraCenter = Offset(w * 0.50f, h * 0.48f)
-            val auraRadius = maxOf(w, h) * 0.28f
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(
-                        WarmHearthGold.copy(alpha = 0.16f * postSyncGlowStrength),
-                        WarmHearthAmber.copy(alpha = 0.07f * postSyncGlowStrength),
-                        Color.Transparent
-                    ),
-                    center = auraCenter,
-                    radius = auraRadius
-                ),
-                radius = auraRadius,
-                center = auraCenter,
-                blendMode = BlendMode.Screen
-            )
-        }
-    }
-}
-
-/**
  * Transparent accessibility/touch overlay hotspots aligned to the illustrated props in
- * `img_maru_campfire_quiet_sleep.webp`, deliberately clear of Maru's center `(0.50, 0.50)`.
+ * `img_maru_campfire_quiet_sleep.webp`. A tap anywhere on Maru has to reach Maru, so none of them touch him
+ * or the middle of the painting, where most taps land.
  */
 @Composable
 fun CampfireHearthPropTouchLayer(
@@ -345,7 +124,6 @@ fun CampfireHearthPropTouchLayer(
     val activeProps = remember(unlockedKinds) {
         buildList {
             add(HearthSceneProp.FIREPLACE)
-            add(HearthSceneProp.MUG)
             if (HearthKeepsakeKind.LEVEL_40_BRIDLE in unlockedKinds) add(HearthSceneProp.MOUNT_MEDALLION)
             if (HearthKeepsakeKind.PROF_ALCHEMY_300 in unlockedKinds) add(HearthSceneProp.ALCHEMY_VIAL)
             if (HearthKeepsakeKind.LEVEL_60_CREST in unlockedKinds) add(HearthSceneProp.LEVEL60_CREST)
@@ -366,13 +144,17 @@ fun CampfireHearthPropTouchLayer(
         val originY = (maxHeight - artHeight) / 2f
 
         activeProps.forEach { prop ->
-            val x = originX + artWidth * prop.xFraction - prop.hitRadiusDp / 2f
-            val y = originY + artHeight * prop.yFraction - prop.hitRadiusDp / 2f
+            val centerX = originX + artWidth * prop.xFraction
+            val centerY = originY + artHeight * prop.yFraction
+            // On wide windows the painting is cropped, and what is cropped away can't be tapped.
+            if (centerX !in 0.dp..maxWidth || centerY !in 0.dp..maxHeight) return@forEach
+            val x = (centerX - prop.touchSize / 2f).coerceIn(0.dp, maxWidth - prop.touchSize)
+            val y = (centerY - prop.touchSize / 2f).coerceIn(0.dp, maxHeight - prop.touchSize)
             val interactionSource = remember(prop) { MutableInteractionSource() }
             Box(
                 modifier = Modifier
                     .offset(x = x, y = y)
-                    .size(prop.hitRadiusDp)
+                    .size(prop.touchSize)
                     .semantics {
                         contentDescription = prop.label
                     }
@@ -426,7 +208,11 @@ class HearthHeroReactionState(
     var quietPeekNonce by mutableIntStateOf(0)
     var quietPeekProgress by mutableFloatStateOf(initialQuietPeekProgress)
     internal var quietPeekDurationMs = LOOK_UP_MS
+    internal var quietPeekElapsedMs = 0L
     var isBlinking by mutableStateOf(initialBlinking)
+    /** A blink of his own accord. Unlike [isBlinking] it answers nothing and never holds up a tap. */
+    var isIdleBlinking by mutableStateOf(false)
+        internal set
     var reducedMotionPoseActive by mutableStateOf(initialReducedMotionPoseActive)
     var fallbackAckActive by mutableStateOf(false)
     var blinkNonce by mutableIntStateOf(0)
@@ -443,9 +229,6 @@ class HearthHeroReactionState(
     var syncBurstProgress by mutableFloatStateOf(0f)
     var previousObservedSyncMs by mutableStateOf(initialObservedSyncMs)
     private var wasBusySyncing: Boolean = initialBusySyncing
-    var activePropReaction by mutableStateOf<HearthSceneProp?>(null)
-    var propReactionNonce by mutableIntStateOf(0)
-    var propReactionProgress by mutableFloatStateOf(0f)
     var selectedPropMemoryNote by mutableStateOf<HearthPropMemoryNote?>(null)
 
     private fun triggerMaruSyncPerk(isQuietSleepMode: Boolean, reducedMotion: Boolean) {
@@ -453,8 +236,9 @@ class HearthHeroReactionState(
         if (isQuietSleepMode) {
             showQuietTapSleepyZs = false
             isQuietPeeking = true
-            quietPeekDurationMs = LOOK_UP_MS
+            quietPeekDurationMs = GLANCE_MS
             quietPeekProgress = 0f
+            quietPeekElapsedMs = 0L
             quietPeekNonce += 1
         } else {
             isAwakeTapReacting = true
@@ -539,10 +323,11 @@ class HearthHeroReactionState(
                 isQuietPeeking = !isQuietPeeking
                 showQuietTapSleepyZs = isQuietPeeking
                 quietPeekProgress = if (isQuietPeeking) 0.45f else 0f
-            } else if (!isQuietPeeking || !showQuietTapSleepyZs) {
+            } else if (canAnswerTap(isQuietSleepMode = true, reducedMotion = false)) {
                 isQuietPeeking = true
                 showQuietTapSleepyZs = true
                 quietPeekProgress = 0f
+                quietPeekElapsedMs = 0L
                 quietPeekNonce += 1
             }
         } else {
@@ -565,7 +350,7 @@ class HearthHeroReactionState(
     /** False while he is still busy with the last tap. */
     fun canAnswerTap(isQuietSleepMode: Boolean, reducedMotion: Boolean): Boolean = when {
         reducedMotion -> true
-        isQuietSleepMode -> !isQuietPeeking || !showQuietTapSleepyZs
+        isQuietSleepMode -> !isQuietPeeking || !showQuietTapSleepyZs || quietPeekElapsedMs >= READY_AGAIN_MS
         else -> !isBlinking && !fallbackAckActive
     }
 
@@ -607,17 +392,19 @@ class HearthHeroReactionState(
         if (prop == HearthSceneProp.FIREPLACE) {
             hearthFlareNonce += 1
         }
-        activePropReaction = prop
-        propReactionProgress = 0f
-        propReactionNonce += 1
         selectedPropMemoryNote = if (selectedPropMemoryNote?.prop == prop) null else resolvedNote
     }
 
-    private companion object {
-        const val LOOK_UP_MS = 900L
-        /** Just long enough to be sure he saw. */
-        const val SIDE_EYE_MS = 450L
+    internal companion object {
+        /** A glance at something that wasn't meant for him, such as a sync. */
+        const val GLANCE_MS = 900L
+        /** Long enough to see that one eye is open. */
+        const val LOOK_UP_MS = 1_600L
+        /** He saw. He would like you to know that he saw. */
+        const val SIDE_EYE_MS = 1_900L
         const val SLEEPY_MS = 1_500L
+        /** From here on another tap is answered, even while he is still looking. */
+        const val READY_AGAIN_MS = 900L
     }
 }
 
@@ -678,6 +465,7 @@ fun rememberHearthHeroReactionState(
         while (true) {
             val nowNs = withFrameNanos { it }
             val elapsedNs = (nowNs - startNs).coerceAtLeast(0L)
+            state.quietPeekElapsedMs = elapsedNs / 1_000_000L
             state.quietPeekProgress = (elapsedNs.toFloat() / durationNs.toFloat()).coerceIn(0f, 1f)
             if (elapsedNs >= durationNs) break
         }
@@ -723,18 +511,37 @@ fun rememberHearthHeroReactionState(
         state.isLongPressPetting = false
         state.petEffectProgress = 0f
     }
-    LaunchedEffect(state.propReactionNonce, reducedMotion) {
-        if (reducedMotion || state.activePropReaction == null || state.propReactionNonce <= 0) return@LaunchedEffect
-        val durationNs = 950_000_000L
-        val startNs = withFrameNanos { it }
-        while (true) {
-            val nowNs = withFrameNanos { it }
-            val elapsedNs = (nowNs - startNs).coerceAtLeast(0L)
-            state.propReactionProgress = (elapsedNs.toFloat() / durationNs.toFloat()).coerceIn(0f, 1f)
-            if (elapsedNs >= durationNs) break
-        }
-        state.activePropReaction = null
-        state.propReactionProgress = 0f
-    }
     return state
+}
+
+private const val IDLE_BLINK_MS = 160L
+
+/** Wait before his [index]th blink: 6 to 15 seconds, never evenly spaced. */
+internal fun idleBlinkDelayMs(index: Int): Long {
+    val mixed = (index + 1) * 0x9E3779B1.toInt()
+    return 6_000L + ((mixed xor (mixed ushr 15)) and 0x7fffffff) % 9_001L
+}
+
+/**
+ * Lets an awake Maru blink now and then. Pass [enabled] only for scenes with a painted closed-eye frame. It stops
+ * when the app is not in front, and between blinks nothing runs but one timer.
+ */
+@Composable
+internal fun MaruIdleBlinkEffect(state: HearthHeroReactionState, enabled: Boolean) {
+    val lifecycleState by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
+    val isRunning = enabled && lifecycleState.isAtLeast(Lifecycle.State.RESUMED)
+    LaunchedEffect(state, isRunning) {
+        if (!isRunning) return@LaunchedEffect
+        try {
+            var index = 0
+            while (true) {
+                delay(idleBlinkDelayMs(index++))
+                state.isIdleBlinking = true
+                delay(IDLE_BLINK_MS)
+                state.isIdleBlinking = false
+            }
+        } finally {
+            state.isIdleBlinking = false
+        }
+    }
 }

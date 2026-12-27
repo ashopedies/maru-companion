@@ -13,6 +13,7 @@ import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -75,6 +76,8 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
@@ -87,7 +90,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -95,6 +98,7 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalInspectionMode
@@ -167,8 +171,10 @@ import com.example.ui.components.CampfireAttuneStatusSheet
 import com.example.ui.components.CampfireHearthPropTouchLayer
 import com.example.ui.components.CampfireMaruMood
 import com.example.ui.components.ChronicleBadgeCornerRadius
-import com.example.ui.components.HearthAmbientOverlay
-import com.example.ui.components.HearthAmbientStyle
+import com.example.ui.components.HearthArtFrame
+import com.example.ui.components.HearthFire
+import com.example.ui.components.HearthFireOverlay
+import com.example.ui.components.MaruIdleBlinkEffect
 import com.example.ui.components.HearthChronicleBadgeChip
 import com.example.ui.components.HearthChronicleSemantics
 import com.example.ui.components.HearthHeroReactionState
@@ -176,7 +182,6 @@ import com.example.ui.components.HearthItemSummaryRow
 import com.example.ui.components.HearthKeepsakeStoryDialog
 import com.example.ui.components.HearthMetaPill
 import com.example.ui.components.HearthPropMemoryNote
-import com.example.ui.components.HearthSceneProp
 import com.example.ui.components.LocalMaruMascot
 import com.example.ui.components.MaruItemDetailSheet
 import com.example.ui.components.MaruItemSheetData
@@ -1069,9 +1074,7 @@ fun CampfireScreen(
                         unlockedKeepsakeKinds = unlockedKeepsakeKinds,
                         heroClassBorderAccent = heroClassBorderAccent,
                         isOffline = isOffline,
-                        gearMemory = gearMemory,
                         activeHeroKeepsakes = roomVisibleKeepsakes,
-                        currentNowMs = currentNowMs,
                         hearthReaction = hearthReaction,
                         isSceneCovered = sketchbookOpen || attuneBreakdownOpen || activeItemSheet != null ||
                             directInspectedKeepsake != null,
@@ -1103,7 +1106,7 @@ fun CampfireScreen(
                         isOffline = isOffline,
                         isDarkSurface = isDarkSurface,
                         reducedMotion = reducedMotion,
-                        bottomPadding = if (arrivalVerdict.isQuietCaptionFree && quietGreetingText == null) 12.dp else 6.dp,
+                        bottomPadding = if (arrivalVerdict.isQuietCaptionFree && maru.greetingText == null) 12.dp else 6.dp,
                         onSync = {
                             hearthReaction.onSyncRequested(isQuietSleepMode, reducedMotion)
                             onSync()
@@ -3848,7 +3851,7 @@ internal fun computeCampfireTapMotion(
 
 /**
  * Subtle 9-class environmental accents for the Quiet Sleep (`quiet_sleep` / `quiet_peek`) scene:
- * 1. An 8% alpha radial hearth glow near the fireplace embers tinted with the active WoW class color.
+ * 1. An 8% alpha hearth glow tinted with the active WoW class color, kept to the fireplace and off Maru.
  * 2. The exact-canvas (1280x714) left-hearth class prop overlay aligned identically to the base
  *    sleeping illustration, leaving sleeping Maru and the right keepsake table untouched.
  */
@@ -3864,10 +3867,10 @@ private fun QuietSleepClassEnvironmentalAccents(
             .fillMaxSize()
             .testTag("campfire_quiet_class_hearth_glow_${activeClass.name.lowercase()}")
     ) {
-        val w = size.width
-        val h = size.height
-        val emberCenter = Offset(w * 0.42f, h * 0.44f)
-        val glowRadius = maxOf(w, h) * 0.34f
+        val fire = HearthFire.Sleeping
+        val frame = HearthArtFrame.crop(size, fire.aspectRatio)
+        val emberCenter = frame.at(fire.centerX, fire.centerY)
+        val glowRadius = frame.width * fire.glowRadius
         drawCircle(
             brush = Brush.radialGradient(
                 colors = listOf(
@@ -3912,8 +3915,71 @@ private fun QuietSleepClassEnvironmentalAccents(
     }
 }
 
+private const val SCENE_FADE_MS = 300
+private const val PEEK_OPEN_MS = 120
+private const val PEEK_CLOSE_MS = 250
+
+/**
+ * Sleeping and awake Maru. One painting is always fully opaque and the other fades over it, so the room never
+ * dims in between. The awake poses share one painting and need no fade at all.
+ */
 @Composable
-private fun CampfireScenePoseArtwork(
+private fun CampfireSceneArtwork(
+    pose: CampfireScenePose,
+    reducedMotion: Boolean,
+    awakeScene: @Composable (CampfireScenePose) -> Unit,
+    sleepingScene: @Composable () -> Unit
+) {
+    val isAsleep = pose == CampfireScenePose.QUIET_SLEEP || pose == CampfireScenePose.QUIET_PEEK
+    val sleepAlpha = animateFloatAsState(
+        targetValue = if (isAsleep) 1f else 0f,
+        animationSpec = if (reducedMotion) snap() else tween(SCENE_FADE_MS),
+        label = "campfire_sleep_fade"
+    )
+    val showsAwake by remember { derivedStateOf { sleepAlpha.value < 1f } }
+    val showsAsleep by remember { derivedStateOf { sleepAlpha.value > 0f } }
+    if (showsAwake || !isAsleep) {
+        awakeScene(if (isAsleep) CampfireScenePose.AWAKE_IDLE else pose)
+    }
+    if (showsAsleep || isAsleep) {
+        Box(Modifier.fillMaxSize().graphicsLayer { alpha = sleepAlpha.value }) { sleepingScene() }
+    }
+}
+
+/** Sleeping Maru, with the painted one-eye-open frame fading in and out on top of him. */
+@Composable
+private fun CampfireSleepingArtwork(isPeeking: Boolean, reducedMotion: Boolean) {
+    val peekAlpha = animateFloatAsState(
+        targetValue = if (isPeeking) 1f else 0f,
+        animationSpec = if (reducedMotion) snap() else tween(if (isPeeking) PEEK_OPEN_MS else PEEK_CLOSE_MS),
+        label = "campfire_peek_fade"
+    )
+    val showsPeek by remember { derivedStateOf { peekAlpha.value > 0f } }
+    Image(
+        painter = painterResource(MaruMascotResolver.quietSleepDrawableRes()),
+        contentDescription = if (isPeeking) null else "Maru curled asleep beside the tavern fireplace",
+        contentScale = ContentScale.Crop,
+        alignment = Alignment.Center,
+        modifier = Modifier
+            .fillMaxSize()
+            .testTag("campfire_maru_quiet_sleep")
+    )
+    if (isPeeking || showsPeek) {
+        Image(
+            painter = painterResource(MaruMascotResolver.quietPeekDrawableRes()),
+            contentDescription = if (isPeeking) "Maru curled up by the hearth with one eye open" else null,
+            contentScale = ContentScale.Crop,
+            alignment = Alignment.Center,
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer { alpha = peekAlpha.value }
+                .testTag("campfire_maru_quiet_peek")
+        )
+    }
+}
+
+@Composable
+private fun CampfireAwakeArtwork(
     pose: CampfireScenePose,
     mascot: MaruMascotContext,
     isWideScene: Boolean,
@@ -3923,30 +3989,14 @@ private fun CampfireScenePoseArtwork(
     wideSceneAlignment: Alignment,
     heroClassBorderAccent: Color?
 ) {
-    val drawableRes = resolveCampfireSceneDrawableRes(
-        pose = pose,
-        mascot = mascot,
-        showClosedEyes = showClosedEyes
-    )
+    val drawableRes = resolveCampfireSceneDrawableRes(pose = pose, mascot = mascot)
+    val closedEyesRes = resolveCampfireSceneDrawableRes(pose = pose, mascot = mascot, showClosedEyes = true)
+    // Kept once it has been used, so later blinks don't load it again.
+    var hasClosedHisEyes by remember(closedEyesRes) { mutableStateOf(false) }
+    SideEffect { if (showClosedEyes) hasClosedHisEyes = true }
     when (pose) {
         CampfireScenePose.QUIET_SLEEP,
-        CampfireScenePose.QUIET_PEEK -> {
-            val isPeeking = pose == CampfireScenePose.QUIET_PEEK
-            val quietDescription = if (isPeeking) {
-                "Maru lifting one ear and peeking sleepily from the hearth rug"
-            } else {
-                "Maru curled asleep beside the tavern fireplace"
-            }
-            Image(
-                painter = painterResource(drawableRes),
-                contentDescription = quietDescription,
-                contentScale = ContentScale.Crop,
-                alignment = Alignment.Center,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .testTag(if (isPeeking) "campfire_maru_quiet_peek" else "campfire_maru_quiet_sleep")
-            )
-        }
+        CampfireScenePose.QUIET_PEEK -> Unit
 
         CampfireScenePose.AWAKE_IDLE,
         CampfireScenePose.AWAKE_SYNCING,
@@ -3964,12 +4014,20 @@ private fun CampfireScenePoseArtwork(
                         alignment = wideSceneAlignment,
                         modifier = Modifier
                             .fillMaxSize()
-                            .then(
-                                if (showClosedEyes) Modifier.testTag("campfire_maru_blink_frame")
-                                else if (showClassHero) Modifier.testTag("campfire_class_maru_art")
-                                else Modifier
-                            )
+                            .then(if (showClassHero) Modifier.testTag("campfire_class_maru_art") else Modifier)
                     )
+                    if (showClosedEyes || hasClosedHisEyes) {
+                        Image(
+                            painter = painterResource(closedEyesRes),
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            alignment = wideSceneAlignment,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .drawWithContent { if (showClosedEyes) drawContent() }
+                                .then(if (showClosedEyes) Modifier.testTag("campfire_maru_blink_frame") else Modifier)
+                        )
+                    }
                     if (showFallbackAck) {
                         Box(
                             modifier = Modifier
@@ -4054,9 +4112,7 @@ private fun CampfireHearthHeroArtworkSection(
     unlockedKeepsakeKinds: Set<HearthKeepsakeKind>,
     heroClassBorderAccent: Color?,
     isOffline: Boolean,
-    gearMemory: CampfireMemory?,
     activeHeroKeepsakes: List<com.example.data.HearthKeepsakeRecord>,
-    currentNowMs: Long,
     hearthReaction: HearthHeroReactionState,
     isSceneCovered: Boolean,
     onMaruTapped: (hasBlinkDrawable: Boolean) -> Unit
@@ -4089,13 +4145,13 @@ private fun CampfireHearthHeroArtworkSection(
     )
     val heroStateDescription = when {
         isQuietSleepMode && hearthReaction.isQuietPeeking -> "Maru peeking sleepily from the hearth rug"
-        isQuietSleepMode && hearthReaction.isLongPressPetting -> "Maru purring warmly by the hearth"
+        isQuietSleepMode && hearthReaction.isLongPressPetting -> "Maru asleep by the hearth while you pet him"
         isQuietSleepMode -> "Maru curled asleep by the hearth"
-        hearthReaction.isLongPressPetting -> "Maru squinting happily from hearthside petting"
+        hearthReaction.isLongPressPetting && showClosedEyes -> "Maru closing his eyes while you pet him"
+        hearthReaction.isLongPressPetting -> "Maru by the hearth while you pet him"
         showClosedEyes && reducedMotion -> "Maru resting pose with eyes closed"
         showClosedEyes -> "Maru blinking"
         showFallbackAck && reducedMotion -> "Maru static hearth highlight active"
-        showFallbackAck -> "Maru hearth acknowledgement"
         else -> "Maru watching by the hearth"
     }
 
@@ -4123,12 +4179,15 @@ private fun CampfireHearthHeroArtworkSection(
         reducedMotion = reducedMotion
     )
 
-    val isFallbackPortraitLayout = !isQuietSleepMode && !isWideScene
     // Nothing flickers behind a sheet the player is reading.
     val ambientMotionActive = !reducedMotion && !LocalInspectionMode.current && !isSceneCovered
     val wideSceneAlignment = resolveCampfireHeroAlignment(
         wowClass = mascot.activeClass,
         matchClassLook = mascot.matchClassLook
+    )
+    MaruIdleBlinkEffect(
+        state = hearthReaction,
+        enabled = ambientMotionActive && !isQuietSleepMode && isWideScene && blinkDrawableRes != null
     )
     val tapMotionProgress = when {
         hearthReaction.isLongPressPetting -> hearthReaction.petEffectProgress
@@ -4156,13 +4215,9 @@ private fun CampfireHearthHeroArtworkSection(
         postSyncGlow
     ).coerceIn(0f, 1f)
 
-    // Tappable Maru Hearth Artwork (state-driven Crossfade across existing drawables + HearthAmbientOverlay)
+    // Tappable Maru Hearth Artwork, the same height whatever he is doing
     BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-        val heroHeight = if (isQuietSleepMode) {
-            190.dp
-        } else {
-            minOf(176.dp, (maxWidth / 1.78f).coerceAtLeast(156.dp))
-        }
+        val heroHeight = campfireHeroHeight(LocalConfiguration.current.screenHeightDp, maxWidth)
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -4173,12 +4228,8 @@ private fun CampfireHearthHeroArtworkSection(
                 }
                 .combinedClickable(
                     role = Role.Button,
-                    onClickLabel = when {
-                        isQuietSleepMode -> "Pet sleeping Maru"
-                        reducedMotion -> "Toggle Maru hearth pose"
-                        else -> "Pet awake Maru"
-                    },
-                    onLongClickLabel = "Warm hearthside pet for Maru",
+                    onClickLabel = if (activeHero != null) "Talk to Maru" else "Greet Maru",
+                    onLongClickLabel = "Pet Maru",
                     onLongClick = {
                         dismissTapHint()
                         hearthReaction.onLongPressMaru(isQuietSleepMode, reducedMotion)
@@ -4191,66 +4242,52 @@ private fun CampfireHearthHeroArtworkSection(
                 .testTag("campfire_maru_tap_target")
         ) {
             key(activeHero?.id, mascot.activeClass, mascot.matchClassLook) {
-                if (reducedMotion) {
-                    CampfireScenePoseArtwork(
-                        pose = scenePose,
-                        mascot = mascot,
-                        isWideScene = isWideScene,
-                        showClassHero = showClassHero,
-                        showClosedEyes = showClosedEyes,
-                        showFallbackAck = showFallbackAck,
-                        wideSceneAlignment = wideSceneAlignment,
-                        heroClassBorderAccent = heroClassBorderAccent
-                    )
-                } else {
-                    Crossfade(
-                        targetState = scenePose,
-                        animationSpec = tween(durationMillis = 300),
-                        label = "campfire_scene_pose_crossfade"
-                    ) { pose ->
-                        CampfireScenePoseArtwork(
+                CampfireSceneArtwork(
+                    pose = scenePose,
+                    reducedMotion = reducedMotion,
+                    awakeScene = { pose ->
+                        CampfireAwakeArtwork(
                             pose = pose,
                             mascot = mascot,
                             isWideScene = isWideScene,
                             showClassHero = showClassHero,
-                            showClosedEyes = showClosedEyes,
+                            showClosedEyes = showClosedEyes || hearthReaction.isIdleBlinking,
                             showFallbackAck = showFallbackAck,
                             wideSceneAlignment = wideSceneAlignment,
                             heroClassBorderAccent = heroClassBorderAccent
                         )
+                    },
+                    sleepingScene = {
+                        CampfireSleepingArtwork(
+                            isPeeking = scenePose == CampfireScenePose.QUIET_PEEK,
+                            reducedMotion = reducedMotion
+                        )
+                        QuietSleepClassEnvironmentalAccents(
+                            activeClass = activeHero?.wowClass ?: mascot.activeClass,
+                            reducedMotion = reducedMotion
+                        )
+                        com.example.ui.components.HearthRoomKeepsakeOverlay(
+                            unlockedKinds = unlockedKeepsakeKinds,
+                            ambientPhaseState = null,
+                            reducedMotion = reducedMotion
+                        )
                     }
-                }
-            }
-
-            if (isQuietSleepMode) {
-                QuietSleepClassEnvironmentalAccents(
-                    activeClass = activeHero?.wowClass ?: mascot.activeClass,
-                    reducedMotion = reducedMotion
-                )
-                com.example.ui.components.HearthRoomKeepsakeOverlay(
-                    unlockedKinds = unlockedKeepsakeKinds,
-                    ambientPhaseState = null,
-                    reducedMotion = reducedMotion
                 )
             }
 
-            // Lightweight warm firelight glow + slow delicate rising embers (static glow only under reducedMotion)
-            HearthAmbientOverlay(
-                style = HearthAmbientStyle.CAMPFIRE,
+            // Warm firelight and a few sparks, kept to the painted fireplace (still glow only under reducedMotion)
+            HearthFireOverlay(
+                fire = if (isQuietSleepMode) {
+                    HearthFire.Sleeping
+                } else {
+                    HearthFire.awake(mascot.activeClass, mascot.matchClassLook)
+                },
                 reducedMotion = reducedMotion,
                 isActive = ambientMotionActive,
                 isRoomActive = !isQuietSleepMode,
-                glowCenterXFraction = when {
-                    isQuietSleepMode -> 0.42f
-                    isFallbackPortraitLayout -> 0.21f
-                    else -> 0.42f
-                },
-                glowCenterYFraction = when {
-                    isQuietSleepMode -> 0.44f
-                    isFallbackPortraitLayout -> 0.46f
-                    else -> 0.44f
-                },
                 flareIntensity = combinedFlare,
+                horizontalBias = if (isQuietSleepMode) 0f else wideSceneAlignment.horizontalBias,
+                verticalBias = if (isQuietSleepMode) 0f else wideSceneAlignment.verticalBias,
                 modifier = Modifier
                     .fillMaxSize()
                     .testTag(
@@ -4259,7 +4296,7 @@ private fun CampfireHearthHeroArtworkSection(
                     )
             )
 
-            // Lightweight semantic state hooks (visual warmth is unified into HearthAmbientOverlay above)
+            // Lightweight semantic state hooks (visual warmth is unified into HearthFireOverlay above)
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -4287,7 +4324,7 @@ private fun CampfireHearthHeroArtworkSection(
                 )
             }
 
-            // Interactive touch hotspots directly over the painted keepsakes, mug, and hearth fire
+            // Interactive touch hotspots directly over the painted keepsakes and hearth fire
             if (isQuietSleepMode) {
                 CampfireHearthPropTouchLayer(
                     unlockedKinds = unlockedKeepsakeKinds,
@@ -4295,9 +4332,7 @@ private fun CampfireHearthHeroArtworkSection(
                         val resolvedNote = resolveHearthPropMemoryNote(
                             prop = prop,
                             hero = activeHero,
-                            campfireMemory = gearMemory,
-                            keepsakes = activeHeroKeepsakes,
-                            nowMs = currentNowMs
+                            keepsakes = activeHeroKeepsakes
                         )
                         hearthReaction.onTapSceneProp(prop, resolvedNote)
                     },
@@ -4372,8 +4407,11 @@ private fun CampfireHearthHeroArtworkSection(
     }
 
     // Warm sketchbook memory note rendered cleanly below the artwork when tapping a hearth prop
+    // and kept while it closes, so the card shrinks smoothly instead of snapping shut
+    var lastPropMemoryNote by remember(hearthReaction) { mutableStateOf<HearthPropMemoryNote?>(null) }
+    hearthReaction.selectedPropMemoryNote?.let { lastPropMemoryNote = it }
     AnimatedVisibility(visible = hearthReaction.selectedPropMemoryNote != null) {
-        hearthReaction.selectedPropMemoryNote?.let { note ->
+        lastPropMemoryNote?.let { note ->
             Surface(
                 shape = RoundedCornerShape(12.dp),
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -4420,15 +4458,23 @@ private fun CampfireHearthHeroArtworkSection(
     }
 }
 
+/**
+ * Depends on the screen and never on what Maru is doing, so nothing below him moves. Very short screens and
+ * landscape get only what the whole painting needs, up to 176dp, which keeps his news in view.
+ */
+internal fun campfireHeroHeight(screenHeightDp: Int, cardWidth: Dp): Dp =
+    if (screenHeightDp >= 520) 190.dp else (cardWidth / 1.78f).coerceIn(156.dp, 176.dp)
+
 internal fun resolveCampfireHeroAlignment(
     wowClass: com.example.domain.WowClass?,
     matchClassLook: Boolean
-): Alignment {
-    if (!matchClassLook) return Alignment.TopCenter
+): BiasAlignment {
+    val topCenter = BiasAlignment(0f, -1f)
+    if (!matchClassLook) return topCenter
     return when (wowClass) {
         com.example.domain.WowClass.SHAMAN -> BiasAlignment(0.24f, -0.82f)
         com.example.domain.WowClass.PRIEST -> BiasAlignment(0.04f, -0.82f)
-        null -> Alignment.TopCenter
+        null -> topCenter
         else -> BiasAlignment(0f, -0.82f)
     }
 }

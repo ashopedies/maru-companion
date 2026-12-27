@@ -619,7 +619,7 @@ class PolishAndCleanupTest {
             composeRule.onNodeWithTag("campfire_maru_quiet_sleep", useUnmergedTree = true).assertIsDisplayed()
             composeRule.onAllNodesWithTag("campfire_class_maru_art", useUnmergedTree = true).assertCountEquals(0)
 
-            // 2. Tap while sleeping -> triggers ~900ms sleepy blink/peek animation without waking Maru
+            // 2. Tap while sleeping -> triggers ~1.6s sleepy blink/peek animation without waking Maru
             composeRule.onNodeWithTag("campfire_maru_tap_target").performClick()
             composeRule.mainClock.advanceTimeBy(120L)
             composeRule.mainClock.advanceTimeByFrame()
@@ -627,7 +627,7 @@ class PolishAndCleanupTest {
             composeRule.onNodeWithTag("campfire_maru_quiet_peek", useUnmergedTree = true).assertIsDisplayed()
             composeRule.onAllNodesWithTag("campfire_class_maru_art", useUnmergedTree = true).assertCountEquals(0)
 
-            composeRule.mainClock.advanceTimeBy(880L)
+            composeRule.mainClock.advanceTimeBy(1_760L)
             composeRule.mainClock.advanceTimeByFrame()
             composeRule.onNodeWithTag("campfire_maru_quiet_sleep", useUnmergedTree = true).assertIsDisplayed()
             composeRule.onAllNodesWithTag("campfire_sleep_blink_effect", useUnmergedTree = true).assertCountEquals(0)

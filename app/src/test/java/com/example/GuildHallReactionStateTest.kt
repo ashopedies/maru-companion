@@ -10,6 +10,7 @@ import com.example.domain.WowClass
 import com.example.ui.components.CampfireMaruMood
 import com.example.ui.components.GuildHallSceneReactionState
 import com.example.ui.components.HearthAmbientStyle
+import com.example.ui.components.HearthFire
 import com.example.ui.components.MaruMascotContext
 import com.example.ui.components.resolveHearthAmbientParticles
 import com.example.ui.screens.CampfireScenePose
@@ -240,12 +241,13 @@ class GuildHallReactionStateTest {
                 reducedMotion = false
             )
             assertTrue(
-                "Expected 10..14 rising campfire embers at phase=$phase, was ${campfireParticles.size}",
-                campfireParticles.size in 10..14
+                "Expected 3..5 small campfire embers at phase=$phase, was ${campfireParticles.size}",
+                campfireParticles.size in 3..5
             )
+            val fireOpening = HearthFire.Sleeping.emberArea!!
             campfireParticles.forEach { p ->
-                assertTrue(p.xFraction in 0.05f..0.95f)
-                assertTrue(p.yFraction in 0.06f..0.94f)
+                assertTrue(p.xFraction in fireOpening.left..fireOpening.right)
+                assertTrue(p.yFraction in fireOpening.top..fireOpening.bottom)
                 assertTrue(p.alpha in 0f..1f)
             }
 
