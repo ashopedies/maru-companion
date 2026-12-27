@@ -71,6 +71,8 @@ object MaruVisitDirector {
     private const val RETURN_GAP_MS = 3L * ONE_DAY_MS
     /** Guild gossip is for news, not a feed: this long passes between two remarks about the roster. */
     const val GOSSIP_COOLDOWN_MS = 3L * ONE_DAY_MS
+    /** Between two quiet lines that connect one memory with another. */
+    const val ASSOCIATION_COOLDOWN_MS = 7L * ONE_DAY_MS
     /** A habit has to be quiet this long before he remarks on that. */
     private const val HABIT_PAUSE_DAYS = 7L
     private const val MAX_QUEUED_ARRIVALS = 8
@@ -329,14 +331,20 @@ object MaruVisitDirector {
 
     private fun gearPool(change: ResolvedGearChange, retired: EquipmentTenureRecord?, input: MaruVisitInput): List<MaruLine> {
         val slot = change.incoming.slot
-        val habit = input.familiarity.habitFor(slot)
+        val hasMadeAConnection = input.quiet.memory.presentations.any {
+            it.visitId == input.visit.startedAtEpochMs && it.kind.isPrimary && MaruDialogue.isAssociation(it.variantId)
+        }
+        val joke = input.familiarity.habitFor(slot)
+            ?.takeUnless { hasMadeAConnection }
+            ?.let(MaruDialogue::habitChange)
+            ?.takeUnless { input.familiarity.hasHeardJoke(it.id, input.quiet.nowMs) }
         val cameBack = input.tenure.any {
             it.characterKey == input.characterKey && it.itemId == change.incoming.itemId && it.returnCount > 0 &&
                 it.lastSlot in EquipmentTenureRules.slotFamily(slot)
         }
         return when {
             retired != null -> MaruDialogue.gearFarewell(retired.itemName)
-            habit != null -> listOf(MaruDialogue.habitChange(habit, input.familiarity.timesTeasedAbout(habit.slotGroup)))
+            joke != null -> listOf(joke)
             cameBack -> MaruDialogue.gearReturned(change.incoming.name)
             else -> MaruDialogue.gearChange(slot)
         }
@@ -399,7 +407,7 @@ object MaruVisitDirector {
     /** Shows what he said earlier in this visit again, word for word, even after the app was restarted. */
     private fun restore(input: MaruVisitInput, shown: MaruPresentationRecord): MaruMoment {
         if (shown.isAcknowledged || shown.sourceKey?.let { it in input.acknowledgedKeys } == true) return MaruMoment.Silent
-        if (shown.eventKey != null) {
+        if (shown.eventKey != null && !shown.eventKey.startsWith(MaruEventKeys.ASSOCIATION_PREFIX)) {
             val obs = input.observations.firstOrNull { it.eventKey == shown.eventKey }
             return if (shown.kind == MaruPresentationKind.CALLBACK && obs != null) {
                 observationMoment(obs, shown.kind, input, shown)
@@ -435,13 +443,18 @@ object MaruVisitDirector {
         val recentlyToldKeys = ctx.memory.presentations
             .filter { it.isAudibleTo(input.characterKey) && ctx.nowMs - it.shownAtEpochMs < CALLBACK_COOLDOWN_MS }
             .flatMapTo(HashSet()) { it.relatedEventKeys + listOfNotNull(it.eventKey) }
-        val withheld = recentlyToldKeys + waiting.flatMap { it.allKeys }
+        // A milestone he has already looked back on is done, however long ago that was.
+        val lookedBackOn = ctx.memory.presentations
+            .filter { it.isAudibleTo(input.characterKey) && it.variantId.startsWith("${MaruDialogue.RECALL_PREFIX}.") }
+            .flatMap { it.relatedEventKeys }
+        val waitingKeys = waiting.flatMapTo(HashSet()) { it.allKeys }
+        val withheld = recentlyToldKeys + waitingKeys + lookedBackOn
         val remembering = ctx.copy(withheldEventKeys = withheld)
         val justReminisced = ctx.memory.recentIdeaGroups.lastOrNull()
             ?.startsWith(MaruRemembersEngine.MEMORY_IDEA_PREFIX) == true
 
         if (!justReminisced && !ctx.hasSyncError && MaruRemembersEngine.shouldReminisceThisVisit(ctx)) {
-            habitRemark(input)?.let { return it }
+            association(input, withheld, waitingKeys)?.let { return it }
             val observed = untold(
                 input.observations.filter { it.presentationKind == MaruPresentationKind.CALLBACK && it.eventKey !in withheld },
                 input.characterKey,
@@ -490,6 +503,72 @@ object MaruVisitDirector {
                 isSilence = false
             )
         )
+    }
+
+    /** One thing on record that reminds him of another. Rare on purpose, whichever character it is about. */
+    private fun association(input: MaruVisitInput, withheld: Set<String>, waitingKeys: Set<String>): MaruMoment? {
+        val ctx = input.quiet
+        val wasRecent = ctx.memory.presentations.any {
+            MaruDialogue.isAssociation(it.variantId) && ctx.nowMs - it.shownAtEpochMs < ASSOCIATION_COOLDOWN_MS
+        }
+        if (wasRecent) return null
+        return habitRemark(input) ?: weaponEcho(input, waitingKeys) ?: milestoneRecall(input, withheld)
+    }
+
+    /** Once per new weapon, after its own news has been told, and not soon after the old one's farewell. */
+    private fun weaponEcho(input: MaruVisitInput, waitingKeys: Set<String>): MaruMoment? {
+        val ctx = input.quiet
+        val echo = input.familiarity.weaponEcho ?: return null
+        val oldName = echo.retired.itemName
+        val replacedAt = echo.retired.confirmedReplacedAtEpochMs ?: return null
+        val eventKey = MaruEventKeys.weaponEcho(input.characterKey, echo.newItemId, echo.newSinceMs, echo.retired.itemId)
+        val farewell = MaruEventKeys.retirement(input.characterKey, echo.retired.itemId, replacedAt)
+        if (farewell in waitingKeys || MaruEventKeys.gear(input.characterKey, echo.newSinceMs) in waitingKeys) return null
+        // A farewell or an earlier echo needs a long rest. A passing mention needs a shorter one, or it would outlast
+        // the time a weapon is new.
+        val saidEnough = ctx.memory.presentations.filter { it.isAudibleTo(input.characterKey) }.any {
+            val agoMs = ctx.nowMs - it.shownAtEpochMs
+            it.eventKey == eventKey ||
+                it.covers(listOf(farewell)) && agoMs < CALLBACK_COOLDOWN_MS ||
+                it.text?.contains(oldName) == true && agoMs < ASSOCIATION_COOLDOWN_MS
+        }
+        if (saidEnough) return null
+        val line = MaruDialogue.pick(MaruDialogue.weaponEcho(oldName), ctx.memory, ctx.visitSeed)
+        return associationMoment(input, line, eventKey, listOf(farewell, MaruEventKeys.gear(input.characterKey, replacedAt)))
+    }
+
+    /** Once per milestone. If he has looked back on it in any other words, that was the once. */
+    private fun milestoneRecall(input: MaruVisitInput, withheld: Set<String>): MaruMoment? {
+        val told = input.quiet.memory.presentations.filter { it.isAudibleTo(input.characterKey) }
+        val milestone = input.familiarity.pastMilestones.firstOrNull { past ->
+            past.eventKeys.none { it in withheld } &&
+                told.none { it.kind == MaruPresentationKind.CALLBACK && it.covers(past.eventKeys) }
+        } ?: return null
+        val line = MaruDialogue.milestoneRecall(milestone.level, milestone.profession)
+        return associationMoment(
+            input, line, MaruEventKeys.recall(milestone.eventKeys.first()), milestone.eventKeys, milestone.page.id
+        )
+    }
+
+    private fun associationMoment(
+        input: MaruVisitInput,
+        line: MaruLine,
+        eventKey: String,
+        about: List<String>,
+        memoryId: String? = null
+    ): MaruMoment {
+        val moment = greetingMoment(
+            input,
+            MaruGreetingSelection(
+                trigger = MaruGreetingTrigger.QUIET_MEMORY,
+                lineId = line.id,
+                ideaGroup = "${MaruRemembersEngine.MEMORY_IDEA_PREFIX}${line.id}",
+                text = line.text,
+                isSilence = false,
+                linkedMemoryId = memoryId
+            )
+        )
+        return moment.copy(record = moment.record?.copy(eventKey = eventKey, relatedEventKeys = about))
     }
 
     /** Teases about a habit that has paused. It needs the habit, a real pause and the item still being worn. */

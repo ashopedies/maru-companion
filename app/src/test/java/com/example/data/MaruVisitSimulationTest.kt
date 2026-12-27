@@ -327,6 +327,181 @@ class MaruVisitSimulationTest {
         assertEquals("Boots. Again.", last.words)
     }
 
+    // --- One thing reminding him of another ---
+
+    private val stoneslayer = item(GearSlot.MAIN_HAND, 10837, "Stoneslayer")
+    private val reaper = item(GearSlot.MAIN_HAND, 11, "Test Reaper")
+
+    private fun MaruMoment.isA(prefix: String) = record?.variantId?.startsWith("$prefix.") == true
+
+    private fun readAndAnswer() = fire.read().also { if (it.arrival != null || it.observation != null) fire.gotIt(it) }
+
+    /** Opens the Campfire about once a day and answers any news. */
+    private fun visitDaily(days: Int): List<MaruMoment> = (1..days).map {
+        fire.comeBackAfter(dayMs + (it * 37L % 100L - 50L) * 60_000L)
+        readAndAnswer()
+    }
+
+    private fun sync(afterDays: Long, hero: ForeverCharacter): MaruMoment {
+        fire.comeBackAfter(afterDays * dayMs)
+        fire.import(hero)
+        return readAndAnswer()
+    }
+
+    /** Ravager for weeks, then Stoneslayer, which was still there at a second look. */
+    private fun retireRavager() {
+        fire.import(hero(35, chest, ravager))
+        sync(10, hero(41, chest, ravager))
+        sync(2, hero(41, chest, stoneslayer))
+        sync(2, hero(41, chest, stoneslayer))
+    }
+
+    @Test
+    fun aNewWeapon_remindsHimOfTheRetiredOne_onceAndOnlyAfterTheNews() {
+        retireRavager()
+        assertNull("its own replacement is a farewell, not a memory", fire.familiarity().weaponEcho)
+        visitDaily(25)
+        val news = sync(1, hero(41, chest, reaper))
+        assertTrue("news first: ${news.words}", news.arrival != null && !news.isA("echo"))
+        assertEquals("Ravager", fire.familiarity().weaponEcho?.retired?.itemName)
+
+        val echoes = visitDaily(40).filter { it.isA("echo") }
+        assertEquals(echoes.map { it.words }.toString(), 1, echoes.size)
+        assertTrue(echoes.single().words!!, "Ravager" in echoes.single().words!!)
+    }
+
+    @Test
+    fun aWeaponMemory_needsAConfirmedRetirement_andAReallyNewWeapon() {
+        fire.import(hero(35, chest, ravager))
+        sync(1, hero(35, chest, stoneslayer))
+        sync(2, hero(35, chest, stoneslayer))
+        sync(2, hero(35, chest, reaper))
+        assertNull("Ravager was only seen once", fire.familiarity().weaponEcho)
+
+        setUp()
+        retireRavager()
+        sync(25, hero(41, chest, item(GearSlot.MAIN_HAND, 6256, "Fishing Pole")))
+        assertNull("a fishing pole is not a weapon", fire.familiarity().weaponEcho)
+        sync(1, hero(41, chest, reaper))
+        sync(1, hero(41, chest, stoneslayer))
+        assertNull("coming back is not new", fire.familiarity().weaponEcho)
+
+        sync(1, hero(41, chest, item(GearSlot.MAIN_HAND, 12, "Test Mace")))
+        assertNotNull(fire.familiarity().weaponEcho)
+        val mira = hero(41, chest, item(GearSlot.MAIN_HAND, 12, "Test Mace"), id = "mira", name = "Mira")
+        assertNull("nobody else's weapons", fire.familiarity(mira).weaponEcho)
+        fire.nowMs += MaruFamiliarity.NEW_WEAPON_MS + dayMs
+        assertNull("not new any more", fire.familiarity().weaponEcho)
+    }
+
+    @Test
+    fun theRunningJoke_followsTheCount_andNoStageIsToldTwice() {
+        fun habit(slot: GearSlot, swaps: Int) = MaruSlotHabit(slot.name, swaps, startMs, dayMs, 1, "Thing")
+        listOf(GearSlot.FEET, GearSlot.CHEST).forEach { slot ->
+            val stages = (3..12).map { MaruDialogue.habitChange(habit(slot, it)).id }
+            assertEquals("only ever forwards", stages.sorted(), stages)
+            assertEquals(if (slot == GearSlot.FEET) 6 else 5, stages.toSet().size)
+            assertTrue("12" in MaruDialogue.habitChange(habit(slot, 12)).text)
+        }
+
+        fire.import(hero(35, chest, boots(1)))
+        val jokes = (2..16).map { sync(2, hero(35, chest, boots(it))) }.filter { it.isA("habit") }
+        assertEquals(jokes.map { it.words }.toString(), 6, jokes.map { it.words }.toSet().size)
+        assertEquals("in between he just notices", 6, jokes.size)
+    }
+
+    @Test
+    fun oneVisit_hasRoomForOneJoke() {
+        fire.import(hero(35, chest, boots(1)))
+        (2..3).forEach { sync(2, hero(35, item(GearSlot.CHEST, 9000 + it, "Mail $it"), boots(it))) }
+        fire.comeBackAfter(2L * dayMs)
+        fire.import(hero(35, item(GearSlot.CHEST, 9003, "Mail 3"), boots(4)))
+        assertTrue(readAndAnswer().isA("habit"))
+        fire.nowMs += 60_000L
+        fire.import(hero(35, item(GearSlot.CHEST, 9004, "Mail 4"), boots(4)))
+        assertNotNull("there is a second habit by now", fire.familiarity().habitFor(GearSlot.CHEST))
+        val second = fire.read()
+        assertTrue("${second.words}", second.arrival != null && !second.isA("habit"))
+    }
+
+    @Test
+    fun aMilestone_isLookedBackOnOnce_someWeeksLater() {
+        fire.import(hero(39, chest))
+        assertTrue(sync(1, hero(41, chest)).isCelebration)
+        val reachedAt = fire.nowMs
+        val keys = setOf(MaruEventKeys.level(fire.key, 40), MaruEventKeys.level(fire.key, 41))
+        val lookingBack = mutableListOf<Pair<Long, MaruMoment>>()
+        repeat(90) {
+            fire.comeBackAfter(dayMs)
+            val moment = readAndAnswer()
+            val record = moment.record
+            if (record != null && (record.eventKey in keys || record.relatedEventKeys.any { it in keys })) {
+                lookingBack += (fire.nowMs - reachedAt) / dayMs to moment
+                fire.comeBackAfter(60_000L)
+                assertEquals("the same words after a restart", moment.words, fire.look().words)
+            }
+        }
+        assertEquals(lookingBack.map { it.first to it.second.words }.toString(), 1, lookingBack.size)
+        val (day, moment) = lookingBack.single()
+        assertTrue("day $day", day in 21..42)
+        assertEquals("Your level 40 page is a few weeks old. I've kept it flat. By lying on it.", moment.words)
+        assertEquals(SketchbookMemoryKind.LEVEL_UP, fire.state.sketchbookMemories.first { it.id == moment.greeting?.linkedMemoryId }.kind)
+    }
+
+    @Test
+    fun onlyMilestonesHeSaw_areLookedBackOn_andOnlyForThatCharacter() {
+        fire.import(hero(60, chest))
+        fire.learn("Alchemy", 300)
+        fire.nowMs += 30L * dayMs
+        assertTrue("already there when they met", fire.familiarity().pastMilestones.isEmpty())
+
+        setUp()
+        fire.import(hero(35, chest))
+        sync(1, hero(36, chest))
+        fire.nowMs += 30L * dayMs
+        assertTrue("an ordinary level", fire.familiarity().pastMilestones.isEmpty())
+
+        fire.import(hero(40, chest))
+        fire.learn("Alchemy", 290)
+        fire.nowMs += dayMs
+        fire.learn("Alchemy", 300)
+        assertTrue("too soon", fire.familiarity().pastMilestones.isEmpty())
+        fire.nowMs += 25L * dayMs
+        assertEquals(listOf("Alchemy", null), fire.familiarity().pastMilestones.map { it.profession })
+        assertTrue(fire.familiarity(hero(60, chest, id = "mira", name = "Mira")).pastMilestones.isEmpty())
+        fire.nowMs += 30L * dayMs
+        assertTrue("too late", fire.familiarity().pastMilestones.isEmpty())
+    }
+
+    @Test
+    fun newsAndCelebrations_goBeforeAnyMemory_andMemoriesKeepTheirDistance() {
+        fire.import(hero(39, chest))
+        fire.learn("Alchemy", 290)
+        sync(1, hero(40, chest))
+        fire.comeBackAfter(dayMs)
+        fire.learn("Alchemy", 300)
+        readAndAnswer()
+        // Stop at a visit where he would look back, and give him something better to talk about.
+        while (true) {
+            fire.comeBackAfter(dayMs)
+            if (fire.look().isA("recall")) break
+            readAndAnswer()
+        }
+        val quiet = fire.look()
+        fire.import(hero(42, chest))
+        assertEquals(MaruEventKeys.level(fire.key, 42), fire.look().record?.eventKey)
+        fire.import(hero(60, chest))
+        assertTrue(fire.look().isCelebration)
+        readAndAnswer()
+
+        val remarks = (1..30).mapNotNull {
+            fire.comeBackAfter(dayMs)
+            readAndAnswer().takeIf { it.isA("recall") }?.let { fire.nowMs }
+        }
+        assertTrue("${quiet.words} had to wait, and then came up", remarks.isNotEmpty())
+        assertTrue(remarks.zipWithNext().all { (a, b) -> b - a >= MaruVisitDirector.ASSOCIATION_COOLDOWN_MS })
+    }
+
     @Test
     fun farewellToALongServingWeapon_isToldOnceAsAFarewell() {
         fire.import(hero(35, chest, ravager))
@@ -592,6 +767,13 @@ class MaruVisitSimulationTest {
             addAll(MaruDialogue.celebration(60, null, 12) + MaruDialogue.celebration(null, "Alchemy", null))
             addAll(MaruDialogue.gearChange(GearSlot.FEET) + MaruDialogue.gearFarewell("Ravager") + MaruDialogue.level(35, 36))
             addAll(MaruDialogue.quietPhrases(MaruEase.OLD_HANDS).map { MaruLine(it.id, it.text) })
+            addAll(MaruDialogue.weaponEcho("Whirlwind Axe"))
+            add(MaruDialogue.milestoneRecall(60, null))
+            add(MaruDialogue.milestoneRecall(40, null))
+            add(MaruDialogue.milestoneRecall(null, "Leatherworking"))
+            listOf(GearSlot.FEET, GearSlot.CHEST).forEach { slot ->
+                addAll((3..10).map { MaruDialogue.habitChange(MaruSlotHabit(slot.name, it, startMs, dayMs, 1, "Thing")) }.distinctBy { it.id })
+            }
         }
         assertEquals("ids must be unique", everything.size, everything.map { it.id }.toSet().size)
         val banned = listOf("autis", "spectrum", "amazing", "awesome", "proud of you", "keep it up", "great job", "streak", "days in a row", "!")

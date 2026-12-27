@@ -22,6 +22,8 @@ object MaruDialogue {
 
     /** How recent the previous change must be for "we just did this". */
     private const val JUST_NOW_MS = 10L * 24L * 3_600_000L
+    /** From here on the number is the joke. */
+    private const val LONG_JOKE_SWAPS = 10
 
     /**
      * Prefers wording he has not used, then any of the ones he used longest ago, so a small pool doesn't turn into
@@ -347,8 +349,34 @@ object MaruDialogue {
         "You can look. Put them back the way they were."
     )
 
-    /** A running joke that moves on each time it is told. Callers must have a real [MaruSlotHabit]. */
-    fun habitChange(habit: MaruSlotHabit, timesTold: Int): MaruLine {
+    /** For a new weapon while an older one is on the shelf. About his own muddle, never about which is better. */
+    fun weaponEcho(oldName: String) = lines(
+        "$ECHO_PREFIX.weapon",
+        "That new weapon. I nearly called it $oldName.",
+        "$oldName is still on the shelf. I haven't told it about the new one.",
+        "I looked at the new weapon. Then I checked on $oldName."
+    )
+
+    /** For a verified milestone, some weeks on. He only knows when he wrote it down, so that is all he says. */
+    fun milestoneRecall(level: Int?, profession: String?): MaruLine = when {
+        level != null && level >= 60 ->
+            MaruLine("$RECALL_PREFIX.60", "Sixty has been in my book a few weeks now. I sleep on that page.")
+        level != null ->
+            MaruLine("$RECALL_PREFIX.level.$level", "Your level $level page is a few weeks old. I've kept it flat. By lying on it.")
+        else ->
+            MaruLine("$RECALL_PREFIX.prof", "${profession ?: "That"}, three hundred. That page is a few weeks old. I haven't chewed it.")
+    }
+
+    const val HABIT_PREFIX = "habit"
+    const val ECHO_PREFIX = "echo"
+    const val RECALL_PREFIX = "recall"
+
+    /** Lines that connect one thing on record with another. They only work while they stay rare. */
+    fun isAssociation(variantId: String): Boolean =
+        variantId.substringBefore('.') in setOf(HABIT_PREFIX, ECHO_PREFIX, RECALL_PREFIX)
+
+    /** A running joke that moves on as the count rises. Callers must have a real [MaruSlotHabit]. */
+    fun habitChange(habit: MaruSlotHabit): MaruLine {
         val feet = habit.slotGroup == GearSlot.FEET.name
         val stages = if (feet) {
             listOf(
@@ -356,18 +384,24 @@ object MaruDialogue {
                 "Boots. Again.",
                 "That's ${habit.swaps} boot changes in my recent pages. I counted.",
                 "I've stopped getting attached to your boots.",
-                "I'm not going to mention the boots."
+                "I'm not going to mention the boots.",
+                "${habit.swaps} boot changes, lately. I've run out of ways to draw a boot."
             )
         } else {
             listOf(
                 "We just did this.",
                 "That slot never gets any rest.",
                 "${habit.swaps} changes in the same place, lately. I'm not judging. I'm counting.",
-                "I'll write this one in pencil."
+                "I'll write this one in pencil.",
+                "${habit.swaps} changes in the same place, lately. I draw that bit last now."
             )
         }
         val opening = if (habit.lastGapMs <= JUST_NOW_MS) 0 else 1
-        val stage = maxOf(timesTold, opening).coerceAtMost(stages.lastIndex)
+        val stage = if (habit.swaps >= LONG_JOKE_SWAPS) {
+            stages.lastIndex
+        } else {
+            (habit.swaps - MaruFamiliarity.HABIT_MIN_SWAPS).coerceIn(opening, stages.lastIndex - 1)
+        }
         return MaruLine("habit.${habit.slotGroup}.${stage + 1}", stages[stage])
     }
 

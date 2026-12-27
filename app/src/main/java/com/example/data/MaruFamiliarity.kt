@@ -4,6 +4,7 @@ import com.example.domain.ForeverCharacter
 import com.example.domain.GearSlot
 import com.example.domain.ItemDisplayResolver
 import com.example.domain.MarketItemSnapshot
+import com.example.domain.WowClass
 import java.util.TimeZone
 
 /**
@@ -26,6 +27,18 @@ data class MaruSlotHabit(
 /** Something the character has worn through a good part of what Maru has seen, and is still wearing. */
 data class MaruFaithfulItem(val itemId: Int, val name: String)
 
+/** A weapon that is new in the notes, and an earlier one of the same kind that has a place on the [RetirementShelf]. */
+data class MaruWeaponEcho(val newItemId: Int, val newSinceMs: Long, val retired: EquipmentTenureRecord)
+
+/** A milestone Maru saw happen between two looks, a few weeks ago. */
+data class MaruPastMilestone(
+    val page: SketchbookMemoryRecord,
+    /** Everything this event may have been called before, so it is recognised however it was told. */
+    val eventKeys: List<String>,
+    val level: Int? = null,
+    val profession: String? = null
+)
+
 /**
  * What Maru may treat as shared history with one character. Everything comes from verified records;
  * a running joke exists only while the pattern behind it does.
@@ -39,14 +52,17 @@ data class MaruFamiliarity(
     val faithfulItem: MaruFaithfulItem? = null,
     /** The level on his first page, once that is a real climb ago. */
     val levelWhenMet: Int? = null,
+    val weaponEcho: MaruWeaponEcho? = null,
+    /** Newest first. Whether one has been brought up already is for [MaruVisitDirector] to check. */
+    val pastMilestones: List<MaruPastMilestone> = emptyList(),
     private val history: MaruGreetingMemory = MaruGreetingMemory()
 ) {
     fun habitFor(slot: GearSlot): MaruSlotHabit? = habits[EquipmentTenureRules.slotGroupFor(slot)]
 
-    /** How often he has already teased about this slot, so the joke can move on instead of repeating. */
-    fun timesTeasedAbout(slotGroup: String): Int = history.presentations
-        .filter { it.characterKey == characterKey && it.variantId.startsWith("habit.$slotGroup.") }
-        .sumOf { it.visitCount }
+    /** Whether this character has heard this stage of a running joke. It only moves on when the count does. */
+    fun hasHeardJoke(variantId: String, nowMs: Long): Boolean = history.presentations.any {
+        it.characterKey == characterKey && it.variantId == variantId && nowMs - it.shownAtEpochMs < HABIT_WINDOW_MS
+    }
 
     /** Whether he has mentioned this guildmate's progress before. */
     fun hasMentionedGuildmate(guildKey: String, slug: String): Boolean = history.presentations
@@ -56,6 +72,11 @@ data class MaruFamiliarity(
         private const val ONE_DAY_MS = 24L * 3_600_000L
         const val HABIT_WINDOW_MS = 60L * ONE_DAY_MS
         const val HABIT_MIN_SWAPS = 3
+        /** How long a weapon counts as new. */
+        const val NEW_WEAPON_MS = 14L * ONE_DAY_MS
+        /** "A few weeks", which is what he says. */
+        const val PAST_MILESTONE_MIN_MS = 21L * ONE_DAY_MS
+        const val PAST_MILESTONE_MAX_MS = 42L * ONE_DAY_MS
         private const val SETTLED_MOMENTS = 4
         private const val OLD_HANDS_MOMENTS = 14
         private const val REAL_CLIMB_LEVELS = 10
@@ -97,6 +118,8 @@ data class MaruFamiliarity(
                 routine = MaruRoutines.of(history.recentVisits, history.visit?.startedAtEpochMs ?: 0L, timeZone),
                 faithfulItem = faithfulItem(hero, tenure.filter { it.characterKey == key }, marketItems),
                 levelWhenMet = baseline?.firstSeenLevel?.takeIf { levelsClimbed >= REAL_CLIMB_LEVELS },
+                weaponEcho = weaponEcho(hero, key, witnessed.filter { it.characterKey == key }, tenure, nowMs),
+                pastMilestones = pastMilestones(hero, key, witnessed.filter { it.characterKey == key }, nowMs),
                 history = history
             )
         }
@@ -114,6 +137,60 @@ data class MaruFamiliarity(
                     ?.let { ItemDisplayResolver.displayName(it, marketItems) }
                     ?.takeUnless { it.isBlank() || it.startsWith("Item #") }
                     ?.let { MaruFaithfulItem(record.itemId, it) }
+            }
+
+        private fun weaponEcho(
+            hero: ForeverCharacter,
+            key: String,
+            witnessed: List<SketchbookMemoryRecord>,
+            tenure: Collection<EquipmentTenureRecord>,
+            nowMs: Long
+        ): MaruWeaponEcho? {
+            val shelf = RetirementShelf.of(tenure, hero)
+            if (shelf.isEmpty()) return null
+            // An off hand may hold a shield, and these classes keep a relic where others have a bow or a wand.
+            val hasRelic = hero.wowClass in setOf(WowClass.PALADIN, WowClass.SHAMAN, WowClass.DRUID)
+            val weaponSlots = if (hasRelic) setOf(GearSlot.MAIN_HAND) else setOf(GearSlot.MAIN_HAND, GearSlot.RANGED)
+            return witnessed
+                .filter { it.kind == SketchbookMemoryKind.GEAR_CHANGE && it.incomingItem?.slot in weaponSlots }
+                .filter { nowMs - it.observedAtEpochMs in 0L..NEW_WEAPON_MS }
+                .sortedByDescending { it.observedAtEpochMs }
+                .firstNotNullOfOrNull { page ->
+                    val weapon = page.incomingItem!!
+                    val isWorn = hero.equippedItems.any { it.slot == weapon.slot && it.itemId == weapon.itemId }
+                    // An old friend coming back, or moving over from the other hand, is not a new weapon.
+                    val isNew = tenure.any {
+                        it.key == EquipmentTenureTracker.recordKey(key, weapon.slot, weapon.itemId) &&
+                            !it.wasPresentAtBaseline && it.returnCount == 0 && it.firstObservedEpochMs >= page.observedAtEpochMs
+                    }
+                    if (!isWorn || !isNew) return@firstNotNullOfOrNull null
+                    shelf.firstOrNull {
+                        it.lastSlot == weapon.slot && !it.itemName.startsWith("Item #") &&
+                            // The one it took the place of gets a proper farewell instead.
+                            (it.confirmedReplacedAtEpochMs ?: Long.MAX_VALUE) < page.observedAtEpochMs
+                    }?.let { MaruWeaponEcho(weapon.itemId, page.observedAtEpochMs, it) }
+                }
+        }
+
+        private fun pastMilestones(
+            hero: ForeverCharacter,
+            key: String,
+            witnessed: List<SketchbookMemoryRecord>,
+            nowMs: Long
+        ): List<MaruPastMilestone> = witnessed
+            .filter { nowMs - it.observedAtEpochMs in PAST_MILESTONE_MIN_MS..PAST_MILESTONE_MAX_MS }
+            .sortedByDescending { it.observedAtEpochMs }
+            .mapNotNull { page ->
+                when (page.kind) {
+                    SketchbookMemoryKind.LEVEL_UP -> LivingCompanionEngine.crossedMilestone(page.oldLevel ?: 0, page.newLevel ?: 0)
+                        ?.takeIf { hero.level >= it }
+                        // Going from 39 to 41 is one event under two names: the page's level and the keepsake's.
+                        ?.let { MaruPastMilestone(page, listOf(MaruEventKeys.level(key, it), MaruEventKeys.memory(page)).distinct(), level = it) }
+                    SketchbookMemoryKind.PROFESSION_MILESTONE -> page.professionName?.trim()
+                        ?.takeIf { it.isNotEmpty() && MaruEventKeys.professionTier(page) >= 300 }
+                        ?.let { MaruPastMilestone(page, listOf(MaruEventKeys.memory(page)), profession = it) }
+                    else -> null
+                }
             }
 
         private fun habits(

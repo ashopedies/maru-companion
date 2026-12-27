@@ -1060,7 +1060,7 @@ object LivingCompanionEngine {
     }
 
     /** The highest of the three big levels passed on the way, if any. */
-    private fun crossedMilestone(from: Int, to: Int): Int? = listOf(60, 40, 20).firstOrNull { from < it && to >= it }
+    internal fun crossedMilestone(from: Int, to: Int): Int? = listOf(60, 40, 20).firstOrNull { from < it && to >= it }
 
     private fun isWorn(hero: ForeverCharacter, itemId: Int, slot: GearSlot): Boolean =
         hero.equippedItems.any { it.itemId == itemId && it.slot in EquipmentTenureRules.slotFamily(slot) }

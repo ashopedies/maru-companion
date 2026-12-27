@@ -117,6 +117,9 @@ object MaruEventKeys {
     /** Names a Sketchbook page by its id, which never changes, even when a character id does. */
     const val PAGE_PREFIX = "page|"
 
+    /** Something that reminded him of something else. There is no observation behind it, so its words are kept as said. */
+    const val ASSOCIATION_PREFIX = "association|"
+
     /** A character key is id|region|ruleset|faction|name. */
     private const val CHARACTER_KEY_PARTS = 5
     private val PROFESSION_TIERS = listOf(300, 225, 150, 75)
@@ -132,6 +135,11 @@ object MaruEventKeys {
         "prof|$characterKey|${name.trim().lowercase(Locale.ROOT)}|$tier"
 
     fun guildLevel(guildKey: String, slug: String, level: Int) = "$GUILD_PREFIX$guildKey|$slug|$level"
+
+    fun weaponEcho(characterKey: String, newItemId: Int, newSinceMs: Long, retiredItemId: Int) =
+        "${ASSOCIATION_PREFIX}weapon|$characterKey|$newItemId|$newSinceMs|$retiredItemId"
+
+    fun recall(milestoneKey: String) = "${ASSOCIATION_PREFIX}recall|$milestoneKey"
 
     fun professionTier(page: SketchbookMemoryRecord): Int {
         val new = page.newSkill ?: 0
