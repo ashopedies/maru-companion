@@ -1,5 +1,8 @@
 # Maru: development instructions
 
+This file takes precedence over `GEMINI.md`, which has the Gradle commands and additional rules on `.aistudio/` renders, the web
+preview, and never changing the Companion application ID or signing. Follow those too.
+
 ## Development workflow
 - Keep changes focused and avoid unrelated refactoring.
 - Respect concurrent work by other agents.

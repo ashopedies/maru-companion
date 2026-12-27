@@ -1,23 +1,29 @@
 # Workspace Rules — Maru Forever
 
-## Fast Fail-Fast Verification Workflow
+`CLAUDE.md` holds the main development rules and takes precedence over this file. This file adds the commands and a few extra rules.
 
-1. **Compile Kotlin first:**
-   Always run `.\gradlew.bat :app:compileCompanionDebugKotlin` before running unit tests or assembling an APK so syntax, type, and Compose compiler errors fail fast. (On Windows PowerShell, always use `.\gradlew.bat` instead of `./gradlew`.)
+## Verification Commands
 
-2. **Run targeted unit tests by default:**
-   Run `--tests` for the specific test class(es) matching your modified files instead of the full suite or `:app:assembleCompanionDebug`:
+Run Gradle with `sh gradlew` from Git Bash.
+
+1. **Run targeted unit tests only:**
+   Use `--tests` for the specific test class(es) matching your modified files. The test task compiles first, so don't run a separate compile before it:
    ```bash
-   .\gradlew.bat :app:compileCompanionDebugKotlin :app:testCompanionDebugUnitTest --tests "com.example.YourTestClass"
+   sh gradlew :app:testCompanionDebugUnitTest --tests "com.example.YourTestClass"
    ```
-   Only run the full `:app:testCompanionDebugUnitTest` suite for broad/cross-cutting changes, and only run `:app:assembleCompanionDebug` when APK packaging is explicitly requested.
+   When no tests are relevant to a code change, compile instead:
+   ```bash
+   sh gradlew :app:compileCompanionDebugKotlin
+   ```
+   For broad changes, run the few most relevant test classes and report what is left to GitHub Actions. Run the full suite or `:app:assembleCompanionDebug` only when explicitly requested.
 
-   Maru has two editions (product flavors): `companion`, the installed personal app and the default for everyday work, and `journey`. When a change could affect both, also run `:app:compileJourneyDebugKotlin`. Never change the Companion application ID or signing configuration.
+2. **Leave Journey to the pull request check:**
+   Maru has two editions (product flavors): `companion`, the installed personal app and the default for everyday work, and `journey`. GitHub Actions compiles Journey on pull requests, but not on direct pushes to `main`. Run `:app:compileJourneyDebugKotlin` locally, on its own, only when a change touches Journey-specific code, flavor setup or behavior that differs between the editions, or when shared changes will be pushed straight to `main`. Never change the Companion application ID or signing configuration.
 
 3. **Keep `.aistudio/` PNG renders gated:**
    Robolectric UI tests run all Compose assertions on every run, but only write `.png` render artifacts to disk when `-PcaptureRenders=true` is passed:
    ```bash
-   .\gradlew.bat :app:testCompanionDebugUnitTest -PcaptureRenders=true --tests "com.example.YourRenderTest"
+   sh gradlew :app:testCompanionDebugUnitTest -PcaptureRenders=true --tests "com.example.YourRenderTest"
    ```
    Never commit untracked or modified `.aistudio/` render PNGs unless `-PcaptureRenders=true` was explicitly requested.
 
