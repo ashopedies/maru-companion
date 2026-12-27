@@ -1095,9 +1095,10 @@ class MaruVisualPolishTest {
             SemanticsMatcher.expectValue(HearthChronicleSemantics.bookChrome, "hearth_chronicle_v2"),
             useUnmergedTree = true
         ).assertIsDisplayed()
-        composeRule.onNodeWithTag("sketchbook_snapshot_card", useUnmergedTree = true)
-            .assertIsDisplayed()
+        composeRule.onNodeWithTag("maru_sketchbook_sheet", useUnmergedTree = true)
             .assert(hasAnyDescendant(hasText("Lv 42 Shaman · EU Normal · Horde", substring = true)))
+        composeRule.onNodeWithTag("sketchbook_tab_keepsakes").performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("sketchbook_lazy_list")
             .performScrollToKey("hearth_table_keepsakes_header")
         composeRule.onNodeWithTag("sketchbook_keepsakes_section", useUnmergedTree = true)

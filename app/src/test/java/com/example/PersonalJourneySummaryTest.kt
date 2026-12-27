@@ -6,6 +6,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -334,41 +335,33 @@ class PersonalJourneySummaryTest {
         }
         composeRule.waitForIdle()
 
-        // Brand-new character with no history -> welcoming quiet state, no zero-value dashboard clutter
-        composeRule.onNodeWithTag("sketchbook_journey_quiet_state", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNodeWithTag("sketchbook_journey_title", useUnmergedTree = true)
-            .assertTextContains("Milo's Journey")
-        composeRule.onAllNodesWithTag("sketchbook_journey_highlights", useUnmergedTree = true)
-            .assertCountEquals(0)
+        // Brand-new character with no history -> opens on Story with compact one-line summary and calm empty card
+        composeRule.onNodeWithTag("sketchbook_tab_story").assertIsSelected()
+        composeRule.onNodeWithTag("sketchbook_story_summary_line", useUnmergedTree = true)
+            .assertIsDisplayed()
+            .assertTextContains("Level 1")
+        composeRule.onNodeWithTag("sketchbook_story_empty", useUnmergedTree = true).assertIsDisplayed()
 
-        // Switch to Drug Freeyth -> immediately shows Drug's personal journey (52 -> 57)
+        // Switch to Drug Freeyth -> immediately shows Drug's one-line summary (Level 52 → 57 · 21 days together)
         composeRule.runOnUiThread { activeHero = drug }
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("sketchbook_journey_title", useUnmergedTree = true)
-            .assertTextContains("Drug Freeyth's Journey")
-        composeRule.onNodeWithTag("sketchbook_journey_level_line", useUnmergedTree = true)
-            .assertTextContains("Level 52 → 57 (+5)")
+        composeRule.onNodeWithTag("sketchbook_story_summary_line", useUnmergedTree = true)
+            .assertTextContains("Level 52 → 57")
+            .assertTextContains("21 days together")
 
-        // Switch to Wita -> immediately shows Wita's personal journey (12 -> 20) + expands details on tap
+        // Switch to Wita -> immediately shows Wita's one-line summary (Level 12 → 20 · 9 days together)
         composeRule.runOnUiThread { activeHero = wita }
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("sketchbook_journey_title", useUnmergedTree = true)
-            .assertTextContains("Wita's Journey")
-        composeRule.onNodeWithTag("sketchbook_journey_level_line", useUnmergedTree = true)
-            .assertTextContains("Level 12 → 20 (+8)")
+        composeRule.onNodeWithTag("sketchbook_story_summary_line", useUnmergedTree = true)
+            .assertTextContains("Level 12 → 20")
+            .assertTextContains("9 days together")
 
-        composeRule.onNodeWithTag("sketchbook_journey_expand_toggle", useUnmergedTree = true).performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("sketchbook_journey_expanded_details", useUnmergedTree = true).assertIsDisplayed()
-
-        // Switch filter to All characters -> clearly separates shared collection from active character
+        // Switch filter to All characters -> shows multi-character one-line summary and keeps individual hero separate
         composeRule.onNodeWithTag("sketchbook_filter_all").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("sketchbook_journey_title", useUnmergedTree = true)
-            .assertTextContains("All characters")
-        composeRule.onNodeWithTag("sketchbook_journey_active_hero_note", useUnmergedTree = true)
-            .assertIsDisplayed()
-            .assertTextContains("Wita", substring = true)
+        composeRule.onNodeWithTag("sketchbook_story_summary_line", useUnmergedTree = true)
+            .assertTextContains("characters", substring = true)
+            .assertTextContains("21 days together", substring = true)
     }
 
     @Test
@@ -480,16 +473,19 @@ class PersonalJourneySummaryTest {
         }
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithTag("sketchbook_journey_header_portrait", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNodeWithTag("sketchbook_journey_level_line", useUnmergedTree = true)
-            .assertTextContains("Level 60 · Endgame adventures")
-        composeRule.onAllNodesWithTag("sketchbook_journey_level_bar", useUnmergedTree = true)
-            .assertCountEquals(0)
-        composeRule.onNodeWithTag("sketchbook_journey_highlights", useUnmergedTree = true)
-            .assertTextContains("2 attunements completed", substring = true)
+        composeRule.onNodeWithTag("sketchbook_story_summary_line", useUnmergedTree = true)
+            .assertIsDisplayed()
+            .assertTextContains("Level 60")
+            .assertTextContains("31 days together")
+        // Maru's portrait appears on "When we first met" (first snapshot), not on a large journey card
+        composeRule.onNodeWithTag("sketchbook_story_portrait_story_first_met_${drug60.id}", useUnmergedTree = true)
+            .assertIsDisplayed()
 
         composeRule.runOnUiThread { activeHero = wita20 }
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("sketchbook_journey_level_bar", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("sketchbook_story_summary_line", useUnmergedTree = true)
+            .assertIsDisplayed()
+            .assertTextContains("Level 12 → 20")
+            .assertTextContains("11 days together")
     }
 }

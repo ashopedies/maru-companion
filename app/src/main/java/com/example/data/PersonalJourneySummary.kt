@@ -147,6 +147,7 @@ object PersonalJourneyResolver {
         val heroMemories = memories
             .filter { it.characterId == hero.id || (it.characterKey.isNotBlank() && it.characterKey == charKey) }
             .distinctBy { it.id }
+            .filterNot { NonMilestoneUtilityItems.isUtilitySwap(it) }
 
         // Deduplicate gear changes against repeated syncs / backup restoration by (id) and semantic swap signature
         val gearChanges = heroMemories
@@ -626,7 +627,9 @@ object PersonalJourneyResolver {
         attuneSnapshot: AttuneSnapshot?,
         attunePackage: AttuneDefinitionPackage?
     ): PersonalJourneySummary {
-        val uniqueMemories = memories.distinctBy { it.id }
+        val uniqueMemories = memories
+            .distinctBy { it.id }
+            .filterNot { NonMilestoneUtilityItems.isUtilitySwap(it) }
         val uniqueKeepsakesByKind = LinkedHashMap<HearthKeepsakeKind, HearthKeepsakeRecord>()
         keepsakes
             .sortedWith(
@@ -667,6 +670,14 @@ object PersonalJourneyResolver {
             )
         }
 
+        val calendarDaysTracked = firstRecordedEpochMs?.let { firstMs ->
+            if (nowMs >= firstMs) {
+                (((nowMs - firstMs) / ONE_DAY_MS).toInt() + 1).coerceAtLeast(1)
+            } else {
+                1
+            }
+        }
+
         val isQuietEmpty = uniqueMemories.isEmpty() && uniqueKeepsakesByKind.isEmpty()
         if (isQuietEmpty) {
             return PersonalJourneySummary(
@@ -677,7 +688,9 @@ object PersonalJourneyResolver {
                 quietHeadline = "Our adventure has just begun.",
                 quietSubtitle = "Maru is keeping the first pages ready.",
                 totalVisibleKeepsakeKinds = totalVisibleKeepsakeKinds,
-                recordedCharacterCount = recordedCharIds.size
+                recordedCharacterCount = recordedCharIds.size,
+                firstRecordedEpochMs = firstRecordedEpochMs,
+                calendarDaysTracked = calendarDaysTracked
             )
         }
 
@@ -725,6 +738,7 @@ object PersonalJourneyResolver {
             totalSketchPages = uniqueMemories.size,
             recordedCharacterCount = recordedCharIds.size,
             firstRecordedEpochMs = firstRecordedEpochMs,
+            calendarDaysTracked = calendarDaysTracked,
             compactHighlights = compactHighlights,
             expandedDetails = expandedDetails,
             scopeNote = "Shared collection totals are shown separately from individual character progression.",
@@ -734,6 +748,41 @@ object PersonalJourneyResolver {
                 "Chronicle opened · ${HearthCompanion.formatHearthShortDate(it)}"
             }
         )
+    }
+
+    /**
+     * Compact one-line header summary for the top of the Story tab, e.g.
+     * `"Level 52 → 59 · 19 days together"` or `"2 characters · 19 days together"`.
+     */
+    fun formatStorySummaryLine(
+        summary: PersonalJourneySummary,
+        activeCharacter: ForeverCharacter?
+    ): String? {
+        val timePart = when {
+            (summary.calendarDaysTracked ?: 0) >= 2 -> "${summary.calendarDaysTracked} days together"
+            summary.firstRecordedEpochMs != null ->
+                "Since ${HearthCompanion.formatHearthShortDate(summary.firstRecordedEpochMs)}"
+            else -> null
+        }
+        val parts = if (summary.isAllCharactersMode) {
+            val charCount = summary.recordedCharacterCount
+            val heroPart = if (charCount > 0) {
+                "$charCount ${if (charCount == 1) "character" else "characters"}"
+            } else {
+                null
+            }
+            listOfNotNull(heroPart, timePart)
+        } else {
+            val currentLv = summary.currentLevel ?: activeCharacter?.level
+            val firstLv = summary.firstRecordedLevel
+            val levelPart = when {
+                summary.levelsGained > 0 && firstLv != null && currentLv != null -> "Level $firstLv → $currentLv"
+                currentLv != null -> "Level $currentLv"
+                else -> null
+            }
+            listOfNotNull(levelPart, timePart)
+        }
+        return parts.takeIf { it.isNotEmpty() }?.joinToString(" · ")
     }
 }
 
@@ -781,7 +830,8 @@ data class CharacterStoryEntry(
     val groupedGearMemories: List<SketchbookMemoryRecord> = emptyList(),
     val linkedKeepsake: HearthKeepsakeRecord? = null,
     val professionName: String? = null,
-    val attunementNames: List<String> = emptyList()
+    val attunementNames: List<String> = emptyList(),
+    val levelNumber: Int? = null
 )
 
 data class CharacterStoryChapter(
@@ -901,6 +951,7 @@ object CharacterStoryResolver {
                 memories
             }
         ).filterNot(::isHousekeepingVaultScan)
+            .filterNot { NonMilestoneUtilityItems.isUtilitySwap(it) }
 
         val scopedKeepsakes = deduplicateKeepsakes(
             if (isIndividual && activeCharacter != null) {
@@ -1176,7 +1227,8 @@ object CharacterStoryResolver {
                             maruNote = note,
                             primaryMemoryId = mem.id,
                             groupedMemoryIds = listOf(mem.id),
-                            linkedKeepsake = matchingKs
+                            linkedKeepsake = matchingKs,
+                            levelNumber = newLv
                         )
                     )
                     if (mem.observedAtEpochMs > 0L) {

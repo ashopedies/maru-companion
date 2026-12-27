@@ -14,6 +14,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
@@ -948,24 +949,28 @@ class GuildOneTapAndOfflineSketchbookTest {
             composeRule.onNodeWithTag("campfire_maru_quiet_peek", useUnmergedTree = true).assertIsDisplayed()
             composeRule.onNodeWithTag("campfire_maru_reaction", useUnmergedTree = true).assertDoesNotExist()
 
-            // 2. Re-enable autoAdvance cleanly for ModalBottomSheet transitions -> Wita's Sketchbook defaults to Wita (Page 1 of 2)
+            // 2. Re-enable autoAdvance cleanly for ModalBottomSheet transitions -> Wita's Sketchbook opens on Story,
+            //    and switching to Pages shows Wita's 2 pages newest-first with no Prev/Next pager.
             composeRule.mainClock.autoAdvance = true
             composeRule.onNodeWithTag("campfire_sketchbook_btn").performScrollTo().performClick()
             composeRule.waitForIdle()
             composeRule.onNodeWithTag("maru_sketchbook_sheet").assertIsDisplayed()
-            composeRule.onNodeWithTag("sketchbook_page_indicator").assertTextContains("Page 1 of 2")
+            composeRule.onNodeWithTag("sketchbook_tab_story").assertIsSelected()
+            composeRule.onNodeWithTag("sketchbook_tab_pages").performClick()
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("sketchbook_tab_pages").assertIsSelected()
             composeRule.onNodeWithTag("sketchbook_memory_${witaWandMemory.id}").assertIsDisplayed()
-            composeRule.onNodeWithTag("sketchbook_page_score_delta", useUnmergedTree = true).assertTextContains("+14.35 pts", substring = true)
+            composeRule.onNodeWithTag("sketchbook_page_score_delta_${witaWandMemory.id}", useUnmergedTree = true)
+                .assertTextContains("+14.35 pts", substring = true)
 
             captureUiPng("07_sketchbook_wand_page_360dp.png", includeDialogs = true)
 
-            // 3. Turn to Page 2 (missing scoreDeltaPoints) -> must NEVER fabricate a number on card;
-            //    full "Score unavailable" notice lives inside the comparison sheet.
-            composeRule.onNodeWithTag("sketchbook_next_page_btn").performClick()
-            composeRule.waitForIdle()
-            composeRule.onNodeWithTag("sketchbook_page_indicator").assertTextContains("Page 2 of 2")
-            composeRule.onNodeWithTag("sketchbook_page_score_delta", useUnmergedTree = true).assertDoesNotExist()
-            composeRule.onNodeWithTag("sketchbook_inspect_gear_btn").performClick()
+            // 3. Second card in Pages (missing scoreDeltaPoints) -> must NEVER fabricate a number on card;
+            //    tapping the card opens the comparison sheet with the full "Score unavailable" notice.
+            composeRule.onNodeWithTag("sketchbook_lazy_list").performScrollToKey("page_${witaMissingScoreMemory.id}")
+            composeRule.onNodeWithTag("sketchbook_page_score_delta_${witaMissingScoreMemory.id}", useUnmergedTree = true)
+                .assertDoesNotExist()
+            composeRule.onNodeWithTag("sketchbook_memory_${witaMissingScoreMemory.id}").performClick()
             composeRule.waitForIdle()
             composeRule.onNodeWithTag("item_sheet_compare_view", useUnmergedTree = true).assertIsDisplayed()
             composeRule.onNode(
@@ -974,37 +979,35 @@ class GuildOneTapAndOfflineSketchbookTest {
             ).performScrollTo().assertIsDisplayed()
             composeRule.onNodeWithTag("item_sheet_close_button", useUnmergedTree = true).performScrollTo().performClick()
             composeRule.waitForIdle()
-            composeRule.onNodeWithTag("sketchbook_page_indicator").assertTextContains("Page 2 of 2")
+            composeRule.onNodeWithTag("sketchbook_tab_pages").assertIsSelected()
 
-            // Turn back to Page 1 -> inspect wand comparison -> dismiss -> returns straight to Page 1!
-            composeRule.onNodeWithTag("sketchbook_prev_page_btn").performClick()
-            composeRule.waitForIdle()
-            composeRule.onNodeWithTag("sketchbook_inspect_gear_btn").performClick()
+            // Tap wand card directly -> inspect wand comparison -> dismiss -> returns straight to Pages!
+            composeRule.onNodeWithTag("sketchbook_lazy_list").performScrollToKey("page_${witaWandMemory.id}")
+            composeRule.onNodeWithTag("sketchbook_memory_${witaWandMemory.id}").performClick()
             composeRule.waitForIdle()
             composeRule.onNodeWithTag("item_sheet_compare_view", useUnmergedTree = true).assertIsDisplayed()
             composeRule.onAllNodes(hasText("Excavation Rod", substring = true), useUnmergedTree = true).onFirst().assertIsDisplayed()
             composeRule.onNodeWithTag("item_sheet_close_button", useUnmergedTree = true).performClick()
             composeRule.waitForIdle()
             composeRule.onNodeWithTag("maru_sketchbook_sheet").assertIsDisplayed()
-            composeRule.onNodeWithTag("sketchbook_page_indicator").assertTextContains("Page 1 of 2")
+            composeRule.onNodeWithTag("sketchbook_tab_pages").assertIsSelected()
             composeRule.onNodeWithTag("sketchbook_memory_${witaWandMemory.id}").assertIsDisplayed()
             composeRule.onNodeWithTag("close_sketchbook_sheet").performClick()
             composeRule.waitForIdle()
 
-            // 4. Switch active character to Drug -> defaults to Drug's 1 memory (pager hidden when only 1 page), then "All characters" + "All pages" accesses Wita's wand memory
+            // 4. Switch active character to Drug -> Pages shows Drug's 1 memory, then "All characters" shows all 3 pages
             composeRule.runOnUiThread { currentHero.value = drug }
             composeRule.waitForIdle()
             composeRule.onNodeWithTag("campfire_sketchbook_btn").performScrollTo().performClick()
             composeRule.waitForIdle()
-            composeRule.onNodeWithTag("sketchbook_page_indicator").assertDoesNotExist()
+            composeRule.onNodeWithTag("sketchbook_tab_pages").performClick()
+            composeRule.waitForIdle()
             composeRule.onNodeWithTag("sketchbook_memory_${drugAlchemyMemory.id}").assertIsDisplayed()
             composeRule.onNodeWithTag("sketchbook_filter_all").performClick()
             composeRule.waitForIdle()
-            composeRule.onNodeWithTag("sketchbook_page_indicator").assertTextContains("Page 1 of 3")
-            composeRule.onNodeWithTag("sketchbook_view_mode_toggle").performClick()
-            composeRule.waitForIdle()
-            composeRule.onNodeWithTag("sketchbook_index_${witaWandMemory.id}").performClick()
-            composeRule.waitForIdle()
+            composeRule.onNodeWithTag("sketchbook_tab_pages", useUnmergedTree = true)
+                .assert(hasAnyDescendant(hasText("3")))
+            composeRule.onNodeWithTag("sketchbook_lazy_list").performScrollToKey("page_${witaWandMemory.id}")
             composeRule.onNodeWithTag("sketchbook_memory_${witaWandMemory.id}").assertIsDisplayed()
         } finally {
             composeRule.mainClock.autoAdvance = true

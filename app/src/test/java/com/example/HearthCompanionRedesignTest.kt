@@ -17,6 +17,7 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasTestTag
@@ -556,12 +557,12 @@ class HearthCompanionRedesignTest {
         composeRule.onNodeWithText("That one's new.").assertIsDisplayed()
         captureUiPng("03_hearth_wita_gear_upgrade_360dp.png")
 
-        // Open Sketchbook -> Page 1 is latest Gravestone Scepter swap; turn Next to Page 2 (Greater Magic Wand -> Excavation Rod)
+        // Open Sketchbook -> switch to Pages (newest-first list) and tap the earlier wand sketch directly
         composeRule.onNodeWithTag("campfire_sketchbook_btn").performScrollTo().performClick()
         composeRule.onNodeWithTag("maru_sketchbook_sheet").assertIsDisplayed()
-        composeRule.onNodeWithTag("sketchbook_page_indicator").assertIsDisplayed()
-        composeRule.onNodeWithTag("sketchbook_next_page_btn").performClick()
+        composeRule.onNodeWithTag("sketchbook_tab_pages").performClick()
         composeRule.waitForIdle()
+        composeRule.onNodeWithTag("sketchbook_lazy_list").performScrollToKey("page_${wandSketch.id}")
         composeRule.onNodeWithTag("sketchbook_memory_${wandSketch.id}").performClick()
 
         // Verify exact historical items & score delta (NOT Gravestone Scepter!)
@@ -571,11 +572,11 @@ class HearthCompanionRedesignTest {
         composeRule.onNodeWithTag("compare_raw_stat_deltas", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithTag("compare_weighted_contributions", useUnmergedTree = true).assertIsDisplayed()
 
-        // Dismiss detail sheet -> returns straight back to Page 2 (the exact same wand sketch)
-        // Dismiss detail sheet -> returns straight back to Page 2 (the exact same wand sketch)
+        // Dismiss detail sheet -> returns straight back to Pages tab with the exact same wand sketch visible
         composeRule.onNodeWithTag("item_sheet_close_button", useUnmergedTree = true).performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("maru_sketchbook_sheet").assertIsDisplayed()
+        composeRule.onNodeWithTag("sketchbook_tab_pages").assertIsSelected()
         composeRule.onNodeWithTag("sketchbook_memory_${wandSketch.id}").assertIsDisplayed()
     }
 
@@ -1192,9 +1193,11 @@ class HearthCompanionRedesignTest {
         composeRule.onNodeWithText("Sketchbook (5)", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithTag("campfire_sketchbook_new_badge", useUnmergedTree = true).assertIsDisplayed()
 
-        // Open Sketchbook -> displays Hearth Keepsakes section & all 5 category headers
+        // Open Sketchbook -> switch to Keepsakes tab to inspect Hearth Keepsakes section & all 5 category headers
         composeRule.onNodeWithTag("campfire_sketchbook_btn").performClick()
         composeRule.onNodeWithTag("maru_sketchbook_sheet").assertIsDisplayed()
+        composeRule.onNodeWithTag("sketchbook_tab_keepsakes").performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("sketchbook_lazy_list").performScrollToKey("hearth_table_keepsakes_header")
         composeRule.onNodeWithTag("sketchbook_keepsakes_section", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithText("Hearth Keepsakes", useUnmergedTree = true).assertIsDisplayed()
@@ -1251,6 +1254,8 @@ class HearthCompanionRedesignTest {
 
         // Re-opening Sketchbook keeps keepsakes listed without "New" badges
         composeRule.onNodeWithTag("campfire_sketchbook_btn").performClick()
+        composeRule.onNodeWithTag("sketchbook_tab_keepsakes").performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("sketchbook_lazy_list").performScrollToKey("keepsake_k1")
         composeRule.onNodeWithTag("sketchbook_keepsake_k1", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onAllNodesWithTag("sketchbook_keepsake_new_k1", useUnmergedTree = true).assertCountEquals(0)
@@ -1962,6 +1967,8 @@ class HearthCompanionRedesignTest {
             .assert(hasAnyDescendant(hasText("0/${HearthKeepsakeKind.activeEntries.size}")))
         composeRule.onNodeWithTag("campfire_sketchbook_btn").performClick()
         composeRule.onNodeWithTag("maru_sketchbook_sheet").assertIsDisplayed()
+        composeRule.onNodeWithTag("sketchbook_tab_keepsakes").performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("sketchbook_lazy_list").performScrollToKey("hearth_table_keepsakes_header")
         composeRule.onNodeWithText("0 / ${HearthKeepsakeKind.activeEntries.size} unlocked", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithTag("sketchbook_lazy_list").performScrollToKey("keepsake_category_economy_ah")

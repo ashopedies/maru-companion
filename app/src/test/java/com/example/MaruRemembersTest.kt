@@ -791,8 +791,8 @@ class MaruRemembersTest {
             .performClick()
         composeRule.waitForIdle()
 
-        // Natural shared companion flow into the active character's Sketchbook & Personal Journey
+        // Natural shared companion flow into the active character's Sketchbook Story tab
         composeRule.onNodeWithTag("maru_sketchbook_sheet", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNodeWithTag("sketchbook_journey_title", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("sketchbook_story_summary_line", useUnmergedTree = true).assertIsDisplayed()
     }
 }

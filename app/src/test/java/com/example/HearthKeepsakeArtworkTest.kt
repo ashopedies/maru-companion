@@ -199,6 +199,10 @@ class HearthKeepsakeArtworkTest {
             }
         }
 
+        // Keepsakes now live under the dedicated Keepsakes tab.
+        composeRule.onNodeWithTag("sketchbook_tab_keepsakes").performClick()
+        composeRule.waitForIdle()
+
         // Wita is active hero by default: her unlocked Level 20 Satchel renders new artwork + "New" pill.
         composeRule.onNodeWithTag("sketchbook_lazy_list")
             .performScrollToNode(hasTestTag("sketchbook_keepsake_ks_wita_lv20"))

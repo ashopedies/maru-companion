@@ -219,9 +219,8 @@ class PersonalJourneyPhase3StoryTest {
         }
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithTag("sketchbook_story_mode_toggle").performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("sketchbook_story_header", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("sketchbook_tab_story").assertIsSelected()
+        composeRule.onNodeWithTag("sketchbook_story_summary_line", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithTag("sketchbook_story_chapter_when_we_first_met", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onAllNodesWithTag("sketchbook_story_chapter_beyond_sixty", useUnmergedTree = true).assertCountEquals(0)
         composeRule.onAllNodes(
@@ -491,8 +490,7 @@ class PersonalJourneyPhase3StoryTest {
         }
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithTag("sketchbook_story_mode_toggle").performClick()
-        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("sketchbook_tab_story").assertIsSelected()
         composeRule.onNodeWithTag("sketchbook_lazy_list").performScrollToKey("story_mem_mem_wand_day5")
         composeRule.onNodeWithTag("sketchbook_story_entry_story_mem_mem_wand_day5").performClick()
         composeRule.waitForIdle()
@@ -543,12 +541,9 @@ class PersonalJourneyPhase3StoryTest {
         }
         composeRule.waitForIdle()
 
-        // Open Story mode for Wita: shows Wita's Tailoring & Lv 20 keepsake, never Drug's Lv 58
-        composeRule.onNodeWithTag("sketchbook_story_mode_toggle").performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("sketchbook_story_mode_toggle").assertIsSelected()
-        composeRule.onNodeWithTag("sketchbook_story_header").assertIsDisplayed()
-        composeRule.onNodeWithText("The Story of Wita", substring = true).assertIsDisplayed()
+        // Story opens first for Wita: shows Wita's Tailoring & Lv 20 keepsake, never Drug's Lv 58
+        composeRule.onNodeWithTag("sketchbook_tab_story").assertIsSelected()
+        composeRule.onNodeWithTag("sketchbook_story_summary_line", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onAllNodesWithTag("sketchbook_story_entry_story_mem_m_drug_58", useUnmergedTree = true)
             .assertCountEquals(0)
 
@@ -560,21 +555,20 @@ class PersonalJourneyPhase3StoryTest {
         composeRule.onNodeWithTag("hearth_keepsake_dialog_close", useUnmergedTree = true).performClick()
         composeRule.waitForIdle()
 
-        // Tap Wita's Tailoring memory -> navigates to Single Page mode at that exact memory
+        // Non-gear entries in Story no longer show redundant "View memory"; Pages lists the entry directly
         composeRule.onNodeWithTag("sketchbook_lazy_list").performScrollToKey("story_mem_m_wita_tailor")
-        composeRule.onNodeWithTag("sketchbook_story_entry_story_mem_m_wita_tailor").performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("sketchbook_lazy_list").performScrollToIndex(0)
+        composeRule.onAllNodesWithText("View memory", useUnmergedTree = true).assertCountEquals(0)
+        composeRule.onNodeWithTag("sketchbook_lazy_list").performScrollToKey("sketchbook_filter_controls")
+        composeRule.onNodeWithTag("sketchbook_tab_pages").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("sketchbook_memory_m_wita_tailor", useUnmergedTree = true).assertIsDisplayed()
 
-        // Switch to All Characters in Story mode -> shows both Wita and Drug Freeyth
+        // Switch to All Characters in Story tab -> shows both Wita and Drug Freeyth
         composeRule.onNodeWithTag("sketchbook_lazy_list").performScrollToKey("sketchbook_filter_controls")
         composeRule.onNodeWithTag("sketchbook_filter_all").performClick()
-        composeRule.onNodeWithTag("sketchbook_story_mode_toggle").performClick()
+        composeRule.onNodeWithTag("sketchbook_tab_story").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("sketchbook_story_header").assertIsDisplayed()
-        composeRule.onNodeWithText("The Shared Hearth Chronicle", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("sketchbook_tab_story").assertIsSelected()
         composeRule.onNodeWithTag("sketchbook_lazy_list").performScrollToKey("story_mem_m_drug_58")
         composeRule.onNodeWithTag("sketchbook_story_entry_story_mem_m_drug_58")
             .assertTextContains("Drug Freeyth", substring = true)
@@ -584,10 +578,13 @@ class PersonalJourneyPhase3StoryTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("sketchbook_lazy_list").performScrollToKey("sketchbook_filter_controls")
         composeRule.onNodeWithTag("sketchbook_filter_hero").performClick()
-        composeRule.onNodeWithTag("sketchbook_story_mode_toggle").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("sketchbook_story_header").assertIsDisplayed()
-        composeRule.onNodeWithText("The Story of Drug Freeyth", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("sketchbook_tab_story").assertIsSelected()
+        composeRule.onNodeWithTag("sketchbook_story_summary_line", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("sketchbook_lazy_list").performScrollToKey("story_mem_m_drug_58")
+        composeRule.onNodeWithTag("sketchbook_story_entry_story_mem_m_drug_58").assertIsDisplayed()
+        composeRule.onAllNodesWithTag("sketchbook_story_entry_story_mem_m_wita_tailor", useUnmergedTree = true)
+            .assertCountEquals(0)
     }
 
     @Test
@@ -652,8 +649,7 @@ class PersonalJourneyPhase3StoryTest {
         }
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithTag("sketchbook_story_mode_toggle").performClick()
-        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("sketchbook_tab_story").assertIsSelected()
         composeRule.onNodeWithTag("sketchbook_lazy_list").performScrollToKey("sketchbook_story_load_more")
         composeRule.onNodeWithTag("sketchbook_story_load_more_btn")
             .assertIsDisplayed()
@@ -668,8 +664,9 @@ class PersonalJourneyPhase3StoryTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("sketchbook_lazy_list").performScrollToIndex(0)
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("sketchbook_journey_quiet_state", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNodeWithTag("sketchbook_lazy_list").performScrollToKey("sketchbook_empty")
+        composeRule.onNodeWithTag("sketchbook_story_empty", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("sketchbook_tab_pages").performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("sketchbook_empty", useUnmergedTree = true).assertIsDisplayed()
     }
 
@@ -727,18 +724,12 @@ class PersonalJourneyPhase3StoryTest {
         }
         composeRule.waitForIdle()
 
-        // Expand Personal Journey intro card at 320dp + 1.4x font scale
-        composeRule.onNodeWithTag("sketchbook_journey_story_lead", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNodeWithTag("sketchbook_journey_expand_toggle", useUnmergedTree = true).performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("sketchbook_journey_expanded_details", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNodeWithTag("sketchbook_journey_earliest_obs", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNodeWithTag("sketchbook_journey_recent_prog", useUnmergedTree = true).assertIsDisplayed()
+        // Story opens first with one-line summary (no large journey card) at 320dp + 1.4x font scale
+        composeRule.onNodeWithTag("sketchbook_tab_story").assertIsSelected()
+        composeRule.onNodeWithTag("sketchbook_story_summary_line", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onAllNodesWithTag("sketchbook_journey_expand_toggle", useUnmergedTree = true).assertCountEquals(0)
 
-        // Switch to Story mode, verify bundle is collapsed with toggle, expand it, then tap an individual item
-        composeRule.onNodeWithTag("sketchbook_lazy_list").performScrollToKey("sketchbook_filter_controls")
-        composeRule.onNodeWithTag("sketchbook_story_mode_toggle").performClick()
-        composeRule.waitForIdle()
+        // Verify bundle is collapsed with toggle, expand it, then tap an individual item
         composeRule.onNodeWithTag("sketchbook_lazy_list").performScrollToKey("story_sync_gear_narrow_robe")
         composeRule.onAllNodesWithTag("sketchbook_story_bundle_item_narrow_wand", useUnmergedTree = true)
             .assertCountEquals(0)
@@ -756,7 +747,7 @@ class PersonalJourneyPhase3StoryTest {
     }
 
     @Test
-    fun pagination_hidesControlsForEmptyAndSingleMemory_andShowsForMultiple() {
+    fun pagesTab_rendersSimpleNewestFirstList_withoutPagerControls() {
         val wita = heroWita(level = 20)
         val mem1 = gearMemory(
             "single_mem_1",
@@ -764,7 +755,7 @@ class PersonalJourneyPhase3StoryTest {
             anchorMs - 2L * dayMs,
             GearSlot.TRINKET1,
             EquippedSlotItem(GearSlot.TRINKET1, 19949, "Jewel of the Guard Captain", 55, ItemRarity.RARE),
-            EquippedSlotItem(GearSlot.TRINKET1, 11122, "Carrot on a Stick", 45, ItemRarity.UNCOMMON),
+            EquippedSlotItem(GearSlot.TRINKET1, 17774, "Mark of the Chosen", 45, ItemRarity.RARE),
             deltaPoints = null
         )
         val mem2 = gearMemory(
@@ -794,26 +785,32 @@ class PersonalJourneyPhase3StoryTest {
             }
         }
         composeRule.waitForIdle()
+        composeRule.onNodeWithTag("sketchbook_tab_pages").performClick()
+        composeRule.waitForIdle()
 
-        // Empty collection: no pager controls
+        // Empty collection: empty card and no pager controls
+        composeRule.onNodeWithTag("sketchbook_empty", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onAllNodesWithTag("sketchbook_prev_page_btn", useUnmergedTree = true).assertCountEquals(0)
         composeRule.onAllNodesWithTag("sketchbook_next_page_btn", useUnmergedTree = true).assertCountEquals(0)
         composeRule.onAllNodesWithTag("sketchbook_page_indicator", useUnmergedTree = true).assertCountEquals(0)
 
-        // Single memory: still no pager controls
+        // Single memory: shown directly in Pages list, still no pager controls
         composeRule.runOnUiThread { listState = listOf(mem1) }
         composeRule.waitForIdle()
+        composeRule.onNodeWithTag("sketchbook_memory_single_mem_1", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onAllNodesWithTag("sketchbook_prev_page_btn", useUnmergedTree = true).assertCountEquals(0)
         composeRule.onAllNodesWithTag("sketchbook_next_page_btn", useUnmergedTree = true).assertCountEquals(0)
         composeRule.onAllNodesWithTag("sketchbook_page_indicator", useUnmergedTree = true).assertCountEquals(0)
 
-        // Multiple memories: pager controls appear
+        // Multiple memories: both shown in Pages list (newest first), no Prev/Next controls
         composeRule.runOnUiThread { listState = listOf(mem1, mem2) }
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("sketchbook_prev_page_btn", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNodeWithTag("sketchbook_next_page_btn", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNodeWithTag("sketchbook_page_indicator", useUnmergedTree = true)
-            .assertTextContains("Page 1 of 2", substring = false)
+        composeRule.onNodeWithTag("sketchbook_memory_single_mem_2", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("sketchbook_lazy_list").performScrollToKey("page_single_mem_1")
+        composeRule.onNodeWithTag("sketchbook_memory_single_mem_1", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onAllNodesWithTag("sketchbook_prev_page_btn", useUnmergedTree = true).assertCountEquals(0)
+        composeRule.onAllNodesWithTag("sketchbook_next_page_btn", useUnmergedTree = true).assertCountEquals(0)
+        composeRule.onAllNodesWithTag("sketchbook_page_indicator", useUnmergedTree = true).assertCountEquals(0)
     }
 
     @Test
@@ -840,9 +837,9 @@ class PersonalJourneyPhase3StoryTest {
             observedAtMs = anchorMs - dayMs,
             slot = GearSlot.TRINKET1,
             incoming = EquippedSlotItem(GearSlot.TRINKET1, 19949, "Jewel of the Guard Captain", 55, ItemRarity.RARE),
-            outgoing = EquippedSlotItem(GearSlot.TRINKET1, 11122, "Carrot on a Stick", 45, ItemRarity.UNCOMMON),
+            outgoing = EquippedSlotItem(GearSlot.TRINKET1, 17774, "Mark of the Chosen", 45, ItemRarity.RARE),
             deltaPoints = null
-        ).copy(caption = "Replaced Carrot on a Stick · score unavailable")
+        ).copy(caption = "Replaced Mark of the Chosen · score unavailable")
 
         val profPresentation = formatSketchbookMemoryPresentation(profMem, emptyMap())
         assertNull(profPresentation.headline)
@@ -851,7 +848,7 @@ class PersonalJourneyPhase3StoryTest {
 
         val gearPresentation = formatSketchbookMemoryPresentation(trinketMem, emptyMap())
         assertEquals("A change of trinkets", gearPresentation.headline)
-        assertEquals("Carrot on a Stick", gearPresentation.gearOutgoingName)
+        assertEquals("Mark of the Chosen", gearPresentation.gearOutgoingName)
         assertEquals("Jewel of the Guard Captain", gearPresentation.gearIncomingName)
         assertFalse(gearPresentation.showGearDelta)
 
@@ -871,26 +868,27 @@ class PersonalJourneyPhase3StoryTest {
             }
         }
         composeRule.waitForIdle()
+        composeRule.onNodeWithTag("sketchbook_tab_pages").performClick()
+        composeRule.waitForIdle()
 
-        // Main gear card shows clean heading, transition, and no technical warning
+        // Gear row shows clean heading, transition, and no technical warning
         composeRule.onNodeWithText("A change of trinkets", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithText("Compare equipment", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onAllNodesWithText("score unavailable", substring = true, ignoreCase = true, useUnmergedTree = true)
             .assertCountEquals(0)
         composeRule.onAllNodesWithText("score breakdown unavailable", substring = true, ignoreCase = true, useUnmergedTree = true)
             .assertCountEquals(0)
-        composeRule.onAllNodesWithText("Replaced Carrot on a Stick", substring = true, useUnmergedTree = true)
+        composeRule.onAllNodesWithText("Replaced Mark of the Chosen", substring = true, useUnmergedTree = true)
             .assertCountEquals(0)
 
-        // Detailed comparison still preserves missing score (never invents a delta)
-        composeRule.onNodeWithTag("sketchbook_inspect_gear_btn").performClick()
+        // Tapping the gear row opens detailed comparison and preserves missing score (never invents a delta)
+        composeRule.onNodeWithTag("sketchbook_memory_trinket_no_score").performClick()
         composeRule.waitForIdle()
         assertNotNull(inspectedSheet)
         assertNull(inspectedSheet!!.swapComparison!!.deltaPoints)
 
-        // Navigate to profession page: "Tailoring 160 → 166" appears only once
-        composeRule.onNodeWithTag("sketchbook_next_page_btn").performClick()
-        composeRule.waitForIdle()
+        // Profession row in Pages list: "Tailoring 160 → 166" appears only once
+        composeRule.onNodeWithTag("sketchbook_lazy_list").performScrollToKey("page_prof_tailor_166")
         composeRule.onAllNodesWithText("Tailoring 160 → 166", useUnmergedTree = true).assertCountEquals(1)
         composeRule.onAllNodesWithText("progressed in Tailoring", substring = true, useUnmergedTree = true)
             .assertCountEquals(0)
@@ -951,8 +949,10 @@ class PersonalJourneyPhase3StoryTest {
         }
         composeRule.waitForIdle()
 
-        // Keepsakes section shows unlock count once, without repeating on top Journey card
+        // Keepsakes tab shows unlock count consistently, without repeating "Unlocked" badge text
         val totalKinds = HearthKeepsakeKind.activeEntries.size
+        composeRule.onNodeWithTag("sketchbook_tab_keepsakes").performClick()
+        composeRule.waitForIdle()
         composeRule.onAllNodesWithText("2 / $totalKinds keepsakes", substring = true, useUnmergedTree = true)
             .assertCountEquals(0)
         composeRule.onNodeWithTag("sketchbook_lazy_list").performScrollToKey("keepsake_${ksSeen.id}")
@@ -962,11 +962,12 @@ class PersonalJourneyPhase3StoryTest {
         composeRule.onNodeWithTag("sketchbook_lazy_list").performScrollToKey("keepsake_${ksNew.id}")
         composeRule.onNodeWithTag("sketchbook_keepsake_new_${ksNew.id}", useUnmergedTree = true).assertIsDisplayed()
 
-        // Switch to All Characters mode: character identity appears on Drug's memory card
+        // Switch to All Characters mode in Pages tab: character identity appears on Drug's memory card
         composeRule.onNodeWithTag("sketchbook_lazy_list").performScrollToKey("sketchbook_filter_controls")
         composeRule.onNodeWithTag("sketchbook_filter_all").performClick()
+        composeRule.onNodeWithTag("sketchbook_tab_pages").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("sketchbook_lazy_list").performScrollToKey("sketchbook_active_page")
+        composeRule.onNodeWithTag("sketchbook_lazy_list").performScrollToKey("page_drug_only_mem")
         composeRule.onNodeWithTag("sketchbook_memory_drug_only_mem", useUnmergedTree = true)
             .assert(hasAnyDescendant(hasText("Drug Freeyth", substring = true)))
     }
@@ -992,7 +993,7 @@ class PersonalJourneyPhase3StoryTest {
             syncTs,
             GearSlot.TRINKET1,
             EquippedSlotItem(GearSlot.TRINKET1, 19949, "Insignia of the Enchanted Stormward Keeper", 58, ItemRarity.RARE),
-            EquippedSlotItem(GearSlot.TRINKET1, 11122, "Carrot on a Stick", 45, ItemRarity.UNCOMMON),
+            EquippedSlotItem(GearSlot.TRINKET1, 17774, "Mark of the Chosen", 45, ItemRarity.RARE),
             deltaPoints = null
         )
         val m2 = gearMemory(
@@ -1042,8 +1043,7 @@ class PersonalJourneyPhase3StoryTest {
         }
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("sketchbook_filter_hero", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNodeWithTag("sketchbook_story_mode_toggle").performClick()
-        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("sketchbook_tab_story").assertIsSelected()
         composeRule.onNodeWithTag("sketchbook_lazy_list").performScrollToKey(bundleEntry.id)
         composeRule.onNodeWithText("Helm & trinket swap", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithTag("sketchbook_story_milestone_tag_${bundleEntry.id}", useUnmergedTree = true)
@@ -1127,15 +1127,19 @@ class PersonalJourneyPhase3StoryTest {
             }
         }
         composeRule.waitForIdle()
-        // Vault scan stays preserved in All pages
-        composeRule.onNodeWithTag("sketchbook_view_mode_toggle").performClick()
+        // Story opens first and hides vault scans
+        composeRule.onNodeWithTag("sketchbook_tab_story").assertIsSelected()
+        composeRule.onAllNodesWithText("vault", substring = true, ignoreCase = true, useUnmergedTree = true)
+            .assertCountEquals(0)
+        // Vault scan stays preserved in Pages
+        composeRule.onNodeWithTag("sketchbook_tab_pages").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("sketchbook_lazy_list").performScrollToKey("index_vault_scan_1")
+        composeRule.onNodeWithTag("sketchbook_lazy_list").performScrollToKey("page_vault_scan_1")
         composeRule.onNodeWithText("Drug Freeyth updated personal vault reagents", useUnmergedTree = true)
             .assertIsDisplayed()
-        // Story hides vault scans
+        // Switching back to Story hides vault scans again
         composeRule.onNodeWithTag("sketchbook_lazy_list").performScrollToKey("sketchbook_filter_controls")
-        composeRule.onNodeWithTag("sketchbook_story_mode_toggle").performClick()
+        composeRule.onNodeWithTag("sketchbook_tab_story").performClick()
         composeRule.waitForIdle()
         composeRule.onAllNodesWithText("vault", substring = true, ignoreCase = true, useUnmergedTree = true)
             .assertCountEquals(0)

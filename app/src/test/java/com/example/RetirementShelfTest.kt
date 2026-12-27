@@ -169,7 +169,12 @@ class RetirementShelfTest {
 
     // --- In the Sketchbook ---
 
-    private fun show(shelf: List<EquipmentTenureRecord>, filterByHero: Boolean = true, onOpen: () -> String? = { null }) {
+    private fun show(
+        shelf: List<EquipmentTenureRecord>,
+        filterByHero: Boolean = true,
+        openKeepsakesTab: Boolean = true,
+        onOpen: () -> String? = { null }
+    ) {
         composeRule.setContent {
             MaruTheme(darkTheme = true, activeClass = WowClass.SHAMAN, useClassColor = false) {
                 MaruSketchbookSheet(
@@ -180,6 +185,10 @@ class RetirementShelfTest {
             }
         }
         composeRule.waitForIdle()
+        if (openKeepsakesTab) {
+            composeRule.onNodeWithTag("sketchbook_tab_keepsakes").performClick()
+            composeRule.waitForIdle()
+        }
     }
 
     private fun scrollTo(key: String) {
@@ -190,7 +199,12 @@ class RetirementShelfTest {
     @Test
     fun theShelf_isOneClosedRow_untilItIsOpened() {
         var opened = 0
-        show(RetirementShelf.of(retired.values, now)) { opened++; "I don't throw things out." }
+        show(RetirementShelf.of(retired.values, now), openKeepsakesTab = false) { opened++; "I don't throw things out." }
+        // Not shown on Story (default) or Pages — lives under Keepsakes.
+        assertFalse(isShelfListed())
+        composeRule.onNodeWithTag("sketchbook_tab_keepsakes").performClick()
+        composeRule.waitForIdle()
+
         scrollTo("retirement_shelf")
         composeRule.onAllNodesWithTag("sketchbook_retired_7717").assertCountEquals(0)
         assertEquals(0, opened)

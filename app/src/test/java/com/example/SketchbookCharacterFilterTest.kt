@@ -345,7 +345,7 @@ class SketchbookCharacterFilterTest {
         composeRule.onNodeWithTag("sketchbook_filter_hero").assertIsSelected()
         composeRule.onNodeWithTag("sketchbook_filter_all").assertIsNotSelected()
         composeRule.onNodeWithTag("sketchbook_filter_all", useUnmergedTree = true)
-            .assert(hasAnyDescendant(hasText("All characters (8)")))
+            .assert(hasAnyDescendant(hasText("All characters (6)")))
         composeRule.onAllNodesWithText("All hearth", substring = true, useUnmergedTree = true).assertCountEquals(0)
 
         // Hero chip appears before "All characters" chip
@@ -353,7 +353,9 @@ class SketchbookCharacterFilterTest {
         val allLeft = composeRule.onNodeWithTag("sketchbook_filter_all").fetchSemanticsNode().boundsInRoot.left
         assertTrue("Active character filter chip must come before All characters", heroLeft < allLeft)
 
-        // Level milestones show 2 / 7 for Wita and Lv 30/40/50 remain locked
+        // Level milestones show 2 / 7 for Wita and Lv 30/40/50 remain locked on the Keepsakes tab
+        composeRule.onNodeWithTag("sketchbook_tab_keepsakes").performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("sketchbook_lazy_list").performScrollToKey("keepsake_category_level_milestones")
         composeRule.onNodeWithTag("sketchbook_keepsake_category_level_milestones", useUnmergedTree = true)
             .assert(hasAnyDescendant(hasText("2 / 7")))
@@ -425,6 +427,8 @@ class SketchbookCharacterFilterTest {
         composeRule.onNodeWithTag("campfire_sketchbook_btn").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("sketchbook_filter_hero").assertIsSelected()
+        composeRule.onNodeWithTag("sketchbook_tab_keepsakes").performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("sketchbook_lazy_list").performScrollToKey("keepsake_category_level_milestones")
         composeRule.onNodeWithTag("sketchbook_keepsake_category_level_milestones", useUnmergedTree = true)
             .assert(hasAnyDescendant(hasText("5 / 7")))
@@ -500,12 +504,15 @@ class SketchbookCharacterFilterTest {
         composeRule.onNodeWithTag("sketchbook_filter_all").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("sketchbook_filter_all").assertIsSelected()
-        composeRule.onNodeWithTag("sketchbook_inspect_gear_btn").performClick()
+        composeRule.onNodeWithTag("sketchbook_tab_pages").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("sketchbook_memory_mem_wita_wand").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("item_sheet_close_button", useUnmergedTree = true).performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("maru_sketchbook_sheet").assertIsDisplayed()
         composeRule.onNodeWithTag("sketchbook_filter_all").assertIsSelected()
+        composeRule.onNodeWithTag("sketchbook_tab_pages").assertIsSelected()
     }
 
     @Test
@@ -561,9 +568,11 @@ class SketchbookCharacterFilterTest {
         composeRule.waitForIdle()
 
         composeRule.onNodeWithTag("maru_sketchbook_sheet").assertIsDisplayed()
-        composeRule.onNodeWithTag("sketchbook_snapshot_card", useUnmergedTree = true)
-            .assert(hasAnyDescendant(hasText("All characters")))
+        composeRule.onNodeWithTag("maru_sketchbook_sheet", useUnmergedTree = true)
+            .assert(hasAnyDescendant(hasText("All characters", substring = true)))
         composeRule.onAllNodesWithTag("sketchbook_filter_hero", useUnmergedTree = true).assertCountEquals(0)
+        composeRule.onNodeWithTag("sketchbook_tab_keepsakes").performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("sketchbook_keepsakes_section", useUnmergedTree = true)
             .assert(hasAnyDescendant(hasText("6 / ${HearthKeepsakeKind.activeEntries.size} unlocked")))
     }

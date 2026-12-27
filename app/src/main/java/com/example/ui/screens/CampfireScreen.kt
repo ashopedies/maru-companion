@@ -198,17 +198,20 @@ import com.example.ui.components.MaruMascotScene
 import com.example.ui.components.MaruSketchbookSheet
 import com.example.ui.components.MaruSyncActionButton
 import com.example.ui.components.MaruSyncButtonSize
+import com.example.ui.components.SketchbookTab
 import com.example.ui.components.WarmHearthAmber
 import com.example.ui.components.buildEquippedItemSheetData
 import com.example.ui.components.buildImmutableSketchComparisonSheetData
 import com.example.ui.components.buildUpgradeOfferSheetData
 import com.example.ui.components.deriveCampfireMaruMood
+import com.example.ui.components.displayedUnlockedKeepsakesByKind
 import com.example.ui.components.rememberForegroundResumeTick
 import com.example.ui.components.rememberHearthChroniclePalette
 import com.example.ui.components.rememberBriefGlow
 import com.example.ui.components.rememberReducedMotion
 import com.example.ui.components.rememberHearthHeroReactionState
 import com.example.ui.components.resolveHearthPropMemoryNote
+import com.example.ui.components.visibleSketchbookMemories
 import com.example.ui.theme.AmberHighlight
 import com.example.ui.theme.maruTabularFontFamily
 import com.example.ui.theme.maruColors
@@ -395,13 +398,6 @@ fun CampfireScreen(
     val hearthKeepsakesList = remember(uiState.hearthKeepsakes) {
         uiState.hearthKeepsakes.values.sortedBy { it.earnedAtEpochMs }
     }
-    val activeHeroKeepsakes = remember(hearthKeepsakesList, activeHero?.id) {
-        if (activeHero != null) {
-            hearthKeepsakesList.filter { it.characterId == activeHero.id }
-        } else {
-            hearthKeepsakesList
-        }
-    }
     val roomVisibleKeepsakes = remember(hearthKeepsakesList, activeHero?.id) {
         if (activeHero != null) {
             hearthKeepsakesList.filter { it.characterId == activeHero.id || it.isSharedHearthOwner }
@@ -409,12 +405,19 @@ fun CampfireScreen(
             hearthKeepsakesList
         }
     }
-    val activeHeroMemories = remember(uiState.sketchbookMemories, activeHero?.id) {
-        if (activeHero != null) {
-            uiState.sketchbookMemories.filter { it.characterId == activeHero.id }
-        } else {
-            uiState.sketchbookMemories
-        }
+    val visibleActiveMemories = remember(uiState.sketchbookMemories, activeHero?.id) {
+        visibleSketchbookMemories(
+            memories = uiState.sketchbookMemories,
+            activeCharacterId = activeHero?.id,
+            filterByActiveHero = activeHero != null
+        )
+    }
+    val displayedEntryKeepsakesByKind = remember(hearthKeepsakesList, activeHero?.id) {
+        displayedUnlockedKeepsakesByKind(
+            keepsakes = hearthKeepsakesList,
+            activeCharacterId = activeHero?.id,
+            filterByActiveHero = activeHero != null
+        )
     }
     val unlockedKeepsakeKinds = remember(roomVisibleKeepsakes) {
         roomVisibleKeepsakes.mapTo(mutableSetOf()) { it.kind }
@@ -635,6 +638,7 @@ fun CampfireScreen(
             mem != null -> {
                 selectedSketchMemoryId = mem.id
                 sketchbookFilterByActiveHero = activeHero != null && mem.characterId == activeHero.id
+                sketchbookViewModeKey = SketchbookTab.PAGES.name
                 unseenKeepsakesAtSheetOpen = unseenKeepsakeIds
                 sketchbookOpen = true
             }
@@ -760,7 +764,7 @@ fun CampfireScreen(
             },
             savedViewModeKey = sketchbookViewModeKey,
             onSavedViewModeKeyChange = { nextMode ->
-                val effectiveCurrent = sketchbookViewModeKey ?: "SINGLE_PAGE"
+                val effectiveCurrent = sketchbookViewModeKey ?: SketchbookTab.STORY.name
                 if (effectiveCurrent != nextMode) {
                     sketchbookScrollIndex = 0
                     sketchbookScrollOffset = 0
@@ -1386,13 +1390,9 @@ fun CampfireScreen(
         }
 
         // 3. Interactive Hearth Prompts: responsive action group with unified Chronicle Sketchbook bar
-        if (activeHero != null || uiState.sketchbookMemories.isNotEmpty() || hearthKeepsakesList.isNotEmpty()) {
+        if (activeHero != null || visibleActiveMemories.isNotEmpty() || displayedEntryKeepsakesByKind.isNotEmpty()) {
             item(key = "campfire_prompt_controls") {
-                val sketchCount = if (activeHero != null) {
-                    activeHeroMemories.size + activeHeroKeepsakes.size
-                } else {
-                    uiState.sketchbookMemories.size + hearthKeepsakesList.size
-                }
+                val sketchCount = visibleActiveMemories.size + displayedEntryKeepsakesByKind.size
                 val sketchLabel = if (sketchCount > 0) "Sketchbook ($sketchCount)" else "Sketchbook"
                 CampfirePromptControls(
                     hasActiveHero = activeHero != null,
@@ -1401,7 +1401,7 @@ fun CampfireScreen(
                     onSelectPrompt = { activePrompt = it },
                     sketchLabel = sketchLabel,
                     hasUnseenKeepsakes = unseenKeepsakeIds.isNotEmpty(),
-                    unlockedKeepsakeKinds = unlockedKeepsakeKinds,
+                    unlockedKeepsakeKinds = displayedEntryKeepsakesByKind.keys,
                     keepsakes = hearthKeepsakesList,
                     sketchbookOpen = sketchbookOpen,
                     onOpenSketchbook = {
