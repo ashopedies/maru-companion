@@ -3,8 +3,11 @@ package com.example.ui
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.advisor.AdvisorRemoteClient
+import com.example.advisor.AskMaruContextBuilder
 import com.example.advisor.AskMaruCredentialStore
 import com.example.advisor.AskMaruFocusContext
+import com.example.advisor.AskMaruKnowledgeSummary
+import com.example.advisor.AskMaruSessionKey
 import com.example.advisor.AskMaruSettingsStore
 import com.example.advisor.GeminiAdvisorClient
 import com.example.advisor.InMemoryAskMaruCredentialStore
@@ -105,6 +108,7 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
@@ -405,6 +409,76 @@ class MaruViewModel(
             jobs.forEach { it.cancel() }
         }
     }
+
+    private data class AskMaruKnowledgeCacheEntry(
+        val key: List<Any?>,
+        val summary: AskMaruKnowledgeSummary
+    )
+
+    @Volatile
+    private var lastAskMaruKnowledgeCache: AskMaruKnowledgeCacheEntry? = null
+
+    private fun resolveAskMaruSessionKey(
+        prefs: UserPreferences?,
+        characters: List<ForeverCharacter>,
+        savedBundle: Triple<SavedArmoryProfileRecord?, Map<String, SavedArmoryProfileRecord>, Pair<String?, List<String>>>,
+        activeOverride: String?
+    ): AskMaruSessionKey {
+        val (legacySavedArmory, savedArmoryMap, rosterOrderMeta) = savedBundle
+        val (pinnedMainId, savedOrder) = rosterOrderMeta
+        val fallbackSavedChar = savedArmoryMap.values.firstOrNull { it.cachedCharacter != null }?.cachedCharacter
+            ?: legacySavedArmory?.cachedCharacter
+        val region = prefs?.let { WowRegion.fromCode(it.defaultRegion) } ?: fallbackSavedChar?.region ?: WowRegion.EU
+        val ruleset = prefs?.let { WowRuleset.fromApiName(it.defaultRuleset) } ?: fallbackSavedChar?.ruleset ?: WowRuleset.Normal
+        val faction = prefs?.let { WowFaction.fromRaw(it.defaultFaction) } ?: fallbackSavedChar?.faction ?: WowFaction.HORDE
+        val existingIds = characters.map { it.id }.toSet()
+        val cachedExtras = (savedArmoryMap.values + listOfNotNull(legacySavedArmory))
+            .mapNotNull { it.cachedCharacter }
+            .distinctBy { it.id }
+            .filter { it.id.isNotBlank() && it.id !in existingIds }
+        val effectiveCharacters = orderRosterCharacters(
+            characters = characters + cachedExtras,
+            mainCharacterId = pinnedMainId,
+            characterOrder = savedOrder
+        )
+        val chosenCharId = activeOverride ?: prefs?.activeCharacterId
+        val activeChar = effectiveCharacters.firstOrNull { it.id == chosenCharId }
+            ?: effectiveCharacters.firstOrNull()
+        return AskMaruSessionKey(
+            characterId = activeChar?.id ?: AskMaruSessionKey.NO_CHARACTER_ID,
+            regionCode = region.name,
+            rulesetName = ruleset.name,
+            factionName = faction.name
+        )
+    }
+
+    // Lifecycle-aware Ask Maru session sync: stays completely idle when Ask Maru is disabled
+    // and shuts down automatically when uiState has no external subscribers (WhileSubscribed(5000)).
+    // Never depends on uiState or knowledgeSummary, avoiding circular re-emissions.
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private val askMaruSessionSyncSideFlow: Flow<Unit> =
+        askMaruController.state
+            .map { it.isEnabled }
+            .distinctUntilChanged()
+            .flatMapLatest { enabled ->
+                if (!enabled) {
+                    emptyFlow()
+                } else {
+                    combine(
+                        preferencesFlow,
+                        charactersFlow,
+                        savedArmoryProfilesFlow,
+                        localActiveCharOverride
+                    ) { prefs, chars, savedBundle, activeOverride ->
+                        resolveAskMaruSessionKey(prefs, chars, savedBundle, activeOverride)
+                    }
+                        .distinctUntilChanged()
+                        .onEach { nextKey ->
+                            askMaruController.onSessionKeyChanged(nextKey)
+                        }
+                        .map {}
+                }
+            }
 
     private val syncedWorkspaceFlow = combine(
         preferencesFlow,
@@ -912,7 +986,7 @@ class MaruViewModel(
         val scopedGuildKey = activeGuildSelection.resolvedGuild?.guildKey
             ?: activeGuildSelection.verifiedGuildKey
         val scopedProgress = scopedGuildKey?.let { guildUi.guildRefreshByKey[it] }
-        state.copy(
+        val baseProjectedState = state.copy(
             ahUpgradeScan = effectiveScan,
             isAhUpgradeScanFromFullIndex = fullScan != null || priorCharacterFullScan != null,
             hasExactGearScanForCurrentScoring = fullScan != null,
@@ -963,12 +1037,71 @@ class MaruViewModel(
                 MaruTab.CAMPFIRE
             } else {
                 state.selectedTab
-            },
-            askMaru = askMaruState
+            }
         )
+        val effectiveAskMaruState = if (!askMaruState.isEnabled) {
+            if (askMaruState.knowledgeSummary != null) {
+                askMaruState.copy(knowledgeSummary = null)
+            } else {
+                askMaruState
+            }
+        } else {
+            val nextSessionKey = AskMaruSessionKey(
+                characterId = activeChar?.id ?: AskMaruSessionKey.NO_CHARACTER_ID,
+                regionCode = baseProjectedState.region.name,
+                rulesetName = baseProjectedState.ruleset.name,
+                factionName = baseProjectedState.faction.name
+            )
+            val knowledgeKey = listOf<Any?>(
+                nextSessionKey.storageKey,
+                activeChar?.level,
+                activeChar?.spec,
+                activeChar?.equippedItems?.size,
+                baseProjectedState.marketItems.size,
+                baseProjectedState.marketLastSyncedMs,
+                effectiveScan?.observed,
+                effectiveScan?.offers?.size,
+                baseProjectedState.craftGoldOpportunities.size,
+                baseProjectedState.activeProfessionProfile?.professions?.size,
+                baseProjectedState.farmGoldOpportunities.size,
+                baseProjectedState.activeSyndicatorSnapshot?.syncedAtMs,
+                baseProjectedState.activeSyndicatorSnapshot?.distinctItemCount,
+                baseProjectedState.journalatorStatsSnapshot?.syncedAtMs,
+                baseProjectedState.journalatorStatsSnapshot?.totalUnitsSold,
+                baseProjectedState.sketchbookMemories.size,
+                baseProjectedState.hearthKeepsakes.size,
+                baseProjectedState.guildChronicle.guilds.values.sumOf { it.events.size },
+                askMaruState.includeMemoryContext
+            )
+            val cached = lastAskMaruKnowledgeCache
+            val knowledgeSummary = if (cached != null && cached.key == knowledgeKey) {
+                cached.summary
+            } else {
+                AskMaruContextBuilder.buildKnowledgeSummary(
+                    uiState = baseProjectedState,
+                    includeMemoryContext = askMaruState.includeMemoryContext,
+                    nowMs = clockMillis()
+                ).also { built ->
+                    lastAskMaruKnowledgeCache = AskMaruKnowledgeCacheEntry(knowledgeKey, built)
+                }
+            }
+            val sessionChanged = askMaruState.activeSessionKey != null && askMaruState.activeSessionKey != nextSessionKey
+            askMaruState.copy(
+                activeSessionKey = nextSessionKey,
+                messages = if (sessionChanged) {
+                    askMaruController.messagesForSession(nextSessionKey)
+                } else {
+                    askMaruState.messages
+                },
+                focusContext = if (sessionChanged) null else askMaruState.focusContext,
+                isSending = if (sessionChanged) false else askMaruState.isSending,
+                knowledgeSummary = knowledgeSummary
+            )
+        }
+        baseProjectedState.copy(askMaru = effectiveAskMaruState)
     }
         .flowOn(computationContext)
-        .alsoKeepActive(resetTimers, autoFetchSideEffectFlow)
+        .alsoKeepActive(resetTimers, autoFetchSideEffectFlow, askMaruSessionSyncSideFlow)
         .stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(5000),
@@ -1038,32 +1171,6 @@ class MaruViewModel(
         val existingUid = initialSignedInUid?.takeIf { it.isNotBlank() }
         if (existingUid != null && cloudBackupManager != null) {
             backupTransferController.runCloudMigration(existingUid, userInitiated = false)
-        }
-        // Passive session/knowledge sync only — never triggers network requests.
-        viewModelScope.launch {
-            uiState
-                .map { state ->
-                    listOf(
-                        state.activeCharacter?.id,
-                        state.region.name,
-                        state.ruleset.name,
-                        state.faction.name,
-                        state.marketItems.size,
-                        state.marketLastSyncedMs,
-                        state.ahUpgradeScan?.positive,
-                        state.craftGoldOpportunities.size,
-                        state.farmGoldOpportunities.size,
-                        state.sketchbookMemories.size,
-                        state.askMaru.isEnabled,
-                        state.askMaru.includeMemoryContext
-                    )
-                }
-                .distinctUntilChanged()
-                .collect {
-                    if (askMaruController.state.value.isEnabled || askMaruController.state.value.activeSessionKey != null) {
-                        askMaruController.syncSessionAndKnowledge(uiState.value)
-                    }
-                }
         }
     }
 
@@ -1367,7 +1474,10 @@ class MaruViewModel(
     // -------------------------------------------------------------------------
 
     fun setAskMaruEnabled(enabled: Boolean) {
-        askMaruController.setEnabled(enabled, currentUiState = uiState.value)
+        if (!enabled) {
+            lastAskMaruKnowledgeCache = null
+        }
+        askMaruController.setEnabled(enabled, currentUiState = if (enabled) uiState.value else null)
         if (!enabled && localState.value.selectedTab == MaruTab.ASK_MARU) {
             localState.update { it.copy(selectedTab = MaruTab.CAMPFIRE) }
         }

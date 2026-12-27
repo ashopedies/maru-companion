@@ -1,5 +1,8 @@
 package com.example
 
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.ViewModelStore
 import com.example.data.MaruRepository
 import com.example.data.SaddlebagAndNewsClient
 import com.example.domain.CatalogCraftRecipe
@@ -315,48 +318,59 @@ class MaruPatchOneTest {
                     }
                 },
             )
-            val vm = MaruViewModel(
-                repository = repo,
-                marketClient = marketClient,
-                currentUserId = "u1",
-                clockMillis = { 1_700_000_000_000L + testScheduler.currentTime },
-                autoFetchOnInit = false
-            )
+            val vmStore = ViewModelStore()
+            val vm = ViewModelProvider(
+                vmStore,
+                object : ViewModelProvider.Factory {
+                    @Suppress("UNCHECKED_CAST")
+                    override fun <T : ViewModel> create(modelClass: Class<T>): T = MaruViewModel(
+                        repository = repo,
+                        marketClient = marketClient,
+                        currentUserId = "u1",
+                        clockMillis = { 1_700_000_000_000L + testScheduler.currentTime },
+                        autoFetchOnInit = false
+                    ) as T
+                }
+            )[MaruViewModel::class.java]
 
-            val collector = backgroundScope.launch { vm.uiState.collect() }
-            runCurrent()
+            try {
+                val collector = backgroundScope.launch { vm.uiState.collect() }
+                runCurrent()
 
-            // Start an EU/PvP fetch that remains in-flight
-            vm.refreshMarketAndNews(WowRegion.EU, WowRuleset.PvP)
-            runCurrent()
+                // Start an EU/PvP fetch that remains in-flight
+                vm.refreshMarketAndNews(WowRegion.EU, WowRuleset.PvP)
+                runCurrent()
 
-            // Switch to EU/Hardcore while EU/PvP is still in-flight
-            vm.updateRegionRulesetFaction(WowRegion.EU, WowRuleset.Hardcore, WowFaction.HORDE)
-            runCurrent()
+                // Switch to EU/Hardcore while EU/PvP is still in-flight
+                vm.updateRegionRulesetFaction(WowRegion.EU, WowRuleset.Hardcore, WowFaction.HORDE)
+                runCurrent()
 
-            // Complete the delayed EU/PvP response after switching to Hardcore
-            pvpDeferred.complete(Result.success(pvpPayload))
-            runCurrent()
+                // Complete the delayed EU/PvP response after switching to Hardcore
+                pvpDeferred.complete(Result.success(pvpPayload))
+                runCurrent()
 
-            // 1) Delayed PvP response completed, yet must not overwrite Hardcore state or qualify for Hardcore
-            assertTrue("Delayed PvP coroutine should have resumed", pvpFetchResumed)
-            assertEquals(WowRuleset.Hardcore, vm.uiState.value.ruleset)
-            assertTrue(vm.uiState.value.craftVsBuyMargins.isEmpty())
-            val itemInState = vm.uiState.value.marketItems[13452]
-            assertTrue(itemInState == null || (itemInState.observedRuleset != WowRuleset.PvP && itemInState.minBuyoutCopper == null))
+                // 1) Delayed PvP response completed, yet must not overwrite Hardcore state or qualify for Hardcore
+                assertTrue("Delayed PvP coroutine should have resumed", pvpFetchResumed)
+                assertEquals(WowRuleset.Hardcore, vm.uiState.value.ruleset)
+                assertTrue(vm.uiState.value.craftVsBuyMargins.isEmpty())
+                val itemInState = vm.uiState.value.marketItems[13452]
+                assertTrue(itemInState == null || (itemInState.observedRuleset != WowRuleset.PvP && itemInState.minBuyoutCopper == null))
 
-            // 2) Direct synthesizer pool-mismatch guard also rejects PvP quotes for Hardcore
-            val pvpOnlyMap = mapOf(
-                13452 to verifiedQuote(13452, "Elixir of the Mongoose", 500L, WowRegion.EU, WowRuleset.PvP),
-                13465 to verifiedQuote(13465, "Mountain Silversage", 100L, WowRegion.EU, WowRuleset.PvP),
-                13466 to verifiedQuote(13466, "Plaguebloom", 80L, WowRegion.EU, WowRuleset.PvP)
-            )
-            assertTrue(
-                ProactiveSynthesizer.computeCraftVsBuyMargins(
-                    pvpOnlyMap, WowRegion.EU, WowRuleset.Hardcore, listOf(recipe)
-                ).isEmpty()
-            )
-            collector.cancel()
+                // 2) Direct synthesizer pool-mismatch guard also rejects PvP quotes for Hardcore
+                val pvpOnlyMap = mapOf(
+                    13452 to verifiedQuote(13452, "Elixir of the Mongoose", 500L, WowRegion.EU, WowRuleset.PvP),
+                    13465 to verifiedQuote(13465, "Mountain Silversage", 100L, WowRegion.EU, WowRuleset.PvP),
+                    13466 to verifiedQuote(13466, "Plaguebloom", 80L, WowRegion.EU, WowRuleset.PvP)
+                )
+                assertTrue(
+                    ProactiveSynthesizer.computeCraftVsBuyMargins(
+                        pvpOnlyMap, WowRegion.EU, WowRuleset.Hardcore, listOf(recipe)
+                    ).isEmpty()
+                )
+                collector.cancel()
+            } finally {
+                vmStore.clear()
+            }
         } finally {
             Dispatchers.resetMain()
         }
@@ -386,57 +400,68 @@ class MaruPatchOneTest {
                 clockMillis = { baseEpochMs + testScheduler.currentTime },
                 saddlebagFetcher = { _, _, _ -> Result.failure(IOException("unused")) }
             )
-            val vm = MaruViewModel(
-                repository = repo,
-                marketClient = marketClient,
-                currentUserId = "u1",
-                simulateFn = { char, cfg, market, slot, item ->
-                    simInvocations.incrementAndGet()
-                    SimEngine.simulate(char, cfg, market, slot, item)
-                },
-                clockMillis = { baseEpochMs + testScheduler.currentTime },
-                tickIntervalMs = 1000L,
-                autoFetchOnInit = false
-            )
+            val vmStore = ViewModelStore()
+            val vm = ViewModelProvider(
+                vmStore,
+                object : ViewModelProvider.Factory {
+                    @Suppress("UNCHECKED_CAST")
+                    override fun <T : ViewModel> create(modelClass: Class<T>): T = MaruViewModel(
+                        repository = repo,
+                        marketClient = marketClient,
+                        currentUserId = "u1",
+                        simulateFn = { char, cfg, market, slot, item ->
+                            simInvocations.incrementAndGet()
+                            SimEngine.simulate(char, cfg, market, slot, item)
+                        },
+                        clockMillis = { baseEpochMs + testScheduler.currentTime },
+                        tickIntervalMs = 1000L,
+                        autoFetchOnInit = false
+                    ) as T
+                }
+            )[MaruViewModel::class.java]
 
-            // Actively collect uiState so SharingStarted.WhileSubscribed(5000) is subscribed
-            val collectJob = backgroundScope.launch { vm.uiState.collect() }
-            runCurrent()
-
-            assertEquals("char_maru", vm.uiState.value.activeCharacter?.id)
-            assertTrue("Initial sim should run at least once", simInvocations.get() >= 1)
-            val baselineSimCount = simInvocations.get()
-            val initialWeeklyRemaining = vm.resetTimers.value.first().remainingMillis
-
-            // Advance 5 one-second reset ticks with unchanged sim inputs
-            repeat(5) {
-                advanceTimeBy(1000L)
+            try {
+                // Actively collect uiState so SharingStarted.WhileSubscribed(5000) is subscribed
+                val collectJob = backgroundScope.launch { vm.uiState.collect() }
                 runCurrent()
+
+                assertEquals("char_maru", vm.uiState.value.activeCharacter?.id)
+                assertTrue("Initial sim should run at least once", simInvocations.get() >= 1)
+                val baselineSimCount = simInvocations.get()
+                val initialWeeklyRemaining = vm.resetTimers.value.first().remainingMillis
+
+                // Advance 5 one-second reset ticks with unchanged sim inputs
+                repeat(5) {
+                    advanceTimeBy(1000L)
+                    runCurrent()
+                }
+
+                val afterTicksWeeklyRemaining = vm.resetTimers.value.first().remainingMillis
+                assertEquals(
+                    "Countdown should advance by 5 seconds across 5 one-second ticks",
+                    initialWeeklyRemaining - 5000L,
+                    afterTicksWeeklyRemaining
+                )
+                assertEquals(
+                    "Reset ticks must not rerun SimEngine.simulate",
+                    baselineSimCount,
+                    simInvocations.get()
+                )
+
+                // Change a genuine simulation input -> simulator MUST rerun
+                vm.updateSimConfig(fightStyle = FightStyle.CLEAVE)
+                runCurrent()
+
+                assertEquals(
+                    "Changing fightStyle must invoke the simulator once more",
+                    baselineSimCount + 1,
+                    simInvocations.get()
+                )
+
+                collectJob.cancel()
+            } finally {
+                vmStore.clear()
             }
-
-            val afterTicksWeeklyRemaining = vm.resetTimers.value.first().remainingMillis
-            assertEquals(
-                "Countdown should advance by 5 seconds across 5 one-second ticks",
-                initialWeeklyRemaining - 5000L,
-                afterTicksWeeklyRemaining
-            )
-            assertEquals(
-                "Reset ticks must not rerun SimEngine.simulate",
-                baselineSimCount,
-                simInvocations.get()
-            )
-
-            // Change a genuine simulation input -> simulator MUST rerun
-            vm.updateSimConfig(fightStyle = FightStyle.CLEAVE)
-            runCurrent()
-
-            assertEquals(
-                "Changing fightStyle must invoke the simulator once more",
-                baselineSimCount + 1,
-                simInvocations.get()
-            )
-
-            collectJob.cancel()
         } finally {
             Dispatchers.resetMain()
         }

@@ -1,5 +1,8 @@
 package com.example
 
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.ViewModelStore
 import com.example.data.ArmoryTalent
 import com.example.data.ArmoryTalentTree
 import com.example.data.CampfireMemory
@@ -210,6 +213,7 @@ class SevenClassBatchOneRoleRespecTest {
     fun viewModelPropagatesPlayIntentToSimResultAndInvalidatesAhScanOnTalentOnlyRespec() {
         val dispatcher = StandardTestDispatcher()
         Dispatchers.setMain(dispatcher)
+        val vmStore = ViewModelStore()
         try {
             runTest(dispatcher) {
                 val paladin = hero("pala_vm", WowClass.PALADIN, spec = "Holy", level = 60)
@@ -232,24 +236,30 @@ class SevenClassBatchOneRoleRespecTest {
 
                 val scanCount = AtomicInteger(0)
                 val repo = BatchOneFakeRepo(listOf(paladin), activeId = paladin.id)
-                val vm = MaruViewModel(
-                    repository = repo,
-                    marketClient = SaddlebagAndNewsClient(ioDispatcher = dispatcher),
-                    currentUserId = "local",
-                    personalStore = store,
-                    autoFetchOnInit = false,
-                    upgradeScanRunner = { _, _, _, _, _ ->
-                        val n = scanCount.incrementAndGet()
-                        UpgradeScanResult(
-                            observed = n.toLong() * 1000L,
-                            scored = n,
-                            positive = 0,
-                            skipReasons = emptyMap(),
-                            offers = emptyList(),
-                            refreshFailed = false
-                        )
+                val vm = ViewModelProvider(
+                    vmStore,
+                    object : ViewModelProvider.Factory {
+                        @Suppress("UNCHECKED_CAST")
+                        override fun <T : ViewModel> create(modelClass: Class<T>): T = MaruViewModel(
+                            repository = repo,
+                            marketClient = SaddlebagAndNewsClient(ioDispatcher = dispatcher),
+                            currentUserId = "local",
+                            personalStore = store,
+                            autoFetchOnInit = false,
+                            upgradeScanRunner = { _, _, _, _, _ ->
+                                val n = scanCount.incrementAndGet()
+                                UpgradeScanResult(
+                                    observed = n.toLong() * 1000L,
+                                    scored = n,
+                                    positive = 0,
+                                    skipReasons = emptyMap(),
+                                    offers = emptyList(),
+                                    refreshFailed = false
+                                )
+                            }
+                        ) as T
                     }
-                )
+                )[MaruViewModel::class.java]
                 val collectJob = backgroundScope.launch { vm.uiState.collect() }
                 runCurrent()
 
@@ -293,6 +303,7 @@ class SevenClassBatchOneRoleRespecTest {
                 collectJob.cancel()
             }
         } finally {
+            vmStore.clear()
             Dispatchers.resetMain()
         }
     }

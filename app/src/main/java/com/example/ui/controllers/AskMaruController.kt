@@ -50,6 +50,7 @@ class AskMaruController(
     private val settingsNonceCounter = AtomicLong(0L)
 
     // Bounded character/realm/ruleset/faction scoped IN-MEMORY history only.
+    private val sessionsLock = Any()
     private val sessions = LinkedHashMap<String, MutableList<AskMaruMessage>>()
     private var activeJob: Job? = null
     private var testJob: Job? = null
@@ -72,6 +73,48 @@ class AskMaruController(
         )
     }
 
+    /**
+     * Read-only snapshot of stored in-memory messages for pure state projection.
+     */
+    fun messagesForSession(sessionKey: AskMaruSessionKey): List<AskMaruMessage> =
+        synchronized(sessionsLock) {
+            sessions[sessionKey.storageKey]?.toList().orEmpty()
+        }
+
+    /**
+     * Event-driven session transition handler used by MaruViewModel's lifecycle-aware side flow.
+     * Cancels in-flight requests and swaps in-memory session history on character/realm change
+     * without building context summaries or running when disabled.
+     */
+    fun onSessionKeyChanged(nextKey: AskMaruSessionKey) {
+        val current = _state.value
+        if (!current.isEnabled) return
+        val previousKey = current.activeSessionKey
+        if (previousKey == nextKey) return
+        if (previousKey != null) {
+            cancelActiveRequest(reasonMessage = null)
+        }
+        val prefs = settingsStore.load(clockMillis())
+        val (currentMessages, hasAnySaved) = synchronized(sessionsLock) {
+            sessions[nextKey.storageKey]?.toList().orEmpty() to sessions.values.any { it.isNotEmpty() }
+        }
+        _state.update { state ->
+            if (!state.isEnabled) {
+                state
+            } else {
+                state.copy(
+                    activeSessionKey = nextKey,
+                    messages = currentMessages,
+                    dailyRequestCount = prefs.dailyRequestCount,
+                    dailyDateUtc = prefs.dailyDateUtc,
+                    isOffline = !safeIsOnline(),
+                    hasAnySavedMessages = hasAnySaved,
+                    focusContext = if (previousKey != null) null else state.focusContext
+                )
+            }
+        }
+    }
+
     fun syncSessionAndKnowledge(uiState: MaruUiState) {
         val nextKey = AskMaruSessionKey(
             characterId = uiState.activeCharacter?.id ?: AskMaruSessionKey.NO_CHARACTER_ID,
@@ -84,7 +127,9 @@ class AskMaruController(
             cancelActiveRequest(reasonMessage = null)
         }
         val prefs = settingsStore.load(clockMillis())
-        val currentMessages = sessions[nextKey.storageKey]?.toList().orEmpty()
+        val (currentMessages, hasAnySaved) = synchronized(sessionsLock) {
+            sessions[nextKey.storageKey]?.toList().orEmpty() to sessions.values.any { it.isNotEmpty() }
+        }
         val knowledge = if (prefs.isEnabled) {
             AskMaruContextBuilder.buildKnowledgeSummary(
                 uiState = uiState,
@@ -102,7 +147,7 @@ class AskMaruController(
                 dailyDateUtc = prefs.dailyDateUtc,
                 isOffline = !safeIsOnline(),
                 knowledgeSummary = knowledge,
-                hasAnySavedMessages = sessions.values.any { it.isNotEmpty() },
+                hasAnySavedMessages = hasAnySaved,
                 focusContext = if (previousKey != null && previousKey != nextKey) null else current.focusContext
             )
         }
@@ -474,9 +519,11 @@ class AskMaruController(
         }
 
         val focus = current.focusContext
-        val historySnapshot = sessions[sessionKey.storageKey]
-            ?.dropLast(1) // Exclude the just-appended user message from prior turns.
-            .orEmpty()
+        val historySnapshot = synchronized(sessionsLock) {
+            sessions[sessionKey.storageKey]
+                ?.dropLast(1) // Exclude the just-appended user message from prior turns.
+                .orEmpty()
+        }
         val contextBundle = AskMaruContextBuilder.build(
             uiState = uiState,
             question = question,
@@ -489,11 +536,14 @@ class AskMaruController(
         val gen = requestGeneration.incrementAndGet()
         val modelOption = AdvisorModelConfig.resolve(prefs.selectedModelId)
         val (dateUtc, nextCount) = settingsStore.incrementDailyRequestCount(clockMillis())
+        val (sessionMessages, hasAnySaved) = synchronized(sessionsLock) {
+            sessions[sessionKey.storageKey]?.toList().orEmpty() to sessions.values.any { list -> list.isNotEmpty() }
+        }
 
         _state.update {
             it.copy(
                 activeSessionKey = sessionKey,
-                messages = sessions[sessionKey.storageKey]?.toList().orEmpty(),
+                messages = sessionMessages,
                 draftText = "",
                 focusContext = null,
                 isSending = true,
@@ -503,7 +553,7 @@ class AskMaruController(
                 lastErrorKind = null,
                 lastErrorMessage = null,
                 knowledgeSummary = contextBundle.knowledgeSummary,
-                hasAnySavedMessages = sessions.values.any { list -> list.isNotEmpty() }
+                hasAnySavedMessages = hasAnySaved
             )
         }
 
@@ -539,10 +589,11 @@ class AskMaruController(
                         intent = contextBundle.intent
                     )
                     appendMessage(sessionKey, maruMessage)
+                    val updatedMessages = messagesForSession(sessionKey)
                     _state.update {
                         it.copy(
                             isSending = false,
-                            messages = sessions[sessionKey.storageKey]?.toList().orEmpty(),
+                            messages = updatedMessages,
                             lastErrorKind = null,
                             lastErrorMessage = null,
                             hasAnySavedMessages = true
@@ -560,13 +611,16 @@ class AskMaruController(
                         message = result.userMessage,
                         retryPrompt = question
                     )
+                    val (updatedMessages, hasAnySaved) = synchronized(sessionsLock) {
+                        sessions[sessionKey.storageKey]?.toList().orEmpty() to sessions.values.any { list -> list.isNotEmpty() }
+                    }
                     _state.update {
                         it.copy(
                             isSending = false,
-                            messages = sessions[sessionKey.storageKey]?.toList().orEmpty(),
+                            messages = updatedMessages,
                             lastErrorKind = result.kind,
                             lastErrorMessage = result.userMessage,
-                            hasAnySavedMessages = sessions.values.any { list -> list.isNotEmpty() }
+                            hasAnySavedMessages = hasAnySaved
                         )
                     }
                 }
@@ -586,21 +640,26 @@ class AskMaruController(
     fun clearActiveSession() {
         cancelActiveRequest(reasonMessage = null)
         val key = _state.value.activeSessionKey ?: return
-        sessions.remove(key.storageKey)
+        val hasAnySaved = synchronized(sessionsLock) {
+            sessions.remove(key.storageKey)
+            sessions.values.any { list -> list.isNotEmpty() }
+        }
         _state.update {
             it.copy(
                 messages = emptyList(),
                 lastErrorKind = null,
                 lastErrorMessage = null,
                 focusContext = null,
-                hasAnySavedMessages = sessions.values.any { list -> list.isNotEmpty() }
+                hasAnySavedMessages = hasAnySaved
             )
         }
     }
 
     fun clearAllSessions() {
         cancelActiveRequest(reasonMessage = null)
-        sessions.clear()
+        synchronized(sessionsLock) {
+            sessions.clear()
+        }
         _state.update {
             it.copy(
                 messages = emptyList(),
@@ -616,13 +675,16 @@ class AskMaruController(
         val prefix = "$characterId|"
         val removedActive = _state.value.activeSessionKey?.characterId == characterId
         if (removedActive) cancelActiveRequest(reasonMessage = null)
-        val keysToRemove = sessions.keys.filter { it.startsWith(prefix) }
-        keysToRemove.forEach { sessions.remove(it) }
+        val hasAnySaved = synchronized(sessionsLock) {
+            val keysToRemove = sessions.keys.filter { it.startsWith(prefix) }
+            keysToRemove.forEach { sessions.remove(it) }
+            sessions.values.any { list -> list.isNotEmpty() }
+        }
         _state.update {
             it.copy(
                 messages = if (removedActive) emptyList() else it.messages,
                 focusContext = if (removedActive) null else it.focusContext,
-                hasAnySavedMessages = sessions.values.any { list -> list.isNotEmpty() }
+                hasAnySavedMessages = hasAnySaved
             )
         }
     }
@@ -675,9 +737,10 @@ class AskMaruController(
             )
         )
         if (_state.value.activeSessionKey == sessionKey) {
+            val updatedMessages = messagesForSession(sessionKey)
             _state.update {
                 it.copy(
-                    messages = sessions[sessionKey.storageKey]?.toList().orEmpty(),
+                    messages = updatedMessages,
                     hasAnySavedMessages = true
                 )
             }
@@ -686,15 +749,17 @@ class AskMaruController(
 
     private fun appendMessage(sessionKey: AskMaruSessionKey, message: AskMaruMessage) {
         val key = sessionKey.storageKey
-        val list = sessions.remove(key) ?: mutableListOf()
-        list.add(message)
-        while (list.size > MAX_MESSAGES_PER_SESSION) {
-            list.removeAt(0)
-        }
-        sessions[key] = list
-        while (sessions.size > MAX_SESSIONS) {
-            val oldest = sessions.keys.firstOrNull() ?: break
-            sessions.remove(oldest)
+        synchronized(sessionsLock) {
+            val list = sessions.remove(key) ?: mutableListOf()
+            list.add(message)
+            while (list.size > MAX_MESSAGES_PER_SESSION) {
+                list.removeAt(0)
+            }
+            sessions[key] = list
+            while (sessions.size > MAX_SESSIONS) {
+                val oldest = sessions.keys.firstOrNull() ?: break
+                sessions.remove(oldest)
+            }
         }
     }
 
