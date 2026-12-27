@@ -519,7 +519,6 @@ object GearUpgradeBrowser {
             liveSwap == null
         val blockStaleFallback = isInvalidSwap ||
             equippedUnknown ||
-            missingHitForCap ||
             (candidateUnknown && (scorer != null || (offer.metricDelta == 0.0 && offer.candidateScore == 0.0)))
         val isSyntheticZeroBaselineFixture = liveSwap != null &&
             liveSwap.equippedScore <= 0.0 &&
