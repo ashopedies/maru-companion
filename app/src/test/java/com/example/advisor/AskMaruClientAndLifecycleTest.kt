@@ -273,6 +273,12 @@ class AskMaruClientAndLifecycleTest {
             )
         )
 
+        val characterSubscriberCount: Int
+            get() = charsFlow.subscriptionCount.value
+
+        val preferencesSubscriberCount: Int
+            get() = prefsFlow.subscriptionCount.value
+
         override fun observePreferences(userId: String): Flow<UserPreferences?> = prefsFlow
         override suspend fun ensureOrUpdatePreferences(
             region: WowRegion,
@@ -322,62 +328,87 @@ class AskMaruClientAndLifecycleTest {
         val vmStore = ViewModelStore()
         try {
             runTest(dispatcher) {
-                val baseEpochMs = 1_767_225_600_000L
-                val clockCalls = AtomicInteger(0)
-                val repo = LifecycleFakeRepo(listOf(heroOne, heroTwo), activeId = heroOne.id)
-                val marketClient = SaddlebagAndNewsClient(
-                    clockMillis = { baseEpochMs + testScheduler.currentTime },
-                    ioDispatcher = dispatcher,
-                    saddlebagFetcher = { _, _, _ -> Result.failure(IOException("unused")) }
-                )
-                val vm = ViewModelProvider(
-                    vmStore,
-                    object : ViewModelProvider.Factory {
-                        @Suppress("UNCHECKED_CAST")
-                        override fun <T : ViewModel> create(modelClass: Class<T>): T = MaruViewModel(
-                            repository = repo,
-                            marketClient = marketClient,
-                            currentUserId = "local",
-                            clockMillis = {
-                                clockCalls.incrementAndGet()
-                                baseEpochMs + testScheduler.currentTime
-                            },
-                            autoFetchOnInit = false
-                        ) as T
-                    }
-                )[MaruViewModel::class.java]
+                try {
+                    val baseEpochMs = 1_767_225_600_000L
+                    val clockCalls = AtomicInteger(0)
+                    val repo = LifecycleFakeRepo(listOf(heroOne, heroTwo), activeId = heroOne.id)
+                    val marketClient = SaddlebagAndNewsClient(
+                        clockMillis = { baseEpochMs + testScheduler.currentTime },
+                        ioDispatcher = dispatcher,
+                        saddlebagFetcher = { _, _, _ -> Result.failure(IOException("unused")) }
+                    )
+                    val vm = ViewModelProvider(
+                        vmStore,
+                        object : ViewModelProvider.Factory {
+                            @Suppress("UNCHECKED_CAST")
+                            override fun <T : ViewModel> create(modelClass: Class<T>): T = MaruViewModel(
+                                repository = repo,
+                                marketClient = marketClient,
+                                currentUserId = "local",
+                                clockMillis = {
+                                    clockCalls.incrementAndGet()
+                                    baseEpochMs + testScheduler.currentTime
+                                },
+                                autoFetchOnInit = false
+                            ) as T
+                        }
+                    )[MaruViewModel::class.java]
 
-                // Without any external collector, no permanent uiState subscription may exist.
-                assertEquals(0, vm.uiState.subscriptionCount.value)
-                assertFalse(vm.uiState.value.askMaru.isEnabled)
+                    // Without any external collector, upstream flows must remain unsubscribed.
+                    runCurrent()
+                    assertEquals(0, repo.characterSubscriberCount)
+                    assertEquals(0, repo.preferencesSubscriberCount)
+                    assertFalse(vm.uiState.value.askMaru.isEnabled)
 
-                val collectJob = backgroundScope.launch { vm.uiState.collect() }
-                runCurrent()
-                assertEquals(1, vm.uiState.subscriptionCount.value)
-                assertEquals(heroOne.id, vm.uiState.value.activeCharacter?.id)
-                assertTrue(vm.resetTimers.value.isNotEmpty())
-                assertNull(vm.uiState.value.askMaru.knowledgeSummary)
+                    val collectJob = backgroundScope.launch { vm.uiState.collect() }
+                    runCurrent()
+                    assertTrue(repo.characterSubscriberCount > 0)
+                    assertTrue(repo.preferencesSubscriberCount > 0)
+                    assertEquals(heroOne.id, vm.uiState.value.activeCharacter?.id)
+                    assertTrue(vm.resetTimers.value.isNotEmpty())
+                    assertNull(vm.uiState.value.askMaru.knowledgeSummary)
 
-                // Cancel external collector -> WhileSubscribed(5000) must shut down uiState and resetTimers.
-                collectJob.cancel()
-                runCurrent()
-                assertEquals(0, vm.uiState.subscriptionCount.value)
+                    // Confirm reset timers actually tick while externally subscribed (default 30s interval).
+                    val initialRemaining = vm.resetTimers.value.first().remainingMillis
+                    val callsBeforeTicks = clockCalls.get()
+                    advanceTimeBy(60_000L)
+                    runCurrent()
+                    assertEquals(initialRemaining - 60_000L, vm.resetTimers.value.first().remainingMillis)
+                    assertTrue(
+                        "Expected reset timer ticks to invoke clock while subscribed",
+                        clockCalls.get() > callsBeforeTicks
+                    )
 
-                advanceTimeBy(12_000L) // Past uiState (5s) + resetTimers (5s) stop timeouts
-                runCurrent()
-                val callsAfterShutdown = clockCalls.get()
+                    // Cancel external collector and advance past nested WhileSubscribed(5000) shutdown delays
+                    // (5s for uiState + 5s for upstream StateFlows and resetTimers).
+                    collectJob.cancel()
+                    runCurrent()
+                    advanceTimeBy(12_000L)
+                    runCurrent()
+                    assertEquals(0, repo.characterSubscriberCount)
+                    assertEquals(0, repo.preferencesSubscriberCount)
 
-                // Advance multiple default 30s reset tick intervals WITHOUT clearing vmStore.
-                advanceTimeBy(120_000L)
-                runCurrent()
-                assertEquals(
-                    "resetTimers must stop ticking once external uiState collectors cancel",
-                    callsAfterShutdown,
-                    clockCalls.get()
-                )
+                    val callsAfterShutdown = clockCalls.get()
+                    val remainingAtShutdown = vm.resetTimers.value.first().remainingMillis
+
+                    // Advance multiple default 30s reset tick intervals BEFORE vmStore.clear().
+                    advanceTimeBy(120_000L)
+                    runCurrent()
+                    assertEquals(
+                        "resetTimers must stop ticking once external uiState collectors cancel",
+                        callsAfterShutdown,
+                        clockCalls.get()
+                    )
+                    assertEquals(
+                        "resetTimers countdown must stop advancing once shut down",
+                        remainingAtShutdown,
+                        vm.resetTimers.value.first().remainingMillis
+                    )
+                } finally {
+                    vmStore.clear()
+                }
             }
         } finally {
-            vmStore.clear()
             Dispatchers.resetMain()
         }
     }
@@ -389,102 +420,128 @@ class AskMaruClientAndLifecycleTest {
         val vmStore = ViewModelStore()
         try {
             runTest(dispatcher) {
-                val deferredReply = CompletableDeferred<AdvisorRemoteResult>()
-                val fakeRemote = object : AdvisorRemoteClient {
-                    override suspend fun generateAdvice(
-                        apiKey: String,
-                        modelId: String,
-                        contextBundle: AskMaruContextBundle,
-                        recentHistory: List<AskMaruMessage>,
-                        userQuestion: String
-                    ): AdvisorRemoteResult = deferredReply.await()
+                try {
+                    val deferredReply = CompletableDeferred<AdvisorRemoteResult>()
+                    val fakeRemote = object : AdvisorRemoteClient {
+                        override suspend fun generateAdvice(
+                            apiKey: String,
+                            modelId: String,
+                            contextBundle: AskMaruContextBundle,
+                            recentHistory: List<AskMaruMessage>,
+                            userQuestion: String
+                        ): AdvisorRemoteResult = deferredReply.await()
 
-                    override suspend fun testConnection(apiKey: String, modelId: String): AdvisorRemoteResult =
-                        AdvisorRemoteResult.Success("OK")
-                }
-
-                val baseEpochMs = 1_767_225_600_000L
-                val clockCalls = AtomicInteger(0)
-                val repo = LifecycleFakeRepo(listOf(heroOne, heroTwo), activeId = heroOne.id)
-                val marketClient = SaddlebagAndNewsClient(
-                    clockMillis = { baseEpochMs + testScheduler.currentTime },
-                    ioDispatcher = dispatcher,
-                    saddlebagFetcher = { _, _, _ -> Result.failure(IOException("unused")) }
-                )
-                val vm = ViewModelProvider(
-                    vmStore,
-                    object : ViewModelProvider.Factory {
-                        @Suppress("UNCHECKED_CAST")
-                        override fun <T : ViewModel> create(modelClass: Class<T>): T = MaruViewModel(
-                            repository = repo,
-                            marketClient = marketClient,
-                            currentUserId = "local",
-                            clockMillis = {
-                                clockCalls.incrementAndGet()
-                                baseEpochMs + testScheduler.currentTime
-                            },
-                            autoFetchOnInit = false,
-                            askMaruSettingsStore = InMemoryAskMaruSettingsStore(AskMaruStoredPreferences(isEnabled = true)),
-                            askMaruCredentialStore = InMemoryAskMaruCredentialStore("AIzaSy_VM_LIFECYCLE_TEST_KEY"),
-                            advisorClient = fakeRemote
-                        ) as T
+                        override suspend fun testConnection(apiKey: String, modelId: String): AdvisorRemoteResult =
+                            AdvisorRemoteResult.Success("OK")
                     }
-                )[MaruViewModel::class.java]
 
-                assertEquals(0, vm.uiState.subscriptionCount.value)
-
-                val collectJob = backgroundScope.launch { vm.uiState.collect() }
-                runCurrent()
-                assertEquals(heroOne.id, vm.uiState.value.askMaru.activeSessionKey?.characterId)
-                assertNotNull(vm.uiState.value.askMaru.knowledgeSummary)
-                assertTrue(vm.uiState.value.askMaru.knowledgeSummary!!.characterLabel.contains(heroOne.name))
-
-                // Start in-flight request on heroOne
-                vm.sendAskMaruMessage("Best upgrade?")
-                runCurrent()
-                assertTrue(vm.uiState.value.askMaru.isSending)
-
-                // Switch active character -> cancels request, isolates history, updates knowledgeSummary
-                vm.selectCharacter(heroTwo.id)
-                runCurrent()
-                assertEquals(heroTwo.id, vm.uiState.value.askMaru.activeSessionKey?.characterId)
-                assertFalse(vm.uiState.value.askMaru.isSending)
-                assertTrue(vm.uiState.value.askMaru.messages.isEmpty())
-                assertTrue(vm.uiState.value.askMaru.knowledgeSummary!!.characterLabel.contains(heroTwo.name))
-
-                // Late reply from heroOne must be discarded
-                deferredReply.complete(
-                    AdvisorRemoteResult.Success(
-                        rawText = """{"headline":"Late","summary":"Discard me","recommendations":[],"itemIds":[],"caveats":[],"followUpPrompts":[]}"""
+                    val baseEpochMs = 1_767_225_600_000L
+                    val clockCalls = AtomicInteger(0)
+                    val repo = LifecycleFakeRepo(listOf(heroOne, heroTwo), activeId = heroOne.id)
+                    val marketClient = SaddlebagAndNewsClient(
+                        clockMillis = { baseEpochMs + testScheduler.currentTime },
+                        ioDispatcher = dispatcher,
+                        saddlebagFetcher = { _, _, _ -> Result.failure(IOException("unused")) }
                     )
-                )
-                runCurrent()
-                assertTrue(vm.uiState.value.askMaru.messages.isEmpty())
+                    val vm = ViewModelProvider(
+                        vmStore,
+                        object : ViewModelProvider.Factory {
+                            @Suppress("UNCHECKED_CAST")
+                            override fun <T : ViewModel> create(modelClass: Class<T>): T = MaruViewModel(
+                                repository = repo,
+                                marketClient = marketClient,
+                                currentUserId = "local",
+                                clockMillis = {
+                                    clockCalls.incrementAndGet()
+                                    baseEpochMs + testScheduler.currentTime
+                                },
+                                autoFetchOnInit = false,
+                                askMaruSettingsStore = InMemoryAskMaruSettingsStore(AskMaruStoredPreferences(isEnabled = true)),
+                                askMaruCredentialStore = InMemoryAskMaruCredentialStore("AIzaSy_VM_LIFECYCLE_TEST_KEY"),
+                                advisorClient = fakeRemote
+                            ) as T
+                        }
+                    )[MaruViewModel::class.java]
 
-                // Switch back -> only original heroOne user prompt remains
-                vm.selectCharacter(heroOne.id)
-                runCurrent()
-                assertEquals(1, vm.uiState.value.askMaru.messages.size)
-                assertEquals(AskMaruMessageRole.USER, vm.uiState.value.askMaru.messages.first().role)
+                    // Without any external collector, upstream flows must remain unsubscribed even when enabled.
+                    runCurrent()
+                    assertEquals(0, repo.characterSubscriberCount)
+                    assertEquals(0, repo.preferencesSubscriberCount)
 
-                // Unsubscribing cleanly shuts down uiState and resetTimers even with Ask Maru enabled
-                collectJob.cancel()
-                runCurrent()
-                assertEquals(0, vm.uiState.subscriptionCount.value)
+                    val collectJob = backgroundScope.launch { vm.uiState.collect() }
+                    runCurrent()
+                    assertTrue(repo.characterSubscriberCount > 0)
+                    assertTrue(repo.preferencesSubscriberCount > 0)
+                    assertEquals(heroOne.id, vm.uiState.value.askMaru.activeSessionKey?.characterId)
+                    assertNotNull(vm.uiState.value.askMaru.knowledgeSummary)
+                    assertTrue(vm.uiState.value.askMaru.knowledgeSummary!!.characterLabel.contains(heroOne.name))
 
-                advanceTimeBy(12_000L)
-                runCurrent()
-                val callsAfterShutdown = clockCalls.get()
-                advanceTimeBy(120_000L)
-                runCurrent()
-                assertEquals(
-                    "resetTimers must stop ticking after unsubscribe even when Ask Maru is enabled",
-                    callsAfterShutdown,
-                    clockCalls.get()
-                )
+                    // Start in-flight request on heroOne
+                    vm.sendAskMaruMessage("Best upgrade?")
+                    runCurrent()
+                    assertTrue(vm.uiState.value.askMaru.isSending)
+
+                    // Switch active character -> cancels request, isolates history, updates knowledgeSummary
+                    vm.selectCharacter(heroTwo.id)
+                    runCurrent()
+                    assertEquals(heroTwo.id, vm.uiState.value.askMaru.activeSessionKey?.characterId)
+                    assertFalse(vm.uiState.value.askMaru.isSending)
+                    assertTrue(vm.uiState.value.askMaru.messages.isEmpty())
+                    assertTrue(vm.uiState.value.askMaru.knowledgeSummary!!.characterLabel.contains(heroTwo.name))
+
+                    // Late reply from heroOne must be discarded
+                    deferredReply.complete(
+                        AdvisorRemoteResult.Success(
+                            rawText = """{"headline":"Late","summary":"Discard me","recommendations":[],"itemIds":[],"caveats":[],"followUpPrompts":[]}"""
+                        )
+                    )
+                    runCurrent()
+                    assertTrue(vm.uiState.value.askMaru.messages.isEmpty())
+
+                    // Switch back -> only original heroOne user prompt remains
+                    vm.selectCharacter(heroOne.id)
+                    runCurrent()
+                    assertEquals(1, vm.uiState.value.askMaru.messages.size)
+                    assertEquals(AskMaruMessageRole.USER, vm.uiState.value.askMaru.messages.first().role)
+
+                    // Confirm reset timers actually tick while subscribed with Ask Maru enabled.
+                    val initialRemaining = vm.resetTimers.value.first().remainingMillis
+                    val callsBeforeTicks = clockCalls.get()
+                    advanceTimeBy(60_000L)
+                    runCurrent()
+                    assertEquals(initialRemaining - 60_000L, vm.resetTimers.value.first().remainingMillis)
+                    assertTrue(
+                        "Expected reset timer ticks to invoke clock while subscribed",
+                        clockCalls.get() > callsBeforeTicks
+                    )
+
+                    // Unsubscribing cleanly shuts down upstream flows and resetTimers even with Ask Maru enabled.
+                    collectJob.cancel()
+                    runCurrent()
+                    advanceTimeBy(12_000L)
+                    runCurrent()
+                    assertEquals(0, repo.characterSubscriberCount)
+                    assertEquals(0, repo.preferencesSubscriberCount)
+
+                    val callsAfterShutdown = clockCalls.get()
+                    val remainingAtShutdown = vm.resetTimers.value.first().remainingMillis
+                    advanceTimeBy(120_000L)
+                    runCurrent()
+                    assertEquals(
+                        "resetTimers must stop ticking after unsubscribe even when Ask Maru is enabled",
+                        callsAfterShutdown,
+                        clockCalls.get()
+                    )
+                    assertEquals(
+                        "resetTimers countdown must stop advancing once shut down",
+                        remainingAtShutdown,
+                        vm.resetTimers.value.first().remainingMillis
+                    )
+                } finally {
+                    vmStore.clear()
+                }
             }
         } finally {
-            vmStore.clear()
             Dispatchers.resetMain()
         }
     }
