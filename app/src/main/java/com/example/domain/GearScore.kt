@@ -697,6 +697,44 @@ internal class GearScore(
             weights.blockValue > 0.0
 
     /**
+     * Exact weapon DPS weight applied by [compare] for [slot], reusing the active profile's
+     * routing (Poise scale or Maru Forever profile) without duplicating class/slot rules.
+     */
+    internal fun weaponDpsWeightForSlot(slot: GearSlot?): Double {
+        if (poiseContext != null) {
+            return when (slot) {
+                GearSlot.RANGED -> poiseContext.rangedDpsWeight
+                GearSlot.OFF_HAND -> poiseContext.offhandDpsWeight
+                else -> weights.weaponDps
+            }
+        }
+        val isHunterProfile = profile.id.startsWith("hunter_")
+        val isWandSwap = slot == GearSlot.RANGED && profile.wandDpsWeight > 0.0
+        val isHunterRanged = slot == GearSlot.RANGED && isHunterProfile
+        val isHunterMelee = (slot == GearSlot.MAIN_HAND || slot == GearSlot.OFF_HAND) && isHunterProfile
+        val isNonHunterNonWandRanged = slot == GearSlot.RANGED && !isWandSwap && !isHunterRanged
+        val offHandDpsWeight = if (isHunterProfile) 0.0 else weights.weaponDps * 0.5
+        return when {
+            isWandSwap -> profile.wandDpsWeight
+            isHunterMelee || isNonHunterNonWandRanged -> 0.0
+            slot == GearSlot.OFF_HAND -> offHandDpsWeight
+            else -> weights.weaponDps
+        }
+    }
+
+    /**
+     * True when the active profile uses weapon speed for slow-hit damage scoring in [slot].
+     */
+    internal fun usesWeaponSpeedForSlot(slot: GearSlot?): Boolean {
+        val isHunterProfile = profile.id.startsWith("hunter_")
+        return when (slot) {
+            GearSlot.MAIN_HAND -> !isHunterProfile && profile.slowMainHandFactor > 0.0
+            GearSlot.RANGED -> profile.slowRangedFactor > 0.0
+            else -> false
+        }
+    }
+
+    /**
      * Compares incremental stat changes `(new - old)` in relative ranking points.
      * Never adds character sheet totals (e.g. Armory AP) to avoid double-counting equipped stats.
      * When [poiseContext] is present, Poise's weights, talent adjustments, level scaling, hit cap,
