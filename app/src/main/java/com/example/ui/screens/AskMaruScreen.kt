@@ -21,6 +21,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -775,16 +778,22 @@ private fun WhatMaruKnowsPanel(
     summary: AskMaruKnowledgeSummary,
     modifier: Modifier = Modifier
 ) {
+    // Cap the panel so the conversation stays reachable on short displays (small phones, landscape);
+    // sources beyond the cap scroll inside the panel instead of pushing the chat off screen.
+    val maxPanelHeight = (LocalConfiguration.current.screenHeightDp * 0.25f).dp.coerceAtLeast(96.dp)
     Surface(
         shape = RoundedCornerShape(14.dp),
         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
         border = BorderStroke(1.dp, MaterialTheme.maruColors.cardBorder),
         modifier = modifier
             .fillMaxWidth()
+            .heightIn(max = maxPanelHeight)
             .testTag("what_maru_knows_panel")
     ) {
         Column(
-            modifier = Modifier.padding(12.dp),
+            modifier = Modifier
+                .verticalScroll(rememberScrollState())
+                .padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             Row(

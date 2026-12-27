@@ -6,7 +6,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.assertHasClickAction
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import com.example.MaruBottomBar
@@ -184,9 +187,19 @@ class AskMaruNavigationAndUiTest {
         composeRule.onNodeWithTag("what_maru_knows_panel").assertIsDisplayed()
         composeRule.onNodeWithText("Market Snapshot").assertIsDisplayed()
 
-        // Click verified item chip routes to onInspectMarketItem
-        composeRule.onNodeWithTag("ask_maru_item_chip_13444").performClick()
-        assertEquals(13444, inspectedItemId)
+        // The panel is height-capped, so the conversation must stay reachable underneath it.
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("ask_maru_message_list").assertIsDisplayed()
+
+        // Scroll the verified chip into view, then click it for real (no direct callback invocation).
+        composeRule.onNodeWithTag("ask_maru_message_list")
+            .performScrollToNode(hasTestTag("ask_maru_item_chip_13444"))
+        composeRule.waitForIdle()
+        val chip = composeRule.onNodeWithTag("ask_maru_item_chip_13444")
+        chip.assertIsDisplayed()
+        chip.assertHasClickAction()
+        chip.performClick()
+        composeRule.runOnIdle { assertEquals(13444, inspectedItemId) }
 
         // Clear confirmation dialog
         composeRule.onNodeWithTag("ask_maru_clear_button").performClick()

@@ -55,6 +55,18 @@ import java.util.concurrent.atomic.AtomicInteger
 @Config(sdk = [34])
 class AskMaruClientAndLifecycleTest {
 
+    private companion object {
+        /**
+         * MaruViewModel chains WhileSubscribed(5000) windows after the last external uiState collector cancels:
+         *  t=5s  uiState stops, cancelling its side flows (resetTimers, auto-fetch, session sync)
+         *  t=10s resetTimers and charactersFlow stop (their last consumer left at t=5s)
+         *  t=15s preferencesFlow stops (resetTimers was its last consumer, leaving at t=10s)
+         * Advance past the full 15s cascade with margin. Bounded advanceTimeBy only: reset timers are
+         * repeating scheduled work, so advanceUntilIdle() must not be used here.
+         */
+        const val CUMULATIVE_SHUTDOWN_WINDOW_MS = 20_000L
+    }
+
     private val heroOne = ForeverCharacter(
         id = "hero_1",
         name = "Toren",
@@ -379,11 +391,11 @@ class AskMaruClientAndLifecycleTest {
                         clockCalls.get() > callsBeforeTicks
                     )
 
-                    // Cancel external collector and advance past nested WhileSubscribed(5000) shutdown delays
-                    // (5s for uiState + 5s for upstream StateFlows and resetTimers).
+                    // Cancel external collector and advance past the cascaded WhileSubscribed(5000) shutdowns
+                    // (uiState -> resetTimers -> preferencesFlow); see CUMULATIVE_SHUTDOWN_WINDOW_MS.
                     collectJob.cancel()
                     runCurrent()
-                    advanceTimeBy(12_000L)
+                    advanceTimeBy(CUMULATIVE_SHUTDOWN_WINDOW_MS)
                     runCurrent()
                     assertEquals(0, repo.characterSubscriberCount)
                     assertEquals(0, repo.preferencesSubscriberCount)
@@ -518,7 +530,7 @@ class AskMaruClientAndLifecycleTest {
                     // Unsubscribing cleanly shuts down upstream flows and resetTimers even with Ask Maru enabled.
                     collectJob.cancel()
                     runCurrent()
-                    advanceTimeBy(12_000L)
+                    advanceTimeBy(CUMULATIVE_SHUTDOWN_WINDOW_MS)
                     runCurrent()
                     assertEquals(0, repo.characterSubscriberCount)
                     assertEquals(0, repo.preferencesSubscriberCount)
