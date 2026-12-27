@@ -1014,9 +1014,10 @@ class PersonalJourneyPhase3StoryTest {
         val bundleEntry = timeline.chapters
             .flatMap { it.entries }
             .first { it.kind == CharacterStoryMomentKind.SYNC_GEAR_BUNDLE }
-        assertEquals("A new look for Alexandrina", bundleEntry.title)
+        assertEquals("Helm & trinket swap", bundleEntry.title)
+        assertFalse(bundleEntry.title.contains("A new look for", ignoreCase = true))
         assertEquals("", bundleEntry.subtitle)
-        assertNull(bundleEntry.maruNote)
+        assertEquals("Epic find for the helm slot.", bundleEntry.maruNote)
 
         composeRule.setContent {
             val baseDensity = LocalDensity.current
@@ -1044,11 +1045,369 @@ class PersonalJourneyPhase3StoryTest {
         composeRule.onNodeWithTag("sketchbook_story_mode_toggle").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("sketchbook_lazy_list").performScrollToKey(bundleEntry.id)
-        composeRule.onNodeWithText("A new look for Alexandrina", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Helm & trinket swap", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("sketchbook_story_milestone_tag_${bundleEntry.id}", useUnmergedTree = true)
+            .assertTextContains("Epic")
         composeRule.onNodeWithTag("sketchbook_story_bundle_toggle_${bundleEntry.id}", useUnmergedTree = true)
             .performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Insignia of the Enchanted Stormward Keeper", useUnmergedTree = true)
             .assertIsDisplayed()
+    }
+
+    @Test
+    fun vaultReagentScanEntries_areExcludedFromStoryChapters_whileRemainingInAllPages() {
+        val drug = heroDrug(level = 58)
+        val drugKey = CampfireMemory.key(drug)
+        val baselines = mapOf(
+            drugKey to CharacterHearthBaseline(drugKey, drug.id, anchorMs - 10L * dayMs, 57, 58)
+        )
+        val bankInsightMem = SketchbookMemoryRecord(
+            id = "vault_scan_1",
+            characterId = drug.id,
+            characterKey = drugKey,
+            characterName = drug.name,
+            wowClass = drug.wowClass,
+            observedAtEpochMs = anchorMs - 2L * dayMs,
+            kind = SketchbookMemoryKind.BANK_INSIGHT,
+            headline = "Drug Freeyth updated personal vault reagents",
+            caption = "Bank scan refreshed 14 stacks"
+        )
+        val legacyVaultMem = SketchbookMemoryRecord(
+            id = "vault_scan_legacy",
+            characterId = drug.id,
+            characterKey = drugKey,
+            characterName = drug.name,
+            wowClass = drug.wowClass,
+            observedAtEpochMs = anchorMs - dayMs,
+            kind = SketchbookMemoryKind.GEAR_CHANGE,
+            headline = "Updated personal vault reagents",
+            caption = "SavedVariables import"
+        )
+        val realLevelMem = SketchbookMemoryRecord(
+            id = "drug_lv58_real",
+            characterId = drug.id,
+            characterKey = drugKey,
+            characterName = drug.name,
+            wowClass = drug.wowClass,
+            observedAtEpochMs = anchorMs - 3L * dayMs,
+            kind = SketchbookMemoryKind.LEVEL_UP,
+            headline = "Drug Freeyth reached Level 58",
+            caption = "Level 57 → 58",
+            oldLevel = 57,
+            newLevel = 58
+        )
+        val allMemories = listOf(bankInsightMem, legacyVaultMem, realLevelMem)
+
+        val timeline = CharacterStoryResolver.resolve(
+            activeCharacter = drug,
+            filterByActiveHero = true,
+            baselines = baselines,
+            memories = allMemories,
+            nowMs = anchorMs
+        )
+        val storyEntries = timeline.chapters.flatMap { it.entries }
+        assertTrue(storyEntries.none { it.primaryMemoryId == "vault_scan_1" || it.primaryMemoryId == "vault_scan_legacy" })
+        assertTrue(storyEntries.none { it.title.contains("vault", ignoreCase = true) })
+        assertTrue(storyEntries.any { it.primaryMemoryId == "drug_lv58_real" })
+
+        composeRule.setContent {
+            MaruTheme(darkTheme = true, activeClass = drug.wowClass, useClassColor = false) {
+                MaruSketchbookSheet(
+                    memories = allMemories,
+                    activeCharacter = drug,
+                    marketItems = emptyMap(),
+                    marketPoolLabel = "EU Normal · Horde",
+                    nowMs = anchorMs,
+                    reducedMotion = true,
+                    onInspectGearSketch = {},
+                    characterHearthBaselines = baselines,
+                    onDismiss = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        // Vault scan stays preserved in All pages
+        composeRule.onNodeWithTag("sketchbook_view_mode_toggle").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("sketchbook_lazy_list").performScrollToKey("index_vault_scan_1")
+        composeRule.onNodeWithText("Drug Freeyth updated personal vault reagents", useUnmergedTree = true)
+            .assertIsDisplayed()
+        // Story hides vault scans
+        composeRule.onNodeWithTag("sketchbook_lazy_list").performScrollToKey("sketchbook_filter_controls")
+        composeRule.onNodeWithTag("sketchbook_story_mode_toggle").performClick()
+        composeRule.waitForIdle()
+        composeRule.onAllNodesWithText("vault", substring = true, ignoreCase = true, useUnmergedTree = true)
+            .assertCountEquals(0)
+    }
+
+    @Test
+    fun professionNoiseTicks_areSuppressed_whileTierCrossingsSessionsAndRecipesAppear() {
+        val drug = heroDrug(level = 58)
+        val drugKey = CampfireMemory.key(drug)
+        val hourMs = 3_600_000L
+
+        val memories = listOf(
+            // Single-point tick: must be suppressed
+            SketchbookMemoryRecord(
+                id = "fish_266_267",
+                characterId = drug.id,
+                characterKey = drugKey,
+                characterName = drug.name,
+                wowClass = drug.wowClass,
+                observedAtEpochMs = anchorMs - 10L * dayMs,
+                kind = SketchbookMemoryKind.PROFESSION_GAIN,
+                headline = "Drug progressed in Fishing",
+                caption = "Fishing 266 → 267",
+                professionName = "Fishing",
+                oldSkill = 266,
+                newSkill = 267,
+                isMilestoneCrossing = false
+            ),
+            // Tiny two-tick sequence totaling +2: must also be suppressed
+            SketchbookMemoryRecord(
+                id = "fish_267_268",
+                characterId = drug.id,
+                characterKey = drugKey,
+                characterName = drug.name,
+                wowClass = drug.wowClass,
+                observedAtEpochMs = anchorMs - 8L * dayMs,
+                kind = SketchbookMemoryKind.PROFESSION_GAIN,
+                headline = "Drug progressed in Fishing",
+                caption = "Fishing 267 → 268",
+                professionName = "Fishing",
+                oldSkill = 267,
+                newSkill = 268
+            ),
+            SketchbookMemoryRecord(
+                id = "fish_268_269",
+                characterId = drug.id,
+                characterKey = drugKey,
+                characterName = drug.name,
+                wowClass = drug.wowClass,
+                observedAtEpochMs = anchorMs - 8L * dayMs + 20 * 60_000L,
+                kind = SketchbookMemoryKind.PROFESSION_GAIN,
+                headline = "Drug progressed in Fishing",
+                caption = "Fishing 268 → 269",
+                professionName = "Fishing",
+                oldSkill = 268,
+                newSkill = 269
+            ),
+            // Tier crossing 274 -> 275 even without isMilestoneCrossing flag: must appear
+            SketchbookMemoryRecord(
+                id = "fish_274_275",
+                characterId = drug.id,
+                characterKey = drugKey,
+                characterName = drug.name,
+                wowClass = drug.wowClass,
+                observedAtEpochMs = anchorMs - 6L * dayMs,
+                kind = SketchbookMemoryKind.PROFESSION_GAIN,
+                headline = "Drug progressed in Fishing",
+                caption = "Fishing 274 → 275",
+                professionName = "Fishing",
+                oldSkill = 274,
+                newSkill = 275,
+                isMilestoneCrossing = false
+            ),
+            // Tier crossing 299 -> 300 even without isMilestoneCrossing flag: must appear as Mastery
+            SketchbookMemoryRecord(
+                id = "fish_299_300",
+                characterId = drug.id,
+                characterKey = drugKey,
+                characterName = drug.name,
+                wowClass = drug.wowClass,
+                observedAtEpochMs = anchorMs - 2L * dayMs,
+                kind = SketchbookMemoryKind.PROFESSION_GAIN,
+                headline = "Drug progressed in Fishing",
+                caption = "Fishing 299 → 300",
+                professionName = "Fishing",
+                oldSkill = 299,
+                newSkill = 300,
+                isMilestoneCrossing = false
+            ),
+            // Grouped multi-point session totaling +8: must surface as one session card
+            SketchbookMemoryRecord(
+                id = "cook_180_182",
+                characterId = drug.id,
+                characterKey = drugKey,
+                characterName = drug.name,
+                wowClass = drug.wowClass,
+                observedAtEpochMs = anchorMs - 5L * dayMs,
+                kind = SketchbookMemoryKind.PROFESSION_GAIN,
+                headline = "Drug progressed in Cooking",
+                caption = "Cooking 180 → 182",
+                professionName = "Cooking",
+                oldSkill = 180,
+                newSkill = 182
+            ),
+            SketchbookMemoryRecord(
+                id = "cook_182_185",
+                characterId = drug.id,
+                characterKey = drugKey,
+                characterName = drug.name,
+                wowClass = drug.wowClass,
+                observedAtEpochMs = anchorMs - 5L * dayMs + hourMs,
+                kind = SketchbookMemoryKind.PROFESSION_GAIN,
+                headline = "Drug progressed in Cooking",
+                caption = "Cooking 182 → 185",
+                professionName = "Cooking",
+                oldSkill = 182,
+                newSkill = 185
+            ),
+            SketchbookMemoryRecord(
+                id = "cook_185_188",
+                characterId = drug.id,
+                characterKey = drugKey,
+                characterName = drug.name,
+                wowClass = drug.wowClass,
+                observedAtEpochMs = anchorMs - 5L * dayMs + 2 * hourMs,
+                kind = SketchbookMemoryKind.PROFESSION_GAIN,
+                headline = "Drug progressed in Cooking",
+                caption = "Cooking 185 → 188",
+                professionName = "Cooking",
+                oldSkill = 185,
+                newSkill = 188
+            ),
+            // Notable newly learned recipe on a 1-point tick: must appear
+            SketchbookMemoryRecord(
+                id = "alch_recipe_mongoose",
+                characterId = drug.id,
+                characterKey = drugKey,
+                characterName = drug.name,
+                wowClass = drug.wowClass,
+                observedAtEpochMs = anchorMs - 3L * dayMs,
+                kind = SketchbookMemoryKind.PROFESSION_GAIN,
+                headline = "Learned Elixir of the Mongoose",
+                caption = "Alchemy 215 → 216",
+                professionName = "Alchemy",
+                oldSkill = 215,
+                newSkill = 216,
+                recipeName = "Elixir of the Mongoose"
+            )
+        )
+
+        val timeline = CharacterStoryResolver.resolve(
+            activeCharacter = drug,
+            filterByActiveHero = true,
+            memories = memories,
+            nowMs = anchorMs
+        )
+        val tradeEntries = timeline.chapters
+            .first { it.kind == CharacterStoryChapterKind.LEARNING_A_TRADE }
+            .entries
+
+        assertTrue(tradeEntries.none { it.subtitle.contains("266 → 267") })
+        assertTrue(tradeEntries.none { it.subtitle.contains("267 → 268") || it.subtitle.contains("267 → 269") })
+
+        val tier275 = tradeEntries.first { it.primaryMemoryId == "fish_274_275" }
+        assertEquals(CharacterStoryMomentKind.PROFESSION_MILESTONE, tier275.kind)
+        assertEquals("Reached Fishing 275", tier275.title)
+        assertEquals("25 points shy of 300 in Fishing.", tier275.maruNote)
+
+        val tier300 = tradeEntries.first { it.primaryMemoryId == "fish_299_300" }
+        assertEquals(CharacterStoryMomentKind.PROFESSION_MILESTONE, tier300.kind)
+        assertEquals("Mastered Fishing", tier300.title)
+
+        val cookSession = tradeEntries.first { it.professionName == "Cooking" }
+        assertEquals("Cooking session", cookSession.title)
+        assertEquals("180 → 188 (+8) · 3 updates", cookSession.subtitle)
+        assertEquals(3, cookSession.groupedMemoryIds.size)
+
+        val recipeEntry = tradeEntries.first { it.primaryMemoryId == "alch_recipe_mongoose" }
+        assertEquals("Learned Elixir of the Mongoose", recipeEntry.title)
+        assertEquals(CharacterStoryMomentKind.PROFESSION_MILESTONE, recipeEntry.kind)
+    }
+
+    @Test
+    fun equipmentSwapBundleTitles_andLevelUpCopy_useGroundedSpecificsInsteadOfGenericText() {
+        val wita = heroWita(level = 20)
+        val syncShort = anchorMs - 10L * dayMs
+        val shortBundle = listOf(
+            gearMemory(
+                "short_wand",
+                wita,
+                syncShort,
+                GearSlot.RANGED,
+                EquippedSlotItem(GearSlot.RANGED, 11288, "Greater Magic Wand", 18, ItemRarity.UNCOMMON),
+                EquippedSlotItem(GearSlot.RANGED, 11287, "Lesser Magic Wand", 10, ItemRarity.UNCOMMON),
+                deltaPoints = 4.0
+            ),
+            gearMemory(
+                "short_robe",
+                wita,
+                syncShort + 25_000L,
+                GearSlot.CHEST,
+                EquippedSlotItem(GearSlot.CHEST, 2585, "Robe of Power", 22, ItemRarity.RARE),
+                null,
+                deltaPoints = 9.0
+            )
+        )
+        val witaTimeline = CharacterStoryResolver.resolve(
+            activeCharacter = wita,
+            filterByActiveHero = true,
+            memories = shortBundle,
+            nowMs = anchorMs
+        )
+        val witaBundle = witaTimeline.chapters.flatMap { it.entries }
+            .first { it.kind == CharacterStoryMomentKind.SYNC_GEAR_BUNDLE }
+        assertEquals("Robe of Power & wand", witaBundle.title)
+        assertEquals("Chest · Wand", witaBundle.subtitle)
+        assertFalse(witaBundle.title.contains("A new look for", ignoreCase = true))
+
+        // Same-slot pair bundle with long names
+        val drug = heroDrug(level = 59)
+        val drugKey = CampfireMemory.key(drug)
+        val syncRings = anchorMs - 6L * dayMs
+        val ringBundle = listOf(
+            gearMemory(
+                "ring_1",
+                drug,
+                syncRings,
+                GearSlot.FINGER1,
+                EquippedSlotItem(GearSlot.FINGER1, 17713, "Blackstone Ring of the Steadfast Guardian", 54, ItemRarity.RARE),
+                EquippedSlotItem(GearSlot.FINGER1, 11815, "Plain Silver Ring", 48, ItemRarity.UNCOMMON),
+                deltaPoints = 5.0
+            ),
+            gearMemory(
+                "ring_2",
+                drug,
+                syncRings + 20_000L,
+                GearSlot.FINGER2,
+                EquippedSlotItem(GearSlot.FINGER2, 13098, "Painweaver Band of the Forgotten Horizon", 56, ItemRarity.RARE),
+                null,
+                deltaPoints = 6.0
+            )
+        )
+        // Level-up progression with verified baseline + elapsed times + approaching 60
+        val baselines = mapOf(
+            drugKey to CharacterHearthBaseline(drugKey, drug.id, anchorMs - 14L * dayMs, 56, 59)
+        )
+        val levelMems = listOf(
+            SketchbookMemoryRecord("lv57", drug.id, drugKey, drug.name, drug.wowClass, anchorMs - 10L * dayMs, SketchbookMemoryKind.LEVEL_UP, "Drug reached 57", "Level 56 → 57", oldLevel = 56, newLevel = 57),
+            SketchbookMemoryRecord("lv58", drug.id, drugKey, drug.name, drug.wowClass, anchorMs - 8L * dayMs, SketchbookMemoryKind.LEVEL_UP, "Drug reached 58", "Level 57 → 58", oldLevel = 57, newLevel = 58),
+            SketchbookMemoryRecord("lv59", drug.id, drugKey, drug.name, drug.wowClass, anchorMs - 3L * dayMs, SketchbookMemoryKind.LEVEL_UP, "Drug reached 59", "Level 58 → 59", oldLevel = 58, newLevel = 59)
+        )
+        val drugTimeline = CharacterStoryResolver.resolve(
+            activeCharacter = drug,
+            filterByActiveHero = true,
+            baselines = baselines,
+            memories = ringBundle + levelMems,
+            nowMs = anchorMs
+        )
+        val road = drugTimeline.chapters.first { it.kind == CharacterStoryChapterKind.THE_ROAD_TO_SIXTY }.entries
+        val ringEntry = road.first { it.kind == CharacterStoryMomentKind.SYNC_GEAR_BUNDLE }
+        assertEquals("Updated ring slots", ringEntry.title)
+        assertFalse(ringEntry.title.contains("A new look for", ignoreCase = true))
+
+        val lv57 = road.first { it.primaryMemoryId == "lv57" }
+        val lv58 = road.first { it.primaryMemoryId == "lv58" }
+        val lv59 = road.first { it.primaryMemoryId == "lv59" }
+        assertEquals("4 days since Lv 56 · 3 levels from 60", lv57.subtitle)
+        assertEquals("2 days since Lv 57 · 2 levels from 60", lv58.subtitle)
+        assertEquals("One step from sixty", lv59.title)
+        assertEquals("5 days since Lv 58", lv59.subtitle)
+        assertEquals("One last stretch to sixty, Drug.", lv59.maruNote)
+        // Level titles are varied instead of repeating identical phrasing
+        assertEquals(3, listOf(lv57.title, lv58.title, lv59.title).distinct().size)
     }
 }

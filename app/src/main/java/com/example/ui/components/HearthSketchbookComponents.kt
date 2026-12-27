@@ -71,6 +71,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -2984,16 +2988,61 @@ private fun CharacterStoryEntryRow(
         ?.let { itemRarityColor(it) }
         ?: MaterialTheme.colorScheme.onSurface
 
-    val cardAlpha = if (entry.isMemorableHighlight) ChronicleEntryCardAlpha else 0.24f
+    val primaryItemRarity = entry.primaryGearMemory?.incomingItem?.rarity
+    val milestoneTag: String? = when (entry.kind) {
+        CharacterStoryMomentKind.LEVEL_MILESTONE -> "Milestone"
+        CharacterStoryMomentKind.PROFESSION_MILESTONE -> when {
+            entry.title.startsWith("Mastered ") -> "Mastery"
+            entry.title.startsWith("Learned ") -> "Recipe"
+            else -> "Skill tier"
+        }
+        CharacterStoryMomentKind.LONG_SERVING_GEAR -> "Long-serving"
+        CharacterStoryMomentKind.ATTUNEMENT_COMPLETED -> "Attuned"
+        CharacterStoryMomentKind.KEEPSAKE_EARNED -> "Keepsake"
+        CharacterStoryMomentKind.GEAR_REPLACEMENT,
+        CharacterStoryMomentKind.SYNC_GEAR_BUNDLE -> when (primaryItemRarity) {
+            ItemRarity.LEGENDARY -> "Legendary"
+            ItemRarity.EPIC -> "Epic"
+            else -> null
+        }
+        CharacterStoryMomentKind.FIRST_SNAPSHOT,
+        CharacterStoryMomentKind.PRIOR_ACHIEVEMENTS,
+        CharacterStoryMomentKind.MEMORY_PAGE -> null
+    }
+    val isTrueMilestone = milestoneTag != null
+    val milestoneAccentColor = when {
+        primaryItemRarity == ItemRarity.LEGENDARY -> itemRarityColor(ItemRarity.LEGENDARY)
+        primaryItemRarity == ItemRarity.EPIC -> itemRarityColor(ItemRarity.EPIC)
+        else -> palette.accent
+    }
+
+    val cardAlpha = when {
+        isTrueMilestone -> 0.42f
+        entry.isMemorableHighlight -> 0.30f
+        else -> 0.20f
+    }
     val borderColor = when {
+        isTrueMilestone -> milestoneAccentColor.copy(alpha = 0.55f)
         entry.isMemorableHighlight -> palette.unlockedCardBorder
-        else -> MaterialTheme.maruColors.cardBorder.copy(alpha = 0.72f)
+        else -> MaterialTheme.maruColors.cardBorder.copy(alpha = 0.65f)
     }
 
     val content: @Composable () -> Unit = {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .drawBehind {
+                    if (isTrueMilestone) {
+                        val barWidth = 3.dp.toPx()
+                        val insetY = 10.dp.toPx()
+                        drawRoundRect(
+                            color = milestoneAccentColor.copy(alpha = 0.85f),
+                            topLeft = Offset(0f, insetY),
+                            size = Size(barWidth, (size.height - insetY * 2f).coerceAtLeast(barWidth)),
+                            cornerRadius = CornerRadius(barWidth / 2f, barWidth / 2f)
+                        )
+                    }
+                }
                 .padding(horizontal = 12.dp, vertical = 10.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.Top
@@ -3015,6 +3064,24 @@ private fun CharacterStoryEntryRow(
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.maruColors.mutedText
                     )
+                    if (milestoneTag != null) {
+                        Text(
+                            text = milestoneTag,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (primaryItemRarity == ItemRarity.EPIC || primaryItemRarity == ItemRarity.LEGENDARY) {
+                                milestoneAccentColor
+                            } else {
+                                palette.accentText
+                            },
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(palette.pillContainer.copy(alpha = 0.85f))
+                                .border(0.75.dp, borderColor.copy(alpha = 0.7f), RoundedCornerShape(6.dp))
+                                .padding(horizontal = 6.dp, vertical = 1.dp)
+                                .testTag("sketchbook_story_milestone_tag_${entry.id}")
+                        )
+                    }
                     if (showCharacterAttribution && !entry.characterName.isNullOrBlank()) {
                         Text(
                             text = "· ${entry.characterName}",
@@ -3035,7 +3102,7 @@ private fun CharacterStoryEntryRow(
                 Text(
                     text = entry.title,
                     style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
+                    fontWeight = if (isTrueMilestone) FontWeight.Bold else FontWeight.SemiBold,
                     color = titleColor
                 )
 
@@ -3076,12 +3143,24 @@ private fun CharacterStoryEntryRow(
                 }
 
                 entry.maruNote?.takeIf { it.isNotBlank() }?.let { note ->
+                    val ruleColor = palette.accent.copy(alpha = 0.55f)
                     Text(
                         text = "\"$note\"",
                         style = MaterialTheme.typography.bodySmall,
                         fontStyle = FontStyle.Italic,
-                        color = palette.accentText.copy(alpha = 0.92f),
-                        modifier = Modifier.padding(top = 2.dp)
+                        color = palette.accentText.copy(alpha = 0.94f),
+                        modifier = Modifier
+                            .padding(top = 3.dp)
+                            .drawBehind {
+                                val ruleW = 2.dp.toPx()
+                                drawRoundRect(
+                                    color = ruleColor,
+                                    topLeft = Offset(0f, 2.dp.toPx()),
+                                    size = Size(ruleW, (size.height - 4.dp.toPx()).coerceAtLeast(ruleW)),
+                                    cornerRadius = CornerRadius(ruleW / 2f, ruleW / 2f)
+                                )
+                            }
+                            .padding(start = 8.dp)
                     )
                 }
 
