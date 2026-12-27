@@ -5,9 +5,12 @@ import com.example.data.AttuneCharacterMatch
 import com.example.data.CampfireMemory
 import com.example.data.EquipmentTenureRecord
 import com.example.data.EquipmentTenureRules
+import com.example.data.GuildChronicleEvent
 import com.example.data.GuildChronicleEvidenceKind
+import com.example.data.GuildLedger
 import com.example.data.HearthKeepsakeRecord
 import com.example.data.PersonalJourneyResolver
+import com.example.data.SavedArmoryProfileRecord
 import com.example.data.SketchbookMemoryRecord
 import com.example.data.evidenceKind
 import com.example.domain.CraftGoldOpportunity
@@ -109,10 +112,16 @@ object AskMaruContextBuilder {
             else -> "${bagSnapshot.distinctItemCount} items · ${formatGoldCompact(bagSnapshot.moneyCopper)}"
         }
 
-        val journalDetail = uiState.journalatorStatsSnapshot?.let { j ->
-            val age = if (j.syncedAtMs > 0L) " · ${formatRelativeAge(j.syncedAtMs, nowMs)}" else ""
-            "${j.totalUnitsSold} sold · ${formatGoldCompact(j.totalGrossSoldCopper)}$age"
-        } ?: "Not synced"
+        val heroJournalStats = uiState.journalatorStatsSnapshot?.characterStatsFor(hero)
+        val journalDetail = when {
+            heroJournalStats != null -> {
+                val syncedAtMs = uiState.journalatorStatsSnapshot?.syncedAtMs ?: 0L
+                val age = if (syncedAtMs > 0L) " · ${formatRelativeAge(syncedAtMs, nowMs)}" else ""
+                "${heroJournalStats.totalUnitsSold} sold · ${formatGoldCompact(heroJournalStats.totalGrossSoldCopper)}$age"
+            }
+            uiState.journalatorStatsSnapshot != null -> "No per-character data"
+            else -> "Not synced"
+        }
 
         val heroMemoryCount = if (hero != null) {
             uiState.sketchbookMemories.count { it.characterId == hero.id }
@@ -161,7 +170,7 @@ object AskMaruContextBuilder {
             AskMaruKnownSource(
                 label = "AH History",
                 detail = journalDetail,
-                isAvailable = uiState.journalatorStatsSnapshot != null
+                isAvailable = heroJournalStats != null
             ),
             AskMaruKnownSource(
                 label = "Journey & Memories",
@@ -578,7 +587,7 @@ object AskMaruContextBuilder {
                 root.put("watchedItems", arr)
             }
 
-            uiState.journalatorStatsSnapshot?.let { j ->
+            uiState.journalatorStatsSnapshot?.characterStatsFor(hero)?.let { j ->
                 val jObj = JSONObject()
                     .put("grossSoldCopper", j.totalGrossSoldCopper)
                     .put("grossSold", formatGoldCompact(j.totalGrossSoldCopper))
@@ -922,15 +931,54 @@ object AskMaruContextBuilder {
         }
     }
 
-    private fun collectScopedGuildEvents(uiState: MaruUiState) =
-        uiState.guildChronicle.guilds.values
+    private fun activeArmoryProfileFor(
+        uiState: MaruUiState,
+        hero: ForeverCharacter
+    ): SavedArmoryProfileRecord? {
+        val heroKey = CampfireMemory.key(hero)
+        fun belongsToHero(record: SavedArmoryProfileRecord): Boolean =
+            record.characterId == hero.id ||
+                record.cachedCharacter?.id == hero.id ||
+                record.cachedCharacter?.let { CampfireMemory.key(it) == heroKey } == true
+
+        uiState.savedArmoryProfile?.takeIf(::belongsToHero)?.let { return it }
+        uiState.savedArmoryProfiles[hero.id]?.takeIf { rec ->
+            (rec.characterId == null && rec.cachedCharacter == null) || belongsToHero(rec)
+        }?.let { return it }
+        return uiState.savedArmoryProfiles.values.firstOrNull(::belongsToHero)
+    }
+
+    private fun collectScopedGuildEvents(uiState: MaruUiState): List<GuildChronicleEvent> {
+        val hero = uiState.activeCharacter ?: return emptyList()
+        val savedArmory = activeArmoryProfileFor(uiState, hero)
+        val selection = GuildLedger.resolveActiveGuildSelection(
+            activeCharacter = hero,
+            savedArmoryProfile = savedArmory,
+            followedGuilds = uiState.followedGuilds,
+            fallbackRegion = uiState.region,
+            manualSelectedGuildKey = null
+        )
+        val ownGuildKey = selection.resolvedGuild?.guildKey ?: selection.verifiedGuildKey
+            ?: return emptyList()
+        val verifiedGuildName = selection.verifiedGuildName
+        val verifiedGuildSlug = verifiedGuildName?.let(GuildLedger::slugify)?.takeIf { it.isNotBlank() }
+
+        return uiState.guildChronicle.guilds.values
             .filter { guild ->
                 guild.region == uiState.region &&
+                    guild.region == selection.verifiedGuildRegion &&
                     (guild.ruleset == null || guild.ruleset == uiState.ruleset) &&
-                    (guild.faction == null || guild.faction == uiState.faction)
+                    (guild.faction == null || guild.faction == uiState.faction) &&
+                    (
+                        guild.guildKey == ownGuildKey ||
+                            (selection.verifiedGuildKey != null && guild.guildKey == selection.verifiedGuildKey) ||
+                            (verifiedGuildSlug != null && guild.slug.equals(verifiedGuildSlug, ignoreCase = true)) ||
+                            (verifiedGuildName != null && guild.name.trim().equals(verifiedGuildName, ignoreCase = true))
+                        )
             }
             .flatMap { it.events }
             .sortedByDescending { it.observedAtEpochMs }
+    }
 
     private fun countScopedGuildEvents(uiState: MaruUiState): Int =
         collectScopedGuildEvents(uiState).size

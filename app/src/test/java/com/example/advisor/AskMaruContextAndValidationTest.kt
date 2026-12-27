@@ -1,5 +1,6 @@
 package com.example.advisor
 
+import com.example.data.FollowedGuildRecord
 import com.example.data.GuildChronicleEvent
 import com.example.data.GuildChronicleEventKind
 import com.example.data.GuildChronicleEvidenceKind
@@ -8,6 +9,10 @@ import com.example.data.GuildChronicleObservationSource
 import com.example.data.GuildChronicleState
 import com.example.data.HearthKeepsakeKind
 import com.example.data.HearthKeepsakeRecord
+import com.example.data.JournalatorCharacterStats
+import com.example.data.JournalatorItemMilestone
+import com.example.data.JournalatorStatsSnapshot
+import com.example.data.SavedArmoryProfileRecord
 import com.example.data.SketchbookMemoryKind
 import com.example.data.SketchbookMemoryRecord
 import com.example.domain.CharacterSourceType
@@ -19,6 +24,7 @@ import com.example.domain.WowFaction
 import com.example.domain.WowRegion
 import com.example.domain.WowRuleset
 import com.example.ui.MaruUiState
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -175,6 +181,13 @@ class AskMaruContextAndValidationTest {
             ruleset = WowRuleset.Normal,
             faction = WowFaction.HORDE,
             activeCharacter = testHero,
+            savedArmoryProfile = SavedArmoryProfileRecord(
+                armoryUrl = "https://worldofwarcraft.blizzard.com/en-gb/forever/eu/armory/character/toren",
+                locale = "en-gb",
+                characterId = testHero.id,
+                cachedCharacter = testHero,
+                guildName = "Hearth Keep"
+            ),
             sketchbookMemories = listOf(otherHeroMemory, ownMemory),
             hearthKeepsakes = mapOf(baselineKeepsake.id to baselineKeepsake),
             equipmentTenure = mapOf(ownTenure.key to ownTenure, foreignTenure.key to foreignTenure),
@@ -282,5 +295,324 @@ class AskMaruContextAndValidationTest {
         assertTrue(answer.isTruncated)
         assertTrue(answer.caveats.any { it.contains("Unverified", ignoreCase = true) })
         assertTrue(answer.caveats.any { it.contains("cut short", ignoreCase = true) })
+    }
+
+    @Test
+    fun contextBuilder_scopesGuildEventsToActiveCharactersOwnGuild_andIgnoresManuallyBrowsedGuild() {
+        val heroTwo = ForeverCharacter(
+            id = "hero_beta",
+            name = "Mira",
+            region = WowRegion.EU,
+            ruleset = WowRuleset.Normal,
+            faction = WowFaction.HORDE,
+            wowClass = WowClass.MAGE,
+            spec = "Frost",
+            level = 54,
+            averageItemLevel = 49,
+            sourceType = CharacterSourceType.BLIZZARD_ARMORY
+        )
+        val unguildedHero = ForeverCharacter(
+            id = "hero_solo",
+            name = "Bram",
+            region = WowRegion.EU,
+            ruleset = WowRuleset.Normal,
+            faction = WowFaction.HORDE,
+            wowClass = WowClass.WARRIOR,
+            spec = "Arms",
+            level = 41,
+            averageItemLevel = 38,
+            sourceType = CharacterSourceType.BLIZZARD_ARMORY
+        )
+        val profileOne = SavedArmoryProfileRecord(
+            armoryUrl = "https://worldofwarcraft.blizzard.com/en-gb/forever/eu/armory/character/toren",
+            locale = "en-gb",
+            characterId = testHero.id,
+            cachedCharacter = testHero,
+            guildName = "Iron Hearth"
+        )
+        val profileTwo = SavedArmoryProfileRecord(
+            armoryUrl = "https://worldofwarcraft.blizzard.com/en-gb/forever/eu/armory/character/mira",
+            locale = "en-gb",
+            characterId = heroTwo.id,
+            cachedCharacter = heroTwo,
+            guildName = "Ember Watch"
+        )
+        val unguildedProfile = SavedArmoryProfileRecord(
+            armoryUrl = "https://worldofwarcraft.blizzard.com/en-gb/forever/eu/armory/character/bram",
+            locale = "en-gb",
+            characterId = unguildedHero.id,
+            cachedCharacter = unguildedHero,
+            guildName = null
+        )
+
+        fun guildEvent(id: String, guildKey: String, guildName: String, headline: String, ts: Long) =
+            GuildChronicleEvent(
+                id = id,
+                guildKey = guildKey,
+                guildName = guildName,
+                region = WowRegion.EU,
+                ruleset = WowRuleset.Normal,
+                faction = WowFaction.HORDE,
+                kind = GuildChronicleEventKind.LEVEL_MILESTONE,
+                evidence = GuildChronicleEvidenceKind.CONFIRMED_PROGRESSION,
+                source = GuildChronicleObservationSource.GUILD_ROSTER,
+                observedAtEpochMs = ts,
+                headline = headline,
+                detail = headline
+            )
+
+        val chronicle = GuildChronicleState(
+            guilds = mapOf(
+                "eu|iron-hearth" to GuildChronicleGuildRecord(
+                    guildKey = "eu|iron-hearth",
+                    slug = "iron-hearth",
+                    name = "Iron Hearth",
+                    region = WowRegion.EU,
+                    ruleset = WowRuleset.Normal,
+                    faction = WowFaction.HORDE,
+                    firstObservedEpochMs = 1_000L,
+                    lastObservedEpochMs = 4_000L,
+                    events = listOf(
+                        guildEvent("ih_1", "eu|iron-hearth", "Iron Hearth", "Borin reached Lv 50", 3_000L),
+                        guildEvent("ih_2", "eu|iron-hearth", "Iron Hearth", "Kora reached Lv 60", 4_000L)
+                    )
+                ),
+                "eu|ember-watch" to GuildChronicleGuildRecord(
+                    guildKey = "eu|ember-watch",
+                    slug = "ember-watch",
+                    name = "Ember Watch",
+                    region = WowRegion.EU,
+                    ruleset = WowRuleset.Normal,
+                    faction = WowFaction.HORDE,
+                    firstObservedEpochMs = 1_000L,
+                    lastObservedEpochMs = 5_000L,
+                    events = listOf(
+                        guildEvent("ew_1", "eu|ember-watch", "Ember Watch", "Vex reached Lv 40", 2_000L),
+                        guildEvent("ew_2", "eu|ember-watch", "Ember Watch", "Sola reached Lv 55", 3_500L),
+                        guildEvent("ew_3", "eu|ember-watch", "Ember Watch", "Dax reached Lv 60", 5_000L)
+                    )
+                )
+            )
+        )
+        val followed = listOf(
+            FollowedGuildRecord(
+                guildKey = "eu|iron-hearth",
+                slug = "iron-hearth",
+                name = "Iron Hearth",
+                region = WowRegion.EU,
+                faction = WowFaction.HORDE,
+                ruleset = WowRuleset.Normal,
+                guildUrl = "https://worldofwarcraft.blizzard.com/en-gb/forever/eu/armory/guild/iron-hearth",
+                followedAtEpochMs = 1_000L
+            ),
+            FollowedGuildRecord(
+                guildKey = "eu|ember-watch",
+                slug = "ember-watch",
+                name = "Ember Watch",
+                region = WowRegion.EU,
+                faction = WowFaction.HORDE,
+                ruleset = WowRuleset.Normal,
+                guildUrl = "https://worldofwarcraft.blizzard.com/en-gb/forever/eu/armory/guild/ember-watch",
+                followedAtEpochMs = 1_000L
+            )
+        )
+        val allProfiles = mapOf(
+            testHero.id to profileOne,
+            heroTwo.id to profileTwo,
+            unguildedHero.id to unguildedProfile
+        )
+
+        // Hero 1 is in Iron Hearth while manually browsing Ember Watch -> only Iron Hearth's 2 notes count.
+        val heroOneBrowsingOther = MaruUiState(
+            region = WowRegion.EU,
+            ruleset = WowRuleset.Normal,
+            faction = WowFaction.HORDE,
+            activeCharacter = testHero,
+            savedArmoryProfile = profileOne,
+            savedArmoryProfiles = allProfiles,
+            followedGuilds = followed,
+            selectedManualGuildKey = "eu|ember-watch",
+            guildChronicle = chronicle
+        )
+        val bundleOne = AskMaruContextBuilder.build(
+            uiState = heroOneBrowsingOther,
+            question = "Catch me up on my recent journey milestones",
+            includeMemoryContext = true,
+            nowMs = 10_000L
+        )
+        val guildArrOne = JSONObject(bundleOne.contextJson)
+            .getJSONObject(AskMaruContextBuilder.PERSONAL_MEMORY_KEY)
+            .getJSONArray("guildChronicle")
+        assertEquals(2, guildArrOne.length())
+        assertTrue(bundleOne.contextJson.contains("Iron Hearth"))
+        assertTrue(bundleOne.contextJson.contains("Kora reached Lv 60"))
+        assertFalse(bundleOne.contextJson.contains("Ember Watch"))
+        assertFalse(bundleOne.contextJson.contains("Dax reached Lv 60"))
+        val memoryDetailOne = bundleOne.knowledgeSummary.sources.first { it.label == "Journey & Memories" }.detail
+        assertTrue("Expected 2 guild notes for Iron Hearth, got: $memoryDetailOne", memoryDetailOne.contains("2 guild notes"))
+
+        // Hero 2 is in Ember Watch while manually browsing Iron Hearth (even with stale savedArmoryProfile) -> only Ember Watch's 3 notes count.
+        val heroTwoBrowsingFirst = heroOneBrowsingOther.copy(
+            activeCharacter = heroTwo,
+            savedArmoryProfile = profileOne, // stale profile from heroOne must not leak
+            selectedManualGuildKey = "eu|iron-hearth"
+        )
+        val bundleTwo = AskMaruContextBuilder.build(
+            uiState = heroTwoBrowsingFirst,
+            question = "Catch me up on my recent journey milestones",
+            includeMemoryContext = true,
+            nowMs = 10_000L
+        )
+        val guildArrTwo = JSONObject(bundleTwo.contextJson)
+            .getJSONObject(AskMaruContextBuilder.PERSONAL_MEMORY_KEY)
+            .getJSONArray("guildChronicle")
+        assertEquals(3, guildArrTwo.length())
+        assertTrue(bundleTwo.contextJson.contains("Ember Watch"))
+        assertTrue(bundleTwo.contextJson.contains("Dax reached Lv 60"))
+        assertFalse(bundleTwo.contextJson.contains("Iron Hearth"))
+        assertFalse(bundleTwo.contextJson.contains("Kora reached Lv 60"))
+        val memoryDetailTwo = bundleTwo.knowledgeSummary.sources.first { it.label == "Journey & Memories" }.detail
+        assertTrue("Expected 3 guild notes for Ember Watch, got: $memoryDetailTwo", memoryDetailTwo.contains("3 guild notes"))
+
+        // Unguilded character manually browsing Iron Hearth -> zero guild events sent and 0 guild notes shown.
+        val unguildedBrowsing = heroOneBrowsingOther.copy(
+            activeCharacter = unguildedHero,
+            savedArmoryProfile = unguildedProfile,
+            selectedManualGuildKey = "eu|iron-hearth"
+        )
+        val bundleUnguilded = AskMaruContextBuilder.build(
+            uiState = unguildedBrowsing,
+            question = "Catch me up on my recent journey milestones",
+            includeMemoryContext = true,
+            nowMs = 10_000L
+        )
+        val pmUnguilded = JSONObject(bundleUnguilded.contextJson).optJSONObject(AskMaruContextBuilder.PERSONAL_MEMORY_KEY)
+        assertFalse(pmUnguilded?.has("guildChronicle") == true)
+        assertFalse(bundleUnguilded.contextJson.contains("Iron Hearth"))
+        assertFalse(bundleUnguilded.contextJson.contains("Ember Watch"))
+        val memoryDetailUnguilded = bundleUnguilded.knowledgeSummary.sources.first { it.label == "Journey & Memories" }.detail
+        assertTrue("Expected 0 guild notes for unguilded hero, got: $memoryDetailUnguilded", memoryDetailUnguilded.contains("0 guild notes"))
+
+        // Unknown guild (no active character or no armory profile) -> zero guild events sent and 0 guild notes shown.
+        val unknownGuildState = heroOneBrowsingOther.copy(
+            activeCharacter = unguildedHero,
+            savedArmoryProfile = null,
+            savedArmoryProfiles = emptyMap(),
+            selectedManualGuildKey = "eu|ember-watch"
+        )
+        val bundleUnknown = AskMaruContextBuilder.build(
+            uiState = unknownGuildState,
+            question = "Catch me up on my recent journey milestones",
+            includeMemoryContext = true,
+            nowMs = 10_000L
+        )
+        assertFalse(
+            JSONObject(bundleUnknown.contextJson)
+                .optJSONObject(AskMaruContextBuilder.PERSONAL_MEMORY_KEY)
+                ?.has("guildChronicle") == true
+        )
+        val memoryDetailUnknown = bundleUnknown.knowledgeSummary.sources.first { it.label == "Journey & Memories" }.detail
+        assertTrue("Expected 0 guild notes when guild is unknown, got: $memoryDetailUnknown", memoryDetailUnknown.contains("0 guild notes"))
+    }
+
+    @Test
+    fun contextBuilder_sendsJournalatorStatsOnlyForActiveCharacter_neverAccountWideFallback() {
+        val heroTwo = ForeverCharacter(
+            id = "hero_beta",
+            name = "Mira",
+            region = WowRegion.EU,
+            ruleset = WowRuleset.Normal,
+            faction = WowFaction.HORDE,
+            wowClass = WowClass.MAGE,
+            spec = "Frost",
+            level = 54,
+            averageItemLevel = 49,
+            sourceType = CharacterSourceType.BLIZZARD_ARMORY
+        )
+        val attributedSnapshot = JournalatorStatsSnapshot(
+            totalGrossSoldCopper = 9_990_000L,
+            totalUnitsSold = 999L,
+            totalSpentCopper = 4_440_000L,
+            totalUnitsBought = 444L,
+            biggestSingleSale = JournalatorItemMilestone("acc_big", 1001, "Account Wide Relic", copperValue = 3_330_000L),
+            topVolumeStaple = JournalatorItemMilestone("acc_top", 1002, "Account Wide Herb", unitCount = 500L),
+            syncedAtMs = 5_000L,
+            characterStats = listOf(
+                JournalatorCharacterStats(
+                    characterKey = "eu-toren",
+                    characterName = "Toren",
+                    wowClass = WowClass.SHAMAN,
+                    totalGrossSoldCopper = 420_000L,
+                    totalUnitsSold = 17L,
+                    totalSpentCopper = 85_000L,
+                    totalUnitsBought = 6L,
+                    biggestSingleSale = JournalatorItemMilestone("t_big", 2001, "Toren's Flask", copperValue = 120_000L),
+                    topVolumeStaple = JournalatorItemMilestone("t_top", 2002, "Toren's Ore", unitCount = 12L)
+                )
+            )
+        )
+
+        // Matched active character receives only their own per-character Journalator stats.
+        val matchedBundle = AskMaruContextBuilder.build(
+            uiState = MaruUiState(
+                region = WowRegion.EU,
+                ruleset = WowRuleset.Normal,
+                faction = WowFaction.HORDE,
+                activeCharacter = testHero,
+                journalatorStatsSnapshot = attributedSnapshot
+            ),
+            question = "Any market alerts or AH history trends?",
+            nowMs = 10_000L
+        )
+        val matchedRoot = JSONObject(matchedBundle.contextJson)
+        assertTrue(matchedRoot.has("journalatorStats"))
+        val matchedStats = matchedRoot.getJSONObject("journalatorStats")
+        assertEquals(420_000L, matchedStats.getLong("grossSoldCopper"))
+        assertEquals(17L, matchedStats.getLong("unitsSold"))
+        assertEquals(85_000L, matchedStats.getLong("spentCopper"))
+        assertEquals(6L, matchedStats.getLong("unitsBought"))
+        assertTrue(matchedStats.getString("biggestSale").contains("Toren's Flask"))
+        assertTrue(matchedStats.getString("topVolumeItem").contains("Toren's Ore"))
+        assertFalse(matchedBundle.contextJson.contains("Account Wide Relic"))
+        assertFalse(matchedBundle.contextJson.contains("9990000"))
+        val matchedSource = matchedBundle.knowledgeSummary.sources.first { it.label == "AH History" }
+        assertTrue(matchedSource.isAvailable)
+        assertTrue(matchedSource.detail.contains("17 sold"))
+
+        // Different character with no Journalator match receives no journalatorStats (never account-wide or Toren's).
+        val unmatchedBundle = AskMaruContextBuilder.build(
+            uiState = MaruUiState(
+                region = WowRegion.EU,
+                ruleset = WowRuleset.Normal,
+                faction = WowFaction.HORDE,
+                activeCharacter = heroTwo,
+                journalatorStatsSnapshot = attributedSnapshot
+            ),
+            question = "Any market alerts or AH history trends?",
+            nowMs = 10_000L
+        )
+        assertFalse(JSONObject(unmatchedBundle.contextJson).has("journalatorStats"))
+        assertFalse(unmatchedBundle.contextJson.contains("Account Wide Relic"))
+        assertFalse(unmatchedBundle.contextJson.contains("Toren's Flask"))
+        assertFalse(unmatchedBundle.numberEvidence.allowedCopperValues.contains(9_990_000L))
+        assertFalse(unmatchedBundle.numberEvidence.allowedCopperValues.contains(420_000L))
+        assertFalse(unmatchedBundle.knowledgeSummary.sources.first { it.label == "AH History" }.isAvailable)
+
+        // Account-wide-only snapshot (empty characterStats) sends no journalatorStats even for Toren.
+        val accountOnlySnapshot = attributedSnapshot.copy(characterStats = emptyList())
+        val accountOnlyBundle = AskMaruContextBuilder.build(
+            uiState = MaruUiState(
+                region = WowRegion.EU,
+                ruleset = WowRuleset.Normal,
+                faction = WowFaction.HORDE,
+                activeCharacter = testHero,
+                journalatorStatsSnapshot = accountOnlySnapshot
+            ),
+            question = "Any market alerts or AH history trends?",
+            nowMs = 10_000L
+        )
+        assertFalse(JSONObject(accountOnlyBundle.contextJson).has("journalatorStats"))
+        assertFalse(accountOnlyBundle.contextJson.contains("Account Wide Relic"))
+        assertFalse(accountOnlyBundle.knowledgeSummary.sources.first { it.label == "AH History" }.isAvailable)
     }
 }

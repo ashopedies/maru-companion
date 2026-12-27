@@ -1074,6 +1074,7 @@ class MaruViewModel(
                 baseProjectedState.hearthKeepsakes.size,
                 baseProjectedState.equipmentTenure.size,
                 baseProjectedState.guildChronicle.guilds.values.sumOf { it.events.size },
+                activeGuildSelection.verifiedGuildKey,
                 askMaruState.includeMemoryContext
             )
             val cached = lastAskMaruKnowledgeCache
