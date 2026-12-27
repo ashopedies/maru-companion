@@ -138,7 +138,8 @@ class AskMaruContextAndValidationTest {
             evidence = GuildChronicleEvidenceKind.DISCOVERED_LATER,
             source = GuildChronicleObservationSource.GUILD_ROSTER,
             observedAtEpochMs = 2500L,
-            headline = "Roster spotted later"
+            headline = "Roster spotted later",
+            detail = "Observed after initial sync"
         )
         val state = MaruUiState(
             region = WowRegion.EU,

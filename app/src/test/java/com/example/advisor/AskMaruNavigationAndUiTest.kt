@@ -4,15 +4,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.SemanticsProperties
-import androidx.compose.ui.test.assertDoesNotExist
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import com.example.MaruBottomBar
+import com.example.MaruSideRail
 import com.example.domain.ItemRarity
-import com.example.ui.MaruBottomBar
-import com.example.ui.MaruSideRail
 import com.example.ui.MaruTab
 import com.example.ui.MaruUiState
 import com.example.ui.screens.AskMaruScreen
