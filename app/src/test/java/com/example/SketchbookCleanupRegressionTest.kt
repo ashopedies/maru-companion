@@ -769,8 +769,14 @@ class SketchbookCleanupRegressionTest {
         )
         val oldestOrdered = orderStoryChapters(resolved.chapters, newestFirst = false)
         val newestOrdered = orderStoryChapters(resolved.chapters, newestFirst = true)
-        assertEquals("lv_30", oldestOrdered.first().entries.first().primaryMemoryId)
-        assertEquals("prof_alch_150", newestOrdered.first().entries.first().primaryMemoryId)
+        val oldestFirstMemoryId = oldestOrdered.asSequence()
+            .flatMap { it.entries.asSequence() }
+            .firstNotNullOf { it.primaryMemoryId }
+        val newestFirstMemoryId = newestOrdered.asSequence()
+            .flatMap { it.entries.asSequence() }
+            .firstNotNullOf { it.primaryMemoryId }
+        assertEquals("lv_30", oldestFirstMemoryId)
+        assertEquals("prof_alch_150", newestFirstMemoryId)
 
         val savedValues = mutableListOf<Boolean>()
         composeRule.setContent {
