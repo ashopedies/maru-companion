@@ -1,23 +1,33 @@
 package com.example.advisor
 
 import com.example.data.CampfireMemory
+import com.example.data.CampfireSync
 import com.example.data.CharacterHearthBaseline
 import com.example.data.CompanionEvidenceKind
 import com.example.data.CompanionObservationKind
 import com.example.data.EquipmentTenureRecord
+import com.example.data.EquipmentTenureRules
 import com.example.data.EquipmentTenureTracker
 import com.example.data.EquipmentTenureUpdateResult
+import com.example.data.GearSlotHistoryResolver
 import com.example.data.GuildChronicleEvidenceKind
 import com.example.data.HearthCompanion
+import com.example.data.HearthKeepsakeKind
 import com.example.data.LivingCompanionEngine
 import com.example.data.LivingCompanionInput
 import com.example.data.MaruGreetingContext
 import com.example.data.MaruRemembersEngine
+import com.example.data.MaruTransferBundle
+import com.example.data.PersonalLocalState
+import com.example.data.PhoneTransferCodec
 import com.example.data.SketchbookMemoryKind
 import com.example.data.SketchbookMemoryRecord
+import com.example.data.decodeCampfireSyncJson
 import com.example.data.decodeEquipmentTenureMapJson
+import com.example.data.encodeCampfireSyncJson
 import com.example.data.encodeEquipmentTenureMapJson
 import com.example.data.evidenceKind
+import com.example.data.mergePersonalStateIdempotent
 import com.example.domain.CharacterPlayIntent
 import com.example.domain.CharacterSourceType
 import com.example.domain.EquippedSlotItem
@@ -30,6 +40,7 @@ import com.example.domain.WowFaction
 import com.example.domain.WowRegion
 import com.example.domain.WowRuleset
 import com.example.ui.MaruUiState
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -553,4 +564,369 @@ class EquipmentHistoryTrustTest {
             MaruGreetingContext(activeHero = hero, sketchbookMemories = pages, nowMs = now, visitSeed = "trust"),
             hero
         ).map { it.text }
+
+    // --- Dual spec preparation ----------------------------------------------------------------------
+
+    private fun heroWithSpec(
+        spec: String,
+        level: Int,
+        vararg extra: EquippedSlotItem,
+        id: String = "hero_toren",
+        name: String = "Toren",
+        wowClass: WowClass = WowClass.SHAMAN
+    ) = ForeverCharacter(
+        id = id,
+        name = name,
+        region = WowRegion.EU,
+        ruleset = WowRuleset.Normal,
+        faction = WowFaction.HORDE,
+        wowClass = wowClass,
+        spec = spec,
+        level = level,
+        averageItemLevel = 38,
+        sourceType = CharacterSourceType.BLIZZARD_ARMORY,
+        equippedItems = armor + extra
+    )
+
+    private fun heroWithGear(
+        spec: String,
+        level: Int,
+        items: List<EquippedSlotItem>,
+        id: String = "hero_toren",
+        name: String = "Toren"
+    ) = ForeverCharacter(
+        id = id,
+        name = name,
+        region = WowRegion.EU,
+        ruleset = WowRuleset.Normal,
+        faction = WowFaction.HORDE,
+        wowClass = WowClass.SHAMAN,
+        spec = spec,
+        level = level,
+        averageItemLevel = 38,
+        sourceType = CharacterSourceType.BLIZZARD_ARMORY,
+        equippedItems = items
+    )
+
+    private fun encodeTestChar(c: ForeverCharacter): JSONObject = JSONObject()
+        .put("id", c.id)
+        .put("name", c.name)
+        .put("spec", c.spec)
+        .put("level", c.level)
+
+    private fun decodeTestChar(obj: JSONObject): ForeverCharacter = ForeverCharacter(
+        id = obj.optString("id"),
+        name = obj.optString("name"),
+        region = WowRegion.EU,
+        ruleset = WowRuleset.Normal,
+        faction = WowFaction.HORDE,
+        wowClass = WowClass.SHAMAN,
+        spec = obj.optString("spec"),
+        level = obj.optInt("level", 1),
+        averageItemLevel = 38,
+        sourceType = CharacterSourceType.BLIZZARD_ARMORY,
+        equippedItems = emptyList()
+    )
+
+    @Test
+    fun specSwapAndSwapBack_retiresNothingAndEmitsNoChangesMilestonesOrMaruLines() {
+        val oldAxe = item(GearSlot.MAIN_HAND, 7700, "Old Axe")
+        val lokamir = EquippedSlotItem(GearSlot.MAIN_HAND, 19360, "Lok'amir il Romathis", 83, ItemRarity.EPIC)
+
+        // Start with a previously retired Enhancement weapon so we can verify swap check-ins never confirm it.
+        val enhOld = heroWithSpec("Enhancement", 44, oldAxe)
+        val enh1 = heroWithSpec("Enhancement", 50, ravager)
+        val seed0 = observe(emptyMap(), enhOld, null, now - 30 * day).updatedRecords
+        val enhBase = observe(seed0, enh1, enhOld, now - 20 * day, now - 30 * day).updatedRecords
+        val enhMature = observe(enhBase, enh1, enh1, now - 5 * day, now - 20 * day).updatedRecords
+        assertEquals(0, enhMature.of(7700).laterReplacementCheckIns)
+        assertEquals("Enhancement", enhMature.of(7717).spec)
+
+        // Swap to Restoration carrying an Epic weapon.
+        val resto = heroWithSpec("Restoration", 50, lokamir)
+        val swap = observe(enhMature, resto, enh1, now - 3 * day, now - 5 * day)
+        assertTrue(swap.newlyRetiredLongServing.isEmpty())
+        assertTrue(swap.unpairedArrivals.isEmpty())
+        assertFalse(swap.updatedRecords.of(7717).isRetired)
+        assertEquals("Enhancement", swap.updatedRecords.of(7717).spec)
+        assertEquals(0, swap.updatedRecords.of(7717).returnCount)
+        assertEquals("Restoration", swap.updatedRecords.of(19360).spec)
+        assertEquals(0, swap.updatedRecords.of(7700).laterReplacementCheckIns)
+
+        val swapMemory = CampfireMemory(resto, enh1, now - 3 * day)
+        assertTrue(swapMemory.isSpecSwap)
+        assertTrue(swapMemory.resolvedChanges().isEmpty())
+        assertTrue(swapMemory.mentionWorthyGearChanges().isEmpty())
+        assertNull(GearSlotHistoryResolver.resolveForCharacterSlot(resto, GearSlot.MAIN_HAND, emptyList(), swapMemory))
+
+        val (swapMemories, swapKeepsakes) = HearthCompanion.recordMemoryFromGearDelta(
+            gearMemory = swapMemory,
+            config = SimConfig(),
+            intent = CharacterPlayIntent.AUTO,
+            savedProfile = null,
+            marketItems = emptyMap(),
+            unpairedArrivals = swap.unpairedArrivals
+        )
+        assertTrue(swapMemories.isEmpty())
+        assertTrue(swapKeepsakes.none { it.kind == HearthKeepsakeKind.EPIC_GEAR_TOME })
+        assertTrue(
+            HearthCompanion.evaluateCharacterKeepsakes(
+                hero = resto,
+                previousLevel = enh1.level,
+                previousEquippedItems = null,
+                nowMs = now - 3 * day,
+                allowGearMilestones = false
+            ).none { it.kind == HearthKeepsakeKind.EPIC_GEAR_TOME }
+        )
+
+        val swapCompanion = LivingCompanionEngine.evaluate(
+            LivingCompanionInput(
+                activeHero = resto,
+                gearMemory = swapMemory,
+                equipmentTenure = swap.updatedRecords,
+                nowMs = now - 3 * day
+            )
+        )
+        assertTrue(swapCompanion.allObservations.none {
+            it.kind == CompanionObservationKind.RECENT_GEAR_SWAP ||
+                it.kind == CompanionObservationKind.LONG_SERVING_RETIRED
+        })
+
+        // Swap back to Enhancement.
+        val back = observe(swap.updatedRecords, enh1, resto, now - day, now - 3 * day)
+        assertTrue(back.newlyRetiredLongServing.isEmpty())
+        assertTrue(back.unpairedArrivals.isEmpty())
+        assertFalse(back.updatedRecords.of(7717).isRetired)
+        assertEquals(0, back.updatedRecords.of(7717).returnCount)
+        assertEquals("Enhancement", back.updatedRecords.of(7717).spec)
+        assertFalse(back.updatedRecords.of(19360).isRetired)
+        assertEquals("Restoration", back.updatedRecords.of(19360).spec)
+        assertEquals(0, back.updatedRecords.of(7700).laterReplacementCheckIns)
+
+        val backMemory = CampfireMemory(enh1, resto, now - day)
+        assertTrue(backMemory.isSpecSwap)
+        assertTrue(backMemory.resolvedChanges().isEmpty())
+
+        // A subsequent Enhancement check-in now confirms the earlier Enhancement retirement.
+        val laterEnh = observe(back.updatedRecords, enh1, enh1, now, now - day)
+        assertEquals(1, laterEnh.updatedRecords.of(7700).laterReplacementCheckIns)
+    }
+
+    @Test
+    fun legacyDataWithoutSpec_andHybrid_behaveAsToday_andUnknownNeverOverwritesKnownSpec() {
+        assertEquals(EquipmentTenureRules.UNKNOWN_SPEC, EquipmentTenureRules.normalizeSpec(null))
+        assertEquals(EquipmentTenureRules.UNKNOWN_SPEC, EquipmentTenureRules.normalizeSpec(""))
+        assertEquals(EquipmentTenureRules.UNKNOWN_SPEC, EquipmentTenureRules.normalizeSpec("Adventurer"))
+        assertFalse(EquipmentTenureRules.isKnownSpec(EquipmentTenureRules.UNKNOWN_SPEC))
+        assertFalse(EquipmentTenureRules.isKnownSpec("Hybrid"))
+
+        val legacyTenureJson = """{"$key|HEAD|9001":{"key":"$key|HEAD|9001","characterKey":"$key","characterId":"hero_toren",
+            "slotGroup":"HEAD","lastSlot":"HEAD","itemId":9001,"itemName":"Test Helm","firstObservedLevel":40,
+            "lastObservedLevel":44,"firstObservedEpochMs":${now - 9 * day},"lastObservedEpochMs":${now - day},
+            "distinctObservationCount":3,"wasPresentAtBaseline":true}}"""
+        val legacyRec = decodeEquipmentTenureMapJson(legacyTenureJson).values.single()
+        assertEquals(EquipmentTenureRules.UNKNOWN_SPEC, legacyRec.spec)
+
+        // Legacy CampfireSync JSON without spec and with blank hero spec decodes to unknown.
+        val blankHero = heroWithSpec("", 50, ravager)
+        val legacySyncJson = JSONObject()
+            .put("gear", encodeTestChar(blankHero))
+            .put("checked", now - day)
+            .put("gearObserved", now - day)
+        assertEquals(EquipmentTenureRules.UNKNOWN_SPEC, decodeCampfireSyncJson(legacySyncJson, ::decodeTestChar).spec)
+
+        // Legacy PhoneTransfer campfire entry without spec/previousSpec decodes to unknown.
+        val oldBundleJson = JSONObject()
+            .put("format", PhoneTransferCodec.FORMAT_ID)
+            .put("schemaVersion", 3)
+            .put("exportedAtEpochMs", now)
+            .put("preferences", JSONObject.NULL)
+            .put("characters", org.json.JSONArray())
+            .put("simProfiles", org.json.JSONArray())
+            .put(
+                "personalState",
+                JSONObject().put(
+                    "campfire",
+                    JSONObject().put(
+                        key,
+                        JSONObject()
+                            .put("latest", JSONObject()
+                                .put("id", blankHero.id)
+                                .put("name", blankHero.name)
+                                .put("region", blankHero.region.code)
+                                .put("ruleset", blankHero.ruleset.apiName)
+                                .put("faction", blankHero.faction.name)
+                                .put("wowClass", blankHero.wowClass.name)
+                                .put("spec", "")
+                                .put("level", blankHero.level))
+                            .put("previous", JSONObject.NULL)
+                            .put("observed", now - day)
+                            .put("armoryUrl", JSONObject.NULL)
+                    )
+                )
+            )
+        val decodedLegacyCampfire = PhoneTransferCodec.decodeBundle(oldBundleJson.toString())
+            .getOrThrow().personalState.campfire.getValue(key)
+        assertEquals(EquipmentTenureRules.UNKNOWN_SPEC, decodedLegacyCampfire.spec)
+        assertEquals(EquipmentTenureRules.UNKNOWN_SPEC, decodedLegacyCampfire.previousSpec)
+
+        // Unknown -> Restoration behaves exactly as today (replacement IS recorded).
+        val resto = heroWithSpec("Restoration", 50, stoneslayer)
+        val unknownStart = observe(emptyMap(), heroWithSpec("", 50, ravager), null, now - 5 * day).updatedRecords
+        assertEquals(EquipmentTenureRules.UNKNOWN_SPEC, unknownStart.of(7717).spec)
+        val fromUnknown = observe(unknownStart, resto, heroWithSpec("", 50, ravager), now - 2 * day, now - 5 * day)
+        assertTrue(fromUnknown.updatedRecords.of(7717).isRetired)
+        assertEquals(10837, fromUnknown.updatedRecords.of(7717).replacedByItemId)
+        assertFalse(CampfireMemory(resto, heroWithSpec("", 50, ravager), now - 2 * day).isSpecSwap)
+        assertEquals(listOf(10837), CampfireMemory(resto, heroWithSpec("", 50, ravager), now - 2 * day).resolvedChanges().map { it.incoming.itemId })
+
+        // Hybrid <-> concrete spec behaves as today (not treated as a dual-spec swap).
+        val hybrid = heroWithSpec("Hybrid", 50, stoneslayer)
+        val enhStart = observe(emptyMap(), heroWithSpec("Enhancement", 50, ravager), null, now - 5 * day).updatedRecords
+        val toHybrid = observe(enhStart, hybrid, heroWithSpec("Enhancement", 50, ravager), now - 2 * day, now - 5 * day)
+        assertTrue(toHybrid.updatedRecords.of(7717).isRetired)
+        assertFalse(CampfireMemory(hybrid, heroWithSpec("Enhancement", 50, ravager), now - 2 * day).isSpecSwap)
+        assertEquals(listOf(10837), CampfireMemory(hybrid, heroWithSpec("Enhancement", 50, ravager), now - 2 * day).resolvedChanges().map { it.incoming.itemId })
+
+        // An unknown sighting never overwrites a known spec.
+        val unknownLater = observe(enhStart, heroWithSpec("", 50, ravager), heroWithSpec("Enhancement", 50, ravager), now, now - 5 * day)
+        assertEquals("Enhancement", unknownLater.updatedRecords.of(7717).spec)
+    }
+
+    @Test
+    fun realUpgradeWithinOneSpec_recordsSpecRetiresOldAndConfirmsLater() {
+        val enh1 = heroWithSpec("Enhancement", 50, ravager)
+        val enh2 = heroWithSpec("Enhancement", 50, stoneslayer)
+        val start = observe(emptyMap(), enh1, null, now - 5 * day).updatedRecords
+        val upgraded = observe(start, enh2, enh1, now - 2 * day, now - 5 * day)
+
+        assertTrue(upgraded.updatedRecords.of(7717).isRetired)
+        assertEquals("Enhancement", upgraded.updatedRecords.of(7717).spec)
+        assertEquals(10837, upgraded.updatedRecords.of(7717).replacedByItemId)
+        assertEquals("Enhancement", upgraded.updatedRecords.of(10837).spec)
+
+        val mem = CampfireMemory(enh2, enh1, now - 2 * day)
+        assertFalse(mem.isSpecSwap)
+        assertEquals(listOf(7717 to 10837), mem.resolvedChanges().map { it.outgoing?.itemId to it.incoming.itemId })
+
+        val confirmed = observe(upgraded.updatedRecords, enh2, enh2, now, now - 2 * day)
+        assertTrue(confirmed.updatedRecords.of(7717).isRetirementConfirmed)
+    }
+
+    @Test
+    fun realUpgradeRightAfterSpecSwap_comparesAgainstPostSwapSpecOnlyAndIsNotCountedTwice() {
+        val oldChest = item(GearSlot.CHEST, 9002, "Old Tunic")
+        val newChest = item(GearSlot.CHEST, 9102, "New Tunic")
+        val lokamir = item(GearSlot.MAIN_HAND, 19360, "Lok'amir il Romathis")
+        val aurastone = item(GearSlot.MAIN_HAND, 17103, "Azuresong Mageblade")
+        val restArmor = armor.filterNot { it.slot == GearSlot.CHEST }
+
+        val t1 = now - 6 * day
+        val t2 = now - 4 * day
+        val t3 = now - 2 * day
+        val t4 = now
+
+        val snap1 = heroWithGear("Enhancement", 50, restArmor + oldChest + ravager)
+        val snap2 = heroWithGear("Restoration", 50, restArmor + oldChest + lokamir)
+        val snap3 = heroWithGear("Restoration", 50, restArmor + newChest + aurastone)
+
+        val r1 = observe(emptyMap(), snap1, null, t1).updatedRecords
+        val r2 = observe(r1, snap2, snap1, t2, t1)
+        assertTrue(r2.newlyRetiredLongServing.isEmpty())
+        assertEquals("Restoration", r2.updatedRecords.of(9002).spec)
+        assertEquals("Restoration", r2.updatedRecords.of(19360).spec)
+        assertEquals("Enhancement", r2.updatedRecords.of(7717).spec)
+        assertFalse(r2.updatedRecords.of(7717).isRetired)
+
+        // Check-in #3: upgrade in Restoration right after swapping.
+        val r3 = observe(r2.updatedRecords, snap3, snap2, t3, t2)
+        val upgradeMem = CampfireMemory(snap3, snap2, t3)
+        assertFalse(upgradeMem.isSpecSwap)
+        assertEquals(
+            setOf(19360 to 17103, 9002 to 9102),
+            upgradeMem.resolvedChanges().map { it.outgoing?.itemId to it.incoming.itemId }.toSet()
+        )
+        assertTrue(r3.updatedRecords.of(19360).isRetired)
+        assertEquals(17103, r3.updatedRecords.of(19360).replacedByItemId)
+        assertTrue(r3.updatedRecords.of(9002).isRetired)
+        assertEquals(9102, r3.updatedRecords.of(9002).replacedByItemId)
+        // Enhancement weapon stays untouched and unretired.
+        assertFalse(r3.updatedRecords.of(7717).isRetired)
+        assertEquals("Enhancement", r3.updatedRecords.of(7717).spec)
+        assertEquals(0, r3.updatedRecords.of(7717).laterReplacementCheckIns)
+
+        // Check-in #4: repeat Restoration snapshot confirms retirements without counting the upgrade twice.
+        val r4 = observe(r3.updatedRecords, snap3, snap3, t4, t3)
+        assertTrue(CampfireMemory(snap3, snap3, t4).resolvedChanges().isEmpty())
+        assertTrue(r4.updatedRecords.of(19360).isRetirementConfirmed)
+        assertTrue(r4.updatedRecords.of(9002).isRetirementConfirmed)
+        assertFalse(r4.updatedRecords.of(7717).isRetired)
+        assertEquals(0, r4.updatedRecords.of(7717).laterReplacementCheckIns)
+    }
+
+    @Test
+    fun specPersistsThroughBackupMerge_andCharactersStayIsolated() {
+        val enh = heroWithSpec("Enhancement", 50, ravager)
+        val resto = heroWithSpec("Restoration", 50, stoneslayer)
+        val alt = heroWithSpec("Arms", 50, ravager, id = "hero_alt", name = "Bram", wowClass = WowClass.WARRIOR)
+        val altKey = CampfireMemory.key(alt)
+
+        val tenure = observe(emptyMap(), enh, null, now - 4 * day).updatedRecords
+        val altTenure = observe(tenure, alt, null, now - 4 * day).updatedRecords
+        val mem = CampfireMemory(resto, enh, now - 2 * day)
+        val sync = CampfireSync(gear = resto, previousGear = null, checked = now - 2 * day, gearObserved = now - 2 * day)
+
+        // Tenure map JSON round trip.
+        val decodedTenure = decodeEquipmentTenureMapJson(encodeEquipmentTenureMapJson(altTenure))
+        assertEquals("Enhancement", decodedTenure.values.single { it.characterKey == key && it.itemId == 7717 }.spec)
+        assertEquals("Arms", decodedTenure.values.single { it.characterKey == altKey && it.itemId == 7717 }.spec)
+
+        // CampfireSync JSON round trip.
+        val decodedSync = decodeCampfireSyncJson(encodeCampfireSyncJson(sync, ::encodeTestChar), ::decodeTestChar)
+        assertEquals("Restoration", decodedSync.spec)
+
+        // PhoneTransferCodec full bundle round trip.
+        val bundle = MaruTransferBundle(
+            exportedAtEpochMs = now,
+            preferences = null,
+            characters = listOf(resto, alt),
+            simProfiles = emptyList(),
+            personalState = PersonalLocalState(
+                equipmentTenure = altTenure,
+                campfire = mapOf(key to mem),
+                syncs = mapOf(key to sync)
+            )
+        )
+        val decodedState = PhoneTransferCodec.decodeBundle(PhoneTransferCodec.encodeBundle(bundle)).getOrThrow().personalState
+        assertEquals("Enhancement", decodedState.equipmentTenure.values.single { it.characterKey == key && it.itemId == 7717 }.spec)
+        assertEquals("Arms", decodedState.equipmentTenure.values.single { it.characterKey == altKey && it.itemId == 7717 }.spec)
+        assertEquals("Restoration", decodedState.campfire.getValue(key).spec)
+        assertEquals("Enhancement", decodedState.campfire.getValue(key).previousSpec)
+        assertEquals("Restoration", decodedState.syncs.getValue(key).spec)
+
+        // Merge keeps known spec over unknown (both directions) and prefers known spec on timestamp ties.
+        val baseRec = tenure.of(7717)
+        val olderUnknown = mapOf(baseRec.key to baseRec.copy(spec = "unknown", lastObservedEpochMs = now - 10 * day))
+        val newerKnown = mapOf(baseRec.key to baseRec.copy(spec = "Restoration", lastObservedEpochMs = now - day))
+        val newerUnknown = mapOf(baseRec.key to baseRec.copy(spec = "unknown", lastObservedEpochMs = now))
+        assertEquals("Enhancement", EquipmentTenureTracker.mergeRecords(tenure, olderUnknown).of(7717).spec)
+        assertEquals("Enhancement", EquipmentTenureTracker.mergeRecords(olderUnknown, tenure).of(7717).spec)
+        assertEquals("Restoration", EquipmentTenureTracker.mergeRecords(tenure, newerKnown).of(7717).spec)
+        assertEquals("Enhancement", EquipmentTenureTracker.mergeRecords(tenure, newerUnknown).of(7717).spec)
+
+        val unknownMem = mem.copy(spec = "unknown", previousSpec = "unknown")
+        val unknownSync = sync.copy(spec = "unknown")
+        val mergedState = mergePersonalStateIdempotent(
+            current = PersonalLocalState(campfire = mapOf(key to unknownMem), syncs = mapOf(key to unknownSync)),
+            incoming = PersonalLocalState(campfire = mapOf(key to mem), syncs = mapOf(key to sync))
+        )
+        assertEquals("Restoration", mergedState.campfire.getValue(key).spec)
+        assertEquals("Enhancement", mergedState.campfire.getValue(key).previousSpec)
+        assertEquals("Restoration", mergedState.syncs.getValue(key).spec)
+
+        // Character isolation: Toren swapping spec never touches Bram's tenure records or spec.
+        val afterTorenSwap = observe(altTenure, resto, enh, now, now - 4 * day).updatedRecords
+        assertEquals("Arms", afterTorenSwap.values.single { it.characterKey == altKey && it.itemId == 7717 }.spec)
+        assertFalse(afterTorenSwap.values.single { it.characterKey == altKey && it.itemId == 7717 }.isRetired)
+    }
 }

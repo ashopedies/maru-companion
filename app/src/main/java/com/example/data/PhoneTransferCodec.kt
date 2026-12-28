@@ -327,6 +327,8 @@ object PhoneTransferCodec {
                     .put("previous", mem.previous?.let(::encodeCharacter) ?: JSONObject.NULL)
                     .put("observed", mem.observed)
                     .put("armoryUrl", mem.armoryUrl ?: JSONObject.NULL)
+                    .put("spec", EquipmentTenureRules.normalizeSpec(mem.spec))
+                    .put("previousSpec", EquipmentTenureRules.normalizeSpec(mem.previousSpec))
             )
         }
 
@@ -608,11 +610,23 @@ object PhoneTransferCodec {
                 val latestObj = memObj.optJSONObject("latest") ?: return@forEach
                 val latest = decodeCharacter(latestObj)
                 val previous = memObj.optJSONObject("previous")?.let(::decodeCharacter)
+                val spec = if (memObj.has("spec") && !memObj.isNull("spec")) {
+                    EquipmentTenureRules.normalizeSpec(memObj.optString("spec"))
+                } else {
+                    EquipmentTenureRules.normalizeSpec(latest.spec)
+                }
+                val previousSpec = if (memObj.has("previousSpec") && !memObj.isNull("previousSpec")) {
+                    EquipmentTenureRules.normalizeSpec(memObj.optString("previousSpec"))
+                } else {
+                    EquipmentTenureRules.normalizeSpec(previous?.spec)
+                }
                 campfire[key] = CampfireMemory(
                     latest = latest,
                     previous = previous,
                     observed = memObj.optLong("observed", 0L),
-                    armoryUrl = optNullableString(memObj, "armoryUrl")
+                    armoryUrl = optNullableString(memObj, "armoryUrl"),
+                    spec = spec,
+                    previousSpec = previousSpec
                 )
             }
         }

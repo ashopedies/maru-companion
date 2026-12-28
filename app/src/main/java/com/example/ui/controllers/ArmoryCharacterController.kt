@@ -366,8 +366,10 @@ internal class ArmoryCharacterController(
                         if (priorBaseline != null && hasCompleteEquipment && !isPartialRefresh) {
                             withContext(computationContext) {
                                 val deltaMemory = CampfireMemory(savedChar, priorBaseline, observedMs, preview.armoryUrl)
+                                val isSpecSwap = deltaMemory.isSpecSwap
                                 val resolvedDelta = deltaMemory.mentionWorthyGearChanges()
                                 val unpairedArrivals = tenureResult?.unpairedArrivals.orEmpty()
+                                val savedSpec = com.example.data.EquipmentTenureRules.normalizeSpec(savedChar.spec)
                                 if (resolvedDelta.isNotEmpty() || deltaMemory.levelGain != null || unpairedArrivals.isNotEmpty()) {
                                     val refreshConfig = uiStateProvider().simConfig.let { cfg ->
                                         val leveling = cfg.levelingMode ?: (cfg.leveling || savedChar.level < 60)
@@ -397,9 +399,27 @@ internal class ArmoryCharacterController(
                                         refreshKey,
                                         (prevSync ?: CampfireSync()).copy(
                                             gear = savedChar,
-                                            previousGear = priorBaseline,
+                                            previousGear = if (isSpecSwap) null else priorBaseline,
                                             gearObserved = observedMs,
-                                            checked = maxOf(prevSync?.checked ?: 0L, observedMs)
+                                            checked = maxOf(prevSync?.checked ?: 0L, observedMs),
+                                            spec = savedSpec
+                                        )
+                                    )
+                                } else if (isSpecSwap) {
+                                    val prevSync = personalStore.state.value.syncs[refreshKey]
+                                    val clearGearAlert = prevSync?.destinationKind == com.example.data.CampfireDestinationKind.VIEW_GEAR
+                                    personalStore.saveCampfireSync(
+                                        refreshKey,
+                                        (prevSync ?: CampfireSync()).copy(
+                                            gear = savedChar,
+                                            previousGear = null,
+                                            gearObserved = observedMs,
+                                            checked = maxOf(prevSync?.checked ?: 0L, observedMs),
+                                            spec = savedSpec,
+                                            hasNewResult = if (clearGearAlert) false else prevSync?.hasNewResult ?: false,
+                                            destinationKind = if (clearGearAlert) com.example.data.CampfireDestinationKind.NONE else prevSync?.destinationKind ?: com.example.data.CampfireDestinationKind.NONE,
+                                            destinationSlot = if (clearGearAlert) null else prevSync?.destinationSlot,
+                                            reactionLine = if (clearGearAlert) null else prevSync?.reactionLine
                                         )
                                     )
                                 }

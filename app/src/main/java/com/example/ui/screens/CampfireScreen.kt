@@ -356,7 +356,8 @@ fun CampfireScreen(
             summary?.gear != null && summary.previousGear != null -> CampfireMemory(
                 latest = summary.gear,
                 previous = summary.previousGear,
-                observed = summary.gearObserved.takeIf { it > 0L } ?: summary.checked
+                observed = summary.gearObserved.takeIf { it > 0L } ?: summary.checked,
+                spec = summary.spec
             )
             memory != null -> memory
             else -> null

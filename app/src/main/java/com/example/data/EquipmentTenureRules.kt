@@ -1,6 +1,7 @@
 package com.example.data
 
 import com.example.domain.GearSlot
+import com.example.domain.ItemDisplayResolver
 
 /**
  * The single interpretation of "how long has this item been around" used everywhere in the app.
@@ -15,6 +16,7 @@ import com.example.domain.GearSlot
 object EquipmentTenureRules {
 
     const val WEAPON_GROUP = "WEAPON"
+    const val UNKNOWN_SPEC = "unknown"
 
     const val MIN_SIGHTINGS = 2
     const val LONG_SERVING_LEVEL_SPAN = 5
@@ -58,4 +60,47 @@ object EquipmentTenureRules {
                 (sightings > MIN_SIGHTINGS && durationMs >= REPEATED_SIGHTING_DURATION_MS) ||
                 (levelSpan >= MODERATE_LEVEL_SPAN && durationMs >= MODERATE_DURATION_MS)
             )
+
+    /**
+     * Normalizes a character spec string for gear-history storage and comparison.
+     * Missing, blank, `"unknown"`, or the local placeholder `"Adventurer"` normalize to [UNKNOWN_SPEC].
+     */
+    fun normalizeSpec(raw: String?): String {
+        val cleaned = raw?.trim().orEmpty()
+        if (cleaned.isBlank() ||
+            cleaned.equals(UNKNOWN_SPEC, ignoreCase = true) ||
+            cleaned.equals("Adventurer", ignoreCase = true)
+        ) {
+            return UNKNOWN_SPEC
+        }
+        val canonical = ItemDisplayResolver.canonicalSpecName(cleaned).trim()
+        return if (canonical.isBlank() || canonical.equals(UNKNOWN_SPEC, ignoreCase = true)) {
+            UNKNOWN_SPEC
+        } else {
+            canonical
+        }
+    }
+
+    /**
+     * True when [raw] resolves to a single concrete spec.
+     * `"Hybrid"` is treated as non-concrete (same as [UNKNOWN_SPEC]) because
+     * `ForeverArmoryLinkClient.parseSpecs` emits `"Hybrid"` whenever the top two trees tie on
+     * spent points, so one leveling talent point can flip in/out of `"Hybrid"` and two different
+     * tied builds both collapse to `"Hybrid"`.
+     */
+    fun isKnownSpec(raw: String?): Boolean {
+        val normalized = normalizeSpec(raw)
+        return normalized != UNKNOWN_SPEC && !normalized.equals("Hybrid", ignoreCase = true)
+    }
+
+    /**
+     * True only when both [previousSpec] and [currentSpec] are known concrete specs and differ.
+     * Unknown and `"Hybrid"` specs behave identically to pre-dual-spec tracking.
+     */
+    fun isSpecSwap(previousSpec: String?, currentSpec: String?): Boolean {
+        val prev = normalizeSpec(previousSpec)
+        val curr = normalizeSpec(currentSpec)
+        if (!isKnownSpec(prev) || !isKnownSpec(curr)) return false
+        return !prev.equals(curr, ignoreCase = true)
+    }
 }

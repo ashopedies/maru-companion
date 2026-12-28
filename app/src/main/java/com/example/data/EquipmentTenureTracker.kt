@@ -45,7 +45,9 @@ data class EquipmentTenureRecord(
     /** The last sighting that counted as a separate check-in; null on records written before this was tracked. */
     val lastCheckInEpochMs: Long? = null,
     /** Blizzard's own profile timestamp for the last sighting, used to recognise an unchanged profile. */
-    val sourceUpdatedEpochMs: Long? = null
+    val sourceUpdatedEpochMs: Long? = null,
+    /** Character spec when this item was last observed; `"unknown"` on legacy records without one. */
+    val spec: String = EquipmentTenureRules.UNKNOWN_SPEC
 ) {
     val levelsObservedSpan: Int
         get() = (lastObservedLevel - firstObservedLevel).coerceAtLeast(0)
@@ -138,12 +140,16 @@ object EquipmentTenureTracker {
         if (ownRecords().any { it.lastObservedEpochMs > observedAtEpochMs || it.lastObservedLevel > hero.level }) return unchanged
 
         val hadRecords = ownRecords().isNotEmpty()
+        val currentSpec = EquipmentTenureRules.normalizeSpec(hero.spec)
+        val previousSpec = prior?.let { EquipmentTenureRules.normalizeSpec(it.spec) }
+        val isCheckInSpecSwap = prior != null && EquipmentTenureRules.isSpecSwap(previousSpec, currentSpec)
         val sourceStamp = sourceUpdatedAtEpochMs?.takeIf { it > 0L }
         val ordinary = equipped.filterNot(NonMilestoneUtilityItems::isUtilityItem).distinctBy { recordKey(charKey, it.slot, it.itemId) }
         val isSameProfileAgain = sourceStamp != null && ordinary.isNotEmpty() && ordinary.all { item ->
             records[recordKey(charKey, item.slot, item.itemId)].let { rec ->
                 rec != null && !rec.isRetired && rec.lastSlot == item.slot &&
-                    rec.sourceUpdatedEpochMs == sourceStamp && rec.lastObservedLevel == hero.level
+                    rec.sourceUpdatedEpochMs == sourceStamp && rec.lastObservedLevel == hero.level &&
+                    EquipmentTenureRules.normalizeSpec(rec.spec) == currentSpec
             }
         }
         if (isSameProfileAgain) return EquipmentTenureUpdateResult(if (records == existing) existing else records)
@@ -159,22 +165,27 @@ object EquipmentTenureTracker {
             before.values.filterNot { it.isRetired }.mapTo(mutableSetOf()) { it.key }
         }
 
-        // 1. Later check-ins that still show an earlier replacement.
+        // 1. Later check-ins that still show an earlier replacement (never confirmed on or across a spec swap).
         val equippedKeys = equipped.mapTo(mutableSetOf()) { recordKey(charKey, it.slot, it.itemId) }
         val occupantBySlot = equipped.associateBy { it.slot }
-        before.values.filter { it.isRetired && it.key !in equippedKeys }.forEach { rec ->
-            val occupant = occupantBySlot[rec.lastSlot] ?: return@forEach
-            if (NonMilestoneUtilityItems.isUtilityItem(occupant)) return@forEach
-            val replacedAt = rec.confirmedReplacedAtEpochMs ?: return@forEach
-            val isLaterCheckIn = EquipmentTenureRules.isDistinctCheckIn(
-                gainedLevel = rec.laterReplacementCheckIns == 0 && hero.level > (rec.replacedAtLevel ?: hero.level),
-                elapsedMs = observedAtEpochMs - maxOf(replacedAt, rec.lastCheckInEpochMs ?: replacedAt)
-            )
-            if (observedAtEpochMs > replacedAt && isLaterCheckIn) {
-                records[rec.key] = rec.copy(
-                    laterReplacementCheckIns = (rec.laterReplacementCheckIns + 1).coerceAtMost(999),
-                    lastCheckInEpochMs = observedAtEpochMs
+        if (!isCheckInSpecSwap) {
+            before.values.filter {
+                it.isRetired && it.key !in equippedKeys &&
+                    !EquipmentTenureRules.isSpecSwap(it.spec, currentSpec)
+            }.forEach { rec ->
+                val occupant = occupantBySlot[rec.lastSlot] ?: return@forEach
+                if (NonMilestoneUtilityItems.isUtilityItem(occupant)) return@forEach
+                val replacedAt = rec.confirmedReplacedAtEpochMs ?: return@forEach
+                val isLaterCheckIn = EquipmentTenureRules.isDistinctCheckIn(
+                    gainedLevel = rec.laterReplacementCheckIns == 0 && hero.level > (rec.replacedAtLevel ?: hero.level),
+                    elapsedMs = observedAtEpochMs - maxOf(replacedAt, rec.lastCheckInEpochMs ?: replacedAt)
                 )
+                if (observedAtEpochMs > replacedAt && isLaterCheckIn) {
+                    records[rec.key] = rec.copy(
+                        laterReplacementCheckIns = (rec.laterReplacementCheckIns + 1).coerceAtMost(999),
+                        lastCheckInEpochMs = observedAtEpochMs
+                    )
+                }
             }
         }
 
@@ -194,18 +205,29 @@ object EquipmentTenureTracker {
                     wasPresentAtBaseline = startsUnknown || key in priorKeys
                 ).copy(sourceUpdatedEpochMs = sourceStamp)
             } else {
-                refreshed(cur, hero, item, name, observedAtEpochMs, sourceStamp)
+                refreshed(cur, hero, item, name, observedAtEpochMs, sourceStamp, currentSpec)
             }
         }
 
-        // 3. Items that something new has taken the place of.
+        // On a spec swap, keep records for the new spec's worn items so the next check-in compares
+        // cleanly, but never retire anything or emit unpaired arrivals from the swap.
+        if (isCheckInSpecSwap) {
+            return EquipmentTenureUpdateResult(
+                updatedRecords = prunePerCharacter(records, charKey)
+            )
+        }
+
+        // 3. Items that something new has taken the place of (skip items last seen in a different concrete spec).
         fun isNewcomerTo(rec: EquipmentTenureRecord, item: EquippedSlotItem): Boolean {
             if (NonMilestoneUtilityItems.isUtilityItem(item)) return false
             val key = recordKey(charKey, item.slot, item.itemId)
             return key !in priorKeys || (records[key]?.firstObservedEpochMs ?: 0L) > rec.lastObservedEpochMs
         }
         val missing = before.values
-            .filter { !it.isRetired && it.key !in equippedKeys && it.lastObservedEpochMs < observedAtEpochMs }
+            .filter {
+                !it.isRetired && it.key !in equippedKeys && it.lastObservedEpochMs < observedAtEpochMs &&
+                    !EquipmentTenureRules.isSpecSwap(it.spec, currentSpec)
+            }
             .sortedWith(compareBy({ it.lastSlot.ordinal }, { -it.lastObservedEpochMs }, { it.itemId }))
         val replacements = mutableMapOf<String, EquippedSlotItem>()
         missing.forEach { rec ->
@@ -343,7 +365,8 @@ object EquipmentTenureTracker {
         firstObservedEpochMs = observedAtEpochMs,
         lastObservedEpochMs = observedAtEpochMs,
         wasPresentAtBaseline = wasPresentAtBaseline,
-        lastCheckInEpochMs = observedAtEpochMs
+        lastCheckInEpochMs = observedAtEpochMs,
+        spec = EquipmentTenureRules.normalizeSpec(hero.spec)
     )
 
     private fun refreshed(
@@ -352,7 +375,8 @@ object EquipmentTenureTracker {
         item: EquippedSlotItem,
         name: String,
         observedAtEpochMs: Long,
-        sourceStamp: Long?
+        sourceStamp: Long?,
+        currentSpec: String
     ): EquipmentTenureRecord {
         val replacedAt = cur.confirmedReplacedAtEpochMs
         val cameBack = replacedAt != null && observedAtEpochMs > replacedAt
@@ -361,6 +385,11 @@ object EquipmentTenureTracker {
             gainedLevel = hero.level > cur.lastObservedLevel,
             elapsedMs = observedAtEpochMs - lastCheckIn
         )
+        val nextSpec = if (currentSpec != EquipmentTenureRules.UNKNOWN_SPEC) {
+            currentSpec
+        } else {
+            EquipmentTenureRules.normalizeSpec(cur.spec)
+        }
         val seen = cur.copy(
             characterId = hero.id.ifBlank { cur.characterId },
             lastSlot = item.slot,
@@ -369,7 +398,8 @@ object EquipmentTenureTracker {
             lastObservedEpochMs = maxOf(cur.lastObservedEpochMs, observedAtEpochMs),
             distinctObservationCount = if (isDistinct) (cur.distinctObservationCount + 1).coerceAtMost(999) else cur.distinctObservationCount,
             lastCheckInEpochMs = if (isDistinct) observedAtEpochMs else lastCheckIn,
-            sourceUpdatedEpochMs = sourceStamp ?: cur.sourceUpdatedEpochMs
+            sourceUpdatedEpochMs = sourceStamp ?: cur.sourceUpdatedEpochMs,
+            spec = nextSpec
         )
         return if (cameBack) seen.withoutReplacement().copy(returnCount = (cur.returnCount + 1).coerceAtMost(999)) else seen
     }
@@ -464,7 +494,12 @@ object EquipmentTenureTracker {
             laterReplacementCheckIns = replacement?.laterReplacementCheckIns ?: 0,
             returnCount = maxOf(cur.returnCount, inc.returnCount),
             lastCheckInEpochMs = listOfNotNull(cur.lastCheckInEpochMs, inc.lastCheckInEpochMs).maxOrNull(),
-            sourceUpdatedEpochMs = latest.sourceUpdatedEpochMs
+            sourceUpdatedEpochMs = latest.sourceUpdatedEpochMs,
+            spec = run {
+                val latestSpec = EquipmentTenureRules.normalizeSpec(latest.spec)
+                val otherSpec = EquipmentTenureRules.normalizeSpec(if (latest === cur) inc.spec else cur.spec)
+                if (latestSpec != EquipmentTenureRules.UNKNOWN_SPEC) latestSpec else otherSpec
+            }
         )
     }
 
@@ -511,6 +546,7 @@ fun encodeEquipmentTenureRecordJson(record: EquipmentTenureRecord): JSONObject =
         .put("returnCount", record.returnCount)
         .put("lastCheckInEpochMs", record.lastCheckInEpochMs ?: JSONObject.NULL)
         .put("sourceUpdatedEpochMs", record.sourceUpdatedEpochMs ?: JSONObject.NULL)
+        .put("spec", EquipmentTenureRules.normalizeSpec(record.spec))
 
 fun decodeEquipmentTenureRecordJson(obj: JSONObject): EquipmentTenureRecord? {
     val key = obj.optString("key").trim()
@@ -528,6 +564,7 @@ fun decodeEquipmentTenureRecordJson(obj: JSONObject): EquipmentTenureRecord? {
     val replacedLv = if (obj.isNull("replacedAtLevel")) null else obj.optInt("replacedAtLevel", 0).takeIf { it > 0 }
     val replacedId = if (obj.isNull("replacedByItemId")) null else obj.optInt("replacedByItemId", 0).takeIf { it > 0 }
     val replacedName = if (obj.isNull("replacedByItemName")) null else obj.optString("replacedByItemName").takeIf { it.isNotBlank() }
+    val spec = EquipmentTenureRules.normalizeSpec(if (obj.isNull("spec")) null else obj.optString("spec"))
     return EquipmentTenureRecord(
         key = key,
         characterKey = characterKey,
@@ -549,7 +586,8 @@ fun decodeEquipmentTenureRecordJson(obj: JSONObject): EquipmentTenureRecord? {
         laterReplacementCheckIns = obj.optInt("laterReplacementCheckIns", 0).coerceAtLeast(0),
         returnCount = obj.optInt("returnCount", 0).coerceAtLeast(0),
         lastCheckInEpochMs = obj.optLong("lastCheckInEpochMs", 0L).takeIf { it > 0L },
-        sourceUpdatedEpochMs = obj.optLong("sourceUpdatedEpochMs", 0L).takeIf { it > 0L }
+        sourceUpdatedEpochMs = obj.optLong("sourceUpdatedEpochMs", 0L).takeIf { it > 0L },
+        spec = spec
     )
 }
 

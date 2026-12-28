@@ -7,6 +7,7 @@ import com.example.data.CampfireDestinationKind
 import com.example.data.CampfireMemory
 import com.example.data.CampfireSync
 import com.example.data.CharacterHearthBaseline
+import com.example.data.EquipmentTenureRules
 import com.example.data.EquipmentTenureTracker
 import com.example.data.ForeverArmoryLinkClient
 import com.example.data.GearChangeEvaluation
@@ -289,7 +290,8 @@ internal class CampfireController(
         previousLevel: Int? = null,
         previousEquippedItems: List<EquippedSlotItem>? = null,
         previousProfessionSkills: Map<String, Int>? = null,
-        nowMs: Long = clockMillis()
+        nowMs: Long = clockMillis(),
+        allowGearMilestones: Boolean = true
     ) {
         val personal = personalStore.state.value
         val evalContext = buildKeepsakeEvalContext(hero, personal, uiStateProvider())
@@ -301,7 +303,8 @@ internal class CampfireController(
             previousEquippedItems = previousEquippedItems,
             previousProfessionSkills = previousProfessionSkills,
             nowMs = nowMs,
-            context = evalContext
+            context = evalContext,
+            allowGearMilestones = allowGearMilestones
         )
         if (evaluated.isNotEmpty()) {
             personalStore.recordHearthKeepsakes(evaluated)
@@ -370,6 +373,7 @@ internal class CampfireController(
                 var armoryBaselineSaved = false
                 var armoryIncomplete = false
                 var armoryStaleIgnored = false
+                var armorySpecSwap = false
 
                 if (url != null) {
                     localState.update { it.copy(syncStepByKey = it.syncStepByKey + (key to "Syncing Character…")) }
@@ -481,6 +485,7 @@ internal class CampfireController(
                                             )
                                         } else {
                                             val memory = CampfireMemory(fresh, priorGearBaseline, p.fetchedAtEpochMs, p.armoryUrl)
+                                            armorySpecSwap = memory.isSpecSwap
                                             val resolved = memory.mentionWorthyGearChanges()
                                             arrivals = resolved.map { it.incoming }
                                             levelGain = memory.levelGain
@@ -520,8 +525,9 @@ internal class CampfireController(
                                                 professions = p.professions.map { CharacterProfessionEntry(it.name, it.skillPoints) }
                                                     .ifEmpty { personalStore.state.value.professionProfiles[hero.id]?.professions.orEmpty() },
                                                 previousLevel = priorGearBaseline.level,
-                                                previousEquippedItems = priorGearBaseline.equippedItems,
-                                                nowMs = observedTenureMs
+                                                previousEquippedItems = if (armorySpecSwap) null else priorGearBaseline.equippedItems,
+                                                nowMs = observedTenureMs,
+                                                allowGearMilestones = !armorySpecSwap
                                             )
                                             val baseRecord = nowBaseline ?: CharacterHearthBaseline(
                                                 characterKey = key,
@@ -1025,7 +1031,8 @@ internal class CampfireController(
                         armoryOutcome = armoryOutcome,
                         guildOutcome = guildOutcome,
                         marketOutcome = marketOutcome,
-                        luaOutcome = luaOutcome
+                        luaOutcome = luaOutcome,
+                        spec = EquipmentTenureRules.normalizeSpec(nextGear?.spec)
                     )
                 )
                 val syncedHero = nextGear ?: hero
@@ -1037,8 +1044,9 @@ internal class CampfireController(
                     hero = syncedHero,
                     professions = syncedProfessions,
                     previousLevel = priorGearBaseline?.level,
-                    previousEquippedItems = priorGearBaseline?.equippedItems,
-                    nowMs = nowMs
+                    previousEquippedItems = if (armorySpecSwap) null else priorGearBaseline?.equippedItems,
+                    nowMs = nowMs,
+                    allowGearMilestones = !armorySpecSwap
                 )
                 val canEmitQuietSyncToken = !hasNewResult &&
                     armoryOutcome != SyncSourceOutcome.FAILED &&

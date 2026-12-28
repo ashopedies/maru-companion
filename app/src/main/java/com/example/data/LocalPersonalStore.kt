@@ -1215,6 +1215,8 @@ class SharedPreferencesPersonalStore(
                         .put("previous", memory.previous?.let(::encodeCharacter) ?: JSONObject.NULL)
                         .put("url", memory.armoryUrl ?: JSONObject.NULL)
                         .put("observed", memory.observed)
+                        .put("spec", EquipmentTenureRules.normalizeSpec(memory.spec))
+                        .put("previousSpec", EquipmentTenureRules.normalizeSpec(memory.previousSpec))
                         .toString()
                 )
             }
@@ -1551,6 +1553,8 @@ class SharedPreferencesPersonalStore(
                     .put("previous", memory.previous?.let(::encodeCharacter) ?: JSONObject.NULL)
                     .put("url", memory.armoryUrl ?: JSONObject.NULL)
                     .put("observed", memory.observed)
+                    .put("spec", EquipmentTenureRules.normalizeSpec(memory.spec))
+                    .put("previousSpec", EquipmentTenureRules.normalizeSpec(memory.previousSpec))
                     .toString()
             )
         }
@@ -1851,11 +1855,24 @@ class SharedPreferencesPersonalStore(
                 runCatching {
                     val json = JSONObject(entry.value as String)
                     val latest = decodeCharacter(json.getJSONObject("latest"))
+                    val previous = json.optJSONObject("previous")?.let(::decodeCharacter)
+                    val spec = if (json.has("spec") && !json.isNull("spec")) {
+                        EquipmentTenureRules.normalizeSpec(json.optString("spec"))
+                    } else {
+                        EquipmentTenureRules.normalizeSpec(latest.spec)
+                    }
+                    val previousSpec = if (json.has("previousSpec") && !json.isNull("previousSpec")) {
+                        EquipmentTenureRules.normalizeSpec(json.optString("previousSpec"))
+                    } else {
+                        EquipmentTenureRules.normalizeSpec(previous?.spec)
+                    }
                     CampfireMemory.key(latest) to CampfireMemory(
                         latest = latest,
-                        previous = json.optJSONObject("previous")?.let(::decodeCharacter),
+                        previous = previous,
                         observed = json.getLong("observed"),
-                        armoryUrl = json.optString("url").takeIf { it.isNotBlank() && it != "null" }
+                        armoryUrl = json.optString("url").takeIf { it.isNotBlank() && it != "null" },
+                        spec = spec,
+                        previousSpec = previousSpec
                     )
                 }.getOrNull()
             }.toMap()
@@ -1910,44 +1927,7 @@ class SharedPreferencesPersonalStore(
             .mapNotNull { entry ->
                 runCatching {
                     val json = JSONObject(entry.value as String)
-                    val margins = json.optJSONObject("margins") ?: JSONObject()
-                    val lines = json.optJSONArray("lines") ?: JSONArray()
-                    val destKind = runCatching {
-                        CampfireDestinationKind.valueOf(json.optString("destinationKind", CampfireDestinationKind.NONE.name))
-                    }.getOrDefault(CampfireDestinationKind.NONE)
-                    val destSlot = json.optString("destinationSlot").takeIf { it.isNotBlank() && it != "null" }
-                        ?.let { runCatching { GearSlot.valueOf(it) }.getOrNull() }
-                    val destRecipeId = if (!json.has("destinationRecipeId") || json.isNull("destinationRecipeId")) {
-                        null
-                    } else {
-                        json.optInt("destinationRecipeId", 0).takeIf { it > 0 }
-                    }
-                    fun decodeOutcome(field: String): SyncSourceOutcome = runCatching {
-                        SyncSourceOutcome.valueOf(json.optString(field, SyncSourceOutcome.NOT_ATTEMPTED.name))
-                    }.getOrDefault(SyncSourceOutcome.NOT_ATTEMPTED)
-                    entry.key.removePrefix("session.v1.") to CampfireSync(
-                        gear = json.optJSONObject("gear")?.let(::decodeCharacter),
-                        marketTime = json.optLong("market", 0L),
-                        margins = margins.keys().asSequence().associateWith { margins.getLong(it) },
-                        lines = (0 until lines.length()).map { lines.getString(it) },
-                        checked = json.optLong("checked", 0L),
-                        gearObserved = json.optLong("gearObserved", 0L),
-                        marketPool = json.optString("marketPool").takeIf { it.isNotBlank() && it != "null" },
-                        scoringProfileKey = json.optString("scoringProfileKey").takeIf { it.isNotBlank() && it != "null" },
-                        hasNewResult = json.optBoolean("hasNewResult", false),
-                        destinationKind = destKind,
-                        destinationSlot = destSlot,
-                        destinationRecipeId = destRecipeId,
-                        destinationRecipeName = json.optString("destinationRecipeName").takeIf { it.isNotBlank() && it != "null" },
-                        destinationIsTransmute = json.optBoolean("destinationIsTransmute", false),
-                        destinationRecipeGain = if (!json.has("destinationRecipeGain") || json.isNull("destinationRecipeGain")) null else json.optLong("destinationRecipeGain"),
-                        reactionLine = json.optString("reactionLine").takeIf { it.isNotBlank() && it != "null" },
-                        previousGear = json.optJSONObject("previousGear")?.let(::decodeCharacter),
-                        armoryOutcome = decodeOutcome("armoryOutcome"),
-                        guildOutcome = decodeOutcome("guildOutcome"),
-                        marketOutcome = decodeOutcome("marketOutcome"),
-                        luaOutcome = decodeOutcome("luaOutcome")
-                    )
+                    entry.key.removePrefix("session.v1.") to decodeCampfireSyncJson(json, ::decodeCharacter)
                 }.getOrNull()
             }.toMap()
 
@@ -3047,6 +3027,7 @@ internal fun encodeCampfireSyncJson(
     .put("guildOutcome", sync.guildOutcome.name)
     .put("marketOutcome", sync.marketOutcome.name)
     .put("luaOutcome", sync.luaOutcome.name)
+    .put("spec", EquipmentTenureRules.normalizeSpec(sync.spec))
 
 internal fun decodeCampfireSyncJson(
     json: JSONObject,
@@ -3067,8 +3048,14 @@ internal fun decodeCampfireSyncJson(
     fun decodeOutcome(field: String): SyncSourceOutcome = runCatching {
         SyncSourceOutcome.valueOf(json.optString(field, SyncSourceOutcome.NOT_ATTEMPTED.name))
     }.getOrDefault(SyncSourceOutcome.NOT_ATTEMPTED)
+    val gear = json.optJSONObject("gear")?.let(decodeChar)
+    val spec = if (json.has("spec") && !json.isNull("spec")) {
+        EquipmentTenureRules.normalizeSpec(json.optString("spec"))
+    } else {
+        EquipmentTenureRules.normalizeSpec(gear?.spec)
+    }
     return CampfireSync(
-        gear = json.optJSONObject("gear")?.let(decodeChar),
+        gear = gear,
         marketTime = json.optLong("market", 0L),
         margins = margins.keys().asSequence().associateWith { margins.getLong(it) },
         lines = (0 until lines.length()).map { lines.getString(it) },
@@ -3088,7 +3075,8 @@ internal fun decodeCampfireSyncJson(
         armoryOutcome = decodeOutcome("armoryOutcome"),
         guildOutcome = decodeOutcome("guildOutcome"),
         marketOutcome = decodeOutcome("marketOutcome"),
-        luaOutcome = decodeOutcome("luaOutcome")
+        luaOutcome = decodeOutcome("luaOutcome"),
+        spec = spec
     )
 }
 
@@ -3218,7 +3206,14 @@ internal fun mergePersonalStateIdempotent(
     val mergedCampfire = current.campfire.toMutableMap()
     incoming.campfire.forEach { (key, inc) ->
         val cur = mergedCampfire[key]
-        if (cur == null || inc.observed > cur.observed || (inc.observed == cur.observed && cur.previous == null && inc.previous != null)) {
+        val curSpecUnknown = cur != null && EquipmentTenureRules.normalizeSpec(cur.spec) == EquipmentTenureRules.UNKNOWN_SPEC
+        val incSpecKnown = EquipmentTenureRules.normalizeSpec(inc.spec) != EquipmentTenureRules.UNKNOWN_SPEC
+        if (cur == null || inc.observed > cur.observed ||
+            (inc.observed == cur.observed && (
+                (cur.previous == null && inc.previous != null) ||
+                    (curSpecUnknown && incSpecKnown)
+                ))
+        ) {
             mergedCampfire[key] = inc
         }
     }
@@ -3227,7 +3222,11 @@ internal fun mergePersonalStateIdempotent(
     val mergedSyncs = current.syncs.toMutableMap()
     incoming.syncs.forEach { (key, inc) ->
         val cur = mergedSyncs[key]
-        if (cur == null || inc.checked > cur.checked || inc.gearObserved > cur.gearObserved) {
+        val curSpecUnknown = cur != null && EquipmentTenureRules.normalizeSpec(cur.spec) == EquipmentTenureRules.UNKNOWN_SPEC
+        val incSpecKnown = EquipmentTenureRules.normalizeSpec(inc.spec) != EquipmentTenureRules.UNKNOWN_SPEC
+        if (cur == null || inc.checked > cur.checked || inc.gearObserved > cur.gearObserved ||
+            (inc.checked == cur.checked && inc.gearObserved == cur.gearObserved && curSpecUnknown && incSpecKnown)
+        ) {
             mergedSyncs[key] = inc
         }
     }

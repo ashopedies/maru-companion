@@ -884,7 +884,8 @@ object HearthCompanion {
         previousEquippedItems: List<EquippedSlotItem>? = null,
         previousProfessionSkills: Map<String, Int>? = null,
         nowMs: Long,
-        context: HearthKeepsakeEvalContext = HearthKeepsakeEvalContext()
+        context: HearthKeepsakeEvalContext = HearthKeepsakeEvalContext(),
+        allowGearMilestones: Boolean = true
     ): List<HearthKeepsakeRecord> {
         val charKey = CampfireMemory.key(hero)
         val earned = mutableListOf<HearthKeepsakeRecord>()
@@ -1050,7 +1051,7 @@ object HearthCompanion {
         }
 
         // 3. First Epic Equipped: at least 1 equipped slot with Epic (purple) quality
-        val epicItem = hero.equippedItems.firstOrNull { it.rarity == ItemRarity.EPIC }
+        val epicItem = if (allowGearMilestones) hero.equippedItems.firstOrNull { it.rarity == ItemRarity.EPIC } else null
         if (epicItem != null) {
             val hadPriorEpic = previousEquippedItems?.any { it.rarity == ItemRarity.EPIC } == true
             val crossed = previousEquippedItems != null && !hadPriorEpic
@@ -1478,97 +1479,99 @@ object HearthCompanion {
         val memories = mutableListOf<SketchbookMemoryRecord>()
         val keepsakes = mutableListOf<HearthKeepsakeRecord>()
 
-        val evals = gearMemory.evaluateMentionWorthyChanges(
-            config = config,
-            intent = intent,
-            savedProfile = savedProfile,
-            poisePackage = poisePackage,
-            poiseSelection = poiseSelection
-        )
-        evals.forEach { (change, eval) ->
-            val incomingName = ItemDisplayResolver.displayName(change.incoming, marketItems)
-            val outgoingName = change.outgoing?.let { ItemDisplayResolver.displayName(it, marketItems) }
-            val retiredTenure = change.outgoing?.itemId?.let { retiredLongServingByItemId[it] }
-                ?.takeIf { it.isSignificantRetirement }
-            val scoreText = eval.primaryVerdict.deltaPoints?.let { "%+.1f pts".format(it) }
-                ?: "score unavailable"
-            val isWand = change.incoming.slot == GearSlot.RANGED &&
-                hero.wowClass in setOf(WowClass.PRIEST, WowClass.MAGE, WowClass.WARLOCK)
-            val headline = when {
-                retiredTenure != null && outgoingName != null ->
-                    "$shortName swapped long-serving $outgoingName for $incomingName"
-                isWand && change.outgoing != null ->
-                    "$shortName replaced a wand with $incomingName"
-                else ->
-                    "$shortName equipped $incomingName"
-            }
-            val caption = when {
-                retiredTenure != null && outgoingName != null -> {
-                    val tenureSummary = if (retiredTenure.levelsObservedSpan >= 2) {
-                        "Seen in Maru's notes Lv ${retiredTenure.firstObservedLevel}–${retiredTenure.lastObservedLevel}"
-                    } else {
-                        "Long-serving piece in Maru's notes"
-                    }
-                    "$tenureSummary · Replaced $outgoingName · $scoreText"
+        if (!gearMemory.isSpecSwap) {
+            val evals = gearMemory.evaluateMentionWorthyChanges(
+                config = config,
+                intent = intent,
+                savedProfile = savedProfile,
+                poisePackage = poisePackage,
+                poiseSelection = poiseSelection
+            )
+            evals.forEach { (change, eval) ->
+                val incomingName = ItemDisplayResolver.displayName(change.incoming, marketItems)
+                val outgoingName = change.outgoing?.let { ItemDisplayResolver.displayName(it, marketItems) }
+                val retiredTenure = change.outgoing?.itemId?.let { retiredLongServingByItemId[it] }
+                    ?.takeIf { it.isSignificantRetirement }
+                val scoreText = eval.primaryVerdict.deltaPoints?.let { "%+.1f pts".format(it) }
+                    ?: "score unavailable"
+                val isWand = change.incoming.slot == GearSlot.RANGED &&
+                    hero.wowClass in setOf(WowClass.PRIEST, WowClass.MAGE, WowClass.WARLOCK)
+                val headline = when {
+                    retiredTenure != null && outgoingName != null ->
+                        "$shortName swapped long-serving $outgoingName for $incomingName"
+                    isWand && change.outgoing != null ->
+                        "$shortName replaced a wand with $incomingName"
+                    else ->
+                        "$shortName equipped $incomingName"
                 }
-                outgoingName != null -> "Replaced $outgoingName · $scoreText"
-                else -> "Observed equipped · $scoreText"
+                val caption = when {
+                    retiredTenure != null && outgoingName != null -> {
+                        val tenureSummary = if (retiredTenure.levelsObservedSpan >= 2) {
+                            "Seen in Maru's notes Lv ${retiredTenure.firstObservedLevel}–${retiredTenure.lastObservedLevel}"
+                        } else {
+                            "Long-serving piece in Maru's notes"
+                        }
+                        "$tenureSummary · Replaced $outgoingName · $scoreText"
+                    }
+                    outgoingName != null -> "Replaced $outgoingName · $scoreText"
+                    else -> "Observed equipped · $scoreText"
+                }
+                val memId = "sketch|gear|$charKey|${gearMemory.observed}|${change.incoming.slot.name}|${change.incoming.itemId}"
+                memories += SketchbookMemoryRecord(
+                    id = memId,
+                    characterId = hero.id,
+                    characterKey = charKey,
+                    characterName = hero.name,
+                    wowClass = hero.wowClass,
+                    observedAtEpochMs = gearMemory.observed,
+                    kind = SketchbookMemoryKind.GEAR_CHANGE,
+                    headline = headline,
+                    caption = caption,
+                    incomingItem = change.incoming,
+                    outgoingItem = change.outgoing,
+                    scoreRoleLabel = eval.primaryVerdict.roleLabel,
+                    scoreDeltaPoints = eval.primaryVerdict.deltaPoints,
+                    statBreakdown = eval.primaryVerdict.breakdown.take(6),
+                    alternateRoleLabel = eval.alternateVerdict?.roleLabel,
+                    alternateDeltaPoints = eval.alternateVerdict?.deltaPoints,
+                    scoringContextLabel = eval.scoringContextLabel
+                )
             }
-            val memId = "sketch|gear|$charKey|${gearMemory.observed}|${change.incoming.slot.name}|${change.incoming.itemId}"
-            memories += SketchbookMemoryRecord(
-                id = memId,
-                characterId = hero.id,
-                characterKey = charKey,
-                characterName = hero.name,
-                wowClass = hero.wowClass,
-                observedAtEpochMs = gearMemory.observed,
-                kind = SketchbookMemoryKind.GEAR_CHANGE,
-                headline = headline,
-                caption = caption,
-                incomingItem = change.incoming,
-                outgoingItem = change.outgoing,
-                scoreRoleLabel = eval.primaryVerdict.roleLabel,
-                scoreDeltaPoints = eval.primaryVerdict.deltaPoints,
-                statBreakdown = eval.primaryVerdict.breakdown.take(6),
-                alternateRoleLabel = eval.alternateVerdict?.roleLabel,
-                alternateDeltaPoints = eval.alternateVerdict?.deltaPoints,
-                scoringContextLabel = eval.scoringContextLabel
-            )
-        }
 
-        // First sightings with nothing ordinary in the slot beforehand: noted, but with nothing to compare them to.
-        unpairedArrivals.filterNot(NonMilestoneUtilityItems::isUtilityItem).forEach { item ->
-            memories += SketchbookMemoryRecord(
-                id = "sketch|gear|$charKey|${gearMemory.observed}|${item.slot.name}|${item.itemId}",
-                characterId = hero.id,
-                characterKey = charKey,
-                characterName = hero.name,
-                wowClass = hero.wowClass,
-                observedAtEpochMs = gearMemory.observed,
-                kind = SketchbookMemoryKind.GEAR_CHANGE,
-                headline = "$shortName equipped ${ItemDisplayResolver.displayName(item, marketItems)}",
-                caption = "First noted in the ${item.slot.label.lowercase(Locale.ROOT)} slot",
-                incomingItem = item
-            )
-        }
+            // First sightings with nothing ordinary in the slot beforehand: noted, but with nothing to compare them to.
+            unpairedArrivals.filterNot(NonMilestoneUtilityItems::isUtilityItem).forEach { item ->
+                memories += SketchbookMemoryRecord(
+                    id = "sketch|gear|$charKey|${gearMemory.observed}|${item.slot.name}|${item.itemId}",
+                    characterId = hero.id,
+                    characterKey = charKey,
+                    characterName = hero.name,
+                    wowClass = hero.wowClass,
+                    observedAtEpochMs = gearMemory.observed,
+                    kind = SketchbookMemoryKind.GEAR_CHANGE,
+                    headline = "$shortName equipped ${ItemDisplayResolver.displayName(item, marketItems)}",
+                    caption = "First noted in the ${item.slot.label.lowercase(Locale.ROOT)} slot",
+                    incomingItem = item
+                )
+            }
 
-        // Unlock Violet-Runed Relic Tome when crossing into first observed Epic equipped (only if prior equipment was trustworthy)
-        val previousEquipped = gearMemory.previous.equippedItems
-        val hasTrustworthyPriorEquipment = previousEquipped.any { it.itemId > 0 }
-        val firstNewEpic = hero.equippedItems.firstOrNull { it.rarity == ItemRarity.EPIC }
-        if (hasTrustworthyPriorEquipment && firstNewEpic != null && previousEquipped.none { it.rarity == ItemRarity.EPIC }) {
-            val epicName = ItemDisplayResolver.displayName(firstNewEpic, marketItems)
-            keepsakes += HearthKeepsakeRecord(
-                id = keepsakeId(HearthKeepsakeKind.EPIC_GEAR_TOME, charKey),
-                kind = HearthKeepsakeKind.EPIC_GEAR_TOME,
-                title = HearthKeepsakeKind.EPIC_GEAR_TOME.defaultTitle,
-                story = "Maru first observed ${hero.name} equipping an Epic relic ($epicName) on ${formatHearthDate(gearMemory.observed)}.",
-                characterId = hero.id,
-                characterName = hero.name,
-                observedValue = firstNewEpic.itemLevel.takeIf { it > 0 },
-                earnedAtEpochMs = gearMemory.observed,
-                isBaselineSighting = false
-            )
+            // Unlock Violet-Runed Relic Tome when crossing into first observed Epic equipped (only if prior equipment was trustworthy)
+            val previousEquipped = gearMemory.previous.equippedItems
+            val hasTrustworthyPriorEquipment = previousEquipped.any { it.itemId > 0 }
+            val firstNewEpic = hero.equippedItems.firstOrNull { it.rarity == ItemRarity.EPIC }
+            if (hasTrustworthyPriorEquipment && firstNewEpic != null && previousEquipped.none { it.rarity == ItemRarity.EPIC }) {
+                val epicName = ItemDisplayResolver.displayName(firstNewEpic, marketItems)
+                keepsakes += HearthKeepsakeRecord(
+                    id = keepsakeId(HearthKeepsakeKind.EPIC_GEAR_TOME, charKey),
+                    kind = HearthKeepsakeKind.EPIC_GEAR_TOME,
+                    title = HearthKeepsakeKind.EPIC_GEAR_TOME.defaultTitle,
+                    story = "Maru first observed ${hero.name} equipping an Epic relic ($epicName) on ${formatHearthDate(gearMemory.observed)}.",
+                    characterId = hero.id,
+                    characterName = hero.name,
+                    observedValue = firstNewEpic.itemLevel.takeIf { it > 0 },
+                    earnedAtEpochMs = gearMemory.observed,
+                    isBaselineSighting = false
+                )
+            }
         }
 
         gearMemory.levelGain?.let { (oldLv, newLv) ->

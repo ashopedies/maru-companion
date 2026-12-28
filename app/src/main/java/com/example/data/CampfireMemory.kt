@@ -90,17 +90,24 @@ data class CampfireMemory(
     val latest: ForeverCharacter,
     val previous: ForeverCharacter?,
     val observed: Long,
-    val armoryUrl: String? = null
+    val armoryUrl: String? = null,
+    val spec: String = EquipmentTenureRules.normalizeSpec(latest.spec),
+    val previousSpec: String = EquipmentTenureRules.normalizeSpec(previous?.spec)
 ) {
+    /** True when both check-ins have known concrete specs and the spec changed between them. */
+    val isSpecSwap: Boolean
+        get() = previous != null && EquipmentTenureRules.isSpecSwap(previousSpec, spec)
+
     /**
      * Newly equipped items paired with the exact item each replaced.
      * Matches retained items across paired ring/trinket slots first (exact instance, then by
      * `itemId` preserving duplicate counts), and ignores slots absent from [previous] so
      * incomplete snapshots never manufacture false milestones. A weapon that only moved between main
-     * hand and off hand isn't newly equipped either.
+     * hand and off hand isn't newly equipped either. Returns empty on a spec swap.
      */
     fun resolvedChanges(): List<ResolvedGearChange> {
         val old = previous ?: return emptyList()
+        if (isSpecSwap) return emptyList()
         val oldItems = old.equippedItems.filter { it.itemId > 0 }
         val newItems = latest.equippedItems.filter { it.itemId > 0 }
         if (oldItems.isEmpty() || newItems.isEmpty()) return emptyList()
@@ -463,7 +470,8 @@ data class CampfireSync(
     val armoryOutcome: SyncSourceOutcome = SyncSourceOutcome.NOT_ATTEMPTED,
     val guildOutcome: SyncSourceOutcome = SyncSourceOutcome.NOT_ATTEMPTED,
     val marketOutcome: SyncSourceOutcome = SyncSourceOutcome.NOT_ATTEMPTED,
-    val luaOutcome: SyncSourceOutcome = SyncSourceOutcome.NOT_ATTEMPTED
+    val luaOutcome: SyncSourceOutcome = SyncSourceOutcome.NOT_ATTEMPTED,
+    val spec: String = EquipmentTenureRules.normalizeSpec(gear?.spec)
 )
 
 fun formatCraftVerdictComparison(markedGain: Long): String {
