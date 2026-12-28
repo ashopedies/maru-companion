@@ -188,7 +188,7 @@ private fun MaruRootApp() {
                     .getOrNull()
                     ?.takeIf { it.isNotBlank() }
 
-                val sharedAhLedger = com.example.data.AhLedgerMarket(appContext)
+                val sharedMarketSource: com.example.data.MarketPriceSource = com.example.data.UmbralMarketClient(appContext)
                 val askMaruSettings = SharedPreferencesAskMaruSettingsStore(appContext)
                 val askMaruCredentials = AndroidKeystoreCredentialStore(appContext)
                 val isOnlineCheck: () -> Boolean = {
@@ -202,14 +202,14 @@ private fun MaruRootApp() {
                 MaruViewModel(
                     repository = localRepo,
                     marketClient = SaddlebagAndNewsClient(),
-                    ledger = sharedAhLedger,
+                    priceSource = sharedMarketSource,
                     currentUserId = "local",
                     personalStore = personalStore,
                     armoryLinkClient = ForeverArmoryLinkClient(),
                     cloudBackupManager = backupManager,
                     initialSignedInUid = existingUid,
                     autoFetchOnInit = false,
-                    upgradeScanner = com.example.data.AuctionUpgradeScan(appContext, sharedAhLedger),
+                    upgradeScanner = com.example.data.AuctionUpgradeScan(appContext, sharedMarketSource),
                     marketHistoryStore = com.example.data.local.RoomMarketHistoryStore(localDb.maruLocalDao()),
                     savedVariablesReader = com.example.data.ContentResolverSavedVariablesReader(appContext),
                     enableAutoItemIconLookup = true,
@@ -776,7 +776,8 @@ internal fun MaruCompanionShell(viewModel: MaruViewModel) {
                 QuickPriceCheckSheet(
                     marketItems = uiState.marketItems,
                     onSelectItem = { itemId -> viewModel.inspectMarketItem(itemId) },
-                    onDismiss = { viewModel.openQuickPriceSheet(false) }
+                    onDismiss = { viewModel.openQuickPriceSheet(false) },
+                    marketSourceId = uiState.marketSourceId
                 )
             }
 

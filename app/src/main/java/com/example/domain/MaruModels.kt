@@ -420,7 +420,8 @@ data class MarketItemSnapshot(
     val sourceLabel: String,
     val bidCopper: Long? = null,
     val marketValueCopper: Long? = null,
-    val marketMedianCopper: Long? = null
+    val marketMedianCopper: Long? = null,
+    val sourceId: MarketPriceSourceId? = null
 ) {
     val hasObservedQuote: Boolean
         get() = minBuyoutCopper != null &&
@@ -489,7 +490,10 @@ data class UpgradeCandidateResult(
     val evaluatedSuffixLabel: String? = null,
     val baseMarketCopper: Long? = null,
     val baseMedianCopper: Long? = null,
-    val baseAvg7dCopper: Long? = null
+    val baseAvg7dCopper: Long? = null,
+    val bonusKey: String? = null,
+    val isEstimatedSuffixStats: Boolean = false,
+    val listedQuantity: Int? = null
 ) {
     val gainPercent: Double get() = pctGain
     val isUnverifiedRandomSuffixGuess: Boolean
@@ -498,6 +502,14 @@ data class UpgradeCandidateResult(
     val hasObservedForeverSuffixPool: Boolean
         get() = isRandomSuffixRollEstimate &&
             randomSuffixConfidence == RandomSuffixRollConfidence.OBSERVED_FOREVER_POOL
+    /** True when this offer is a live AH listing for a specific random-suffix variant (exact price, estimated stats). */
+    val isLiveListedSuffixVariant: Boolean
+        get() = !isRandomSuffixRollEstimate &&
+            (!bonusKey.isNullOrBlank() || isEstimatedSuffixStats) &&
+            (ahPriceCopper ?: 0L) > 0L
+    /** Stable key distinguishing multiple suffix variants of the same base item ID in lists and caches. */
+    val offerIdentityKey: String
+        get() = if (!bonusKey.isNullOrBlank()) "${item.itemId}_$bonusKey" else "${item.itemId}"
 }
 
 data class SimResult(

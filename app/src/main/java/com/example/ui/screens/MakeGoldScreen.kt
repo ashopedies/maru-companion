@@ -666,7 +666,8 @@ fun MakeGoldScreen(
                         }
                     },
                     recipeFilter = materialRecipeFilter,
-                    activeSyndicatorSnapshot = uiState.activeSyndicatorSnapshot
+                    activeSyndicatorSnapshot = uiState.activeSyndicatorSnapshot,
+                    marketSourceId = uiState.marketSourceId
                 )
             }
             // 4. Filter, Search, and Sort Controls (Craft view)
@@ -696,6 +697,12 @@ fun MakeGoldScreen(
                             if (inBook && professions.isNotEmpty()) GoldMenu(bookProfession ?: "Profession", professions, { it }) { bookProfession = it }
                             if (!inBook) GoldMenu("Sort · ${craftOrder.label}", CraftOrder.entries, { it.label }) { craftOrder = it }
                             if (activeChar != null) TextButton({ showProfessionEditor = true }, modifier = Modifier.testTag("edit_professions_button")) { Text("Edit professions") }
+                        }
+                        if (!inBook) {
+                            com.example.ui.components.MarketSourceAttributionLink(
+                                sourceId = uiState.marketSourceId,
+                                compact = true
+                            )
                         }
                     }
                 }
@@ -810,7 +817,8 @@ fun MakeGoldScreen(
                             activeCharacterName = activeChar?.name,
                             onToggleKnownRecipe = activeChar?.id?.let { charId ->
                                 { known -> onToggleKnownRecipe(charId, opp.spec.finishedItemId, known) }
-                            }
+                            },
+                            marketSourceId = uiState.marketSourceId
                         )
                     }
                 }
@@ -830,6 +838,10 @@ fun MakeGoldScreen(
                                 text = "Maru records today's price when you watch an item and alerts you on Campfire only when a meaningful swing happens.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            com.example.ui.components.MarketSourceAttributionLink(
+                                sourceId = uiState.marketSourceId,
+                                compact = true
                             )
                         }
                         Row(
@@ -880,6 +892,7 @@ fun MakeGoldScreen(
                         WatchSwingAlertCard(
                             alert = alert,
                             isFocused = filter.focusedWatchItemId == alert.itemId,
+                            marketSourceId = uiState.marketSourceId,
                             onInspect = {
                                 openUnifiedGoldSheet(alert.itemId, alert.itemName, null, null, null)
                             },
@@ -919,6 +932,7 @@ fun MakeGoldScreen(
                             status = status,
                             nowMs = nowMs,
                             isFocused = filter.focusedWatchItemId == status.record.itemId,
+                            marketSourceId = uiState.marketSourceId,
                             onInspect = {
                                 openUnifiedGoldSheet(
                                     status.record.itemId,
@@ -962,9 +976,11 @@ fun MakeGoldScreen(
 private fun WatchSwingAlertCard(
     alert: MarketAlert,
     isFocused: Boolean,
+    marketSourceId: com.example.domain.MarketPriceSourceId = com.example.domain.MarketPriceSourceId.UMBRAL,
     onInspect: () -> Unit,
     onSnooze: () -> Unit
 ) {
+    val uriHandler = androidx.compose.ui.platform.LocalUriHandler.current
     val isSnipe = alert.kind == MarketAlertKind.SNIPE
     val accentColor = if (isSnipe) MaterialTheme.maruColors.dealGreen else MaterialTheme.maruColors.volatilityAmber
     val containerColor = if (isSnipe) {
@@ -1020,7 +1036,16 @@ private fun WatchSwingAlertCard(
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = if (alert.itemId > 0) {
+                        Modifier.clickable(onClickLabel = "Open ${alert.itemName} on ${marketSourceId.displayName}") {
+                            runCatching {
+                                uriHandler.openUri(marketSourceId.itemUrl(alert.itemId, alert.itemName))
+                            }
+                        }
+                    } else {
+                        Modifier
+                    }
                 )
                 Text(
                     text = "${formatGoldCompact(alert.currentBuyoutCopper)} · $pctLabel ($deltaLabel ${alert.baselineSource.shortLabel})",
@@ -1057,9 +1082,11 @@ private fun WatchItemCard(
     status: WatchedItemStatus,
     nowMs: Long,
     isFocused: Boolean,
+    marketSourceId: com.example.domain.MarketPriceSourceId = com.example.domain.MarketPriceSourceId.UMBRAL,
     onInspect: () -> Unit,
     onUnwatch: () -> Unit
 ) {
+    val uriHandler = androidx.compose.ui.platform.LocalUriHandler.current
     val record = status.record
     val baseItem = com.example.ui.components.HearthItemCatalogIndex.resolveBaseItemFacts(
         itemId = record.itemId,
@@ -1114,7 +1141,16 @@ private fun WatchItemCard(
                         fontWeight = FontWeight.Bold,
                         color = com.example.ui.components.itemRarityColor(baseItem.rarity),
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = if (record.itemId > 0) {
+                            Modifier.clickable(onClickLabel = "Open ${baseItem.name} on ${marketSourceId.displayName}") {
+                                runCatching {
+                                    uriHandler.openUri(marketSourceId.itemUrl(record.itemId, baseItem.name))
+                                }
+                            }
+                        } else {
+                            Modifier
+                        }
                     )
                     val subtitle = buildString {
                         append(record.sourceKind.label)
@@ -1241,8 +1277,10 @@ private fun CraftOpportunityCard(
     onInspectItem: () -> Unit = {},
     onInspectReagent: (Int) -> Unit = {},
     activeCharacterName: String? = null,
-    onToggleKnownRecipe: ((Boolean) -> Unit)? = null
+    onToggleKnownRecipe: ((Boolean) -> Unit)? = null,
+    marketSourceId: com.example.domain.MarketPriceSourceId = com.example.domain.MarketPriceSourceId.UMBRAL
 ) {
+    val uriHandler = androidx.compose.ui.platform.LocalUriHandler.current
     val recipeStatus = com.example.domain.deriveCraftRecipeStatus(opp, activeProfile)
     val isMaterialsReady = isCraftRecipeMaterialsReady(opp, activeProfile)
     val fontScale = LocalDensity.current.fontScale
@@ -1579,6 +1617,26 @@ private fun CraftOpportunityCard(
                     modifier = Modifier.padding(top = 4.dp)
                 ) {
                     HorizontalDivider(color = MaterialTheme.maruColors.cardBorder.copy(alpha = 0.7f))
+
+                    if (opp.spec.finishedItemId > 0) {
+                        Text(
+                            text = "${opp.spec.name} on ${marketSourceId.displayName} ↗",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.clickable(
+                                onClickLabel = "Open ${opp.spec.name} on ${marketSourceId.displayName}"
+                            ) {
+                                runCatching {
+                                    uriHandler.openUri(
+                                        marketSourceId.itemUrl(opp.spec.finishedItemId, opp.spec.name)
+                                    )
+                                }
+                            }
+                        )
+                    }
 
                     // Warnings remain visible immediately without expanding Calculation details.
                     if (opp.thinSupplyWarning != null) {

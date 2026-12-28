@@ -107,16 +107,18 @@ fun isVerifiedAhGearOffer(
     ) {
         return false
     }
-    val snap = marketItems[offer.item.itemId]
-    if (snap != null && (
-            snap.provenance != QuoteProvenance.VERIFIED_UNIT_BUYOUT ||
-                snap.isStale ||
-                snap.isCarriedForward ||
-                snap.isBidOnlyListing ||
-                snap.sourceLabel.startsWith(AhLedgerMarket.AHLEDGER_AVG_SOURCE_PREFIX, ignoreCase = true)
-            )
-    ) {
-        return false
+    if (!offer.isLiveListedSuffixVariant) {
+        val snap = marketItems[offer.item.itemId]
+        if (snap != null && (
+                snap.provenance != QuoteProvenance.VERIFIED_UNIT_BUYOUT ||
+                    snap.isStale ||
+                    snap.isCarriedForward ||
+                    snap.isBidOnlyListing ||
+                    snap.sourceLabel.startsWith(AhLedgerMarket.AHLEDGER_AVG_SOURCE_PREFIX, ignoreCase = true)
+                )
+        ) {
+            return false
+        }
     }
     return true
 }
@@ -126,6 +128,7 @@ private val auctionOfferComparator: Comparator<UpgradeCandidateResult> =
         .thenByDescending { it.metricDelta }
         .thenByDescending { !it.isUnverifiedRandomSuffixGuess }
         .thenBy { it.item.itemId }
+        .thenBy { it.bonusKey.orEmpty() }
 
 /**
  * Canonical AH gear ranking shared by Gear ("AH upgrades") and Campfire ("Find me something"):
@@ -648,12 +651,10 @@ private fun Cursor.fixedGear(
 
 class AuctionUpgradeScan(
     private val context: Context,
-    private val ledger: AhLedgerMarket = AhLedgerMarket(context)
+    private val priceSource: MarketPriceSource = AhLedgerMarket(context)
 ) {
-    private val store = LedgerScanStore(context.filesDir)
-
     companion object {
-        const val CLASSIFICATION_VERSION = 3
+        const val CLASSIFICATION_VERSION = 4
         private val downloadLock = Mutex()
         private val http = OkHttpClient.Builder().callTimeout(90, TimeUnit.SECONDS).build()
     }
@@ -672,7 +673,7 @@ class AuctionUpgradeScan(
     ).joinToString(".")
 
     internal fun hasCachedMarketSnapshot(character: ForeverCharacter): Boolean =
-        store.hasSavedScan(poolKey(character))
+        priceSource.hasSavedScan(character.region, character.ruleset, character.faction)
 
     internal suspend fun database(refresh: Boolean): File = downloadLock.withLock {
         val file = File(context.filesDir, "forever-upgrade-items.db")
@@ -711,12 +712,13 @@ class AuctionUpgradeScan(
         poiseSelection: CharacterPoiseSelection? = null
     ): UpgradeScanResult? =
         withContext(Dispatchers.IO) {
-            val pool = listOf(
-                "forever", character.ruleset.apiName.lowercase().replace("-", ""),
-                character.faction.name.lowercase(), character.region.code.lowercase()
-            ).joinToString(".")
-            val fetch = if (refresh) ledger.load(character.region, character.ruleset, character.faction, true) else null
-            val table = store.read(pool) ?: if (refresh) throw IOException(fetch?.sourceSummary ?: "No auction snapshot") else return@withContext null
+            val snapshot = priceSource.loadHouseListings(character.region, character.ruleset, character.faction, refresh)
+                ?: if (refresh) throw IOException("No auction snapshot") else return@withContext null
+            if (!snapshot.hasListings) {
+                if (refresh) throw IOException(snapshot.failureReason ?: "No auction snapshot")
+                return@withContext null
+            }
+            val listingsByItemId = snapshot.listingsByItemId
             val file = database(refresh)
             ItemDisplayResolver.warmFromUpgradeDb(context)
             val bit = mapOf(
@@ -786,7 +788,7 @@ class AuctionUpgradeScan(
                         while (sc.moveToNext()) {
                             val rowId = if (idIdx >= 0 && !sc.isNull(idIdx)) sc.getInt(idIdx) else continue
                             val rowName = if (nameIdx >= 0 && !sc.isNull(nameIdx)) sc.getString(nameIdx).orEmpty().trim() else ""
-                            val inLiveAh = table.rows.containsKey(rowId)
+                            val inLiveAh = listingsByItemId.containsKey(rowId)
                             for (pIdx in poolIdxs) {
                                 if (!sc.isNull(pIdx)) {
                                     val parsedPool = RandomSuffixResolver.parseExplicitSuffixPool(sc.getString(pIdx))
@@ -854,10 +856,13 @@ class AuctionUpgradeScan(
                     fun str(k: String) = c.getString(c.getColumnIndexOrThrow(k)).orEmpty()
                     while (c.moveToNext()) {
                         val id = number("id").toInt()
-                        val row = table.rows[id] ?: continue
-                        if (row.isBidOnly) continue
-                        val price = row.minimum ?: continue
-                        if (price <= 0 || row.quantity == 0) continue
+                        val rawListings = listingsByItemId[id] ?: continue
+                        val buyableListings = rawListings.filter { listing ->
+                            !listing.isBidOnly && (listing.minBuyoutCopper ?: 0L) > 0L && listing.quantity != 0
+                        }
+                        if (buyableListings.isEmpty()) continue
+                        val liveSuffixListings = buyableListings.filter { it.isSuffixVariant }
+                        val plainRow = buyableListings.firstOrNull { !it.isSuffixVariant }
                         val inv = number("inventory_type").toInt()
                         val slots = when (inv) {
                             11 -> listOf(GearSlot.FINGER1, GearSlot.FINGER2)
@@ -944,6 +949,154 @@ class AuctionUpgradeScan(
                             worn[GearSlot.OFF_HAND]?.let { it.excluded == null } != true
 
                         val baseKey = resolvedName.trim().lowercase(Locale.ROOT)
+                        val itemLevel = number("item_level").toInt()
+                        val requiredLevel = number("required_level").toInt()
+                        val itemRarity = ItemRarity.fromRaw(str("quality_name"))
+
+                        // Score every live random-suffix variant listing individually with its real AH price
+                        // and estimated Classic/Forever suffix stats (never guessing unlisted suffixes).
+                        if (liveSuffixListings.isNotEmpty()) {
+                            if (equipReason != null) {
+                                repeat(liveSuffixListings.size) { skip(equipReason) }
+                            } else if (candidate.excluded != null && candidate.excluded != "Random suffix / unfixed stats") {
+                                repeat(liveSuffixListings.size) { skip(candidate.excluded) }
+                            } else if (usable.isEmpty() || offHandBlocked) {
+                                repeat(liveSuffixListings.size) { skip("Equipped item has unknown bonuses") }
+                            } else {
+                                val baseStatsForSuffix = if (
+                                    candidate.isEstimatedUncommonBakedCandidate ||
+                                    candidate.excluded == "Random suffix / unfixed stats"
+                                ) {
+                                    CharacterStats(
+                                        armor = candidate.stats.armor,
+                                        weaponDps = candidate.stats.weaponDps
+                                    )
+                                } else {
+                                    candidate.stats
+                                }
+                                val cleanBaseName = resolvedInfo?.baseEnglishName?.takeIf { it.isNotBlank() } ?: resolvedName
+                                for (listing in liveSuffixListings) {
+                                    val listingPrice = listing.minBuyoutCopper ?: continue
+                                    val resolvedSuffix = RandomSuffixResolver.resolveExplicitSuffixStats(
+                                        name = listing.name.takeIf { it.isNotBlank() },
+                                        explicitSuffix = listing.suffixName,
+                                        itemLevel = itemLevel,
+                                        inventoryType = inv,
+                                        rarity = itemRarity,
+                                        allowDefensiveStats = allowDefensiveStats
+                                    )
+                                    if (resolvedSuffix == null) {
+                                        skip("Unverified random suffix stats")
+                                        continue
+                                    }
+                                    val variantStats = baseStatsForSuffix + resolvedSuffix.stats
+                                    val swaps = usable.mapNotNull { slot ->
+                                        val previous = worn[slot]
+                                        val off = if (inv == 17) worn[GearSlot.OFF_HAND] else null
+                                        val before = previous?.stats ?: CharacterStats()
+                                        val oldSpeed = previous?.speed ?: 0.0
+                                        val displacedOffHand = off?.stats
+                                        val swap = scorer.explainSwap(
+                                            old = before,
+                                            new = variantStats,
+                                            currentHit = saved?.reportedStats?.hitPct,
+                                            slot = slot,
+                                            oldSpeed = oldSpeed,
+                                            newSpeed = candidate.speed,
+                                            displacedOffHand = displacedOffHand
+                                        ) ?: return@mapNotNull null
+                                        Triple(slot, Triple(before, oldSpeed, displacedOffHand), swap)
+                                    }
+                                    val best = swaps.maxByOrNull { it.third.totalDeltaPoints }
+                                    if (best == null) {
+                                        skip("Current hit unavailable for cap comparison")
+                                        continue
+                                    }
+                                    scored++
+                                    val swap = best.third
+                                    val gain = swap.totalDeltaPoints
+                                    if (!GearUpgradeBrowser.isPositiveUpgrade(gain, swap.gainPercent)) continue
+                                    val slot = best.first
+                                    val variantDisplayName = if (
+                                        cleanBaseName.endsWith(resolvedSuffix.canonicalLabel, ignoreCase = true)
+                                    ) {
+                                        cleanBaseName
+                                    } else {
+                                        "$cleanBaseName ${resolvedSuffix.canonicalLabel}"
+                                    }
+                                    val notes = buildUpgradeScoreNotes(
+                                        character = character,
+                                        config = config,
+                                        saved = saved,
+                                        intent = intent,
+                                        scorer = scorer,
+                                        beforeStats = best.second.first,
+                                        afterStats = variantStats,
+                                        breakdown = swap.statBreakdown,
+                                        removedOffhandName = if (inv == 17) equipment[GearSlot.OFF_HAND]?.let { ItemDisplayResolver.displayName(it) } else null,
+                                        slot = slot,
+                                        oldSpeed = best.second.second,
+                                        newSpeed = candidate.speed,
+                                        displacedOffHand = best.second.third
+                                    )
+                                    val extraNotes = buildList {
+                                        add("Estimated suffix stats · live AH price")
+                                        if (listing.quantity in 1..2) {
+                                            add("Thin AH supply (${listing.quantity} listed)")
+                                        }
+                                    }
+                                    val variantBonusKey = listing.bonusKey.trim().ifEmpty {
+                                        resolvedSuffix.canonicalLabel
+                                            .lowercase(Locale.ROOT)
+                                            .replace(Regex("[^a-z0-9]+"), "_")
+                                            .trim('_')
+                                    }
+                                    val variantItem = CatalogItem(
+                                        itemId = id,
+                                        name = variantDisplayName,
+                                        slot = slot,
+                                        itemLevel = itemLevel,
+                                        requiredLevel = requiredLevel,
+                                        rarity = itemRarity,
+                                        acquireType = ItemAcquireType.AH_BOE,
+                                        sourceLocation = "Auction House",
+                                        bossOrQuestName = "Live AH suffix · estimated stats",
+                                        suitableClasses = setOf(character.wowClass),
+                                        expectedOutscaleLevel = character.level,
+                                        stats = variantStats,
+                                        weaponType = weaponType,
+                                        armorType = armorType,
+                                        weaponSpeedSec = candidate.speed.takeIf { it > 0.0 },
+                                        isTwoHanded = inv == 17 || weaponType?.isTwoHanded == true
+                                    )
+                                    offers += UpgradeCandidateResult(
+                                        item = variantItem,
+                                        currentItemName = equipment[slot]?.let { ItemDisplayResolver.displayName(it) } ?: "Empty slot",
+                                        metricDelta = gain,
+                                        pctGain = swap.gainPercent,
+                                        metricUnit = "pts",
+                                        longevityLabel = (notes + extraNotes).joinToString("\n"),
+                                        ahPriceCopper = listingPrice,
+                                        copperPerDps = null,
+                                        equippedScore = swap.equippedScore,
+                                        candidateScore = swap.candidateScore,
+                                        isRandomSuffixRollEstimate = false,
+                                        randomSuffixConfidence = RandomSuffixRollConfidence.CONFIRMED_FIXED_OR_EXPLICIT,
+                                        evaluatedSuffixLabel = resolvedSuffix.canonicalLabel,
+                                        baseMarketCopper = listing.marketValueCopper,
+                                        baseMedianCopper = listing.medianCopper,
+                                        baseAvg7dCopper = listing.avg7dCopper,
+                                        bonusKey = variantBonusKey,
+                                        isEstimatedSuffixStats = true,
+                                        listedQuantity = listing.quantity.takeIf { it > 0 }
+                                    )
+                                }
+                            }
+                        }
+
+                        val row = plainRow ?: continue
+                        val price = row.minBuyoutCopper ?: continue
+
                         val hasObservedSuffixForBase =
                             !catalogSuffixPoolById[id].isNullOrEmpty() ||
                             !observedAhSuffixesByBase[baseKey].isNullOrEmpty() ||
@@ -957,7 +1110,8 @@ class AuctionUpgradeScan(
                         if (effectiveExcluded != null || equipReason != null) {
                             val skipReason = equipReason ?: effectiveExcluded!!
                             skip(skipReason)
-                            if (equipReason == null &&
+                            if (snapshot.sourceId != MarketPriceSourceId.UMBRAL &&
+                                equipReason == null &&
                                 effectiveExcluded == "Random suffix / unfixed stats" &&
                                 usable.isNotEmpty() &&
                                 !offHandBlocked
@@ -971,7 +1125,6 @@ class AuctionUpgradeScan(
                                         off?.stats
                                     )
                                 }
-                                val itemRarity = ItemRarity.fromRaw(str("quality_name"))
                                 val observedAhForBase = observedAhSuffixesByBase[baseKey].orEmpty()
                                 val observedPool = linkedSetOf<String>().apply {
                                     catalogSuffixPoolById[id]?.let { addAll(it) }
@@ -1093,8 +1246,9 @@ class AuctionUpgradeScan(
                                             isRandomSuffixRollEstimate = true,
                                             randomSuffixConfidence = eval.confidence,
                                             evaluatedSuffixLabel = eval.topRolls.firstOrNull()?.canonicalLabel,
-                                            baseMarketCopper = row.marketValue,
-                                            baseAvg7dCopper = row.avg7d
+                                            baseMarketCopper = row.marketValueCopper,
+                                            baseMedianCopper = row.medianCopper,
+                                            baseAvg7dCopper = row.avg7dCopper
                                         )
                                     }
                                 }
@@ -1179,8 +1333,10 @@ class AuctionUpgradeScan(
                             copperPerDps = null,
                             equippedScore = swap.equippedScore,
                             candidateScore = swap.candidateScore,
-                            baseMarketCopper = row.marketValue,
-                            baseAvg7dCopper = row.avg7d
+                            baseMarketCopper = row.marketValueCopper,
+                            baseMedianCopper = row.medianCopper,
+                            baseAvg7dCopper = row.avg7dCopper,
+                            listedQuantity = row.quantity.takeIf { it > 0 }
                         )
                     }
                 }
@@ -1188,12 +1344,12 @@ class AuctionUpgradeScan(
             val rankedAll = rankAllAuctionOffers(offers)
             val rankedRandomEstimates = rankAllAuctionOffers(randomSuffixEstimates, includeUnverified = true)
             UpgradeScanResult(
-                observed = table.observed,
+                observed = snapshot.observedAtEpochMs,
                 scored = scored,
                 positive = rankedAll.size,
                 skipReasons = skipped,
                 offers = rankedAll.take(SimEngine.AH_SHORTLIST_SIZE),
-                refreshFailed = fetch?.refreshFailed == true,
+                refreshFailed = snapshot.refreshFailed,
                 totalListedEligible = listedEligible,
                 profileLabel = scorer.profile.displayName,
                 ambiguousRole = ambiguousRole,

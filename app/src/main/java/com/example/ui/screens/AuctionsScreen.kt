@@ -274,7 +274,16 @@ fun AuctionsScreen(
         // 1. Merchant Maru Banner, Diagnostics Strip & Refresh Controls
         item(key = "merchant_maru_header") {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                if (diagnostics == null) Text(uiState.marketSourceSummary, style = MaterialTheme.typography.bodySmall)
+                val sourceId = uiState.marketSourceId
+                if (diagnostics == null) {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(uiState.marketSourceSummary, style = MaterialTheme.typography.bodySmall)
+                        com.example.ui.components.MarketSourceAttributionLink(
+                            sourceId = sourceId,
+                            compact = true
+                        )
+                    }
+                }
                 // Short player-facing status + expandable Details diagnostics panel
                 if (diagnostics != null) {
                     Surface(
@@ -294,9 +303,9 @@ fun AuctionsScreen(
                             ) {
                                 Text(
                                     text = when (diagnostics.outcome) {
-                                        MarketRefreshOutcome.VERIFIED_QUOTES -> "Prices from AHledger ↗"
-                                        MarketRefreshOutcome.NETWORK_FAILURE -> "AHledger refresh failed · cached ↗"
-                                        else -> "Cached AHledger prices ↗"
+                                        MarketRefreshOutcome.VERIFIED_QUOTES -> "${sourceId.attributionLabel} ↗"
+                                        MarketRefreshOutcome.NETWORK_FAILURE -> "${sourceId.displayName} unavailable · saved scan ↗"
+                                        else -> "${sourceId.attributionLabel} (saved scan) ↗"
                                     },
                                     style = MaterialTheme.typography.bodySmall,
                                     fontWeight = FontWeight.SemiBold,
@@ -306,7 +315,7 @@ fun AuctionsScreen(
                                     },
                                     modifier = Modifier
                                         .weight(1f)
-                                        .clickable { runCatching { links.openUri("https://ahledger.com/developers") } }
+                                        .clickable { runCatching { links.openUri(sourceId.attributionUrl) } }
                                         .testTag("market_diagnostics_summary")
                                 )
                                 TextButton(
@@ -582,7 +591,16 @@ fun AuctionsScreen(
                                 style = MaterialTheme.typography.titleMedium,
                                 color = com.example.ui.components.itemRarityColor(baseMarket.rarity),
                                 maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = if (item.itemId > 0) {
+                                    Modifier.clickable(onClickLabel = "Open ${baseMarket.name} on ${uiState.marketSourceId.displayName}") {
+                                        runCatching {
+                                            links.openUri(uiState.marketSourceId.itemUrl(item.itemId, baseMarket.name))
+                                        }
+                                    }
+                                } else {
+                                    Modifier
+                                }
                             )
                             val metaTint = if (item.isStale || item.isBidOnlyListing) {
                                 MaterialTheme.maruColors.volatilityAmber

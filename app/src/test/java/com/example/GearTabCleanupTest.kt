@@ -77,6 +77,7 @@ class GearTabCleanupTest {
         File(appContext.filesDir, "forever-upgrade-items.db").delete()
         File(appContext.filesDir, "forever-upgrade-items.db-journal").delete()
         File(appContext.filesDir, "auction-scans").deleteRecursively()
+        File(appContext.filesDir, "umbral-scans").deleteRecursively()
     }
 
     @Before
@@ -783,12 +784,12 @@ class GearTabCleanupTest {
         val ahScope = DataFreshnessPolicy.ahMarketScopeKey(hero.region, hero.ruleset, hero.faction)
         val gearScope = DataFreshnessPolicy.gearScanScopeKey(hero.id, hero.region, hero.ruleset, hero.faction)
 
-        // Create both required local offline files on disk
+        // Create both required local offline files on disk for the active Umbral Market source
         val dbFile = File(appContext.filesDir, "forever-upgrade-items.db")
         dbFile.writeBytes(byteArrayOf(1, 2, 3, 4))
-        val scanDir = File(appContext.filesDir, "auction-scans").apply { mkdirs() }
-        val ahFile = File(scanDir, "forever.normal.horde.eu.ahl")
-        ahFile.writeText("AHL1\n")
+        val scanDir = File(appContext.filesDir, "umbral-scans").apply { mkdirs() }
+        val ahFile = File(scanDir, "eu.normal.horde.json")
+        ahFile.writeText("""{"version":1,"region":"eu","ruleset":"normal","faction":"horde","set":"eu-normal","houseId":114,"observedAtEpochMs":$nowMs,"scannedAtEpochMs":$nowMs,"snapshotKey":"test_snap","rows":[]}""")
 
         val calls = mutableListOf<Boolean>()
         composeRule.setContent {

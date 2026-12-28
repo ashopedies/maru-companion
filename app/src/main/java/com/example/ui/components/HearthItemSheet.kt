@@ -76,6 +76,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -109,6 +110,7 @@ import com.example.domain.ItemPriceHistoryRecord
 import com.example.domain.ItemRarity
 import com.example.domain.MakeGoldEngine
 import com.example.domain.MarketItemSnapshot
+import com.example.domain.MarketPriceSourceId
 import com.example.domain.UpgradeCandidateResult
 import com.example.domain.WowIconResolver
 import com.example.domain.computeRawStatDeltaLines
@@ -153,15 +155,41 @@ data class ItemMarketQuoteFacts(
     val quoteAgeLabel: String,
     val quantity: Int? = null,
     val isOfflineOrCached: Boolean = false,
-    val sourceLabel: String = "AHledger",
+    val sourceLabel: String = MarketPriceSourceId.UMBRAL.displayName,
     val marketAvg7dCopper: Long? = null,
     val vendorPriceCopper: Long? = null,
     val historyCoverage: com.example.domain.PriceHistoryCoverage = com.example.domain.PriceHistoryCoverage.UNKNOWN,
     val bidCopper: Long? = null,
     val hasObservedBuyout: Boolean = minBuyoutCopper != null && minBuyoutCopper > 0L,
     val hasActiveDealOrSpike: Boolean = false,
-    val marketComparison: com.example.domain.GearMarketPriceComparison? = null
-)
+    val marketComparison: com.example.domain.GearMarketPriceComparison? = null,
+    val sourceId: MarketPriceSourceId? = null
+) {
+    fun resolvedSourceId(): MarketPriceSourceId =
+        sourceId ?: MarketPriceSourceId.fromSourceLabel(sourceLabel) ?: MarketPriceSourceId.UMBRAL
+}
+
+@Composable
+fun MarketSourceAttributionLink(
+    sourceId: MarketPriceSourceId,
+    modifier: Modifier = Modifier,
+    compact: Boolean = false
+) {
+    val uriHandler = LocalUriHandler.current
+    Text(
+        text = "${sourceId.attributionLabel} ↗",
+        style = if (compact) MaterialTheme.typography.labelSmall else MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.primary,
+        fontWeight = FontWeight.Medium,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier = modifier
+            .clickable(onClickLabel = "Open ${sourceId.displayName}") {
+                runCatching { uriHandler.openUri(sourceId.attributionUrl) }
+            }
+            .testTag("market_source_attribution")
+    )
+}
 
 data class ItemRecipeContext(
     val heading: String = "Crafting & recipes",
@@ -623,7 +651,8 @@ fun HearthItemSummaryRow(
     iconSize: Dp = 44.dp,
     itemId: Int? = null,
     iconName: String? = null,
-    compactGearMode: Boolean = false
+    compactGearMode: Boolean = false,
+    onItemNameClick: (() -> Unit)? = null
 ) {
     val qualityColor = itemRarityColor(rarity)
     val fontScale = LocalDensity.current.fontScale
@@ -661,7 +690,18 @@ fun HearthItemSummaryRow(
                         color = qualityColor,
                         maxLines = if (stackPriceBelow) 4 else 3,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.testTag("hearth_item_name")
+                        modifier = Modifier
+                            .then(
+                                if (onItemNameClick != null) {
+                                    Modifier.clickable(
+                                        onClickLabel = "Open $name online",
+                                        onClick = onItemNameClick
+                                    )
+                                } else {
+                                    Modifier
+                                }
+                            )
+                            .testTag("hearth_item_name")
                     )
                     Text(
                         text = subtitle,
@@ -941,12 +981,21 @@ fun MaruItemDetailSheetContent(
     modifier: Modifier = Modifier
 ) {
     val scrollState = rememberScrollState()
+    val uriHandler = LocalUriHandler.current
     LaunchedEffect(showCompare, data.baseItem.itemId) {
         scrollState.scrollTo(0)
     }
     val isMaterialSheet = data.baseItem.slot == null &&
         data.equippedInstance == null &&
         data.swapComparison == null
+    val marketItemNameClick: (() -> Unit)? = data.marketQuote?.let { quote ->
+        if (data.baseItem.itemId > 0) {
+            val source = quote.resolvedSourceId()
+            { runCatching { uriHandler.openUri(source.itemUrl(data.baseItem.itemId, data.baseItem.name)) } }
+        } else {
+            null
+        }
+    }
 
     Column(
         modifier = modifier
@@ -991,7 +1040,8 @@ fun MaruItemDetailSheetContent(
                         } else null,
                         iconSize = 48.dp,
                         itemId = data.baseItem.itemId.takeIf { it > 0 },
-                        iconName = data.equippedInstance?.takeIf { it.isViewingEquippedItem }?.equippedItem?.iconName
+                        iconName = data.equippedInstance?.takeIf { it.isViewingEquippedItem }?.equippedItem?.iconName,
+                        onItemNameClick = marketItemNameClick
                     )
                 }
                 if (data.onToggleWatch != null && data.baseItem.itemId > 0) {
@@ -1679,6 +1729,7 @@ private fun isRedundantCraftOrCatalogSource(
     if (normalized == "offline catalog" ||
         normalized == "forever catalog" ||
         normalized.endsWith("· forever catalog") ||
+        normalized == "umbral market" ||
         normalized == "ahledger" ||
         normalized == "seeded quote"
     ) {
@@ -1920,9 +1971,11 @@ private fun MarketQuoteAndHistoryCard(
     val hasQuote = quote.hasObservedBuyout && quote.minBuyoutCopper != null && quote.minBuyoutCopper > 0L
     val bidOnly = !hasQuote && quote.bidCopper != null && quote.bidCopper > 0L
     val historyShowsPool = showPriceHistory && hasQuote
+    val resolvedSourceId = quote.resolvedSourceId()
     val quoteSubtitle = remember(
         quote.marketPoolLabel,
         quote.sourceLabel,
+        resolvedSourceId,
         historyShowsPool
     ) {
         formatMarketQuoteSubtitle(
@@ -1931,7 +1984,7 @@ private fun MarketQuoteAndHistoryCard(
             includePoolLabel = !historyShowsPool,
             hideRedundantTimestamp = true
         ).ifBlank {
-            if (historyShowsPool) "AHledger" else quote.marketPoolLabel
+            if (historyShowsPool) resolvedSourceId.displayName else quote.marketPoolLabel
         }
     }
     LedgerFactCard(
@@ -2047,6 +2100,12 @@ private fun MarketQuoteAndHistoryCard(
                 referenceNowMs = referenceNowMs,
                 coverage = quote.historyCoverage,
                 hasActiveDealOrSpike = quote.hasActiveDealOrSpike
+            )
+        }
+        if (hasQuote || bidOnly || priceHistory != null) {
+            MarketSourceAttributionLink(
+                sourceId = resolvedSourceId,
+                compact = true
             )
         }
     }
@@ -3321,7 +3380,8 @@ internal fun buildUpgradeOfferSheetData(
     showPriceHistory: Boolean = priceHistory != null,
     nowMs: Long = System.currentTimeMillis(),
     marketComparison: com.example.domain.GearMarketPriceComparison? = null,
-    playIntent: CharacterPlayIntent = CharacterPlayIntent.AUTO
+    playIntent: CharacterPlayIntent = CharacterPlayIntent.AUTO,
+    marketSourceId: MarketPriceSourceId = MarketPriceSourceId.UMBRAL
 ): MaruItemSheetData {
     val item = offer.item
     val isAhOffer = item.acquireType == com.example.domain.ItemAcquireType.AH_BOE ||
@@ -3377,11 +3437,16 @@ internal fun buildUpgradeOfferSheetData(
         candidateWeaponSpeedOverride = base.weaponSpeedSec,
         precomputedEval = eval
     )
+    val estimatedSuffixNote = if (offer.isEstimatedSuffixStats && !offer.longevityLabel.contains("Estimated", ignoreCase = true)) {
+        "Estimated suffix stats · live AH price"
+    } else {
+        null
+    }
     val notes = (offer.longevityLabel
         .lineSequence()
         .map { it.trim() }
         .filter { it.isNotBlank() }
-        .toList() + listOfNotNull(weaponSpeedNote)).distinct()
+        .toList() + listOfNotNull(estimatedSuffixNote, weaponSpeedNote)).distinct()
     val removedOffhand = eval.removedOffhandName
         ?: notes
             .firstOrNull { it.startsWith("Also removes ", ignoreCase = true) }
@@ -3396,7 +3461,7 @@ internal fun buildUpgradeOfferSheetData(
     val resolvedEquippedScore = if (assessment.canTrustScore) eval.equippedScore else null
     val resolvedCandidateScore = if (assessment.canTrustScore) eval.candidateScore else null
     val resolvedGainPercent = if (assessment.canTrustScore) eval.gainPercent else null
-    val resolvedGainPerGold = if (!assessment.canTrustScore || com.example.domain.GearUpgradeBrowser.isRandomSuffixOffer(offer)) {
+    val resolvedGainPerGold = if (!assessment.canTrustScore || offer.isRandomSuffixRollEstimate) {
         null
     } else {
         eval.ptsPerGold
@@ -3405,6 +3470,7 @@ internal fun buildUpgradeOfferSheetData(
     val assumptions = character?.let { scorer?.talentDisclosure(it) } ?: scorer?.profile?.assumptionsNote
     val mainReason = assessment.explanation
     val includeMarketQuote = isAhOffer || offer.ahPriceCopper != null || marketItem?.hasObservedQuote == true
+    val resolvedQuoteSourceId = marketItem?.sourceId ?: marketSourceId
     val resolvedMarketComparison = marketComparison ?: if (includeMarketQuote && character != null && priceHistory != null) {
         com.example.domain.GearMarketComparison.evaluateForOffer(
             offer = offer,
@@ -3414,7 +3480,8 @@ internal fun buildUpgradeOfferSheetData(
             marketItem = marketItem,
             history = priceHistory,
             currentObservedAtMs = quoteTs,
-            nowMs = nowMs
+            nowMs = nowMs,
+            sourceId = resolvedQuoteSourceId
         )
     } else {
         null
@@ -3434,12 +3501,13 @@ internal fun buildUpgradeOfferSheetData(
                 marketPoolLabel = marketPoolLabel,
                 observedAtEpochMs = quoteTs,
                 quoteAgeLabel = quoteAge,
-                quantity = marketItem?.quantity,
+                quantity = offer.listedQuantity ?: marketItem?.quantity,
                 isOfflineOrCached = isOfflineOrCached || marketItem?.isStale == true,
-                sourceLabel = marketItem?.sourceLabel?.takeIf { it.isNotBlank() } ?: "AHledger",
+                sourceLabel = marketItem?.sourceLabel?.takeIf { it.isNotBlank() } ?: resolvedQuoteSourceId.displayName,
                 marketAvg7dCopper = marketItem?.marketAvg7dCopper,
                 hasActiveDealOrSpike = hasActiveDealOrSpike(marketItem),
-                marketComparison = resolvedMarketComparison
+                marketComparison = resolvedMarketComparison,
+                sourceId = resolvedQuoteSourceId
             )
         } else null,
         swapComparison = ItemSwapComparison(
@@ -3505,7 +3573,8 @@ fun buildEquippedItemSheetData(
     priceHistory: ItemPriceHistoryRecord? = null,
     showPriceHistory: Boolean = priceHistory != null,
     nowMs: Long = System.currentTimeMillis(),
-    slotHistory: GearSlotHistorySectionData? = null
+    slotHistory: GearSlotHistorySectionData? = null,
+    marketSourceId: MarketPriceSourceId = MarketPriceSourceId.UMBRAL
 ): MaruItemSheetData {
     val base = HearthItemCatalogIndex.resolveBaseItemFacts(
         itemId = equipped.itemId,
@@ -3519,6 +3588,7 @@ fun buildEquippedItemSheetData(
     )
     val quoteTs = marketItem?.observedAtEpochMs
     val quoteAge = if (quoteTs != null && quoteTs > 0L) formatRelativeAge(quoteTs, nowMs) else "No saved quote"
+    val resolvedQuoteSourceId = marketItem?.sourceId ?: marketSourceId
     return MaruItemSheetData(
         baseItem = base,
         equippedInstance = EquippedInstanceFacts(
@@ -3534,11 +3604,12 @@ fun buildEquippedItemSheetData(
             quoteAgeLabel = quoteAge,
             quantity = marketItem?.quantity,
             isOfflineOrCached = marketItem?.isStale == true,
-            sourceLabel = marketItem?.sourceLabel ?: "AHledger",
+            sourceLabel = marketItem?.sourceLabel?.takeIf { it.isNotBlank() } ?: resolvedQuoteSourceId.displayName,
             marketAvg7dCopper = marketItem?.takeIf { it.hasObservedQuote }?.marketAvg7dCopper,
             bidCopper = marketItem?.bidCopper,
             hasObservedBuyout = marketItem?.hasObservedQuote == true,
-            hasActiveDealOrSpike = hasActiveDealOrSpike(marketItem)
+            hasActiveDealOrSpike = hasActiveDealOrSpike(marketItem),
+            sourceId = resolvedQuoteSourceId
         ),
         swapComparison = if (replacedItem != null || scoreNotes.isNotEmpty() || deltaPoints != null) {
             ItemSwapComparison(
@@ -3649,6 +3720,7 @@ fun buildUnifiedItemSheetData(
         else -> "No saved quote"
     }
 
+    val resolvedUnifiedSourceId = marketItem?.sourceId ?: uiState.marketSourceId
     val marketQuote = ItemMarketQuoteFacts(
         historyCoverage = com.example.domain.priceHistoryCoverage(itemId),
         minBuyoutCopper = marketItem?.takeIf { it.hasObservedQuote }?.minBuyoutCopper
@@ -3658,12 +3730,13 @@ fun buildUnifiedItemSheetData(
         quoteAgeLabel = quoteAge,
         quantity = marketItem?.quantity,
         isOfflineOrCached = isOffline || marketItem?.isStale == true,
-        sourceLabel = marketItem?.sourceLabel?.takeIf { it.isNotBlank() } ?: "AHledger",
+        sourceLabel = marketItem?.sourceLabel?.takeIf { it.isNotBlank() } ?: resolvedUnifiedSourceId.displayName,
         marketAvg7dCopper = marketItem?.takeIf { it.hasObservedQuote }?.marketAvg7dCopper,
         vendorPriceCopper = MakeGoldEngine.vendorPriceFor(itemId),
         bidCopper = marketItem?.bidCopper,
         hasObservedBuyout = hasBuyoutQuote,
-        hasActiveDealOrSpike = hasActiveDealOrSpike(marketItem)
+        hasActiveDealOrSpike = hasActiveDealOrSpike(marketItem),
+        sourceId = resolvedUnifiedSourceId
     )
 
     val resolvedFarm = focusFarm
@@ -3728,7 +3801,8 @@ fun buildUnifiedItemSheetData(
             profileLabel = uiState.ahUpgradeScan?.profileLabel.orEmpty(),
             marketItem = marketItem,
             isOfflineOrCached = isOffline,
-            nowMs = nowMs
+            nowMs = nowMs,
+            marketSourceId = uiState.marketSourceId
         ).swapComparison
     }
 

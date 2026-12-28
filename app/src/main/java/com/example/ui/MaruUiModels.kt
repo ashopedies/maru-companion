@@ -27,6 +27,7 @@ import com.example.domain.ItemPriceHistoryRecord
 import com.example.domain.MakeGoldFilterState
 import com.example.domain.MarketAlertSummary
 import com.example.domain.MarketItemSnapshot
+import com.example.domain.MarketPriceSourceId
 import com.example.domain.MarketRadarPreferences
 import com.example.domain.PersistedSourceFreshness
 import com.example.domain.PinnedGoldPlan
@@ -162,6 +163,7 @@ data class MaruUiState(
     val pinnedGoldPlans: List<PinnedGoldPlan> = emptyList(),
     val watchedItems: List<WatchedItemRecord> = emptyList(),
     val watchStatuses: List<WatchedItemStatus> = emptyList(),
+    val marketSourceId: MarketPriceSourceId = MarketPriceSourceId.UMBRAL,
     val signedInGoogleUid: String? = null,
     val cloudBackupMetadata: CloudBackupMetadata = CloudBackupMetadata(),
     val isCloudBackupBusy: Boolean = false,

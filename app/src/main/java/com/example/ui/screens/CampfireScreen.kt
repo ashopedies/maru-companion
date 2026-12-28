@@ -1320,7 +1320,8 @@ fun CampfireScreen(
                                     scorer = activeScorer,
                                     currentHit = activeSaved?.reportedStats?.hitPct,
                                     nowMs = currentNowMs,
-                                    playIntent = uiState.activePlayIntent
+                                    playIntent = uiState.activePlayIntent,
+                                    marketSourceId = uiState.marketSourceId
                                 ) to false
                             }
                         )
@@ -1469,6 +1470,7 @@ fun CampfireScreen(
                             currentHit = activeSaved?.reportedStats?.hitPct,
                             marketItems = uiState.marketItems,
                             marketHistoriesByItemId = uiState.marketHistoriesByItemId,
+                            marketSourceId = uiState.marketSourceId,
                             scanObservedMs = scanObservedMs,
                             nowMs = currentNowMs,
                             onTapItem = { offer ->
@@ -1485,7 +1487,8 @@ fun CampfireScreen(
                                     currentHit = activeSaved?.reportedStats?.hitPct,
                                     priceHistory = cachedHistory,
                                     showPriceHistory = cachedHistory != null,
-                                    nowMs = currentNowMs
+                                    nowMs = currentNowMs,
+                                    marketSourceId = uiState.marketSourceId
                                 )
                                 activeItemSheet = sheet to false
                             },
@@ -1503,7 +1506,8 @@ fun CampfireScreen(
                                     currentHit = activeSaved?.reportedStats?.hitPct,
                                     priceHistory = cachedHistory,
                                     showPriceHistory = cachedHistory != null,
-                                    nowMs = currentNowMs
+                                    nowMs = currentNowMs,
+                                    marketSourceId = uiState.marketSourceId
                                 )
                                 activeItemSheet = sheet to true
                             },
@@ -1605,7 +1609,8 @@ fun CampfireScreen(
                                         isOfflineOrCached = isMarketCachedOrStale,
                                         scorer = activeScorer,
                                         currentHit = activeSaved?.reportedStats?.hitPct,
-                                        nowMs = currentNowMs
+                                        nowMs = currentNowMs,
+                                        marketSourceId = uiState.marketSourceId
                                     )
                                     activeItemSheet = sheet to false
                                 }
@@ -2300,7 +2305,8 @@ private fun resolveArrivalGearSheet(
             sketchbookMemories = uiState.sketchbookMemories,
             campfireMemory = gearMemory,
             marketItems = uiState.marketItems
-        )
+        ),
+        marketSourceId = uiState.marketSourceId
     )
 }
 
@@ -2344,7 +2350,8 @@ private fun buildAccomplishedGearSheet(
         deltaPoints = evaluation?.primaryVerdict?.deltaPoints,
         scoreNotes = notes,
         nowMs = nowMs,
-        slotHistory = slotHist
+        slotHistory = slotHist,
+        marketSourceId = uiState.marketSourceId
     )
 }
 
@@ -2718,6 +2725,7 @@ private fun CampfireFindOpportunityCard(
     currentHit: Double? = null,
     marketItems: Map<Int, MarketItemSnapshot> = emptyMap(),
     marketHistoriesByItemId: Map<Int, com.example.domain.ItemPriceHistoryRecord> = emptyMap(),
+    marketSourceId: com.example.domain.MarketPriceSourceId = com.example.domain.MarketPriceSourceId.UMBRAL,
     scanObservedMs: Long? = null,
     nowMs: Long = System.currentTimeMillis(),
     onTapItem: (UpgradeCandidateResult) -> Unit,
@@ -2728,6 +2736,7 @@ private fun CampfireFindOpportunityCard(
     onScanNow: () -> Unit,
     onOpenGearTab: () -> Unit
 ) {
+    val uriHandler = androidx.compose.ui.platform.LocalUriHandler.current
     Surface(
         shape = RoundedCornerShape(18.dp),
         color = MaterialTheme.colorScheme.surface,
@@ -2802,6 +2811,7 @@ private fun CampfireFindOpportunityCard(
                             hero.faction,
                             marketItems[offer.item.itemId],
                             marketHistoriesByItemId[offer.item.itemId],
+                            marketSourceId,
                             scanObservedMs,
                             nowMs
                         ) {
@@ -2813,11 +2823,13 @@ private fun CampfireFindOpportunityCard(
                                 marketItem = marketItems[offer.item.itemId],
                                 history = marketHistoriesByItemId[offer.item.itemId],
                                 currentObservedAtMs = scanObservedMs,
-                                nowMs = nowMs
+                                nowMs = nowMs,
+                                sourceId = marketSourceId
                             )
                         }
+                        val displayOfferName = ItemDisplayResolver.displayOfferName(offer)
                         HearthItemSummaryRow(
-                            name = ItemDisplayResolver.displayOfferName(offer),
+                            name = displayOfferName,
                             slot = offer.item.slot,
                             rarity = offer.item.rarity,
                             subtitle = "Replaces $resolvedReplacedFind",
@@ -2825,7 +2837,14 @@ private fun CampfireFindOpportunityCard(
                             marketLabel = marketShortLabel,
                             quoteAgeLabel = quoteAgeLabel,
                             pointsDeltaLabel = offerPctBadge,
-                            itemId = offer.item.itemId.takeIf { it > 0 }
+                            itemId = offer.item.itemId.takeIf { it > 0 },
+                            onItemNameClick = if (offer.item.itemId > 0) {
+                                {
+                                    runCatching {
+                                        uriHandler.openUri(marketSourceId.itemUrl(offer.item.itemId, displayOfferName))
+                                    }
+                                }
+                            } else null
                         )
                         if (marketComparison?.compactCardLabel != null) {
                             com.example.ui.components.GearMarketComparisonIndicator(
@@ -2866,6 +2885,11 @@ private fun CampfireFindOpportunityCard(
                         }
                     }
                 }
+
+                com.example.ui.components.MarketSourceAttributionLink(
+                    sourceId = marketSourceId,
+                    compact = true
+                )
 
                 FlowRow(
                     modifier = Modifier.fillMaxWidth(),
@@ -3615,6 +3639,12 @@ private fun CampfireHearthSnapshotCard(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
+                )
+            }
+            if (topFind != null) {
+                com.example.ui.components.MarketSourceAttributionLink(
+                    sourceId = uiState.marketSourceId,
+                    compact = true
                 )
             }
 

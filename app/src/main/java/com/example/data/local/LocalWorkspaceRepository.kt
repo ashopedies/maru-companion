@@ -21,6 +21,7 @@ import com.example.domain.WowClass
 import com.example.domain.WowFaction
 import com.example.domain.WowRegion
 import com.example.domain.WowRuleset
+import com.example.domain.isUmbralHistoryKey
 import com.google.firebase.Timestamp
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -235,7 +236,12 @@ class LocalWorkspaceRepository(
             val page = dao.getMarketObservationsPage(afterRowId = afterRowId, limit = 2_000)
             if (page.isEmpty()) break
             page.forEach { row ->
-                if (row.itemId > 0 && row.observedAtEpochMs > 0L && row.unitPriceCopper > 0L && row.snapshotKey.isNotBlank()) {
+                if (row.itemId > 0 &&
+                    row.observedAtEpochMs > 0L &&
+                    row.unitPriceCopper > 0L &&
+                    row.snapshotKey.isNotBlank() &&
+                    !isUmbralHistoryKey(row.marketKey)
+                ) {
                     observations += TransferMarketObservation(
                         marketKey = row.marketKey,
                         itemId = row.itemId,
@@ -251,7 +257,13 @@ class LocalWorkspaceRepository(
             if (page.size < 2_000) break
         }
         val latestQuotes = dao.getAllLatestMarketQuotes()
-            .filter { it.itemId > 0 && it.observedAtEpochMs > 0L && it.unitPriceCopper > 0L && it.snapshotKey.isNotBlank() }
+            .filter {
+                it.itemId > 0 &&
+                    it.observedAtEpochMs > 0L &&
+                    it.unitPriceCopper > 0L &&
+                    it.snapshotKey.isNotBlank() &&
+                    !isUmbralHistoryKey(it.marketKey)
+            }
             .map { q ->
                 TransferMarketLatestQuote(
                     marketKey = q.marketKey,

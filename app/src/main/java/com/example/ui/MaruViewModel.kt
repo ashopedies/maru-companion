@@ -31,6 +31,7 @@ import com.example.data.GuildPlanningRole
 import com.example.data.GuildRosterMemberSnapshot
 import com.example.data.InMemoryPersonalStore
 import com.example.data.MarketFetchBundle
+import com.example.data.MarketPriceSource
 import com.example.data.MarketRefreshOutcome
 import com.example.data.SavedVariablesDocumentReader
 import com.example.data.SavedVariablesImportResult
@@ -66,6 +67,7 @@ import com.example.domain.MakeGoldFilterState
 import com.example.domain.MarketAlertEngine
 import com.example.domain.MarketAlertSensitivity
 import com.example.domain.MarketItemSnapshot
+import com.example.domain.MarketPriceSourceId
 import com.example.domain.MaruFontChoice
 import com.example.domain.PriceHistoryPeriod
 import com.example.domain.ProactiveSynthesizer
@@ -142,6 +144,7 @@ class MaruViewModel(
     private val tickIntervalMs: Long = 30_000L,
     private val autoFetchOnInit: Boolean = false,
     private val ledger: AhLedgerMarket? = null,
+    private val priceSource: MarketPriceSource? = null,
     private val marketLoader: (suspend (WowRegion, WowRuleset, WowFaction, Boolean) -> MarketFetchBundle)? = null,
     private val upgradeScanner: AuctionUpgradeScan? = null,
     private val upgradeScanRunner: (suspend (ForeverCharacter, SimConfig, Boolean, SavedArmoryProfileRecord?, CharacterPlayIntent) -> UpgradeScanResult?)? = null,
@@ -163,6 +166,10 @@ class MaruViewModel(
 ) : ViewModel() {
 
     internal fun currentClockMillis(): Long = clockMillis()
+
+    private val activePriceSource: MarketPriceSource? = priceSource ?: ledger
+    private val defaultMarketSourceId: MarketPriceSourceId =
+        priceSource?.sourceId ?: ledger?.sourceId ?: MarketPriceSourceId.AHLEDGER
 
     private val askMaruController: AskMaruController = AskMaruController(
         scope = viewModelScope,
@@ -224,7 +231,8 @@ class MaruViewModel(
         scope = viewModelScope,
         personalStore = personalStore,
         marketClient = marketClient,
-        ledger = ledger,
+        priceSource = activePriceSource,
+        defaultMarketSourceId = defaultMarketSourceId,
         marketLoader = marketLoader,
         marketHistoryStore = marketHistoryStore,
         wowheadReagentLookupClient = wowheadReagentLookupClient,
@@ -280,7 +288,7 @@ class MaruViewModel(
         repository = repository,
         personalStore = personalStore,
         armoryLinkClient = armoryLinkClient,
-        ledger = ledger,
+        priceSource = activePriceSource,
         marketLoader = marketLoader,
         clockMillis = clockMillis,
         localState = localState,
@@ -913,7 +921,8 @@ class MaruViewModel(
         val histRevision = auxMeta.historyRevision
         val inspectedHistory = auxMeta.inspectedHistory
         val greetingSession = auxMeta.greetingSession
-        val activeMarketKey = marketHistoryKey(state.region, state.ruleset, state.faction)
+        val activeMarketSourceId = goldController.currentMarketSourceId()
+        val activeMarketKey = marketHistoryKey(state.region, state.ruleset, state.faction, activeMarketSourceId)
         val historyByItem = if (auxMeta.historyWindow.first == activeMarketKey) {
             auxMeta.historyWindow.second
         } else {
@@ -1037,6 +1046,9 @@ class MaruViewModel(
             marketHistoryRevision = histRevision,
             marketRadarSummary = radarSummary,
             watchStatuses = watchStatuses,
+            marketSourceId = activePriceSource?.sourceId
+                ?: state.marketDiagnostics?.endpointLabel?.let { MarketPriceSourceId.fromSourceLabel(it) }
+                ?: MarketPriceSourceId.UMBRAL,
             deliberateQuietSyncToken = activeChar?.let { greetingSession.deliberateQuietSyncTokenByKey[CampfireMemory.key(it)] },
             pinnedCampfireGreeting = activeChar?.let { greetingSession.pinnedByKey[CampfireMemory.key(it)] },
             linkedLuaSourceModifiedMsByUri = auxMeta.linkedLuaModifiedByUri

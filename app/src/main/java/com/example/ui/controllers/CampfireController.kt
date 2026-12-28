@@ -18,6 +18,7 @@ import com.example.data.HearthCompanion
 import com.example.data.HearthKeepsakeEvalContext
 import com.example.data.JournalatorMilestoneScope
 import com.example.data.MarketFetchBundle
+import com.example.data.MarketPriceSource
 import com.example.data.MaruGreetingTrigger
 import com.example.data.MaruPresentationRecord
 import com.example.data.MaruRepository
@@ -71,7 +72,7 @@ internal class CampfireController(
     private val repository: MaruRepository,
     private val personalStore: PersonalStore,
     private val armoryLinkClient: ForeverArmoryLinkClient,
-    private val ledger: AhLedgerMarket?,
+    private val priceSource: MarketPriceSource?,
     private val marketLoader: (suspend (WowRegion, WowRuleset, WowFaction, Boolean) -> MarketFetchBundle)?,
     private val clockMillis: () -> Long,
     private val localState: MutableStateFlow<LocalWorkspaceState>,
@@ -570,12 +571,12 @@ internal class CampfireController(
                 var marketFailed = false
                 var marketBaselineSaved = false
 
-                if (marketLoader != null || ledger != null) {
+                if (marketLoader != null || priceSource != null) {
                     localState.update { it.copy(syncStepByKey = it.syncStepByKey + (key to "Syncing AH…")) }
                     marketChecked = true
                     try {
                         val market = marketLoader?.invoke(hero.region, hero.ruleset, hero.faction, true)
-                            ?: ledger?.load(hero.region, hero.ruleset, hero.faction, true)
+                            ?: priceSource?.load(hero.region, hero.ruleset, hero.faction, true)
                         if (market != null) {
                             withContext(ioContext) { goldController.recordMarketHistory(market, hero.faction) }
                         }

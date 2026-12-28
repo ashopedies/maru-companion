@@ -67,17 +67,75 @@ data class PricePeriodSummary(
     val message: String
 )
 
+enum class MarketPriceSourceId(
+    val storagePrefix: String,
+    val displayName: String,
+    val attributionLabel: String,
+    val attributionUrl: String
+) {
+    UMBRAL(
+        storagePrefix = "umbral",
+        displayName = "Umbral Market",
+        attributionLabel = "Data by Umbral Market",
+        attributionUrl = "https://umbralmarket.com/forever"
+    ),
+    AHLEDGER(
+        storagePrefix = "ahledger",
+        displayName = "AHledger",
+        attributionLabel = "Prices from AHledger",
+        attributionUrl = "https://ahledger.com/developers"
+    );
+
+    fun itemUrl(itemId: Int, itemName: String = ""): String = when (this) {
+        UMBRAL -> "https://umbralmarket.com/forever/item/$itemId"
+        AHLEDGER -> {
+            val slug = itemName.lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-')
+            if (slug.isNotEmpty()) "https://ahledger.com/items/$itemId-$slug"
+            else "https://ahledger.com/items/$itemId"
+        }
+    }
+
+    companion object {
+        fun fromSourceLabel(sourceLabel: String?): MarketPriceSourceId? {
+            val clean = sourceLabel?.trim().orEmpty()
+            if (clean.isEmpty()) return null
+            return when {
+                clean.contains("umbral", ignoreCase = true) -> UMBRAL
+                clean.contains("ahledger", ignoreCase = true) -> AHLEDGER
+                else -> null
+            }
+        }
+
+        fun fromHistoryKey(marketKey: String?): MarketPriceSourceId =
+            if (isUmbralHistoryKey(marketKey)) UMBRAL else AHLEDGER
+    }
+}
+
+fun isUmbralHistoryKey(marketKey: String?): Boolean =
+    marketKey?.trim()?.startsWith("${MarketPriceSourceId.UMBRAL.storagePrefix}|", ignoreCase = true) == true
+
 fun marketHistoryKey(
     region: WowRegion,
     ruleset: WowRuleset,
-    faction: WowFaction
-): String = "${region.code.lowercase()}|${ruleset.apiName.lowercase()}|${faction.name.lowercase()}"
+    faction: WowFaction,
+    sourceId: MarketPriceSourceId = MarketPriceSourceId.AHLEDGER
+): String {
+    val base = "${region.code.lowercase()}|${ruleset.apiName.lowercase()}|${faction.name.lowercase()}"
+    return when (sourceId) {
+        MarketPriceSourceId.AHLEDGER -> base
+        MarketPriceSourceId.UMBRAL -> "${sourceId.storagePrefix}|$base"
+    }
+}
 
 fun marketHistoryLabel(
     region: WowRegion,
     ruleset: WowRuleset,
-    faction: WowFaction
-): String = "${region.code} ${ruleset.apiName} · ${faction.label}"
+    faction: WowFaction,
+    sourceId: MarketPriceSourceId = MarketPriceSourceId.AHLEDGER
+): String = when (sourceId) {
+    MarketPriceSourceId.AHLEDGER -> "${region.code} ${ruleset.apiName} · ${faction.label}"
+    MarketPriceSourceId.UMBRAL -> "${region.code} ${ruleset.apiName} · ${faction.label} · ${sourceId.displayName}"
+}
 
 /**
  * Formats copper values cleanly without trailing zero silver/copper clutter for stock-quote views

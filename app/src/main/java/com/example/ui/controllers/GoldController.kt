@@ -12,6 +12,7 @@ import com.example.data.AttuneZipImporter
 import com.example.data.JournalatorStatisticsParseResult
 import com.example.data.LinkedLuaFile
 import com.example.data.MarketFetchBundle
+import com.example.data.MarketPriceSource
 import com.example.data.MarketRefreshOutcome
 import com.example.data.MaterialVerdictObservation
 import com.example.data.PersonalStore
@@ -49,6 +50,7 @@ import com.example.domain.MarketAlertEngine
 import com.example.domain.MarketAlertSensitivity
 import com.example.domain.MarketAlertSummary
 import com.example.domain.MarketItemSnapshot
+import com.example.domain.MarketPriceSourceId
 import com.example.domain.PersistedSourceFreshness
 import com.example.domain.PinnedGoldPlan
 import com.example.domain.PriceHistoryPeriod
@@ -92,7 +94,8 @@ internal class GoldController(
     private val scope: CoroutineScope,
     private val personalStore: PersonalStore,
     private val marketClient: SaddlebagAndNewsClient,
-    private val ledger: AhLedgerMarket?,
+    private val priceSource: MarketPriceSource?,
+    private val defaultMarketSourceId: MarketPriceSourceId = MarketPriceSourceId.AHLEDGER,
     private val marketLoader: (suspend (WowRegion, WowRuleset, WowFaction, Boolean) -> MarketFetchBundle)?,
     private val marketHistoryStore: MarketHistoryStore,
     private val wowheadReagentLookupClient: WowheadReagentLookupClient,
@@ -135,6 +138,19 @@ internal class GoldController(
     @Volatile
     private var activeMarketHistoryWindowKey: String? = null
 
+    fun currentMarketSourceId(bundle: MarketFetchBundle? = null): MarketPriceSourceId =
+        bundle?.sourceId
+            ?: priceSource?.sourceId
+            ?: marketAndNews.value.diagnostics?.endpointLabel?.let { MarketPriceSourceId.fromSourceLabel(it) }
+            ?: defaultMarketSourceId
+
+    private fun scopedHistoryKey(
+        region: WowRegion,
+        ruleset: WowRuleset,
+        faction: WowFaction,
+        sourceId: MarketPriceSourceId = currentMarketSourceId()
+    ): String = marketHistoryKey(region, ruleset, faction, sourceId)
+
     fun openQuickPriceSheet(open: Boolean) {
         localState.update { it.copy(quickPriceSheetOpen = open) }
     }
@@ -148,7 +164,7 @@ internal class GoldController(
         if (ticket != inspectedHistoryRequestId.get()) return
         if (localState.value.inspectingMarketItemId != itemId) return
         val currentMarketKey = activeInspectedMarketKey
-            ?: uiStateProvider().let { marketHistoryKey(it.region, it.ruleset, it.faction) }
+            ?: uiStateProvider().let { scopedHistoryKey(it.region, it.ruleset, it.faction) }
         if (currentMarketKey != expectedMarketKey) return
         if (record != null && (record.itemId != itemId || record.marketKey != expectedMarketKey)) return
         inspectedItemHistoryFlow.value = record
@@ -165,7 +181,7 @@ internal class GoldController(
             return
         }
         val state = uiStateProvider()
-        val targetMarketKey = marketHistoryKey(state.region, state.ruleset, state.faction)
+        val targetMarketKey = scopedHistoryKey(state.region, state.ruleset, state.faction)
         activeInspectedMarketKey = targetMarketKey
         val existing = inspectedItemHistoryFlow.value
         if (existing != null && (existing.itemId != itemId || existing.marketKey != targetMarketKey)) {
@@ -192,7 +208,7 @@ internal class GoldController(
         faction: WowFaction = uiStateProvider().faction
     ): ItemPriceHistoryRecord? {
         if (itemId <= 0) return null
-        val key = marketHistoryKey(region, ruleset, faction)
+        val key = scopedHistoryKey(region, ruleset, faction)
         return marketHistoryStore.loadItemHistory(key, itemId, PriceMeasure.LOWEST_UNIT_BUYOUT)
     }
 
@@ -210,7 +226,7 @@ internal class GoldController(
             inspectedItemHistoryFlow.value = null
             return
         }
-        val targetMarketKey = marketHistoryKey(region, ruleset, faction)
+        val targetMarketKey = scopedHistoryKey(region, ruleset, faction)
         activeInspectedMarketKey = targetMarketKey
         val existing = inspectedItemHistoryFlow.value
         if (existing != null && (existing.itemId != openItemId || existing.marketKey != targetMarketKey)) {
@@ -232,7 +248,7 @@ internal class GoldController(
     ) {
         if (ticket != marketHistoryWindowRequestId.get()) return
         val currentMarketKey = activeMarketHistoryWindowKey
-            ?: uiStateProvider().let { marketHistoryKey(it.region, it.ruleset, it.faction) }
+            ?: uiStateProvider().let { scopedHistoryKey(it.region, it.ruleset, it.faction) }
         if (currentMarketKey != expectedMarketKey) return
         marketHistoryWindowFlow.value = expectedMarketKey to histories
     }
@@ -247,7 +263,7 @@ internal class GoldController(
         if (currentMarket.pool == newPool && currentMarket.isRefreshing) {
             return
         }
-        val newMarketKey = marketHistoryKey(region, ruleset, faction)
+        val newMarketKey = scopedHistoryKey(region, ruleset, faction)
         marketHistoryWindowRequestId.incrementAndGet()
         marketHistoryWindowJob?.cancel()
         marketHistoryWindowJob = null
@@ -292,7 +308,7 @@ internal class GoldController(
         val current = marketAndNews.value
         if (current.isRefreshing && current.pool == pool) return
         if (!forceReloadDisk && current.pool == pool && current.items.isNotEmpty() && current.lastSyncedMs > 0L) {
-            val targetKey = marketHistoryKey(region, ruleset, faction)
+            val targetKey = scopedHistoryKey(region, ruleset, faction)
             if (marketHistoryWindowFlow.value.first != targetKey) {
                 val windowTicket = marketHistoryWindowRequestId.incrementAndGet()
                 marketHistoryWindowJob?.cancel()
@@ -304,7 +320,7 @@ internal class GoldController(
             return
         }
         val ticket = ++marketRequestId
-        val targetMarketKey = marketHistoryKey(region, ruleset, faction)
+        val targetMarketKey = scopedHistoryKey(region, ruleset, faction)
         val windowTicket = marketHistoryWindowRequestId.incrementAndGet()
         marketHistoryWindowJob?.cancel()
         marketHistoryWindowJob = null
@@ -312,8 +328,8 @@ internal class GoldController(
         cacheHydrationJob?.cancel()
         cacheHydrationJob = scope.launch {
             try {
-                val cachedBundle = if (ledger != null) {
-                    runCatching { ledger.load(region, ruleset, faction, false) }.getOrNull()
+                val cachedBundle = if (priceSource != null) {
+                    runCatching { priceSource.load(region, ruleset, faction, false) }.getOrNull()
                 } else {
                     null
                 }
@@ -427,7 +443,7 @@ internal class GoldController(
         ruleset: WowRuleset = uiStateProvider().ruleset,
         faction: WowFaction = uiStateProvider().faction
     ) {
-        val key = marketHistoryKey(region, ruleset, faction)
+        val key = scopedHistoryKey(region, ruleset, faction)
         val ticket = marketHistoryWindowRequestId.incrementAndGet()
         marketHistoryWindowJob?.cancel()
         marketHistoryWindowJob = null
@@ -454,7 +470,7 @@ internal class GoldController(
         if (loaded == null) {
             if (ticket == marketHistoryWindowRequestId.get()) {
                 val currentMarketKey = activeMarketHistoryWindowKey
-                    ?: uiStateProvider().let { marketHistoryKey(it.region, it.ruleset, it.faction) }
+                    ?: uiStateProvider().let { scopedHistoryKey(it.region, it.ruleset, it.faction) }
                 if (currentMarketKey == key && marketHistoryWindowFlow.value.first != key) {
                     publishMarketHistoryWindowIfCurrent(ticket, key, emptyMap())
                 }
@@ -465,7 +481,7 @@ internal class GoldController(
         val pool = marketAndNews.value.pool
         if (pool != null &&
             ticket == marketHistoryWindowRequestId.get() &&
-            marketHistoryKey(pool.first, pool.second, pool.third) == key
+            scopedHistoryKey(pool.first, pool.second, pool.third) == key
         ) {
             backfillMissingWatchBaselines(marketAndNews.value.items, loaded)
         }
@@ -521,7 +537,7 @@ internal class GoldController(
             ?.let { return it }
         // 2. 7-day rolling median from local history store if loaded
         val state = uiStateProvider()
-        val key = marketHistoryKey(state.region, state.ruleset, state.faction)
+        val key = scopedHistoryKey(state.region, state.ruleset, state.faction)
         val (loadedKey, loadedHistory) = marketHistoryWindowFlow.value
         if (loadedKey == key) {
             val nowMs = clockMillis()
@@ -605,7 +621,7 @@ internal class GoldController(
 
     fun currentMarketRadarSummary(): MarketAlertSummary {
         val state = uiStateProvider()
-        val key = marketHistoryKey(state.region, state.ruleset, state.faction)
+        val key = scopedHistoryKey(state.region, state.ruleset, state.faction)
         val (loadedKey, loadedHistory) = marketHistoryWindowFlow.value
         val historyByItem = if (loadedKey == key) loadedHistory else emptyMap()
         val items = state.marketItems.ifEmpty {
@@ -634,8 +650,9 @@ internal class GoldController(
         if (bundle.diagnostics.httpStatus == 304) return
 
         val resolvedFaction = bundle.faction ?: fallbackFaction
-        val key = marketHistoryKey(bundle.region, bundle.ruleset, resolvedFaction)
-        val label = marketHistoryLabel(bundle.region, bundle.ruleset, resolvedFaction)
+        val sourceId = currentMarketSourceId(bundle)
+        val key = marketHistoryKey(bundle.region, bundle.ruleset, resolvedFaction, sourceId)
+        val label = marketHistoryLabel(bundle.region, bundle.ruleset, resolvedFaction, sourceId)
         val observations = bundle.items.values.mapNotNull { item ->
             if (item.provenance != QuoteProvenance.VERIFIED_UNIT_BUYOUT) return@mapNotNull null
             if (item.isStale) return@mapNotNull null
@@ -686,7 +703,7 @@ internal class GoldController(
         if (openItemId != null) {
             val activeState = uiStateProvider()
             val expectedActiveKey = activeInspectedMarketKey
-                ?: marketHistoryKey(activeState.region, activeState.ruleset, activeState.faction)
+                ?: scopedHistoryKey(activeState.region, activeState.ruleset, activeState.faction, sourceId)
             if (key == expectedActiveKey) {
                 val ticket = inspectedHistoryRequestId.incrementAndGet()
                 inspectedHistoryJob?.cancel()
@@ -1220,7 +1237,7 @@ internal class GoldController(
         localState.update { it.copy(isSyncingLinkedLuaFiles = true) }
         return try {
             val state = uiStateProvider()
-            if (marketHistoryWindowFlow.value.first != marketHistoryKey(state.region, state.ruleset, state.faction)) {
+            if (marketHistoryWindowFlow.value.first != scopedHistoryKey(state.region, state.ruleset, state.faction)) {
                 refreshMarketHistoryWindow(state.region, state.ruleset, state.faction)
             }
             var successCount = 0
@@ -1656,9 +1673,9 @@ internal class GoldController(
                     diagnostics = market.diagnostics
                 )
             }
-            val targetKey = marketHistoryKey(pool.first, pool.second, pool.third)
+            val targetKey = scopedHistoryKey(pool.first, pool.second, pool.third)
             val currentExpectedKey = activeMarketHistoryWindowKey
-                ?: uiStateProvider().let { marketHistoryKey(it.region, it.ruleset, it.faction) }
+                ?: uiStateProvider().let { scopedHistoryKey(it.region, it.ruleset, it.faction) }
             if (targetKey == currentExpectedKey) {
                 val windowTicket = marketHistoryWindowRequestId.incrementAndGet()
                 marketHistoryWindowJob?.cancel()
@@ -1673,7 +1690,7 @@ internal class GoldController(
         ++marketRequestId
         cacheHydrationJob?.cancel()
         val newPool = Triple(selected.region, selected.ruleset, selected.faction)
-        val newMarketKey = marketHistoryKey(selected.region, selected.ruleset, selected.faction)
+        val newMarketKey = scopedHistoryKey(selected.region, selected.ruleset, selected.faction)
         val windowTicket = marketHistoryWindowRequestId.incrementAndGet()
         marketHistoryWindowJob?.cancel()
         marketHistoryWindowJob = null
@@ -1803,9 +1820,10 @@ internal class GoldController(
         // MarketHistoryStore (up to 7 days old) whenever an item is missing a live spot buyout
         // or only has an AHledger rolling average (0 active listings).
         val minCachedTs = (nowMs - MakeGoldEngine.CACHED_FALLBACK_MAX_AGE_MS).coerceAtLeast(1L)
+        val resolvedSourceId = currentMarketSourceId()
         val recentCached = runCatching {
             marketHistoryStore.loadRecentLatestQuotes(
-                marketKey = marketHistoryKey(region, ruleset, faction),
+                marketKey = scopedHistoryKey(region, ruleset, faction, resolvedSourceId),
                 minObservedAtEpochMs = minCachedTs,
                 priceMeasure = PriceMeasure.LOWEST_UNIT_BUYOUT
             )
@@ -1863,7 +1881,10 @@ internal class GoldController(
                     } else {
                         "Cached · $ageLabel"
                     },
-                    bidCopper = current?.bidCopper
+                    bidCopper = current?.bidCopper,
+                    marketValueCopper = current?.marketValueCopper,
+                    marketMedianCopper = current?.marketMedianCopper,
+                    sourceId = current?.sourceId ?: resolvedSourceId
                 )
             }
         }
@@ -1880,13 +1901,13 @@ internal class GoldController(
         if (currentMarket.isRefreshing && currentMarket.pool == pool) return
         val hasAnySavedArmory = personalStore.state.value.savedArmoryProfiles.values.any { it.cachedCharacter != null } ||
             personalStore.state.value.savedArmoryProfile?.cachedCharacter != null
-        if (ledger != null && preferencesFlow.value == null && !hasAnySavedArmory) {
+        if (priceSource != null && preferencesFlow.value == null && !hasAnySavedArmory) {
             localState.update { it.copy(statusMessage = "Choose your character or save your market in Armory first.") }
             return
         }
         val ticket = ++marketRequestId
         cacheHydrationJob?.cancel()
-        val targetMarketKey = marketHistoryKey(region, ruleset, faction)
+        val targetMarketKey = scopedHistoryKey(region, ruleset, faction)
         marketHistoryWindowRequestId.incrementAndGet()
         marketHistoryWindowJob?.cancel()
         marketHistoryWindowJob = null
@@ -1982,11 +2003,11 @@ internal class GoldController(
                     if (ticket == marketRequestId) {
                         refreshMarketHistoryWindow(region, ruleset, faction)
                     }
-                } else if (ledger != null) {
-                    val cachedBundle = ledger.load(region, ruleset, faction, false)
+                } else if (priceSource != null) {
+                    val cachedBundle = priceSource.load(region, ruleset, faction, false)
                     publish(cachedBundle, cachedBundle.items, true)
                     if (ticket == marketRequestId) {
-                        val fresh = ledger.load(region, ruleset, faction, true)
+                        val fresh = priceSource.load(region, ruleset, faction, true)
                         withContext(ioContext) { recordMarketHistory(fresh, faction) }
                         val merged = withContext(computationContext) {
                             mergeMarketItems(

@@ -462,9 +462,13 @@ class RandomSuffixAndGearFilterTest {
                 .fetchSemanticsNodes().isEmpty()
         )
 
-        // Switch to Suffix tab -> Armor filter keeps Nightshade Boots and hides Totem relic
+        // Suffix tab is removed; AH tab + Armor filter keeps Nightshade Boots and hides Totem relic
+        assertTrue(
+            composeRule.onAllNodes(hasTestTag("gear_source_suffix"), useUnmergedTree = true)
+                .fetchSemanticsNodes().isEmpty()
+        )
         composeRule.onNodeWithTag("sim_lazy_column").performScrollToNode(hasTestTag("gear_source_toggle"))
-        composeRule.onNodeWithTag("gear_source_suffix").performClick()
+        composeRule.onNodeWithTag("gear_source_ah").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("sim_lazy_column").performScrollToNode(hasTestTag("gear_category_armor"))
         composeRule.onNodeWithTag("gear_category_armor").performClick()
@@ -473,10 +477,7 @@ class RandomSuffixAndGearFilterTest {
         composeRule.onNodeWithTag("gear_upgrade_card_10222", useUnmergedTree = true).assertIsDisplayed()
         assertTrue(composeRule.onAllNodes(hasTestTag("gear_upgrade_card_70002"), useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
 
-        // Switch to AH tab + Weapons filter -> Totem relic appears, Armor pieces are hidden
-        composeRule.onNodeWithTag("sim_lazy_column").performScrollToNode(hasTestTag("gear_source_toggle"))
-        composeRule.onNodeWithTag("gear_source_ah").performClick()
-        composeRule.waitForIdle()
+        // AH tab + Weapons filter -> Totem relic appears, Armor pieces are hidden
         composeRule.onNodeWithTag("sim_lazy_column").performScrollToNode(hasTestTag("gear_category_weapons"))
         composeRule.onNodeWithTag("gear_category_weapons").performClick()
         composeRule.waitForIdle()
@@ -1320,38 +1321,32 @@ class RandomSuffixAndGearFilterTest {
             GearUpgradeBrowser.wrapAhOffer(offer, scorer, equippedBySlot, currentHit = null)
         }
 
-        // Random-suffix AH items live on the dedicated SUFFIX tab (with ptsPerGold omitted) and are excluded from AH
-        val ahOnly = GearUpgradeBrowser.filterAndSortEntries(
+        // With the Suffix tab removed, AH includes all AH offers; confirmed fixed-stat offers expose ptsPerGold and rank first, while legacy unverified estimates omit ptsPerGold
+        val ahAll = GearUpgradeBrowser.filterAndSortEntries(
             entries = entries,
             sourceFilter = GearUpgradeSourceFilter.AH,
             categoryFilter = GearCategoryFilter.ALL,
             sortOrder = GearUpgradeSortOrder.BEST_VALUE
         )
         assertEquals(
-            "AH tab must only include fixed-stat offers and exclude random-suffix items",
-            listOf(10328),
-            ahOnly.map { it.offer.item.itemId }
-        )
-        assertNotNull(ahOnly.single().ptsPerGold)
-
-        val suffixOnly = GearUpgradeBrowser.filterAndSortEntries(
-            entries = entries,
-            sourceFilter = GearUpgradeSourceFilter.SUFFIX,
-            categoryFilter = GearCategoryFilter.ALL,
-            sortOrder = GearUpgradeSortOrder.BEST_VALUE
+            "AH tab must include all AH offers now that Suffix tab is removed",
+            setOf(10328, 9912, 10044),
+            ahAll.map { it.offer.item.itemId }.toSet()
         )
         assertEquals(
-            "Suffix tab must include only the random-suffix AH items",
-            setOf(9912, 10044),
-            suffixOnly.map { it.offer.item.itemId }.toSet()
+            "Confirmed item with ptsPerGold must sort ahead of legacy unverified suffix estimates",
+            10328,
+            ahAll.first().offer.item.itemId
+        )
+        assertNotNull(ahAll.first().ptsPerGold)
+        val unverifiedEntries = ahAll.filter { it.offer.item.itemId in setOf(9912, 10044) }
+        assertTrue(
+            "Legacy unverified suffix estimates must omit ptsPerGold so base-item prices are not presented as value ratios",
+            unverifiedEntries.all { it.ptsPerGold == null }
         )
         assertTrue(
-            "Suffix entries must omit ptsPerGold so base-item prices are not presented as value ratios",
-            suffixOnly.all { it.ptsPerGold == null }
-        )
-        assertTrue(
-            "Suffix tab must sort by upgrade gain (LARGEST_GAIN) even if BEST_VALUE is requested",
-            suffixOnly.first().displayedDelta >= suffixOnly.last().displayedDelta
+            "Legacy unverified suffix estimates still order by upgrade gain",
+            unverifiedEntries.first().displayedDelta >= unverifiedEntries.last().displayedDelta
         )
 
         // Exact ties in value and gain still break in favor of the confirmed item under ALL

@@ -2,6 +2,7 @@ package com.example.data
 
 import com.example.domain.ForeverCatalog
 import com.example.domain.MarketItemSnapshot
+import com.example.domain.MarketPriceSourceId
 import com.example.domain.ProactiveSynthesizer
 import com.example.domain.QuoteProvenance
 import com.example.domain.ResetTimerInfo
@@ -62,7 +63,8 @@ data class MarketFetchBundle(
     val diagnostics: MarketRefreshDiagnostics,
     val faction: WowFaction? = null,
     val isFreshFeedObservation: Boolean? = null,
-    val snapshotKey: String? = null
+    val snapshotKey: String? = null,
+    val sourceId: MarketPriceSourceId? = null
 )
 
 private enum class ParseStatus {

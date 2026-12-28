@@ -241,7 +241,8 @@ fun ArmoryScreen(
             farmContext = unified.farmContext,
             priceHistory = matchedHistory,
             showPriceHistory = matchedHistory != null || equippedMarketItem?.hasObservedQuote == true,
-            slotHistory = slotHistory
+            slotHistory = slotHistory,
+            marketSourceId = uiState.marketSourceId
         )
         com.example.ui.components.MaruItemDetailSheet(
             data = sheetData,

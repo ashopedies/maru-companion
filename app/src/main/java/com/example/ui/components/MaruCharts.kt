@@ -1197,9 +1197,11 @@ fun ItemAnalyticsBottomSheet(
 fun QuickPriceCheckSheet(
     marketItems: Map<Int, MarketItemSnapshot>,
     onSelectItem: (Int) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    marketSourceId: com.example.domain.MarketPriceSourceId = com.example.domain.MarketPriceSourceId.UMBRAL
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val uriHandler = androidx.compose.ui.platform.LocalUriHandler.current
     var query by remember { mutableStateOf("") }
     val filtered = remember(marketItems, query) {
         marketItems.values
@@ -1260,6 +1262,10 @@ fun QuickPriceCheckSheet(
                         text = "Search catalog items or inspect observed quotes",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    MarketSourceAttributionLink(
+                        sourceId = marketSourceId,
+                        compact = true
                     )
                 }
                 IconButton(onClick = onDismiss) {
@@ -1324,7 +1330,18 @@ fun QuickPriceCheckSheet(
                                     style = MaterialTheme.typography.titleSmall,
                                     color = itemRarityColor(baseQuick.rarity),
                                     maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = if (item.itemId > 0) {
+                                        Modifier.clickable(
+                                            onClickLabel = "Open ${baseQuick.name} on ${marketSourceId.displayName}"
+                                        ) {
+                                            runCatching {
+                                                uriHandler.openUri(marketSourceId.itemUrl(item.itemId, baseQuick.name))
+                                            }
+                                        }
+                                    } else {
+                                        Modifier
+                                    }
                                 )
                                 val sub = when {
                                     item.hasObservedQuote -> buildString {

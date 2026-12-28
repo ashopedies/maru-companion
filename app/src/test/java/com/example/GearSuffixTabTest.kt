@@ -248,7 +248,36 @@ class GearSuffixTabTest {
         assertTrue(GearUpgradeBrowser.isSuffixEntry(cheapLowerGainSuffix))
         assertTrue(GearUpgradeBrowser.isSuffixEntry(pricierHigherGainSuffix))
 
-        val pool = listOf(fixedEntry, cheapLowerGainSuffix, pricierHigherGainSuffix)
+        val liveSuffixVariant = GearUpgradeBrowser.wrapAhOffer(
+            offer = UpgradeCandidateResult(
+                item = suffixGloves.copy(
+                    itemId = 10259,
+                    name = "Blackforge Gauntlets of the Tiger"
+                ),
+                currentItemName = "Worn Mail Gloves",
+                metricDelta = 18.0,
+                pctGain = 24.0,
+                metricUnit = "pts",
+                longevityLabel = "Estimated suffix stats · live AH price",
+                ahPriceCopper = 45_000L,
+                copperPerDps = null,
+                isRandomSuffixRollEstimate = false,
+                evaluatedSuffixLabel = "of the Tiger",
+                bonusKey = "12718",
+                isEstimatedSuffixStats = true,
+                listedQuantity = 2
+            ),
+            scorer = scorer,
+            equippedBySlot = equippedBySlot,
+            currentHit = null
+        )
+        assertNotNull(
+            "Live listed suffix variant with exact buyout price must expose ptsPerGold",
+            liveSuffixVariant.ptsPerGold
+        )
+        assertTrue(liveSuffixVariant.offer.isLiveListedSuffixVariant)
+
+        val pool = listOf(fixedEntry, cheapLowerGainSuffix, pricierHigherGainSuffix, liveSuffixVariant)
 
         val ahEntries = GearUpgradeBrowser.filterAndSortEntries(
             entries = pool,
@@ -256,23 +285,20 @@ class GearSuffixTabTest {
             categoryFilter = GearCategoryFilter.ALL,
             sortOrder = GearUpgradeSortOrder.BEST_VALUE
         )
-        assertEquals(listOf(1447), ahEntries.map { it.offer.item.itemId })
-
-        val suffixEntries = GearUpgradeBrowser.filterAndSortEntries(
-            entries = pool,
-            sourceFilter = GearUpgradeSourceFilter.SUFFIX,
-            categoryFilter = GearCategoryFilter.ALL,
-            sortOrder = GearUpgradeSortOrder.BEST_VALUE
-        )
         assertEquals(
-            "Suffix tab must exclude fixed AH items and sort by upgrade score (LARGEST_GAIN) rather than pts/g",
-            listOf(10258, 10255),
-            suffixEntries.map { it.offer.item.itemId }
+            "AH tab must include both fixed AH items and suffix offers now that the Suffix tab is removed",
+            setOf(1447, 10255, 10258, 10259),
+            ahEntries.map { it.offer.item.itemId }.toSet()
+        )
+        assertTrue(
+            "Fixed AH and live suffix offers with ptsPerGold must sort ahead of legacy unpriced suffix estimates under BEST_VALUE",
+            ahEntries.take(2).map { it.offer.item.itemId }.toSet() == setOf(1447, 10259)
         )
 
         assertEquals(
-            listOf(GearUpgradeSortOrder.LARGEST_GAIN),
-            GearUpgradeBrowser.availableSortOrders(GearUpgradeSourceFilter.SUFFIX)
+            "Suffix tab must be removed from GearUpgradeSourceFilter",
+            listOf(GearUpgradeSourceFilter.AH, GearUpgradeSourceFilter.DUNGEONS, GearUpgradeSourceFilter.ALL),
+            GearUpgradeSourceFilter.entries
         )
         assertEquals(
             listOf(GearUpgradeSortOrder.LARGEST_GAIN),
@@ -288,17 +314,11 @@ class GearSuffixTabTest {
         )
         assertFalse(GearUpgradeSortOrder.entries.any { it.name == "LOWEST_GOLD" || it.label.equals("Lowest gold", ignoreCase = true) })
         assertEquals(GearUpgradeSortOrder.BEST_VALUE, GearUpgradeBrowser.defaultSortOrder(GearUpgradeSourceFilter.AH))
-        assertEquals(GearUpgradeSortOrder.LARGEST_GAIN, GearUpgradeBrowser.defaultSortOrder(GearUpgradeSourceFilter.SUFFIX))
         assertEquals(GearUpgradeSortOrder.LARGEST_GAIN, GearUpgradeBrowser.defaultSortOrder(GearUpgradeSourceFilter.DUNGEONS))
         assertEquals(GearUpgradeSortOrder.LARGEST_GAIN, GearUpgradeBrowser.defaultSortOrder(GearUpgradeSourceFilter.ALL))
         assertFalse(GearUpgradeBrowser.showsSecondaryFilterBar(GearUpgradeSourceFilter.ALL))
         assertTrue(GearUpgradeBrowser.showsSecondaryFilterBar(GearUpgradeSourceFilter.AH))
-        assertTrue(GearUpgradeBrowser.showsSecondaryFilterBar(GearUpgradeSourceFilter.SUFFIX))
         assertTrue(GearUpgradeBrowser.showsSecondaryFilterBar(GearUpgradeSourceFilter.DUNGEONS))
-        assertEquals(
-            GearUpgradeSortOrder.LARGEST_GAIN,
-            GearUpgradeBrowser.effectiveSortOrder(GearUpgradeSourceFilter.SUFFIX, GearUpgradeSortOrder.BEST_VALUE)
-        )
         assertEquals(
             GearUpgradeSortOrder.LARGEST_GAIN,
             GearUpgradeBrowser.effectiveSortOrder(GearUpgradeSourceFilter.ALL, GearUpgradeSortOrder.BEST_VALUE)
@@ -307,7 +327,6 @@ class GearSuffixTabTest {
             "AH=LOWEST_GOLD,SUFFIX=BEST_VALUE,DUNGEONS=LOWEST_GOLD,ALL=BEST_VALUE"
         )
         assertEquals(GearUpgradeSortOrder.BEST_VALUE, decoded[GearUpgradeSourceFilter.AH])
-        assertEquals(GearUpgradeSortOrder.LARGEST_GAIN, decoded[GearUpgradeSourceFilter.SUFFIX])
         assertEquals(GearUpgradeSortOrder.LARGEST_GAIN, decoded[GearUpgradeSourceFilter.DUNGEONS])
         assertEquals(GearUpgradeSortOrder.LARGEST_GAIN, decoded[GearUpgradeSourceFilter.ALL])
     }
@@ -578,60 +597,20 @@ class GearSuffixTabTest {
             useUnmergedTree = true
         ).assertIsDisplayed()
 
+        // Suffix tab must be removed from the UI
+        assertTrue(
+            "Suffix source filter tab must be removed",
+            composeRule.onAllNodes(hasTestTag("gear_source_suffix"), useUnmergedTree = true)
+                .fetchSemanticsNodes().isEmpty()
+        )
+
         composeRule.onNodeWithTag("sim_lazy_column").performScrollToNode(hasTestTag("gear_upgrade_card_1447"))
         composeRule.onNode(
             hasAnyAncestor(hasTestTag("gear_upgrade_card_1447")) and hasText("pts / gold", substring = true),
             useUnmergedTree = true
         ).assertIsDisplayed()
-        assertTrue(
-            composeRule.onAllNodes(hasTestTag("gear_upgrade_card_10255"), useUnmergedTree = true)
-                .fetchSemanticsNodes().isEmpty()
-        )
-        assertTrue(
-            composeRule.onAllNodes(hasTestTag("gear_upgrade_card_10258"), useUnmergedTree = true)
-                .fetchSemanticsNodes().isEmpty()
-        )
 
-        // 2. Tap Suffix tab -> defaults sort to Largest +pts, hides pts / gold and Lowest gold, excludes fixed AH items
-        composeRule.onNodeWithTag("sim_lazy_column").performScrollToNode(hasTestTag("gear_source_toggle"))
-        composeRule.onNodeWithTag("gear_source_suffix").performClick()
-        composeRule.waitForIdle()
-
-        composeRule.onNode(
-            hasAnyAncestor(hasTestTag("gear_sort_toggle")) and hasText("Largest +pts"),
-            useUnmergedTree = true
-        ).assertIsDisplayed()
-        composeRule.onNodeWithTag("gear_sort_toggle").performClick()
-        composeRule.waitForIdle()
-        assertTrue(
-            "pts / gold must not appear in sort menu on the Suffix tab",
-            composeRule.onAllNodes(hasTestTag("gear_sort_option_BEST_VALUE"), useUnmergedTree = true)
-                .fetchSemanticsNodes().isEmpty()
-        )
-        assertTrue(
-            "Lowest gold must not appear in sort menu on the Suffix tab",
-            composeRule.onAllNodes(hasTestTag("gear_sort_option_LOWEST_GOLD"), useUnmergedTree = true)
-                .fetchSemanticsNodes().isEmpty()
-        )
-        composeRule.onNodeWithTag("gear_sort_option_LARGEST_GAIN").performClick()
-        composeRule.waitForIdle()
-
-        // Changing/confirming sort on Suffix must NOT overwrite AH's pts / gold selection
-        composeRule.onNodeWithTag("gear_source_ah").performClick()
-        composeRule.waitForIdle()
-        composeRule.onNode(
-            hasAnyAncestor(hasTestTag("gear_sort_toggle")) and hasText("pts / gold"),
-            useUnmergedTree = true
-        ).assertIsDisplayed()
-        composeRule.onNodeWithTag("gear_source_suffix").performClick()
-        composeRule.waitForIdle()
-
-        assertTrue(
-            composeRule.onAllNodes(hasTestTag("gear_upgrade_card_1447"), useUnmergedTree = true)
-                .fetchSemanticsNodes().isEmpty()
-        )
-
-        // 3. Suffix cards drop "Unverified roll", mark "Possible roll" as not confirmed on AH, omit pts / gold, and show reference prices
+        // Legacy unconfirmed suffix cards appear in AH, drop "Unverified roll", mark "Possible roll" as not confirmed on AH, omit pts / gold, and show reference prices
         composeRule.onNodeWithTag("sim_lazy_column").performScrollToNode(hasTestTag("gear_upgrade_card_10255"))
         assertTrue(
             "Suffix cards must not display the redundant 'Unverified roll' badge",
@@ -658,7 +637,7 @@ class GearSuffixTabTest {
             useUnmergedTree = true
         ).assertIsDisplayed()
         assertTrue(
-            "Suffix cards must omit pts / gold",
+            "Legacy unconfirmed suffix cards must still omit pts / gold",
             composeRule.onAllNodes(
                 hasAnyAncestor(hasTestTag("gear_upgrade_card_10255")) and hasText("pts / gold", substring = true),
                 useUnmergedTree = true
@@ -671,12 +650,23 @@ class GearSuffixTabTest {
             useUnmergedTree = true
         ).assertIsDisplayed()
         assertTrue(
-            "Suffix cards must omit pts / gold",
+            "Legacy unconfirmed suffix cards must still omit pts / gold",
             composeRule.onAllNodes(
                 hasAnyAncestor(hasTestTag("gear_upgrade_card_10258")) and hasText("pts / gold", substring = true),
                 useUnmergedTree = true
             ).fetchSemanticsNodes().isEmpty()
         )
+
+        // Switching to Dungeons and back to AH preserves AH's pts / gold selection
+        composeRule.onNodeWithTag("sim_lazy_column").performScrollToNode(hasTestTag("gear_source_toggle"))
+        composeRule.onNodeWithTag("gear_source_dungeons").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("gear_source_ah").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNode(
+            hasAnyAncestor(hasTestTag("gear_sort_toggle")) and hasText("pts / gold"),
+            useUnmergedTree = true
+        ).assertIsDisplayed()
     }
 
     @Test
@@ -810,10 +800,18 @@ class GearSuffixTabTest {
             )
         )
         assertEquals(
+            2,
+            GearUpgradeBrowser.countPositiveMatches(
+                entries = pool,
+                sourceFilter = GearUpgradeSourceFilter.AH,
+                categoryFilter = GearCategoryFilter.ALL
+            )
+        )
+        assertEquals(
             1,
             GearUpgradeBrowser.countPositiveMatches(
                 entries = pool,
-                sourceFilter = GearUpgradeSourceFilter.SUFFIX,
+                sourceFilter = GearUpgradeSourceFilter.DUNGEONS,
                 categoryFilter = GearCategoryFilter.ALL
             )
         )
@@ -1177,17 +1175,14 @@ class GearSuffixTabTest {
             useUnmergedTree = true
         ).assertIsDisplayed()
 
-        // 3. Switch to Suffix -> count updates to Suffix count, metadata row stays visible, pts delta shown
-        composeRule.onNodeWithTag("sim_lazy_column").performScrollToNode(hasTestTag("gear_source_toggle"))
-        composeRule.onNodeWithTag("gear_source_suffix").performClick()
-        composeRule.waitForIdle()
-        composeRule.onNode(
-            hasAnyAncestor(hasTestTag("ah_upgrade_scan_age")) and hasText(expectedSummary(false, GearUpgradeSourceFilter.SUFFIX), substring = true),
-            useUnmergedTree = true
-        ).assertIsDisplayed()
+        // 3. Suffix tab is removed; suffix offer 21003 lives inside AH alongside fixed AH offers
+        assertTrue(
+            composeRule.onAllNodes(hasTestTag("gear_source_suffix"), useUnmergedTree = true)
+                .fetchSemanticsNodes().isEmpty()
+        )
         composeRule.onNodeWithTag("sim_lazy_column").performScrollToNode(hasTestTag("gear_upgrade_card_21003"))
         assertTrue(
-            "Relative percentage should be moved out of collapsed Suffix Gear cards",
+            "Relative percentage should be moved out of collapsed AH suffix Gear cards",
             composeRule.onAllNodes(hasTestTag("gear_gain_pct_21003"), useUnmergedTree = true)
                 .fetchSemanticsNodes().isEmpty()
         )

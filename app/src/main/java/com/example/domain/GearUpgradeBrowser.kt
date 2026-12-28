@@ -4,7 +4,6 @@ import java.util.Locale
 
 enum class GearUpgradeSourceFilter(val label: String) {
     AH("AH"),
-    SUFFIX("Suffix"),
     DUNGEONS("Dungeons"),
     ALL("All")
 }
@@ -43,7 +42,7 @@ data class GearBrowserEntry(
     val gainPercent: Double,
     val isAhOffer: Boolean,
     val dropMeta: GearDropMeta? = null,
-    val ptsPerGold: Double? = if (GearUpgradeBrowser.isRandomSuffixOffer(offer)) {
+    val ptsPerGold: Double? = if (offer.isRandomSuffixRollEstimate) {
         null
     } else {
         offer.ahPriceCopper?.takeIf { it > 0L }?.let { copper ->
@@ -652,14 +651,13 @@ object GearUpgradeBrowser {
         )
         val isAh = syncedOffer.item.acquireType == ItemAcquireType.AH_BOE ||
             (syncedOffer.ahPriceCopper != null && syncedOffer.ahPriceCopper > 0L)
-        val isSuffix = isAh && isRandomSuffixOffer(syncedOffer)
         return GearBrowserEntry(
             offer = syncedOffer,
             displayedDelta = eval.deltaPoints,
             gainPercent = eval.gainPercent,
             isAhOffer = isAh,
             dropMeta = if (isAh) null else resolveDropMeta(syncedOffer.item),
-            ptsPerGold = if (isSuffix) null else eval.ptsPerGold
+            ptsPerGold = if (syncedOffer.isRandomSuffixRollEstimate) null else eval.ptsPerGold
         )
     }
 
@@ -673,14 +671,12 @@ object GearUpgradeBrowser {
 
     fun defaultSortOrder(sourceFilter: GearUpgradeSourceFilter): GearUpgradeSortOrder = when (sourceFilter) {
         GearUpgradeSourceFilter.AH -> GearUpgradeSortOrder.BEST_VALUE
-        GearUpgradeSourceFilter.SUFFIX,
         GearUpgradeSourceFilter.DUNGEONS,
         GearUpgradeSourceFilter.ALL -> GearUpgradeSortOrder.LARGEST_GAIN
     }
 
     fun availableSortOrders(sourceFilter: GearUpgradeSourceFilter): List<GearUpgradeSortOrder> = when (sourceFilter) {
         GearUpgradeSourceFilter.AH -> GearUpgradeSortOrder.entries
-        GearUpgradeSourceFilter.SUFFIX,
         GearUpgradeSourceFilter.DUNGEONS,
         GearUpgradeSourceFilter.ALL -> listOf(GearUpgradeSortOrder.LARGEST_GAIN)
     }
@@ -834,8 +830,7 @@ object GearUpgradeBrowser {
     }
 
     fun matchesSource(entry: GearBrowserEntry, sourceFilter: GearUpgradeSourceFilter): Boolean = when (sourceFilter) {
-        GearUpgradeSourceFilter.AH -> entry.isAhOffer && !isSuffixEntry(entry)
-        GearUpgradeSourceFilter.SUFFIX -> isSuffixEntry(entry)
+        GearUpgradeSourceFilter.AH -> entry.isAhOffer
         GearUpgradeSourceFilter.DUNGEONS -> !entry.isAhOffer
         GearUpgradeSourceFilter.ALL -> true
     }
@@ -902,6 +897,7 @@ object GearUpgradeBrowser {
             .thenByDescending { it.gainPercent }
             .thenByDescending { !it.offer.isUnverifiedRandomSuffixGuess }
             .thenBy { it.offer.item.itemId }
+            .thenBy { it.offer.bonusKey.orEmpty() }
         GearUpgradeSortOrder.LARGEST_GAIN -> compareByDescending<GearBrowserEntry> {
             it.displayedDelta
         }
@@ -909,6 +905,7 @@ object GearUpgradeBrowser {
             .thenByDescending { it.ptsPerGold ?: -1.0 }
             .thenByDescending { !it.offer.isUnverifiedRandomSuffixGuess }
             .thenBy { it.offer.item.itemId }
+            .thenBy { it.offer.bonusKey.orEmpty() }
     }
 
     /**

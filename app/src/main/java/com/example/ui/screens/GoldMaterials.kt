@@ -276,7 +276,8 @@ internal fun LazyListScope.materialRows(
     observation: com.example.ui.components.MaruSingleObservation? = null,
     onClickObservation: ((com.example.ui.components.MaruSingleObservation) -> Unit)? = null,
     recipeFilter: MaterialRecipeFilter = MaterialRecipeFilter.ALL,
-    activeSyndicatorSnapshot: com.example.data.SyndicatorCharacterSnapshot? = null
+    activeSyndicatorSnapshot: com.example.data.SyndicatorCharacterSnapshot? = null,
+    marketSourceId: com.example.domain.MarketPriceSourceId = com.example.domain.MarketPriceSourceId.UMBRAL
 ) {
     val visibleRows = rows.filterNot {
         it.isKnownVendorOrCoal || com.example.domain.MakeGoldEngine.isVendorSourcedItem(it.id)
@@ -300,7 +301,19 @@ internal fun LazyListScope.materialRows(
             )
         }
     }
-    item("material_sort") { GoldMenu("Sort · ${order.label}", MaterialOrder.entries, { it.label }, onOrder) }
+    item("material_sort") {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            GoldMenu("Sort · ${order.label}", MaterialOrder.entries, { it.label }, onOrder)
+            com.example.ui.components.MarketSourceAttributionLink(
+                sourceId = marketSourceId,
+                compact = true
+            )
+        }
+    }
     val filteredRows = filterMaterialDecisionsByRecipeStatus(visibleRows, recipeFilter)
     if (filteredRows.isEmpty()) {
         item("empty_filtered_materials") {
@@ -333,7 +346,7 @@ internal fun LazyListScope.materialRows(
             val groupRows = known.filter { it.verdict == group }.sortedWith(effectiveByGain)
             if (groupRows.isNotEmpty()) {
                 item("heading_$group") { Text(group.label, style = MaterialTheme.typography.titleMedium) }
-                items(groupRows, key = { "material_${it.id}" }) { MaterialRow(it, false, false, onFarm, onInspectMaterial, activeSyndicatorSnapshot) }
+                items(groupRows, key = { "material_${it.id}" }) { MaterialRow(it, false, false, onFarm, onInspectMaterial, activeSyndicatorSnapshot, marketSourceId) }
             }
         }
     } else {
@@ -343,7 +356,7 @@ internal fun LazyListScope.materialRows(
             else -> byGain
         }
         val comparator = if (recipeFilter == MaterialRecipeFilter.ALL) learnedFirst.then(baseComparator) else baseComparator
-        items(known.sortedWith(comparator), key = { "material_${it.id}" }) { MaterialRow(it, true, order == MaterialOrder.MARGIN, onFarm, onInspectMaterial, activeSyndicatorSnapshot) }
+        items(known.sortedWith(comparator), key = { "material_${it.id}" }) { MaterialRow(it, true, order == MaterialOrder.MARGIN, onFarm, onInspectMaterial, activeSyndicatorSnapshot, marketSourceId) }
     }
     val unknown = filteredRows.filter { it.verdict == MaterialVerdict.UNKNOWN }.sortedWith(alpha)
     val needsQuote = unknown.filter { it.totalCount > 0 && !it.isSkillGatedOnly }
@@ -351,7 +364,7 @@ internal fun LazyListScope.materialRows(
         var open by rememberSaveable { mutableStateOf(false) }
         Column {
             TextButton({ open = !open }) { Text("Needs AH quote (${needsQuote.size}) " + if (open) "▴" else "▾") }
-            if (open) needsQuote.forEach { row -> key(row.id) { MaterialRow(row, false, false, onFarm, onInspectMaterial, activeSyndicatorSnapshot) } }
+            if (open) needsQuote.forEach { row -> key(row.id) { MaterialRow(row, false, false, onFarm, onInspectMaterial, activeSyndicatorSnapshot, marketSourceId) } }
         }
     }
     val skillGated = unknown.filter { it.isSkillGatedOnly }
@@ -359,7 +372,7 @@ internal fun LazyListScope.materialRows(
         var open by rememberSaveable { mutableStateOf(false) }
         Column {
             TextButton({ open = !open }) { Text("Higher skill needed (${skillGated.size}) " + if (open) "▴" else "▾") }
-            if (open) skillGated.forEach { row -> key(row.id) { MaterialRow(row, false, false, onFarm, onInspectMaterial, activeSyndicatorSnapshot) } }
+            if (open) skillGated.forEach { row -> key(row.id) { MaterialRow(row, false, false, onFarm, onInspectMaterial, activeSyndicatorSnapshot, marketSourceId) } }
         }
     }
     val otherOrVendor = unknown.filter { it.isOtherProfessionOrVendorOnly }
@@ -367,7 +380,7 @@ internal fun LazyListScope.materialRows(
         var open by rememberSaveable { mutableStateOf(false) }
         Column {
             TextButton({ open = !open }) { Text("Other professions (${otherOrVendor.size}) " + if (open) "▴" else "▾") }
-            if (open) otherOrVendor.forEach { row -> key(row.id) { MaterialRow(row, false, false, onFarm, onInspectMaterial, activeSyndicatorSnapshot) } }
+            if (open) otherOrVendor.forEach { row -> key(row.id) { MaterialRow(row, false, false, onFarm, onInspectMaterial, activeSyndicatorSnapshot, marketSourceId) } }
         }
     }
     val noRecipe = unknown.filter { it.totalCount == 0 && !it.isOtherProfessionOrVendorOnly }
@@ -375,7 +388,7 @@ internal fun LazyListScope.materialRows(
         var open by rememberSaveable { mutableStateOf(false) }
         Column {
             TextButton({ open = !open }) { Text("No crafting recipe (${noRecipe.size}) " + if (open) "▴" else "▾") }
-            if (open) noRecipe.forEach { row -> key(row.id) { MaterialRow(row, false, false, onFarm, onInspectMaterial, activeSyndicatorSnapshot) } }
+            if (open) noRecipe.forEach { row -> key(row.id) { MaterialRow(row, false, false, onFarm, onInspectMaterial, activeSyndicatorSnapshot, marketSourceId) } }
         }
     }
 }
@@ -388,8 +401,10 @@ private fun MaterialRow(
     showMargin: Boolean,
     onFarm: (String) -> Unit,
     onInspectMaterial: ((MaterialDecision) -> Unit)? = null,
-    activeSyndicatorSnapshot: com.example.data.SyndicatorCharacterSnapshot? = null
+    activeSyndicatorSnapshot: com.example.data.SyndicatorCharacterSnapshot? = null,
+    marketSourceId: com.example.domain.MarketPriceSourceId = com.example.domain.MarketPriceSourceId.UMBRAL
 ) {
+    val uriHandler = androidx.compose.ui.platform.LocalUriHandler.current
     var details by rememberSaveable(row.id) { mutableStateOf(false) }
     val best = row.best
     val gain = best?.markedGain ?: if (row.isPresenceOnly) best?.estimatedEconomicMarginCopper else null
@@ -429,7 +444,14 @@ private fun MaterialRow(
                     fontWeight = FontWeight.SemiBold,
                     color = com.example.ui.components.itemRarityColor(base.rarity),
                     maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = if (row.id > 0) {
+                        Modifier.clickable(onClickLabel = "Open ${base.name} on ${marketSourceId.displayName}") {
+                            runCatching { uriHandler.openUri(marketSourceId.itemUrl(row.id, base.name)) }
+                        }
+                    } else {
+                        Modifier
+                    }
                 )
             },
             supportingContent = {
@@ -535,8 +557,22 @@ private fun MaterialRow(
                     size = 36.dp,
                     itemId = row.id.takeIf { it > 0 }
                 )
-                Text(row.name, style = MaterialTheme.typography.titleLarge)
+                Text(
+                    text = row.name,
+                    style = MaterialTheme.typography.titleLarge,
+                    modifier = if (row.id > 0) {
+                        Modifier.clickable(onClickLabel = "Open ${row.name} on ${marketSourceId.displayName}") {
+                            runCatching { uriHandler.openUri(marketSourceId.itemUrl(row.id, row.name)) }
+                        }
+                    } else {
+                        Modifier
+                    }
+                )
             }
+            com.example.ui.components.MarketSourceAttributionLink(
+                sourceId = marketSourceId,
+                compact = true
+            )
             activeSyndicatorSnapshot?.stockFor(row.id)?.let { stock ->
                 val parts = buildList {
                     if (stock.bags > 0) add("${stock.bags} bags")

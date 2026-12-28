@@ -2,6 +2,7 @@ package com.example.data
 
 import android.content.Context
 import com.example.domain.ForeverCatalog
+import com.example.domain.MarketPriceSourceId
 import com.example.domain.ProactiveSynthesizer
 import com.example.domain.QuoteProvenance
 import com.example.domain.WowFaction
@@ -26,7 +27,9 @@ class AhLedgerMarket(
     private val client: OkHttpClient = OkHttpClient.Builder().callTimeout(20, TimeUnit.SECONDS).build(),
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val clockMillis: () -> Long = System::currentTimeMillis
-) {
+) : MarketPriceSource {
+    override val sourceId: MarketPriceSourceId = MarketPriceSourceId.AHLEDGER
+
     private val scans = LedgerScanStore(context.filesDir)
     private val cache = context.getSharedPreferences("ahledger_tables_v1", Context.MODE_PRIVATE)
     private val locks = java.util.concurrent.ConcurrentHashMap<String, Mutex>()
@@ -34,6 +37,9 @@ class AhLedgerMarket(
     private fun key(region: WowRegion, ruleset: WowRuleset, faction: WowFaction) =
         "forever." + ruleset.apiName.lowercase().replace("-", "") + "." +
             faction.name.lowercase() + "." + region.code.lowercase()
+
+    override fun hasSavedScan(region: WowRegion, ruleset: WowRuleset, faction: WowFaction): Boolean =
+        scans.hasSavedScan(key(region, ruleset, faction))
 
     private fun rememberBackoff(market: String, now: Long, retryAfter: String?) {
         val seconds = retryAfter?.toLongOrNull()?.coerceIn(60, 86_400) ?: 3_600
@@ -83,7 +89,7 @@ class AhLedgerMarket(
         cache.edit().putString("carried.$market", obj.toString()).apply()
     }
 
-    suspend fun load(region: WowRegion, ruleset: WowRuleset, faction: WowFaction, refresh: Boolean): MarketFetchBundle =
+    override suspend fun load(region: WowRegion, ruleset: WowRuleset, faction: WowFaction, refresh: Boolean): MarketFetchBundle =
         withContext(ioDispatcher) {
             val market = key(region, ruleset, faction)
             locks.getOrPut(market) { Mutex() }.withLock {
@@ -290,7 +296,8 @@ class AhLedgerMarket(
                             isStale = itemStale,
                             sourceLabel = unobservedLabel,
                             bidCopper = resolvedBidCopper,
-                            marketValueCopper = currentRow?.marketValue
+                            marketValueCopper = currentRow?.marketValue,
+                            sourceId = MarketPriceSourceId.AHLEDGER
                         )
                     } else {
                         empty.copy(
@@ -305,7 +312,8 @@ class AhLedgerMarket(
                             isCarriedForward = !observedInCurrentScan,
                             sourceLabel = source,
                             bidCopper = resolvedBidCopper,
-                            marketValueCopper = currentRow?.marketValue
+                            marketValueCopper = currentRow?.marketValue,
+                            sourceId = MarketPriceSourceId.AHLEDGER
                         )
                     }
                 }
@@ -348,10 +356,59 @@ class AhLedgerMarket(
                     ),
                     faction = faction,
                     isFreshFeedObservation = isFresh,
-                    snapshotKey = snapshotFingerprint
+                    snapshotKey = snapshotFingerprint,
+                    sourceId = MarketPriceSourceId.AHLEDGER
                 )
             }
         }
+
+    override suspend fun loadHouseListings(
+        region: WowRegion,
+        ruleset: WowRuleset,
+        faction: WowFaction,
+        refresh: Boolean
+    ): HouseListingsSnapshot? = withContext(ioDispatcher) {
+        val market = key(region, ruleset, faction)
+        val bundle = if (refresh) load(region, ruleset, faction, refresh = true) else null
+        val table = runCatching { scans.read(market) }.getOrNull()
+        if (table == null) {
+            return@withContext if (refresh) {
+                HouseListingsSnapshot(
+                    sourceId = MarketPriceSourceId.AHLEDGER,
+                    region = region,
+                    ruleset = ruleset,
+                    faction = faction,
+                    observedAtEpochMs = 0L,
+                    listings = emptyList(),
+                    refreshFailed = true,
+                    failureReason = bundle?.diagnostics?.technicalDetails ?: "No AHledger snapshot"
+                )
+            } else {
+                null
+            }
+        }
+        val rows = table.rows.map { (itemId, row) ->
+            HouseListingRow(
+                itemId = itemId,
+                minBuyoutCopper = row.minimum,
+                bidCopper = row.bidCopper,
+                marketValueCopper = row.marketValue,
+                avg7dCopper = row.avg7d,
+                quantity = row.quantity ?: 0,
+                isBidOnly = row.isBidOnly
+            )
+        }
+        HouseListingsSnapshot(
+            sourceId = MarketPriceSourceId.AHLEDGER,
+            region = region,
+            ruleset = ruleset,
+            faction = faction,
+            observedAtEpochMs = table.observed,
+            listings = rows,
+            refreshFailed = bundle?.refreshFailed == true,
+            failureReason = if (bundle?.refreshFailed == true) bundle.diagnostics.technicalDetails else null
+        )
+    }
 
     private fun computeSnapshotKey(raw: String, etag: String?, observedMs: Long): String {
         val digest = MessageDigest.getInstance("SHA-256").digest(raw.toByteArray(Charsets.UTF_8))

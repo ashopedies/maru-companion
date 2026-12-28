@@ -74,7 +74,8 @@ object GearMarketComparison {
         history: ItemPriceHistoryRecord? = null,
         currentObservedAtMs: Long? = null,
         currentSnapshotKey: String? = null,
-        nowMs: Long = System.currentTimeMillis()
+        nowMs: Long = System.currentTimeMillis(),
+        sourceId: MarketPriceSourceId? = null
     ): GearMarketPriceComparison? {
         val currentPrice = offer.ahPriceCopper?.takeIf { it > 0L } ?: return null
         if (offer.item.acquireType != ItemAcquireType.AH_BOE && marketItem == null) return null
@@ -95,7 +96,8 @@ object GearMarketComparison {
             historyItemName = marketItem?.name,
             currentObservedAtMs = currentObservedAtMs ?: marketItem?.observedAtEpochMs,
             currentSnapshotKey = currentSnapshotKey,
-            nowMs = nowMs
+            nowMs = nowMs,
+            sourceId = sourceId
         )
     }
 
@@ -112,15 +114,20 @@ object GearMarketComparison {
         historyItemName: String? = marketItem?.name,
         currentObservedAtMs: Long? = marketItem?.observedAtEpochMs,
         currentSnapshotKey: String? = null,
-        nowMs: Long = System.currentTimeMillis()
+        nowMs: Long = System.currentTimeMillis(),
+        sourceId: MarketPriceSourceId? = null
     ): GearMarketPriceComparison? {
         if (itemId <= 0 || currentPriceCopper <= 0L) return null
         val hist = history ?: return null
         if (hist.itemId != itemId) return null
         if (hist.priceMeasure != PriceMeasure.LOWEST_UNIT_BUYOUT) return null
 
-        // Strict market identity match (region + ruleset + faction)
-        val expectedMarketKey = marketHistoryKey(region, ruleset, faction)
+        // Strict market identity + source match (region + ruleset + faction + price source)
+        val resolvedSourceId = marketItem?.sourceId
+            ?: MarketPriceSourceId.fromSourceLabel(marketItem?.sourceLabel)
+            ?: sourceId
+            ?: MarketPriceSourceId.AHLEDGER
+        val expectedMarketKey = marketHistoryKey(region, ruleset, faction, resolvedSourceId)
         if (!hist.marketKey.equals(expectedMarketKey, ignoreCase = true)) return null
 
         // Validate current quote provenance, freshness, and market match when snapshot is present

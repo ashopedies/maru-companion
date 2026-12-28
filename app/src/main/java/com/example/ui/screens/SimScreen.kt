@@ -235,7 +235,13 @@ fun SimScreen(
     }
 
     val context = LocalContext.current.applicationContext
-    val scanner = remember(context) { AuctionUpgradeScan(context) }
+    val scanner = remember(context, uiState.marketSourceId) {
+        val source: com.example.data.MarketPriceSource = when (uiState.marketSourceId) {
+            com.example.domain.MarketPriceSourceId.UMBRAL -> com.example.data.UmbralMarketClient(context)
+            com.example.domain.MarketPriceSourceId.AHLEDGER -> com.example.data.AhLedgerMarket(context)
+        }
+        AuctionUpgradeScan(context, source)
+    }
     val uri = LocalUriHandler.current
     val catalogVersion by MakeGoldEngine.catalogVersionFlow.collectAsState()
     LaunchedEffect(context) {
@@ -466,7 +472,7 @@ fun SimScreen(
             val probe = if (offer.metricDelta <= 0.0) offer.copy(metricDelta = 1.0) else offer
             isVerifiedAhGearOffer(probe, uiState.marketItems)
         }
-        (explicit + leftover).distinctBy { it.item.itemId }
+        (explicit + leftover).distinctBy { it.offerIdentityKey }
     }
     val equippedBySlot = remember(activeChar.equippedItems) {
         activeChar.equippedItems.associateBy { it.slot }
@@ -786,7 +792,8 @@ fun SimScreen(
             priceHistory = matchedHistory,
             showPriceHistory = matchedHistory != null,
             nowMs = nowMs,
-            playIntent = uiState.activePlayIntent
+            playIntent = uiState.activePlayIntent,
+            marketSourceId = uiState.marketSourceId
         )
         MaruItemDetailSheet(
             data = sheetData,
@@ -1079,6 +1086,14 @@ fun SimScreen(
                                 )
                             }
                         }
+                        if (sourceFilter != GearUpgradeSourceFilter.DUNGEONS &&
+                            (scan != null || uiState.marketItems.isNotEmpty())
+                        ) {
+                            com.example.ui.components.MarketSourceAttributionLink(
+                                sourceId = uiState.marketSourceId,
+                                compact = true
+                            )
+                        }
                     }
                 }
 
@@ -1096,8 +1111,10 @@ fun SimScreen(
                                 modifier = Modifier.padding(10.dp),
                                 verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
+                                val fixedOfferCount = offers.count { !it.isLiveListedSuffixVariant }
+                                val suffixOfferCount = offers.count { it.isLiveListedSuffixVariant } + randomSuffixRollOffers.size
                                 Text(
-                                    text = "Observed $shortTime · ${result.scored} of ${result.totalListedEligible} listed items scored · ${offers.size} fixed AH + ${randomSuffixRollOffers.size} random-suffix AH · ${dungeonCatalogEntries.size} drops",
+                                    text = "Observed $shortTime · ${result.scored} of ${result.totalListedEligible} listed items scored · $fixedOfferCount fixed AH + $suffixOfferCount suffix AH · ${dungeonCatalogEntries.size} drops",
                                     style = MaterialTheme.typography.bodySmall.copy(fontFamily = maruTabularFontFamily()),
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.testTag("ah_upgrade_coverage")
@@ -1159,20 +1176,11 @@ fun SimScreen(
                         )
                     }
                     if (sourceFilter == GearUpgradeSourceFilter.AH &&
-                        activeAhOffers.none { !GearUpgradeBrowser.isRandomSuffixOffer(it) } &&
+                        activeAhOffers.isEmpty() &&
                         !loading
                     ) {
                         Text(
-                            text = "No fixed-stat AH upgrades found among the scored items.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    } else if (sourceFilter == GearUpgradeSourceFilter.SUFFIX &&
-                        activeAhOffers.none { GearUpgradeBrowser.isRandomSuffixOffer(it) } &&
-                        !loading
-                    ) {
-                        Text(
-                            text = "No random-suffix AH upgrades found among the scored items.",
+                            text = "No AH upgrades found among the scored items.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -1212,7 +1220,7 @@ fun SimScreen(
                     )
                 }
 
-                // Filter Row 1: Source (AH | Suffix | Dungeons | All)
+                // Filter Row 1: Source (AH | Dungeons | All)
                 GearSourceAndSortBar(
                     sourceFilter = sourceFilter,
                     onSelectSource = { nextSource ->
@@ -1335,7 +1343,7 @@ fun SimScreen(
             scan.observed > 0L &&
             sourceFilter != GearUpgradeSourceFilter.DUNGEONS
 
-        items(displayedEntries, key = { "${if (it.isAhOffer) "ah" else "cat"}_${it.offer.item.itemId}" }) { entry ->
+        items(displayedEntries, key = { "${if (it.isAhOffer) "ah" else "cat"}_${it.offer.offerIdentityKey}" }) { entry ->
             GearUpgradeEntryCard(
                 entry = entry,
                 sourceFilter = sourceFilter,
@@ -1346,6 +1354,7 @@ fun SimScreen(
                 equippedBySlot = equippedBySlot,
                 marketItems = uiState.marketItems,
                 marketHistory = uiState.marketHistoriesByItemId[entry.offer.item.itemId],
+                marketSourceId = uiState.marketSourceId,
                 scan = scan,
                 summaryShowsScanAge = summaryShowsScanAge,
                 nowMs = nowMs,
@@ -1358,17 +1367,15 @@ fun SimScreen(
                 onInspectUnscoredWarning = { inspectedUnscoredWarning = it },
                 onToggleWatchItem = onToggleWatchItem,
                 onOpenAhledger = { itemId, itemName ->
-                    uri.openUri(
-                        "https://ahledger.com/items/$itemId-" +
-                            itemName.lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-')
-                    )
+                    runCatching {
+                        uri.openUri(uiState.marketSourceId.itemUrl(itemId, itemName))
+                    }
                 }
             )
         }
 
         val shouldDisplayNonUpgrades = nonUpgradeVerifiedOffers.isNotEmpty() &&
             sourceFilter != GearUpgradeSourceFilter.DUNGEONS &&
-            sourceFilter != GearUpgradeSourceFilter.SUFFIX &&
             (showNonUpgradeOptions || offers.isEmpty())
         if (shouldDisplayNonUpgrades) {
             item(key = "ah_compare_options_header") {
@@ -1380,7 +1387,7 @@ fun SimScreen(
                     modifier = Modifier.testTag("ah_upgrade_compare_header")
                 )
             }
-            items(nonUpgradeVerifiedOffers, key = { "compare_${it.item.itemId}" }) { candidate ->
+            items(nonUpgradeVerifiedOffers, key = { "compare_${it.offerIdentityKey}" }) { candidate ->
                 val displayItemName = ItemDisplayResolver.displayOfferName(candidate, uiState.marketItems)
                 val equippedForSlot = equippedBySlot[candidate.item.slot]
                 val resolvedReplacedName = equippedForSlot
@@ -1464,7 +1471,10 @@ fun SimScreen(
                             itemLevelTag = "gear_item_level_${candidate.item.itemId}",
                             iconSize = 38.dp,
                             itemId = candidate.item.itemId.takeIf { it > 0 },
-                            compactGearMode = true
+                            compactGearMode = true,
+                            onItemNameClick = if (candidate.item.itemId > 0) {
+                                { runCatching { uri.openUri(uiState.marketSourceId.itemUrl(candidate.item.itemId, displayItemName)) } }
+                            } else null
                         )
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -1515,7 +1525,7 @@ fun SimScreen(
                     modifier = Modifier.testTag("ah_upgrade_unverified_header")
                 )
             }
-            items(unverifiedOffers, key = { "unverified_${it.item.itemId}" }) { upgrade ->
+            items(unverifiedOffers, key = { "unverified_${it.offerIdentityKey}" }) { upgrade ->
                 val displayItemName = ItemDisplayResolver.displayOfferName(upgrade, uiState.marketItems)
                 val equippedForSlot = equippedBySlot[upgrade.item.slot]
                 val resolvedReplacedName = equippedForSlot
@@ -2209,6 +2219,7 @@ private fun GearUpgradeEntryCard(
     equippedBySlot: Map<com.example.domain.GearSlot, EquippedSlotItem>,
     marketItems: Map<Int, com.example.domain.MarketItemSnapshot>,
     marketHistory: com.example.domain.ItemPriceHistoryRecord? = null,
+    marketSourceId: com.example.domain.MarketPriceSourceId = com.example.domain.MarketPriceSourceId.UMBRAL,
     scan: UpgradeScanResult?,
     summaryShowsScanAge: Boolean,
     nowMs: Long,
@@ -2301,7 +2312,8 @@ private fun GearUpgradeEntryCard(
             val missingHitCue = currentHitPct == null && upgrade.item.stats.hitPct > 0
             val isRandomEstimate = upgrade.isRandomSuffixRollEstimate
             val isUnverifiedRoll = upgrade.isUnverifiedRandomSuffixGuess
-            val isSuffixEntry = GearUpgradeBrowser.isSuffixEntry(entry)
+            val isLiveSuffixVariant = upgrade.isLiveListedSuffixVariant
+            val isSuffixEntry = isRandomEstimate
             val verdictLabel = when {
                 isRandomEstimate && !isUnverifiedRoll -> "Check AH roll"
                 assessment.verdict == GearComparisonVerdict.SMALL_GAIN -> assessment.verdict.label
@@ -2335,16 +2347,18 @@ private fun GearUpgradeEntryCard(
             val marketComparison = remember(
                 entry.isAhOffer,
                 isSuffixEntry,
+                isLiveSuffixVariant,
                 upgrade,
                 activeChar.region,
                 activeChar.ruleset,
                 activeChar.faction,
                 marketItems[upgrade.item.itemId],
                 marketHistory,
+                marketSourceId,
                 scan?.observed,
                 nowMs
             ) {
-                if (!entry.isAhOffer || isSuffixEntry) {
+                if (!entry.isAhOffer || isSuffixEntry || isLiveSuffixVariant) {
                     null
                 } else {
                     com.example.domain.GearMarketComparison.evaluateForOffer(
@@ -2355,7 +2369,8 @@ private fun GearUpgradeEntryCard(
                         marketItem = marketItems[upgrade.item.itemId],
                         history = marketHistory,
                         currentObservedAtMs = scan?.observed,
-                        nowMs = nowMs
+                        nowMs = nowMs,
+                        sourceId = marketSourceId
                     )
                 }
             }
@@ -2371,7 +2386,7 @@ private fun GearUpgradeEntryCard(
                 slot = upgrade.item.slot,
                 rarity = upgrade.item.rarity,
                 subtitle = when {
-                    isSuffixEntry -> "Suffix · Replaces $resolvedReplacedName"
+                    isLiveSuffixVariant || isSuffixEntry -> "Suffix · Replaces $resolvedReplacedName"
                     entry.isAhOffer -> "Replaces $resolvedReplacedName"
                     else -> "${upgrade.item.acquireType.label} · Replaces $resolvedReplacedName"
                 },
@@ -2388,7 +2403,10 @@ private fun GearUpgradeEntryCard(
                 itemLevelTag = "gear_item_level_${upgrade.item.itemId}",
                 iconSize = 38.dp,
                 itemId = upgrade.item.itemId.takeIf { it > 0 },
-                compactGearMode = true
+                compactGearMode = true,
+                onItemNameClick = if (entry.isAhOffer && upgrade.item.itemId > 0) {
+                    { onOpenAhledger(upgrade.item.itemId, displayItemName) }
+                } else null
             )
             if (marketComparison?.compactCardLabel != null) {
                 com.example.ui.components.GearMarketComparisonIndicator(
@@ -2480,6 +2498,7 @@ private fun GearUpgradeEntryCard(
                 null
             }
             val hasFooterMeta = showVerdictBadge ||
+                upgrade.isEstimatedSuffixStats ||
                 unscoredWarning != null ||
                 showReqLevelBadge ||
                 weaponSpeedDps != null ||
@@ -2555,6 +2574,26 @@ private fun GearUpgradeEntryCard(
                                             "Sidegrade" -> MaterialTheme.maruColors.arcaneBlue
                                             else -> MaterialTheme.colorScheme.onSurfaceVariant
                                         },
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
+
+                            if (upgrade.isEstimatedSuffixStats) {
+                                Surface(
+                                    shape = RoundedCornerShape(6.dp),
+                                    color = MaterialTheme.maruColors.volatilityAmber.copy(alpha = 0.14f),
+                                    border = BorderStroke(
+                                        0.75.dp,
+                                        MaterialTheme.maruColors.volatilityAmber.copy(alpha = 0.45f)
+                                    ),
+                                    modifier = Modifier.testTag("gear_estimated_stats_${upgrade.item.itemId}")
+                                ) {
+                                    Text(
+                                        text = "Estimated stats",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.maruColors.volatilityAmber,
                                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                     )
                                 }
@@ -2644,7 +2683,7 @@ private fun GearUpgradeEntryCard(
                             }
                         }
                         CompactExternalLinkButton(
-                            contentDescription = "Open $displayItemName on AHledger",
+                            contentDescription = "Open $displayItemName on ${marketSourceId.displayName}",
                             onClick = { onOpenAhledger(upgrade.item.itemId, displayItemName) },
                             modifier = Modifier
                                 .size(36.dp)
