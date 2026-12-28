@@ -205,9 +205,24 @@ object GearUpgradeBrowser {
         GearSlot.RANGED -> 15
     }
 
+    /** Copy of a curated [item] without hit or crit of a kind that [scorer] can't use. */
+    internal fun withSuitedHitAndCrit(item: CatalogItem, scorer: GearScore): CatalogItem {
+        val suited = PlainStatLines.withoutUnsuitedHitAndCrit(
+            stats = item.stats,
+            details = ItemDisplayResolver.upgradeDbItemDetails(item.itemId),
+            scorer = scorer
+        )
+        return if (suited == item.stats) item else item.copy(stats = suited)
+    }
+
+    /**
+     * With a [scorer], stats and effect flags follow its profile. Classic stat text is only used when
+     * the worn item has no Armory stats at all, because Armory stats are the truth.
+     */
     internal fun resolveEquippedSlot(
         equipped: EquippedSlotItem,
-        dbDetailsOverride: UpgradeDbItemDetails? = null
+        dbDetailsOverride: UpgradeDbItemDetails? = null,
+        scorer: GearScore? = null
     ): ResolvedEquippedSlot {
         val dbMeta = dbDetailsOverride ?: ItemDisplayResolver.upgradeDbItemDetails(equipped.itemId)
         val catalogItem = if (equipped.itemId > 0) {
@@ -217,8 +232,15 @@ object GearUpgradeBrowser {
             (dbMeta?.name?.let { ItemDisplayResolver.extractLocalizedRandomSuffix(equipped.name, it) } != null) ||
             (catalogItem?.name?.let { ItemDisplayResolver.extractLocalizedRandomSuffix(equipped.name, it) } != null)
         val catalogIsRandomGreen = dbMeta?.isEstimatedRandomEnchant == true
+        val hasArmoryStats = equipped.stats != CharacterStats()
+        val dbStats = when {
+            dbMeta == null -> CharacterStats()
+            scorer == null -> dbMeta.stats
+            hasArmoryStats -> dbMeta.numericStatsFor(scorer.attackStyle)
+            else -> dbMeta.scoringStatsFor(scorer.attackStyle)
+        }
         val trustedCatalogStats = when {
-            dbMeta != null && dbMeta.stats != CharacterStats() && !catalogIsRandomGreen -> dbMeta.stats
+            dbStats != CharacterStats() && !catalogIsRandomGreen -> dbStats
             catalogItem != null && catalogItem.stats != CharacterStats() -> catalogItem.stats
             else -> CharacterStats()
         }
@@ -247,7 +269,8 @@ object GearUpgradeBrowser {
             lines = effectLines,
             itemName = dbMeta?.name?.takeIf { it.isNotBlank() } ?: equipped.name,
             knownFlavorLines = dbMeta?.flavorDescriptionLines.orEmpty(),
-            fallbackHasUnscoredEffects = dbMeta?.hasUnscoredEffects == true
+            fallbackHasUnscoredEffects = dbMeta?.hasUnscoredEffects == true,
+            plainStats = scorer?.let { PlainStatScoring(it, countedStats = if (hasArmoryStats) null else mergedStats) }
         )
         val hasEffectLines = effectClassification.hasAny
         val isEffectOnlyOrUnknown = when {
@@ -296,8 +319,9 @@ object GearUpgradeBrowser {
 
     internal fun isComparableEquippedSlot(
         equipped: EquippedSlotItem?,
-        dbDetailsOverride: UpgradeDbItemDetails? = null
-    ): Boolean = equipped == null || !resolveEquippedSlot(equipped, dbDetailsOverride).isEffectOnlyOrUnknown
+        dbDetailsOverride: UpgradeDbItemDetails? = null,
+        scorer: GearScore? = null
+    ): Boolean = equipped == null || !resolveEquippedSlot(equipped, dbDetailsOverride, scorer).isEffectOnlyOrUnknown
 
     /**
      * Evaluates non-AH catalog upgrades (Dungeon, Raid, Quest, Crafted) against the character's
@@ -315,9 +339,10 @@ object GearUpgradeBrowser {
         val equippedBySlot = character.equippedItems.associateBy { it.slot }
         val equippedIds = character.equippedItems.map { it.itemId }.toSet()
         val mainHandTwoHanded = isMainHandTwoHanded(equippedBySlot)
-        val resolvedOffHand = equippedBySlot[GearSlot.OFF_HAND]?.let { resolveEquippedSlot(it) }
+        val resolvedOffHand = equippedBySlot[GearSlot.OFF_HAND]?.let { resolveEquippedSlot(it, scorer = scorer) }
 
-        return catalog.mapNotNull { rawItem ->
+        return catalog.mapNotNull { catalogItem ->
+            val rawItem = withSuitedHitAndCrit(catalogItem, scorer)
             if (rawItem.acquireType == ItemAcquireType.AH_BOE) return@mapNotNull null
             if (rawItem.itemId in excludeItemIds || rawItem.itemId in equippedIds) return@mapNotNull null
             if (character.wowClass !in rawItem.suitableClasses) return@mapNotNull null
@@ -350,7 +375,7 @@ object GearUpgradeBrowser {
                 ?: return@mapNotNull null
             val item = if (candidateTargetSlot == rawItem.slot) rawItem else rawItem.copy(slot = candidateTargetSlot)
             val worn = equippedBySlot[item.slot]
-            val resolvedWorn = worn?.let { resolveEquippedSlot(it) }
+            val resolvedWorn = worn?.let { resolveEquippedSlot(it, scorer = scorer) }
             if (resolvedWorn?.isEffectOnlyOrUnknown == true) return@mapNotNull null
             val isTwoHand = item.slot == GearSlot.MAIN_HAND && isTwoHandedWeapon(item)
             if (isTwoHand && resolvedOffHand?.isEffectOnlyOrUnknown == true) return@mapNotNull null
@@ -415,12 +440,12 @@ object GearUpgradeBrowser {
         }
         val comparableCandidates = candidates.filter { slot ->
             val oldItem = equippedBySlot[slot]
-            isComparableEquippedSlot(oldItem)
+            isComparableEquippedSlot(oldItem, scorer = scorer)
         }
         if (comparableCandidates.isEmpty()) return null
         return comparableCandidates.maxByOrNull { slot ->
             val oldItem = equippedBySlot[slot]
-            val resolved = oldItem?.let { resolveEquippedSlot(it) }
+            val resolved = oldItem?.let { resolveEquippedSlot(it, scorer = scorer) }
             scorer.explainSwap(
                 old = resolved?.stats ?: CharacterStats(),
                 new = item.stats,
@@ -470,10 +495,10 @@ object GearUpgradeBrowser {
         candidateStatsOverride: CharacterStats? = null,
         equippedBySlot: Map<GearSlot, EquippedSlotItem>? = null
     ): UnifiedGearSwapEvaluation {
-        val resolvedEquipped = equipped?.let { resolveEquippedSlot(it) }
+        val resolvedEquipped = equipped?.let { resolveEquippedSlot(it, scorer = scorer) }
         val isTwoHandSwap = offer.item.slot == GearSlot.MAIN_HAND && isTwoHandedWeapon(offer.item)
         val displacedOffHandItem = if (isTwoHandSwap) equippedBySlot?.get(GearSlot.OFF_HAND) else null
-        val resolvedOffHand = displacedOffHandItem?.let { resolveEquippedSlot(it) }
+        val resolvedOffHand = displacedOffHandItem?.let { resolveEquippedSlot(it, scorer = scorer) }
         val mainHandTwoHandedForOh = offer.item.slot == GearSlot.OFF_HAND &&
             equippedBySlot != null &&
             isMainHandTwoHanded(equippedBySlot)

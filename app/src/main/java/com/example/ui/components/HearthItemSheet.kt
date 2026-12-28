@@ -141,8 +141,12 @@ data class BaseItemFacts(
     val stats: CharacterStats,
     val effectLines: List<String> = emptyList(),
     val bondingLabel: String? = null,
-    val weaponSpeedSec: Double? = null
+    val weaponSpeedSec: Double? = null,
+    /** Quiet source note, set only for upgrade candidates whose data comes from a Classic row. */
+    val statsSourceNote: String? = null
 )
+
+internal const val CLASSIC_STATS_NOTE = "Stats from Classic data, may differ in Forever"
 
 @Immutable
 data class EquippedInstanceFacts(
@@ -273,7 +277,8 @@ data class ItemSwapComparison(
     val candidateEffectLines: List<String> = emptyList(),
     val displacedOffhandStats: CharacterStats? = null,
     val displacedOffhandEnchantName: String? = null,
-    val displacedOffhandEffectLines: List<String> = emptyList()
+    val displacedOffhandEffectLines: List<String> = emptyList(),
+    val candidateStatsSourceNote: String? = null
 )
 
 @Immutable
@@ -328,7 +333,8 @@ object HearthItemCatalogIndex {
         fallbackRequiredLevel: Int = 0,
         fallbackSource: String = "",
         fallbackStats: CharacterStats = CharacterStats(),
-        marketItem: MarketItemSnapshot? = null
+        marketItem: MarketItemSnapshot? = null,
+        databaseStats: CharacterStats? = null
     ): BaseItemFacts {
         val gear = gearById[itemId]
         val marketCatalog = marketCatalogById[itemId]
@@ -381,8 +387,7 @@ object HearthItemCatalogIndex {
         val resolvedStats = when {
             fallbackStats != CharacterStats() -> fallbackStats
             gear != null && gear.stats != CharacterStats() -> gear.stats
-            dbMeta != null && dbMeta.stats != CharacterStats() -> dbMeta.stats
-            else -> CharacterStats()
+            else -> databaseStats ?: dbMeta?.stats ?: CharacterStats()
         }
         val resolvedItemLevel = fallbackItemLevel.takeIf { it > 0 }
             ?: gear?.itemLevel?.takeIf { it > 0 }
@@ -1193,6 +1198,8 @@ fun MaruItemDetailSheetContent(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
+
+                data.baseItem.statsSourceNote?.let { StatsSourceNote(it) }
 
                 if (statLines.isEmpty() && effectLines.isEmpty()) {
                     if (data.baseItem.slot != null) {
@@ -2753,6 +2760,16 @@ private fun FarmContextCard(context: ItemFarmContext) {
     }
 }
 
+@Composable
+private fun StatsSourceNote(text: String) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.testTag("item_sheet_stats_source_note")
+    )
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SwapComparisonSheetBody(
@@ -2944,6 +2961,7 @@ private fun SwapComparisonSheetBody(
                         modifier = Modifier.testTag("compare_paired_slot_note")
                     )
                 }
+                comparison.candidateStatsSourceNote?.let { StatsSourceNote(it) }
                 if (assessment != null && assessment.caveats.isNotEmpty()) {
                     Column(
                         verticalArrangement = Arrangement.spacedBy(3.dp),
@@ -3416,6 +3434,7 @@ internal fun buildUpgradeOfferSheetData(
         offer = offer,
         marketItems = marketItem?.let { mapOf(item.itemId to it) } ?: emptyMap()
     )
+    val itemDetails = ItemDisplayResolver.upgradeDbItemDetails(item.itemId)
     val base = HearthItemCatalogIndex.resolveBaseItemFacts(
         itemId = item.itemId,
         fallbackName = resolvedOfferName,
@@ -3425,8 +3444,9 @@ internal fun buildUpgradeOfferSheetData(
         fallbackRequiredLevel = item.requiredLevel,
         fallbackSource = resolvedSource,
         fallbackStats = item.stats,
-        marketItem = marketItem
-    )
+        marketItem = marketItem,
+        databaseStats = scorer?.let { itemDetails?.scoringStatsFor(it.attackStyle) }
+    ).copy(statsSourceNote = CLASSIC_STATS_NOTE.takeIf { itemDetails?.isClassicEstimate == true })
     val equippedBySlot = character?.equippedItems?.associateBy { it.slot }
     val equipped = equippedBySlot?.get(item.slot)
     val quoteTs = observedAtEpochMs?.takeIf { it > 0L } ?: marketItem?.observedAtEpochMs
@@ -3572,7 +3592,8 @@ internal fun buildUpgradeOfferSheetData(
             candidateEffectLines = base.effectLines,
             displacedOffhandStats = eval.resolvedOffHand?.stats?.takeIf { it != CharacterStats() },
             displacedOffhandEnchantName = eval.resolvedOffHand?.equipped?.enchantName?.takeIf { it.isNotBlank() },
-            displacedOffhandEffectLines = eval.resolvedOffHand?.effectLines.orEmpty()
+            displacedOffhandEffectLines = eval.resolvedOffHand?.effectLines.orEmpty(),
+            candidateStatsSourceNote = base.statsSourceNote
         ),
         priceHistory = priceHistory,
         referenceNowMs = nowMs,

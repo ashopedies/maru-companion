@@ -70,6 +70,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -757,6 +758,26 @@ fun SimScreen(
                             affected.flaggedLines.forEach { line ->
                                 Text(
                                     text = "• $line",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                    if (warning.notRelevantLines.isNotEmpty()) {
+                        Column(
+                            modifier = Modifier.testTag("gear_unscored_effect_not_relevant"),
+                            verticalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Text(
+                                text = "Not relevant for your spec",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            warning.notRelevantLines.forEach { ignored ->
+                                Text(
+                                    text = "• ${ignored.itemName}: ${ignored.line}",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -2269,7 +2290,8 @@ private fun GearUpgradeEntryCard(
     }
 
     MaruCard(
-        contentPadding = PaddingValues(12.dp),
+        // The footer buttons already carry their own space, so the card needs less below them.
+        contentPadding = PaddingValues(start = 12.dp, top = 12.dp, end = 12.dp, bottom = 6.dp),
         modifier = Modifier
             .clickable(onClickLabel = "Compare $displayItemName with equipped", onClick = onInspect)
             .testTag("gear_upgrade_card_${upgrade.item.itemId}")
@@ -2562,7 +2584,9 @@ private fun GearUpgradeEntryCard(
                                             MaterialTheme.maruColors.arcaneBlue.copy(alpha = 0.16f)
                                         else -> MaterialTheme.colorScheme.surfaceVariant
                                     },
-                                    modifier = Modifier.testTag("gear_offer_verdict_${upgrade.item.itemId}")
+                                    modifier = Modifier
+                                        .align(Alignment.CenterVertically)
+                                        .testTag("gear_offer_verdict_${upgrade.item.itemId}")
                                 ) {
                                     Text(
                                         text = verdictLabel,
@@ -2586,7 +2610,8 @@ private fun GearUpgradeEntryCard(
                                     border = BorderStroke(
                                         0.75.dp,
                                         MaterialTheme.maruColors.volatilityAmber.copy(alpha = 0.45f)
-                                    )
+                                    ),
+                                    modifier = Modifier.align(Alignment.CenterVertically)
                                 ) {
                                     Text(
                                         text = "Estimated stats",
@@ -2604,7 +2629,8 @@ private fun GearUpgradeEntryCard(
                                 UnscoredEffectChip(
                                     warning = unscoredWarning,
                                     itemId = upgrade.item.itemId,
-                                    onClick = { onInspectUnscoredWarning(unscoredWarning) }
+                                    onClick = { onInspectUnscoredWarning(unscoredWarning) },
+                                    modifier = Modifier.align(Alignment.CenterVertically)
                                 )
                             }
 
@@ -2612,7 +2638,9 @@ private fun GearUpgradeEntryCard(
                                 HearthMetaPill(
                                     text = reqLevelLabel,
                                     tint = MaterialTheme.maruColors.volatilityAmber,
-                                    modifier = Modifier.testTag("gear_req_level_${upgrade.item.itemId}")
+                                    modifier = Modifier
+                                        .align(Alignment.CenterVertically)
+                                        .testTag("gear_req_level_${upgrade.item.itemId}")
                                 )
                             }
 
@@ -2701,38 +2729,46 @@ private fun GearUpgradeEntryCard(
 private fun UnscoredEffectChip(
     warning: UnscoredEffectWarningDetail,
     itemId: Int,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
-    Surface(
-        onClick = onClick,
-        shape = RoundedCornerShape(6.dp),
-        color = MaterialTheme.maruColors.volatilityAmber.copy(alpha = 0.14f),
-        border = BorderStroke(0.75.dp, MaterialTheme.maruColors.volatilityAmber.copy(alpha = 0.45f)),
-        modifier = Modifier
+    // The tap area is as tall as the footer buttons, so it adds no height to a one-line footer.
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = modifier
+            .heightIn(min = 36.dp)
+            .clickable(role = Role.Button, onClick = onClick)
             .testTag("gear_unscored_effect_chip_$itemId")
             .semantics {
                 contentDescription = "${warning.chipLabel}. Tap for details."
             }
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-            verticalAlignment = Alignment.CenterVertically
+        Surface(
+            shape = RoundedCornerShape(6.dp),
+            color = MaterialTheme.maruColors.volatilityAmber.copy(alpha = 0.14f),
+            border = BorderStroke(0.75.dp, MaterialTheme.maruColors.volatilityAmber.copy(alpha = 0.45f))
         ) {
-            Icon(
-                imageVector = Icons.Outlined.Info,
-                contentDescription = null,
-                tint = MaterialTheme.maruColors.volatilityAmber,
-                modifier = Modifier.size(12.dp)
-            )
-            Text(
-                text = warning.chipLabel,
-                style = MaterialTheme.typography.labelSmall,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.maruColors.volatilityAmber,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+            Row(
+                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Info,
+                    contentDescription = null,
+                    tint = MaterialTheme.maruColors.volatilityAmber,
+                    modifier = Modifier.size(12.dp)
+                )
+                Text(
+                    text = warning.chipLabel,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.maruColors.volatilityAmber,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
+                )
+            }
         }
     }
 }

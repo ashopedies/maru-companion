@@ -29,8 +29,8 @@ data class UpgradeScanResult(
     val unverifiedOffers: List<UpgradeCandidateResult> = emptyList()
 )
 
-internal fun comparableSlot(equipped: EquippedSlotItem?) =
-    GearUpgradeBrowser.isComparableEquippedSlot(equipped)
+internal fun comparableSlot(equipped: EquippedSlotItem?, scorer: GearScore? = null) =
+    GearUpgradeBrowser.isComparableEquippedSlot(equipped, scorer = scorer)
 
 private val ENCHANT_WORD_REGEX = Regex("""\benchant\b""", RegexOption.IGNORE_CASE)
 private val PLACEHOLDER_ITEM_NAME_REGEX = Regex("""^Item\s*#?\d+$""", RegexOption.IGNORE_CASE)
@@ -202,6 +202,7 @@ fun scoreCatalogAhGearOffers(
                 (item.factionOnly == null || item.factionOnly == character.faction) &&
                 (item.armorType == null || ClassEquipmentRules.canEquipArmor(character.wowClass, character.level, item.armorType))
         }
+        .map { GearUpgradeBrowser.withSuitedHitAndCrit(it, scorer) }
         .forEach { rawItem ->
             val snap = marketItems[rawItem.itemId] ?: return@forEach
             val snapName = snap.name.trim()
@@ -252,17 +253,17 @@ fun scoreCatalogAhGearOffers(
                 else -> listOf(item.slot)
             }
             val mainHandTwoHanded = GearUpgradeBrowser.isMainHandTwoHanded(equipment)
-            val resolvedOffHand = equipment[GearSlot.OFF_HAND]?.let { GearUpgradeBrowser.resolveEquippedSlot(it) }
+            val resolvedOffHand = equipment[GearSlot.OFF_HAND]?.let { GearUpgradeBrowser.resolveEquippedSlot(it, scorer = scorer) }
             val isTwoHand = GearUpgradeBrowser.isTwoHandedWeapon(item)
             val swaps = slots.mapNotNull { slot ->
                 if (slot == GearSlot.OFF_HAND && mainHandTwoHanded) return@mapNotNull null
                 val worn = equipment[slot]
                 if (worn?.itemId == item.itemId) return@mapNotNull null
-                if (!comparableSlot(worn)) return@mapNotNull null
+                if (!comparableSlot(worn, scorer)) return@mapNotNull null
                 if (slot == GearSlot.MAIN_HAND && isTwoHand && resolvedOffHand?.isEffectOnlyOrUnknown == true) {
                     return@mapNotNull null
                 }
-                val resolvedWorn = worn?.let { GearUpgradeBrowser.resolveEquippedSlot(it) }
+                val resolvedWorn = worn?.let { GearUpgradeBrowser.resolveEquippedSlot(it, scorer = scorer) }
                 val before = resolvedWorn?.stats ?: CharacterStats()
                 val oldSpeed = resolvedWorn?.weaponSpeedSec ?: 0.0
                 val newSpeed = item.weaponSpeedSec ?: 0.0
@@ -500,9 +501,11 @@ private fun defaultInventoryTypeForSlot(slot: GearSlot): Int = when (slot) {
     GearSlot.RANGED -> 15
 }
 
+/** Reads a row's gear facts. Plain stats stored as text only count when [textStatStyle] is given. */
 private fun Cursor.fixedGear(
     characterClass: WowClass,
-    allowDefensiveStats: Boolean = false
+    allowDefensiveStats: Boolean = false,
+    textStatStyle: ScoringAttackStyle? = null
 ): FixedGear {
     fun n(key: String) = getDouble(getColumnIndexOrThrow(key))
     fun optN(key: String): Double? {
@@ -571,7 +574,37 @@ private fun Cursor.fixedGear(
         ?: rawSuffixCol.takeIf { it.isNotEmpty() }?.let {
             RandomSuffixResolver.matchSuffixLabel(it) ?: it
         }
-    val stats = if (explicitSuffix != null) baseStats + explicitSuffix.stats else baseStats
+    val numericStats = if (explicitSuffix != null) baseStats + explicitSuffix.stats else baseStats
+    val hasFixedStatText = PlainStatLines.areFixed(
+        rawName = rawName,
+        suffixColumn = rawSuffixCol,
+        quality = qualityInt,
+        isEstimated = estimatedInt == 1,
+        bonding = optText("bonding"),
+        sourceSummary = optText("source_summary")
+    )
+    val stats = if (textStatStyle != null && hasFixedStatText) {
+        PlainStatLines.addMissing(
+            numeric = numericStats,
+            lines = ItemDisplayResolver.parseUpgradeDbEffectLines(
+                effects = text("effects"),
+                otherStats = text("other_stats"),
+                description = optText("description"),
+                spellDescription = optText("spell_description"),
+                useEffect = optText("use_effect"),
+                tooltip = optText("tooltip")
+            ),
+            style = textStatStyle
+        )
+    } else {
+        numericStats
+    }
+    val effectText = ItemDisplayResolver.parseUpgradeDbEffectLines(
+        effects = text("effects"),
+        otherStats = text("other_stats")
+    )
+    val hasOnlyPlainStatText = textStatStyle != null && hasFixedStatText && effectText.isNotEmpty() &&
+        text("item_set").isBlank() && effectText.all { PlainStatLines.parse(it) != null }
     val noSecondaryStats = stats.copy(armor = 0.0, weaponDps = 0.0) == CharacterStats()
     val isScorableFixedWand = isWand && extractedWeaponDps > 0.0 && n("dps_approx") == 0.0
     val explicitUnverified = optN("unverified")?.let { it != 0.0 } == true ||
@@ -590,9 +623,12 @@ private fun Cursor.fixedGear(
         n("dps_approx") != 0.0 && stats.weaponDps > 0.0 -> "Approximate weapon DPS"
         n("hidden") != 0.0 || n("junk") != 0.0 || explicitUnverified ->
             "Unverified item data"
-        text("effects").isNotBlank() || text("other_stats").isNotBlank() || text("item_set").isNotBlank() ->
+        !hasOnlyPlainStatText &&
+            (text("effects").isNotBlank() || text("other_stats").isNotBlank() || text("item_set").isNotBlank()) ->
             "Unscored effect, stat or set bonus"
         unscoredStatCols.any { n(it) != 0.0 } -> "Unscored defensive or specialty stat"
+        // Its fixed text is known but worth nothing here, so it isn't a random-suffix item.
+        hasOnlyPlainStatText && !isScorableFixedWand && noSecondaryStats -> "No scorable fixed bonus"
         !isScorableFixedWand && noSecondaryStats && n("quality") == 2.0 ->
             "Random suffix / unfixed stats"
         !isScorableFixedWand && noSecondaryStats && n("quality") <= 1.0 && stats.weaponDps == 0.0 ->
@@ -655,7 +691,7 @@ class AuctionUpgradeScan(
     private val priceSource: MarketPriceSource = AhLedgerMarket(context)
 ) {
     companion object {
-        const val CLASSIFICATION_VERSION = 4
+        const val CLASSIFICATION_VERSION = 5
         private val downloadLock = Mutex()
         private val http = OkHttpClient.Builder().callTimeout(90, TimeUnit.SECONDS).build()
     }
@@ -820,8 +856,17 @@ class AuctionUpgradeScan(
                 val worn = equipment.mapValues { (slot, equipped) ->
                     // Read equipped DB row with allowDefensiveStats = true so defensive stats on a non-tank's
                     // worn gear are preserved (weighted 0.0 for non-tanks) instead of marking the slot excluded.
+                    // Classic stat text only fills in for worn gear that has no Armory stats at all.
+                    val wornTextStatStyle = scorer.attackStyle.takeIf {
+                        equipped.stats == CharacterStats() &&
+                            RandomSuffixResolver.splitBaseNameAndSuffix(equipped.name) == null
+                    }
                     val dbGear = db.rawQuery("SELECT * FROM items WHERE id=?", arrayOf(equipped.itemId.toString())).use {
-                        if (it.moveToFirst()) it.fixedGear(character.wowClass, allowDefensiveStats = true) else null
+                        if (it.moveToFirst()) {
+                            it.fixedGear(character.wowClass, allowDefensiveStats = true, textStatStyle = wornTextStatStyle)
+                        } else {
+                            null
+                        }
                     }
                     val hasRandomSuffix = RandomSuffixResolver.splitBaseNameAndSuffix(equipped.name) != null ||
                         (dbGear?.let { !it.explicitSuffixLabel.isNullOrBlank() || it.isBoeWorldDropRandomEnchant } == true)
@@ -897,7 +942,7 @@ class AuctionUpgradeScan(
                             skip("Unverified item name")
                             continue
                         }
-                        val candidate = c.fixedGear(character.wowClass, allowDefensiveStats)
+                        val candidate = c.fixedGear(character.wowClass, allowDefensiveStats, scorer.attackStyle)
                         val displayItemName = candidate.explicitSuffixLabel?.let { suffix ->
                             when {
                                 resolvedName.endsWith(suffix, ignoreCase = true) -> resolvedName

@@ -57,8 +57,30 @@ data class UpgradeDbItemDetails(
     val isTwoHanded: Boolean = false,
     val isEstimatedRandomEnchant: Boolean = false,
     val hasUnscoredEffects: Boolean = false,
-    val flavorDescriptionLines: Set<String> = emptySet()
-)
+    val flavorDescriptionLines: Set<String> = emptySet(),
+    /** The part of [stats]' attack power that only applies to ranged attacks. */
+    val rangedAttackPower: Double = 0.0,
+    /** True when the row holds old Classic data (`estimated=1`) that may differ in Forever. */
+    val isClassicEstimate: Boolean = false,
+    /** False when stat text may come from a sampled random enchant, see [PlainStatLines.areFixed]. */
+    val hasFixedStatText: Boolean = true
+) {
+    /** Stats from the numeric columns that suit [style]. */
+    internal fun numericStatsFor(style: ScoringAttackStyle): CharacterStats =
+        if (style == ScoringAttackStyle.RANGED || rangedAttackPower == 0.0) {
+            stats
+        } else {
+            stats.copy(attackPower = stats.attackPower - rangedAttackPower)
+        }
+
+    /** [numericStatsFor] plus plain stats that the row only stores as text. */
+    internal fun scoringStatsFor(style: ScoringAttackStyle): CharacterStats =
+        if (hasFixedStatText) {
+            PlainStatLines.addMissing(numericStatsFor(style), effectLines, style)
+        } else {
+            numericStatsFor(style)
+        }
+}
 
 /**
  * Single shared item-name and spec/class normalization policy used across
@@ -407,7 +429,17 @@ object ItemDisplayResolver {
                                 isTwoHanded = invType == 17,
                                 isEstimatedRandomEnchant = isEstimatedRandomEnchant,
                                 hasUnscoredEffects = hasUnscoredEffects,
-                                flavorDescriptionLines = flavorDescriptionLines
+                                flavorDescriptionLines = flavorDescriptionLines,
+                                rangedAttackPower = num("ranged_attack_power"),
+                                isClassicEstimate = estimatedInt == 1,
+                                hasFixedStatText = PlainStatLines.areFixed(
+                                    rawName = text("name"),
+                                    suffixColumn = rawSuffix,
+                                    quality = qualityInt ?: 0,
+                                    isEstimated = estimatedInt == 1,
+                                    bonding = bonding,
+                                    sourceSummary = sourceSummary
+                                )
                             )
                         }
                     }

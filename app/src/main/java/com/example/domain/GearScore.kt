@@ -689,6 +689,19 @@ internal class GearScore(
     private val weights: CharacterStats get() = profile.baseWeights
     val role: GearScoreRole get() = profile.role
     val isUsingPoiseWeights: Boolean get() = poiseContext != null
+    /** The attack kind that this profile's single hit and crit weights describe. */
+    internal val attackStyle: ScoringAttackStyle
+        get() = when {
+            role == GearScoreRole.CASTER || role == GearScoreRole.HEALER -> ScoringAttackStyle.SPELL
+            poiseContext?.hitKind == PoiseHitKind.SPELL -> ScoringAttackStyle.SPELL
+            poiseContext?.hitKind == PoiseHitKind.RANGED || profile.id.startsWith("hunter_") -> ScoringAttackStyle.RANGED
+            else -> ScoringAttackStyle.MELEE
+        }
+
+    /** True when going from [old] to [new] changes the score under this profile's own weights. */
+    internal fun valuesDifference(old: CharacterStats, new: CharacterStats): Boolean =
+        compare(old, new, currentHit = 0.0).orEmpty().any { kotlin.math.abs(it.second) > 1e-9 }
+
     val hasDefensiveWeights: Boolean
         get() = weights.defense > 0.0 ||
             weights.dodgePct > 0.0 ||
@@ -1639,17 +1652,18 @@ internal fun filterWhatIfSlotCandidates(
 ): List<WhatIfSlotCandidate> {
     val equippedBySlot = character.equippedItems.associateBy { it.slot }
     val equipped = equippedBySlot[slot]
-    val resolvedEquipped = equipped?.let { GearUpgradeBrowser.resolveEquippedSlot(it) }
+    val resolvedEquipped = equipped?.let { GearUpgradeBrowser.resolveEquippedSlot(it, scorer = scorer) }
     val mainHandIsTwoHanded = GearUpgradeBrowser.isMainHandTwoHanded(equippedBySlot)
     if (resolvedEquipped?.isEffectOnlyOrUnknown == true) return emptyList()
     val offHand = equippedBySlot[GearSlot.OFF_HAND]
-    val resolvedOffHand = offHand?.let { GearUpgradeBrowser.resolveEquippedSlot(it) }
+    val resolvedOffHand = offHand?.let { GearUpgradeBrowser.resolveEquippedSlot(it, scorer = scorer) }
     val equippedIlvl = equipped?.itemLevel ?: 0
     val minCharWindowLevel = (character.level - lowLevelBuffer).coerceAtLeast(1)
     val maxAllowedReqLevel = (character.level + maxSoonLevels).coerceAtMost(60)
 
     return catalog
         .asSequence()
+        .map { GearUpgradeBrowser.withSuitedHitAndCrit(it, scorer) }
         .filter { item ->
             val slotMatches = when (slot) {
                 GearSlot.FINGER1, GearSlot.FINGER2 -> item.slot == GearSlot.FINGER1 || item.slot == GearSlot.FINGER2

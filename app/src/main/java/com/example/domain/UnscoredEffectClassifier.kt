@@ -23,7 +23,9 @@ data class UnscoredEffectClassification(
     val unscoredEffectLines: List<String> = emptyList(),
     val setBonusLines: List<String> = emptyList(),
     val ignoredLines: List<String> = emptyList(),
-    val hasExplicitFallbackFlag: Boolean = false
+    val hasExplicitFallbackFlag: Boolean = false,
+    /** Recognised stats that the active profile gives no value. */
+    val notRelevantLines: List<String> = emptyList()
 ) {
     val hasUnscoredEffect: Boolean
         get() = unscoredEffectLines.isNotEmpty() || hasExplicitFallbackFlag
@@ -165,15 +167,21 @@ object UnscoredEffectClassifier {
         return EffectLineCategory.UNSCORED_EFFECT
     }
 
-    fun classify(
+    /**
+     * Classifies all of an item's lines. With [plainStats], recognised plain stats are judged by the
+     * active profile's own weights and only stay flagged when they matter but weren't scored.
+     */
+    internal fun classify(
         lines: Collection<String>,
         itemName: String? = null,
         knownFlavorLines: Set<String> = emptySet(),
-        fallbackHasUnscoredEffects: Boolean = false
+        fallbackHasUnscoredEffects: Boolean = false,
+        plainStats: PlainStatScoring? = null
     ): UnscoredEffectClassification {
         val unscored = mutableListOf<String>()
         val setBonuses = mutableListOf<String>()
         val ignored = mutableListOf<String>()
+        val notRelevant = mutableListOf<String>()
         val normalizedFlavor = if (knownFlavorLines.isEmpty()) {
             emptySet()
         } else {
@@ -183,6 +191,17 @@ object UnscoredEffectClassifier {
         for (raw in lines) {
             val trimmed = raw.trim()
             if (trimmed.isBlank()) continue
+            val plainOutcome = plainStats?.let { scoring ->
+                PlainStatLines.parse(trimmed)?.let { scoring.outcomeFor(it) }
+            }
+            if (plainOutcome != null) {
+                when (plainOutcome) {
+                    PlainStatScoring.Outcome.COUNTED -> ignored += trimmed
+                    PlainStatScoring.Outcome.NOT_RELEVANT -> notRelevant += trimmed
+                    PlainStatScoring.Outcome.NOT_SCORED -> unscored += trimmed
+                }
+                continue
+            }
             val isKnownFlavor = normalizedFlavor.isNotEmpty() &&
                 trimmed.lowercase(Locale.ROOT) in normalizedFlavor
             when (classifyLine(trimmed, itemName = itemName, isFromDescriptionColumn = isKnownFlavor)) {
@@ -197,7 +216,8 @@ object UnscoredEffectClassifier {
             unscoredEffectLines = unscored,
             setBonusLines = setBonuses,
             ignoredLines = ignored,
-            hasExplicitFallbackFlag = useFallback
+            hasExplicitFallbackFlag = useFallback,
+            notRelevantLines = notRelevant
         )
     }
 }

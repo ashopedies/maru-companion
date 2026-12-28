@@ -73,6 +73,9 @@ data class UnscoredEffectAffectedItem(
         get() = effectLines + setBonusLines
 }
 
+/** A stat line left out of the warning because the active profile gives it no value. */
+data class NotRelevantEffectLine(val itemName: String, val line: String)
+
 /**
  * Structured detail backing the tappable `"Effect not scored"` / `"Set bonus not scored"` chip
  * on Gear upgrade cards so tapping opens the full explanation and names the affected item(s).
@@ -80,10 +83,21 @@ data class UnscoredEffectAffectedItem(
 data class UnscoredEffectWarningDetail(
     val chipKind: UnscoredEffectChipKind,
     val explanation: String,
-    val affectedItems: List<UnscoredEffectAffectedItem>
+    val affectedItems: List<UnscoredEffectAffectedItem>,
+    /** True when only worn gear has the unscored effect, not the candidate. */
+    val isOnlyWornEffect: Boolean = false,
+    val notRelevantLines: List<NotRelevantEffectLine> = emptyList()
 ) {
     val chipLabel: String
-        get() = chipKind.label
+        get() = if (chipKind == UnscoredEffectChipKind.EFFECT && isOnlyWornEffect) {
+            WORN_EFFECT_CHIP_LABEL
+        } else {
+            chipKind.label
+        }
+
+    companion object {
+        const val WORN_EFFECT_CHIP_LABEL = "Worn item: effect not scored"
+    }
 }
 
 /**
@@ -149,7 +163,8 @@ internal object GearComparisonAssessor {
             lines = effectiveCandidateEffects,
             itemName = candidateDb?.name?.takeIf { it.isNotBlank() } ?: item.name,
             knownFlavorLines = candidateDb?.flavorDescriptionLines.orEmpty(),
-            fallbackHasUnscoredEffects = candidateDb?.hasUnscoredEffects == true
+            fallbackHasUnscoredEffects = candidateDb?.hasUnscoredEffects == true,
+            plainStats = scorer?.let { PlainStatScoring(it, countedStats = candidateStats) }
         )
         val candidateHasUnscoredEffects = candidateEffectClassification.hasAny
         val candidateSpeed = candidateWeaponSpeedOverride?.takeIf { it > 0.0 }
@@ -158,7 +173,7 @@ internal object GearComparisonAssessor {
             ?: candidateDb?.weaponSpeedSec?.takeIf { it > 0.0 }
             ?: 0.0
 
-        val resolvedEquipped = eval.resolvedEquipped ?: equipped?.let { GearUpgradeBrowser.resolveEquippedSlot(it) }
+        val resolvedEquipped = eval.resolvedEquipped ?: equipped?.let { GearUpgradeBrowser.resolveEquippedSlot(it, scorer = scorer) }
         val resolvedOffHand = eval.resolvedOffHand
         val isEmptySlot = equipped == null &&
             (offer.currentItemName.contains("empty", ignoreCase = true) ||
@@ -318,7 +333,15 @@ internal object GearComparisonAssessor {
             UnscoredEffectWarningDetail(
                 chipKind = chipKind,
                 explanation = warningExplanation,
-                affectedItems = affectedUnscoredItems
+                affectedItems = affectedUnscoredItems,
+                isOnlyWornEffect = !candidateEffectClassification.hasUnscoredEffect,
+                notRelevantLines = listOf(
+                    candidateDisplayName to candidateEffectClassification,
+                    equippedDisplayName to equippedClassification,
+                    offHandDisplayName to offHandClassification
+                ).flatMap { (itemName, classification) ->
+                    classification.notRelevantLines.map { NotRelevantEffectLine(itemName, it) }
+                }
             )
         } else {
             null
@@ -645,13 +668,13 @@ internal object GearComparisonAssessor {
         if (otherItem == null) {
             return "Compared against ${slot.label} (${otherSlot.label} is empty)."
         }
-        val resolvedOther = GearUpgradeBrowser.resolveEquippedSlot(otherItem)
+        val resolvedOther = GearUpgradeBrowser.resolveEquippedSlot(otherItem, scorer = scorer)
         if (resolvedOther.isEffectOnlyOrUnknown) {
             val otherName = ItemDisplayResolver.displayName(otherItem)
             return "${otherSlot.label} ($otherName) has unscored effects — compared against ${slot.label}."
         }
         if (scorer != null) {
-            val resolvedChosen = GearUpgradeBrowser.resolveEquippedSlot(chosenItem)
+            val resolvedChosen = GearUpgradeBrowser.resolveEquippedSlot(chosenItem, scorer = scorer)
             val chosenScore = scorer.scoreItem(resolvedChosen.stats, currentHit, slot, resolvedChosen.weaponSpeedSec)
             val otherScore = scorer.scoreItem(resolvedOther.stats, currentHit, otherSlot, resolvedOther.weaponSpeedSec)
             if (otherScore > chosenScore + DISPLAY_NOISE_FLOOR_PTS) {

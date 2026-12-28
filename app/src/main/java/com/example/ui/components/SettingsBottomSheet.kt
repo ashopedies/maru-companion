@@ -2136,7 +2136,7 @@ fun SettingsBottomSheet(
                                 fontWeight = FontWeight.Bold
                             )
                             Text(
-                                text = "Optional Gemini reflections at the Campfire using your own API key. Maru works fully offline without it.",
+                                text = "Optional Gemini dreams, using your own API key. Tap 'What's he dreaming?' while Maru sleeps at the Campfire. Maru works fully offline without it.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
