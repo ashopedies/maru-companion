@@ -13,6 +13,7 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToKey
 import com.example.data.AttuneChainDefinition
 import com.example.data.AttuneDefinitionPackage
 import com.example.data.AttuneSnapshot
@@ -476,6 +477,7 @@ class PersonalJourneySummaryTest {
             .assertIsDisplayed()
             .assertTextEquals("Level 60 · 31 days together")
         // Maru's portrait appears on "When we first met" (first snapshot), not on a large journey card
+        composeRule.onNodeWithTag("sketchbook_lazy_list").performScrollToKey("story_first_met_${drug60.id}")
         composeRule.onNodeWithTag("sketchbook_story_portrait_story_first_met_${drug60.id}", useUnmergedTree = true)
             .assertIsDisplayed()
 
