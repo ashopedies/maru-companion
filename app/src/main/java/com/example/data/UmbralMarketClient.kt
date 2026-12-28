@@ -621,8 +621,7 @@ class UmbralMarketClient(
                 category = itemCategory,
                 rarity = itemRarity,
                 region = region,
-                ruleset = ruleset,
-                isStale = failure != null
+                ruleset = ruleset
             )
 
             items[itemId] = if (resolvedMin == null) {

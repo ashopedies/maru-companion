@@ -991,7 +991,10 @@ fun MaruItemDetailSheetContent(
     val marketItemNameClick: (() -> Unit)? = data.marketQuote?.let { quote ->
         if (data.baseItem.itemId > 0) {
             val source = quote.resolvedSourceId()
-            { runCatching { uriHandler.openUri(source.itemUrl(data.baseItem.itemId, data.baseItem.name)) } }
+            val onClick: () -> Unit = {
+                runCatching { uriHandler.openUri(source.itemUrl(data.baseItem.itemId, data.baseItem.name)) }
+            }
+            onClick
         } else {
             null
         }
