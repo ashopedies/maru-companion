@@ -608,9 +608,9 @@ class MaruGoldGearRenderTest {
         composeRule.waitForIdle()
         composeRule.waitUntil(10_000L) {
             composeRule.onAllNodes(
-                hasText("Checking recipe coverage…"),
+                hasTestTag("material_row_4625"),
                 useUnmergedTree = true
-            ).fetchSemanticsNodes().isEmpty()
+            ).fetchSemanticsNodes().isNotEmpty()
         }
         composeRule.onNodeWithTag("make_gold_list").performScrollToNode(hasTestTag("material_row_4625"))
         composeRule.onNodeWithTag("gold_single_maru_observation").assertIsDisplayed()
