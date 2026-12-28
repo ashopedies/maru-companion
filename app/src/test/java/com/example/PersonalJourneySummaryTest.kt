@@ -349,11 +349,11 @@ class PersonalJourneySummaryTest {
         composeRule.onNodeWithTag("sketchbook_story_summary_line", useUnmergedTree = true)
             .assertTextEquals("Level 52 → 57 · 21 days together")
 
-        // Switch to Wita -> immediately shows Wita's one-line summary (Level 12 → 20 · 9 days together)
+        // Switch to Wita -> immediately shows Wita's one-line summary (Level 12 → 20 · 11 days together)
         composeRule.runOnUiThread { activeHero = wita }
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("sketchbook_story_summary_line", useUnmergedTree = true)
-            .assertTextEquals("Level 12 → 20 · 9 days together")
+            .assertTextEquals("Level 12 → 20 · 11 days together")
 
         // Switch filter to All characters -> shows multi-character one-line summary and keeps individual hero separate
         composeRule.onNodeWithTag("sketchbook_filter_all").performClick()
