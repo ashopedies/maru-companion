@@ -339,7 +339,7 @@ class PersonalJourneySummaryTest {
         composeRule.onNodeWithTag("sketchbook_tab_story").assertIsSelected()
         composeRule.onNodeWithTag("sketchbook_story_summary_line", useUnmergedTree = true)
             .assertIsDisplayed()
-            .assertTextContains("Level 1")
+            .assertTextContains("Level 5")
         composeRule.onNodeWithTag("sketchbook_story_empty", useUnmergedTree = true).assertIsDisplayed()
 
         // Switch to Drug Freeyth -> immediately shows Drug's one-line summary (Level 52 → 57 · 21 days together)
