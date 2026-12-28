@@ -1042,8 +1042,17 @@ class MaruViewModel(
             linkedLuaSourceModifiedMsByUri = auxMeta.linkedLuaModifiedByUri
         )
         val effectiveAskMaruState = if (!askMaruState.isEnabled) {
-            if (askMaruState.knowledgeSummary != null || askMaruState.activeReflection != null) {
-                askMaruState.copy(knowledgeSummary = null, activeReflection = null)
+            if (askMaruState.knowledgeSummary != null ||
+                askMaruState.activeReflection != null ||
+                askMaruState.activeDream != null ||
+                askMaruState.isDreamSending
+            ) {
+                askMaruState.copy(
+                    knowledgeSummary = null,
+                    activeReflection = null,
+                    activeDream = null,
+                    isDreamSending = false
+                )
             } else {
                 askMaruState
             }
@@ -1102,8 +1111,10 @@ class MaruViewModel(
                 } else {
                     askMaruState.activeReflection
                 },
+                activeDream = if (sessionChanged) null else askMaruState.activeDream,
                 focusContext = if (sessionChanged) null else askMaruState.focusContext,
                 isSending = if (sessionChanged) false else askMaruState.isSending,
+                isDreamSending = if (sessionChanged) false else askMaruState.isDreamSending,
                 knowledgeSummary = knowledgeSummary
             )
         }
@@ -1530,6 +1541,14 @@ class MaruViewModel(
     }
 
     fun dismissCompanionReflection() = askMaruController.dismissCompanionReflection()
+
+    fun requestMaruDream(isAsleep: Boolean) {
+        askMaruController.requestMaruDream(uiState = uiState.value, isAsleep = isAsleep)
+    }
+
+    fun stopMaruDream() = askMaruController.stopMaruDream()
+
+    fun dismissMaruDream() = askMaruController.dismissMaruDream()
 
     fun stopAskMaruRequest() = askMaruController.stopActiveRequest()
 

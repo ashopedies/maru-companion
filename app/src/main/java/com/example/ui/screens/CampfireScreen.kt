@@ -121,7 +121,6 @@ import com.example.data.AttuneChainDefinition
 import com.example.data.CampfireDestinationKind
 import com.example.data.CampfireMemory
 import com.example.data.CampfireSync
-import com.example.data.CompanionReflectionTopic
 import com.example.data.CompanionSuggestionAction
 import com.example.data.formatCraftVerdictComparison
 import com.example.data.resolveCraftVerdict
@@ -330,9 +329,9 @@ fun CampfireScreen(
     nowMs: Long? = null,
     attuneChainDefinition: AttuneChainDefinition? = null,
     listState: androidx.compose.foundation.lazy.LazyListState = androidx.compose.foundation.lazy.rememberLazyListState(),
-    onRequestAiReflection: ((CompanionReflectionTopic, String, String, String) -> Unit)? = null,
-    onStopAiReflection: (() -> Unit)? = null,
-    onDismissAiReflection: (() -> Unit)? = null,
+    onRequestMaruDream: ((isAsleep: Boolean) -> Unit)? = null,
+    onStopMaruDream: (() -> Unit)? = null,
+    onDismissMaruDream: (() -> Unit)? = null,
     onOpenAiSettings: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
@@ -579,13 +578,18 @@ fun CampfireScreen(
         activeProfessions = activeHeroProfessions,
         attuneEvaluation = attuneEvaluation,
         isOffline = isOffline,
-        isAiEnhancedReady = uiState.askMaru.isReadyForAiReflection && onRequestAiReflection != null,
+        isAiEnhancedReady = false,
         nowMs = currentNowMs,
         callbacks = CampfireMaruCallbacks(onPinCampfireGreeting, onRecordMaruGreeting, onRecordMaruPresentation)
     )
     val arrivalVerdict = maru.arrivalVerdict
     val wake = remember(activeHero?.id) { CampfireWakeState() }
     val isQuietSleepMode = maru.isQuietSleepMode && !wake.isAwake
+    LaunchedEffect(isQuietSleepMode, uiState.askMaru.activeDream != null, uiState.askMaru.isDreamSending) {
+        if (!isQuietSleepMode && (uiState.askMaru.activeDream != null || uiState.askMaru.isDreamSending)) {
+            onDismissMaruDream?.invoke()
+        }
+    }
     val guildMoment = maru.moment.guildmate
 
     // State-specific Maru tap, petting, sync-flare & prop reactions stored in @Stable holder
@@ -1116,7 +1120,6 @@ fun CampfireScreen(
                                     tray = companionTray,
                                     reaction = hearthReaction,
                                     wake = wake,
-                                    isReflecting = uiState.askMaru.isSending,
                                     reducedMotion = reducedMotion,
                                     hasBlinkDrawable = hasBlinkDrawable
                                 )
@@ -1287,20 +1290,39 @@ fun CampfireScreen(
                         }
                     }
 
+                    if (activeHero != null) {
+                        CampfireMaruDreamSection(
+                            askMaru = uiState.askMaru,
+                            isAsleep = isQuietSleepMode,
+                            onRequestDream = onRequestMaruDream?.let { request -> { request(isQuietSleepMode) } },
+                            onStopDream = onStopMaruDream,
+                            onDismissDream = onDismissMaruDream,
+                            onInspectLoot = { loot ->
+                                reopenSketchbookAfterDetailDismiss = false
+                                activeItemSheet = buildUpgradeOfferSheetData(
+                                    offer = loot.offer,
+                                    character = activeHero,
+                                    marketPoolLabel = marketFullLabel,
+                                    observedAtEpochMs = null,
+                                    profileLabel = activeProfileLabel,
+                                    isOfflineOrCached = isOffline,
+                                    scorer = activeScorer,
+                                    currentHit = activeSaved?.reportedStats?.hitPct,
+                                    nowMs = currentNowMs,
+                                    playIntent = uiState.activePlayIntent
+                                ) to false
+                            }
+                        )
+                    }
+
                     if (companionTray.isOpen && activeHero != null) {
                         CampfireCompanionFireside(
                             trayState = companionTray,
-                            activeHero = activeHero,
                             snapshot = maru.snapshot,
-                            askMaru = uiState.askMaru,
                             onAcknowledgeObservation = onAcknowledgeArrival,
                             onHeardByRequest = maru::markHeard,
                             onOpenMemoryLink = openCompanionMemoryLink,
-                            onSuggestionAction = handleCompanionSuggestionAction,
-                            onRequestAiReflection = onRequestAiReflection,
-                            onStopAiReflection = onStopAiReflection,
-                            onDismissAiReflection = onDismissAiReflection,
-                            onOpenAiSettings = onOpenAiSettings
+                            onSuggestionAction = handleCompanionSuggestionAction
                         )
                     }
                 }

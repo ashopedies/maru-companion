@@ -2,6 +2,7 @@ package com.example.advisor
 
 import androidx.compose.runtime.Immutable
 import com.example.domain.ItemRarity
+import com.example.domain.UpgradeCandidateResult
 
 /**
  * Centralized Gemini model metadata for Ask Maru.
@@ -269,6 +270,26 @@ data class CompanionAiReflection(
     val fallbackReason: String? = null
 )
 
+@Immutable
+data class MaruDreamLootSuggestion(
+    val offer: UpgradeCandidateResult,
+    val itemId: Int,
+    val itemName: String,
+    val dungeonName: String,
+    val bossName: String = "",
+    val isClassicEstimate: Boolean = true
+)
+
+@Immutable
+data class MaruDream(
+    val id: String,
+    val text: String,
+    val loot: MaruDreamLootSuggestion? = null,
+    val modelShortBadge: String? = null,
+    val isLocalFallback: Boolean = false,
+    val timestampMs: Long = 0L
+)
+
 /**
  * Safe, non-secret AI-enhanced Maru UI state carried inside [com.example.ui.MaruUiState].
  * Never stores plaintext API keys, key prefixes/suffixes, or encrypted bytes.
@@ -286,9 +307,11 @@ data class AskMaruUiState(
     val activeSessionKey: AskMaruSessionKey? = null,
     val messages: List<AskMaruMessage> = emptyList(),
     val activeReflection: CompanionAiReflection? = null,
+    val activeDream: MaruDream? = null,
     val draftText: String = "",
     val focusContext: AskMaruFocusContext? = null,
     val isSending: Boolean = false,
+    val isDreamSending: Boolean = false,
     val isTestingConnection: Boolean = false,
     val connectionTestMessage: String? = null,
     val connectionTestIsError: Boolean = false,
@@ -306,6 +329,9 @@ data class AskMaruUiState(
         get() = isEnabled && hasApiKey
 
     val isReadyForAiReflection: Boolean
+        get() = isEnabled && hasApiKey
+
+    val isReadyForDreams: Boolean
         get() = isEnabled && hasApiKey
 
     val isDailyLimitReached: Boolean

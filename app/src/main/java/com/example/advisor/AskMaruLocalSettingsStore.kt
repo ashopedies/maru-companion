@@ -28,6 +28,18 @@ interface AskMaruSettingsStore {
     fun setDailyLimit(limit: Int)
     fun setIncludeMemoryContext(include: Boolean)
     fun incrementDailyRequestCount(nowMs: Long = System.currentTimeMillis()): Pair<String, Int>
+    /** Returns loot item IDs dreamed for [characterId] within the cooldown window. Never stores dream text. */
+    fun recentLootDreamItemIds(
+        characterId: String,
+        nowMs: Long = System.currentTimeMillis(),
+        cooldownMs: Long = MaruDreamSelector.LOOT_DREAM_COOLDOWN_MS
+    ): Set<Int> = emptySet()
+    /** Records only the item ID and timestamp so the same loot dream isn't repeated for a few days. */
+    fun recordLootDreamItem(
+        characterId: String,
+        itemId: Int,
+        nowMs: Long = System.currentTimeMillis()
+    ) {}
 }
 
 class SharedPreferencesAskMaruSettingsStore(
@@ -95,6 +107,50 @@ class SharedPreferencesAskMaruSettingsStore(
         return todayUtc to nextCount
     }
 
+    override fun recentLootDreamItemIds(
+        characterId: String,
+        nowMs: Long,
+        cooldownMs: Long
+    ): Set<Int> {
+        if (characterId.isBlank() || cooldownMs <= 0L) return emptySet()
+        val raw = prefs.getString(KEY_RECENT_LOOT_DREAMS, "").orEmpty()
+        if (raw.isBlank()) return emptySet()
+        val cutoff = nowMs - cooldownMs
+        val prefix = "$characterId|"
+        return raw.split(';')
+            .asSequence()
+            .mapNotNull { parseLootDreamEntry(it) }
+            .filter { (key, ts) -> ts >= cutoff && key.startsWith(prefix) }
+            .mapNotNull { (key, _) -> key.removePrefix(prefix).toIntOrNull() }
+            .toSet()
+    }
+
+    override fun recordLootDreamItem(
+        characterId: String,
+        itemId: Int,
+        nowMs: Long
+    ) {
+        if (characterId.isBlank() || itemId <= 0) return
+        val cutoff = nowMs - MaruDreamSelector.LOOT_DREAM_COOLDOWN_MS
+        val existing = LinkedHashMap<String, Long>()
+        prefs.getString(KEY_RECENT_LOOT_DREAMS, "").orEmpty()
+            .split(';')
+            .mapNotNull { parseLootDreamEntry(it) }
+            .filter { (_, ts) -> ts >= cutoff }
+            .forEach { (key, ts) -> existing[key] = ts }
+        existing["$characterId|$itemId"] = nowMs
+        val encoded = existing.entries.joinToString(";") { (key, ts) -> "$key=$ts" }
+        prefs.edit().putString(KEY_RECENT_LOOT_DREAMS, encoded).apply()
+    }
+
+    private fun parseLootDreamEntry(entry: String): Pair<String, Long>? {
+        val eq = entry.lastIndexOf('=')
+        if (eq <= 0 || eq >= entry.lastIndex) return null
+        val key = entry.substring(0, eq)
+        val ts = entry.substring(eq + 1).toLongOrNull() ?: return null
+        return if ('|' in key) key to ts else null
+    }
+
     companion object {
         const val DEFAULT_PREFS_NAME = "maru_ask_maru_local_prefs"
         private const val KEY_ENABLED = "enabled"
@@ -103,6 +159,7 @@ class SharedPreferencesAskMaruSettingsStore(
         private const val KEY_DAILY_COUNT = "daily_count"
         private const val KEY_DAILY_DATE_UTC = "daily_date_utc"
         private const val KEY_INCLUDE_MEMORY = "include_memory_context"
+        private const val KEY_RECENT_LOOT_DREAMS = "recent_loot_dreams"
 
         fun formatUtcDate(epochMs: Long): String {
             val fmt = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply {
@@ -117,6 +174,7 @@ class InMemoryAskMaruSettingsStore(
     initial: AskMaruStoredPreferences = AskMaruStoredPreferences()
 ) : AskMaruSettingsStore {
     private var state: AskMaruStoredPreferences = initial
+    private val recentLootDreams = LinkedHashMap<Pair<String, Int>, Long>()
 
     override fun load(nowMs: Long): AskMaruStoredPreferences {
         val todayUtc = SharedPreferencesAskMaruSettingsStore.formatUtcDate(nowMs)
@@ -150,5 +208,30 @@ class InMemoryAskMaruSettingsStore(
         val nextCount = if (state.dailyDateUtc == todayUtc) state.dailyRequestCount + 1 else 1
         state = state.copy(dailyDateUtc = todayUtc, dailyRequestCount = nextCount)
         return todayUtc to nextCount
+    }
+
+    override fun recentLootDreamItemIds(
+        characterId: String,
+        nowMs: Long,
+        cooldownMs: Long
+    ): Set<Int> {
+        if (characterId.isBlank() || cooldownMs <= 0L) return emptySet()
+        val cutoff = nowMs - cooldownMs
+        return recentLootDreams.entries
+            .asSequence()
+            .filter { (key, ts) -> key.first == characterId && ts >= cutoff }
+            .map { (key, _) -> key.second }
+            .toSet()
+    }
+
+    override fun recordLootDreamItem(
+        characterId: String,
+        itemId: Int,
+        nowMs: Long
+    ) {
+        if (characterId.isBlank() || itemId <= 0) return
+        val cutoff = nowMs - MaruDreamSelector.LOOT_DREAM_COOLDOWN_MS
+        recentLootDreams.entries.removeAll { (_, ts) -> ts < cutoff }
+        recentLootDreams[characterId to itemId] = nowMs
     }
 }

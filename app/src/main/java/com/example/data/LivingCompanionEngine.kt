@@ -400,20 +400,7 @@ object LivingCompanionEngine {
         )
 
         // Keep core local choices to at most 3.
-        val coreChoices = choices.distinctBy { it.id }.take(3).toMutableList()
-
-        // Optional explicit AI-enhanced choice is only shown when enabled + key configured,
-        // and clearly communicates that Gemini will be used.
-        if (isAiEnhancedReady) {
-            val topic = unsolicited?.reflectionTopic ?: CompanionReflectionTopic.JOURNEY
-            coreChoices += CompanionInteractionChoice(
-                id = CompanionChoiceId.REFLECT_WITH_GEMINI,
-                label = "Reflect with Gemini",
-                usesGemini = true,
-                reflectionTopic = topic
-            )
-        }
-        return coreChoices
+        return choices.distinctBy { it.id }.take(3)
     }
 
     /**

@@ -2447,7 +2447,7 @@ fun SettingsBottomSheet(
                                             fontWeight = FontWeight.SemiBold
                                         )
                                         Text(
-                                            text = "Lets Gemini read Sketchbook milestones, long-serving gear notes, keepsakes, and Guild Chronicle highlights when you tap Reflect with Gemini.",
+                                            text = "Lets Gemini loosely twist one recent Sketchbook milestone, keepsake, or long-serving gear note from your active character (never guildmate names) when you ask what Maru is dreaming.",
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
@@ -2480,7 +2480,7 @@ fun SettingsBottomSheet(
 
                                 // Honest privacy copy
                                 Text(
-                                    text = "AI-enhanced Maru uses your own Gemini API key and never sends requests automatically. Only when you explicitly tap Reflect with Gemini at the Campfire (or Test connection here) is relevant local character or market context sent to Google Gemini. Generated reflections are transient and never stored as history. Your key is stored encrypted on this device; free-tier availability depends on your Google project.",
+                                    text = "AI-enhanced Maru uses your own Gemini API key and never sends requests automatically. Only when you tap \"What's he dreaming?\" while he's asleep at the Campfire (or Test connection here) is minimal character info sent to Google Gemini. Loot dreams send only the chosen item and dungeon names. Dreams are never saved and vanish when he wakes or you switch characters. Your key is stored encrypted on this device; free-tier availability depends on your Google project.",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.maruColors.mutedText
                                 )

@@ -14,7 +14,6 @@ import com.example.MaruBottomBar
 import com.example.MaruSideRail
 import com.example.data.CampfireMemory
 import com.example.data.CharacterHearthBaseline
-import com.example.data.CompanionReflectionTopic
 import com.example.data.SketchbookMemoryKind
 import com.example.data.SketchbookMemoryRecord
 import com.example.domain.CharacterSourceType
@@ -133,7 +132,8 @@ class AskMaruNavigationAndUiTest {
             newLevel = 40
         )
 
-        var aiRequestedTopic: CompanionReflectionTopic? = null
+        var dreamRequests = 0
+        var lastDreamAsleep: Boolean? = null
         var aiEnabled by mutableStateOf(false)
 
         composeRule.setContent {
@@ -161,7 +161,10 @@ class AskMaruNavigationAndUiTest {
                         reducedMotionOverride = true,
                         isOfflineOverride = false,
                         nowMs = anchorMs,
-                        onRequestAiReflection = { topic, _, _, _ -> aiRequestedTopic = topic }
+                        onRequestMaruDream = { isAsleep ->
+                            dreamRequests++
+                            lastDreamAsleep = isAsleep
+                        }
                     )
                 }
             }
@@ -169,15 +172,15 @@ class AskMaruNavigationAndUiTest {
 
         // Before tapping Maru, fireside tray is closed (quiet visit respected)
         composeRule.onNodeWithTag("campfire_companion_tray").assertDoesNotExist()
+        // AI-enhanced Maru is OFF -> dream trigger must NOT be shown
+        composeRule.onNodeWithTag("campfire_maru_dream_trigger").assertDoesNotExist()
 
-        // Tap Maru -> opens lightweight fireside speech bubble + contextual choices
+        // Tap Maru -> opens lightweight fireside speech bubble + contextual choices (never Reflect with Gemini)
         composeRule.onNodeWithTag("campfire_maru_tap_target").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("campfire_companion_tray").assertIsDisplayed()
         composeRule.onNodeWithTag("campfire_companion_speech_bubble").assertIsDisplayed()
         composeRule.onNodeWithTag("campfire_companion_choice_what_today").assertIsDisplayed()
-
-        // AI-enhanced Maru is OFF -> Reflect with Gemini must NOT be shown
         composeRule.onNodeWithTag("campfire_companion_choice_reflect_with_gemini").assertDoesNotExist()
 
         // Tapping "What shall we do today?" shows grounded local suggestions
@@ -185,13 +188,16 @@ class AskMaruNavigationAndUiTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("campfire_companion_today_list").assertIsDisplayed()
 
-        // Turn on AI-enhanced Maru with saved key -> explicit Reflect with Gemini appears, still zero auto calls
+        // Turn on AI-enhanced Maru with saved key -> quiet dream trigger appears while asleep, zero auto calls
         aiEnabled = true
         composeRule.waitForIdle()
-        assertEquals("Enabling AI-enhanced Maru must not trigger automatic requests", null, aiRequestedTopic)
-        composeRule.onNodeWithTag("campfire_companion_choice_reflect_with_gemini").assertIsDisplayed()
-        composeRule.onNodeWithTag("campfire_companion_choice_reflect_with_gemini").performClick()
+        assertEquals("Enabling AI-enhanced Maru must not trigger automatic requests", 0, dreamRequests)
+        composeRule.onNodeWithTag("campfire_companion_choice_reflect_with_gemini").assertDoesNotExist()
+        composeRule.onNodeWithTag("campfire_maru_dream_trigger").assertIsDisplayed()
+        composeRule.onNodeWithTag("campfire_maru_dream_trigger").performClick()
         composeRule.waitForIdle()
-        assertTrue("Explicit tap must trigger reflection topic", aiRequestedTopic != null)
+        assertEquals("Explicit tap must trigger one dream request", 1, dreamRequests)
+        assertEquals(true, lastDreamAsleep)
+        composeRule.onNodeWithTag("campfire_maru_quiet_sleep", useUnmergedTree = true).assertExists()
     }
 }

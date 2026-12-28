@@ -16,7 +16,6 @@ import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
@@ -50,14 +49,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.example.advisor.AskMaruUiState
-import com.example.advisor.CompanionAiReflection
+import com.example.advisor.MaruDream
+import com.example.advisor.MaruDreamLootSuggestion
 import com.example.data.AttuneCampfireEvaluation
 import com.example.data.ActiveGuildSelection
 import com.example.data.CampfireMemory
 import com.example.data.CharacterHearthBaseline
 import com.example.data.CompanionChoiceId
 import com.example.data.CompanionInteractionChoice
-import com.example.data.CompanionReflectionTopic
 import com.example.data.CompanionSnapshot
 import com.example.data.CompanionSuggestionAction
 import com.example.data.CompanionTodaySuggestion
@@ -83,8 +82,7 @@ internal enum class CompanionTrayMode {
     SPEECH,
     OBSERVATION_DETAIL,
     REMEMBERED,
-    WHAT_TODAY,
-    AI_REFLECTION
+    WHAT_TODAY
 }
 
 @Stable
@@ -119,9 +117,9 @@ internal class CampfireCompanionTrayState(
     var observationKey by mutableStateOf(observationKey)
         private set
 
-    /** Opens on Maru's current line, or on the reflection he is still working on so it can be stopped. */
-    fun open(snapshot: CompanionSnapshot, isReflecting: Boolean) {
-        mode = if (isReflecting) CompanionTrayMode.AI_REFLECTION else CompanionTrayMode.SPEECH
+    /** Opens on Maru's current line. */
+    fun open(snapshot: CompanionSnapshot) {
+        mode = CompanionTrayMode.SPEECH
         observationKey = (snapshot.unsolicitedObservation ?: snapshot.nextToNotice)?.observationKey
         clearReply()
         tapCount = 0
@@ -133,11 +131,11 @@ internal class CampfireCompanionTrayState(
      * Counts a tap and shows his answer to it. A null [line] leaves the last thing he said standing, and so does
      * [isHeldBack] until [sayHeldBack].
      */
-    fun hear(line: MaruLine?, isReflecting: Boolean, isHeldBack: Boolean = false) {
+    fun hear(line: MaruLine?, isHeldBack: Boolean = false) {
         tapCount++
         heldBack = line
         if (!isHeldBack) sayHeldBack()
-        if (!isReflecting) mode = CompanionTrayMode.SPEECH
+        mode = CompanionTrayMode.SPEECH
     }
 
     fun sayHeldBack() {
@@ -216,22 +214,6 @@ internal class CampfireCompanionTrayState(
 @Composable
 internal fun rememberCampfireCompanionTrayState(heroId: String?): CampfireCompanionTrayState =
     rememberSaveable(heroId, saver = CampfireCompanionTrayState.Saver) { CampfireCompanionTrayState() }
-
-/**
- * The mode the tray should actually draw. Once a reflection has been stopped, cancelled or lost with
- * the process there is nothing left to show, so the tray returns to Maru's own line instead of
- * claiming he is still reflecting.
- */
-internal fun resolveCompanionTrayMode(
-    requested: CompanionTrayMode,
-    isAiSending: Boolean,
-    hasReflection: Boolean
-): CompanionTrayMode =
-    if (requested == CompanionTrayMode.AI_REFLECTION && !isAiSending && !hasReflection) {
-        CompanionTrayMode.SPEECH
-    } else {
-        requested
-    }
 
 @Composable
 internal fun rememberCampfireCompanionSnapshot(
@@ -393,37 +375,24 @@ internal fun CampfireLivingObservationBubble(
     }
 }
 
-/** Connects the fireside tray to its state, local notes and the optional, explicitly tapped Gemini reflection. */
+/** Connects the fireside tray to its state and local notes. */
 @Composable
 internal fun CampfireCompanionFireside(
     trayState: CampfireCompanionTrayState,
-    activeHero: ForeverCharacter?,
     snapshot: CompanionSnapshot,
-    askMaru: AskMaruUiState,
     onAcknowledgeObservation: (String) -> Unit,
     onHeardByRequest: (LivingCompanionObservation) -> Unit,
     onOpenMemoryLink: (memoryId: String?, keepsakeId: String?) -> Unit,
-    onSuggestionAction: (CompanionSuggestionAction) -> Unit,
-    onRequestAiReflection: ((CompanionReflectionTopic, String, String, String) -> Unit)?,
-    onStopAiReflection: (() -> Unit)?,
-    onDismissAiReflection: (() -> Unit)?,
-    onOpenAiSettings: (() -> Unit)?
+    onSuggestionAction: (CompanionSuggestionAction) -> Unit
 ) {
     CampfireCompanionFiresideTray(
         snapshot = snapshot,
-        mode = resolveCompanionTrayMode(
-            requested = trayState.mode,
-            isAiSending = askMaru.isSending,
-            hasReflection = askMaru.activeReflection != null
-        ),
+        mode = trayState.mode,
         reply = trayState.replyText,
         isReplyGesture = trayState.isReplyGesture,
         revealRequests = trayState.revealRequests,
         selectedObservationKey = trayState.observationKey,
         selectedMemoryIndex = trayState.memoryIndex,
-        aiReflection = askMaru.activeReflection,
-        isAiSending = askMaru.isSending,
-        isAiReady = askMaru.isReadyForAiReflection && onRequestAiReflection != null,
         onSelectMode = trayState::show,
         onCycleMemory = { trayState.cycleMemory(snapshot.recallableMemories.size) },
         onAcknowledgeObservation = { key ->
@@ -434,33 +403,6 @@ internal fun CampfireCompanionFireside(
         onHeardByRequest = onHeardByRequest,
         onOpenMemoryLink = onOpenMemoryLink,
         onSuggestionAction = onSuggestionAction,
-        onRequestGeminiReflection = { topic, focusedObservation ->
-            if (onRequestAiReflection != null) {
-                trayState.show(CompanionTrayMode.AI_REFLECTION)
-                val (fallbackHeadline, fallbackSummary) = LivingCompanionEngine.buildLocalReflection(
-                    topic = topic,
-                    focusedObservation = focusedObservation,
-                    snapshot = snapshot
-                )
-                onRequestAiReflection(
-                    topic,
-                    LivingCompanionEngine.buildGeminiReflectionPrompt(
-                        topic = topic,
-                        focusedObservation = focusedObservation,
-                        hero = activeHero,
-                        todaySuggestions = snapshot.todaySuggestions
-                    ),
-                    fallbackHeadline,
-                    fallbackSummary
-                )
-            }
-        },
-        onStopAiReflection = onStopAiReflection,
-        onDismissAiReflection = {
-            onDismissAiReflection?.invoke()
-            trayState.show(CompanionTrayMode.SPEECH)
-        },
-        onOpenAiSettings = onOpenAiSettings,
         onClose = trayState::close
     )
 }
@@ -475,19 +417,12 @@ private fun CampfireCompanionFiresideTray(
     revealRequests: Int,
     selectedObservationKey: String?,
     selectedMemoryIndex: Int,
-    aiReflection: CompanionAiReflection?,
-    isAiSending: Boolean,
-    isAiReady: Boolean,
     onSelectMode: (CompanionTrayMode) -> Unit,
     onCycleMemory: () -> Unit,
     onAcknowledgeObservation: (String) -> Unit,
     onHeardByRequest: (LivingCompanionObservation) -> Unit,
     onOpenMemoryLink: (memoryId: String?, keepsakeId: String?) -> Unit,
     onSuggestionAction: (CompanionSuggestionAction) -> Unit,
-    onRequestGeminiReflection: (CompanionReflectionTopic, LivingCompanionObservation?) -> Unit,
-    onStopAiReflection: (() -> Unit)?,
-    onDismissAiReflection: () -> Unit,
-    onOpenAiSettings: (() -> Unit)?,
     onClose: () -> Unit
 ) {
     val activeObservation = snapshot.allObservations.firstOrNull { it.observationKey == selectedObservationKey }
@@ -552,11 +487,6 @@ private fun CampfireCompanionFiresideTray(
                             CompanionTrayMode.OBSERVATION_DETAIL -> "What Maru noticed"
                             CompanionTrayMode.REMEMBERED -> "From the Sketchbook"
                             CompanionTrayMode.WHAT_TODAY -> "What shall we do today?"
-                            CompanionTrayMode.AI_REFLECTION ->
-                                aiReflection?.let {
-                                    if (it.isFallbackLocal) "Maru · Local notes"
-                                    else "Maru · Gemini ${it.modelShortBadge ?: ""}".trim()
-                                } ?: "Reflecting with Gemini…"
                         },
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.SemiBold,
@@ -744,116 +674,23 @@ private fun CampfireCompanionFiresideTray(
                             }
                         }
                     }
-
-                    CompanionTrayMode.AI_REFLECTION -> {
-                        when {
-                            isAiSending -> {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .testTag("campfire_companion_ai_loading"),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    CircularProgressIndicator(
-                                        strokeWidth = 2.dp,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    Text(
-                                        text = "Maru is thinking it over with Gemini…",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    if (onStopAiReflection != null) {
-                                        TextButton(
-                                            onClick = onStopAiReflection,
-                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                                            modifier = Modifier.testTag("campfire_companion_ai_stop")
-                                        ) {
-                                            Text("Stop", style = MaterialTheme.typography.labelSmall)
-                                        }
-                                    }
-                                }
-                            }
-                            aiReflection != null -> {
-                                Column(
-                                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                                    modifier = Modifier.testTag("campfire_companion_ai_reflection")
-                                ) {
-                                    Text(
-                                        text = aiReflection.headline,
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                    Text(
-                                        text = aiReflection.summary,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                    aiReflection.fallbackReason?.takeIf { it.isNotBlank() }?.let { reason ->
-                                        Text(
-                                            text = reason,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.maruColors.volatilityAmber
-                                        )
-                                    }
-                                    aiReflection.caveats.take(2).forEach { caveat ->
-                                        Text(
-                                            text = "Note: $caveat",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.maruColors.mutedText
-                                        )
-                                    }
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        if (aiReflection.isFallbackLocal && onOpenAiSettings != null) {
-                                            TextButton(
-                                                onClick = onOpenAiSettings,
-                                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
-                                            ) {
-                                                Text("AI Settings", style = MaterialTheme.typography.labelSmall)
-                                            }
-                                        }
-                                        Spacer(modifier = Modifier.weight(1f))
-                                        TextButton(
-                                            onClick = onDismissAiReflection,
-                                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                                            modifier = Modifier.testTag("campfire_companion_ai_dismiss")
-                                        ) {
-                                            Text("Done", style = MaterialTheme.typography.labelSmall)
-                                        }
-                                    }
-                                }
-                            }
-                            else -> {
-                                Text(
-                                    text = snapshot.quietLine,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                            }
-                        }
-                    }
                 }
             }
         }
 
-        // Focused 2–3 contextual choices (plus explicit Gemini reflection only when AI-enhanced Maru is ready)
-        val displayedChoices = remember(snapshot, mode, isAiReady, activeObservation, currentRecalled) {
-            val base = snapshot.defaultChoices.filter { choice ->
-                when (mode) {
-                    CompanionTrayMode.WHAT_TODAY -> choice.id != CompanionChoiceId.WHAT_TODAY
-                    CompanionTrayMode.REMEMBERED -> choice.id != CompanionChoiceId.REMEMBER_ANYTHING
-                    CompanionTrayMode.OBSERVATION_DETAIL ->
-                        choice.id != CompanionChoiceId.TELL_ME_MORE && choice.id != CompanionChoiceId.WHAT_NOTICED
-                    CompanionTrayMode.SPEECH, CompanionTrayMode.AI_REFLECTION -> true
+        // Focused 2–3 local contextual choices
+        val displayedChoices = remember(snapshot, mode) {
+            val base = snapshot.defaultChoices
+                .filterNot { it.usesGemini || it.id == CompanionChoiceId.REFLECT_WITH_GEMINI }
+                .filter { choice ->
+                    when (mode) {
+                        CompanionTrayMode.WHAT_TODAY -> choice.id != CompanionChoiceId.WHAT_TODAY
+                        CompanionTrayMode.REMEMBERED -> choice.id != CompanionChoiceId.REMEMBER_ANYTHING
+                        CompanionTrayMode.OBSERVATION_DETAIL ->
+                            choice.id != CompanionChoiceId.TELL_ME_MORE && choice.id != CompanionChoiceId.WHAT_NOTICED
+                        CompanionTrayMode.SPEECH -> true
+                    }
                 }
-            }
             buildList {
                 addAll(base)
                 if (mode != CompanionTrayMode.WHAT_TODAY && !snapshot.isCelebration && none { it.id == CompanionChoiceId.WHAT_TODAY }) {
@@ -865,26 +702,7 @@ private fun CampfireCompanionFiresideTray(
                 ) {
                     add(CompanionInteractionChoice(CompanionChoiceId.REMEMBER_ANYTHING, "Remember anything interesting?"))
                 }
-            }.let { list ->
-                val nonAi = list.filterNot { it.usesGemini }.distinctBy { it.id }.take(3)
-                val aiChoice = if (isAiReady && mode != CompanionTrayMode.AI_REFLECTION) {
-                    val topic = when (mode) {
-                        CompanionTrayMode.WHAT_TODAY -> CompanionReflectionTopic.WHAT_TODAY
-                        CompanionTrayMode.REMEMBERED -> currentRecalled?.reflectionTopic ?: CompanionReflectionTopic.MEMORY_RECALL
-                        CompanionTrayMode.OBSERVATION_DETAIL -> activeObservation?.reflectionTopic ?: CompanionReflectionTopic.MILESTONE
-                        else -> activeObservation?.reflectionTopic ?: CompanionReflectionTopic.JOURNEY
-                    }
-                    CompanionInteractionChoice(
-                        id = CompanionChoiceId.REFLECT_WITH_GEMINI,
-                        label = "Reflect with Gemini",
-                        usesGemini = true,
-                        reflectionTopic = topic
-                    )
-                } else {
-                    null
-                }
-                if (aiChoice != null) nonAi + aiChoice else nonAi
-            }
+            }.distinctBy { it.id }.take(3)
         }
 
         if (displayedChoices.isNotEmpty()) {
@@ -906,26 +724,8 @@ private fun CampfireCompanionFiresideTray(
                                 CompanionChoiceId.WHAT_TODAY -> onSelectMode(CompanionTrayMode.WHAT_TODAY)
                                 CompanionChoiceId.SHOW_PAGE -> onOpenMemoryLink(choice.linkedMemoryId, null)
                                 CompanionChoiceId.SHOW_KEEPSAKE -> onOpenMemoryLink(null, choice.linkedKeepsakeId)
-                                CompanionChoiceId.REFLECT_WITH_GEMINI -> {
-                                    val topic = choice.reflectionTopic ?: CompanionReflectionTopic.JOURNEY
-                                    val focused = when (mode) {
-                                        CompanionTrayMode.REMEMBERED -> currentRecalled
-                                        else -> activeObservation
-                                    }
-                                    onRequestGeminiReflection(topic, focused)
-                                }
+                                CompanionChoiceId.REFLECT_WITH_GEMINI -> Unit
                             }
-                        },
-                        leadingIcon = if (choice.usesGemini) {
-                            {
-                                Icon(
-                                    imageVector = Icons.Filled.AutoAwesome,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(15.dp)
-                                )
-                            }
-                        } else {
-                            null
                         },
                         label = {
                             Text(
@@ -936,6 +736,201 @@ private fun CampfireCompanionFiresideTray(
                         modifier = Modifier.testTag("campfire_companion_choice_${choice.id.name.lowercase()}")
                     )
                 }
+            }
+        }
+    }
+}
+
+/**
+ * Quiet sleep-only dream control for Maru's Campfire.
+ * Never wakes Maru, never runs automatically, and clears as soon as he wakes or the character changes.
+ */
+@Composable
+internal fun CampfireMaruDreamSection(
+    askMaru: AskMaruUiState,
+    isAsleep: Boolean,
+    onRequestDream: (() -> Unit)?,
+    onStopDream: (() -> Unit)?,
+    onDismissDream: (() -> Unit)?,
+    onInspectLoot: (MaruDreamLootSuggestion) -> Unit
+) {
+    if (!isAsleep || !askMaru.isReadyForDreams || onRequestDream == null) return
+
+    val dream = askMaru.activeDream
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 10.dp)
+            .testTag("campfire_maru_dream_section"),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        when {
+            askMaru.isDreamSending -> {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.36f),
+                    border = BorderStroke(1.dp, MaterialTheme.maruColors.cardBorder),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("campfire_maru_dream_loading")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        CircularProgressIndicator(
+                            strokeWidth = 2.dp,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = "Listening in on Maru's dream…",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (onStopDream != null) {
+                            TextButton(
+                                onClick = onStopDream,
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                modifier = Modifier.testTag("campfire_maru_dream_stop")
+                            ) {
+                                Text("Stop", style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
+                    }
+                }
+            }
+
+            dream != null -> {
+                CampfireMaruDreamCard(
+                    dream = dream,
+                    onDismiss = onDismissDream,
+                    onInspectLoot = onInspectLoot
+                )
+            }
+
+            else -> {
+                TextButton(
+                    onClick = onRequestDream,
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                    modifier = Modifier.testTag("campfire_maru_dream_trigger")
+                ) {
+                    Text(
+                        text = "What's he dreaming?",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.maruColors.mutedText
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CampfireMaruDreamCard(
+    dream: MaruDream,
+    onDismiss: (() -> Unit)?,
+    onInspectLoot: (MaruDreamLootSuggestion) -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("campfire_maru_dream_card")
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = if (dream.isLocalFallback) "Maru's dream · Local" else "Maru's dream",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                if (onDismiss != null) {
+                    TextButton(
+                        onClick = onDismiss,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                        modifier = Modifier.testTag("campfire_maru_dream_dismiss")
+                    ) {
+                        Text(
+                            text = "Done",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.maruColors.mutedText
+                        )
+                    }
+                }
+            }
+            Text(
+                text = dream.text,
+                style = MaterialTheme.typography.bodyMedium,
+                fontStyle = if (dream.isLocalFallback) FontStyle.Normal else FontStyle.Italic,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.testTag("campfire_maru_dream_text")
+            )
+            dream.loot?.let { loot ->
+                CampfireDreamLootRow(
+                    loot = loot,
+                    onClick = { onInspectLoot(loot) }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun CampfireDreamLootRow(
+    loot: MaruDreamLootSuggestion,
+    onClick: () -> Unit
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(10.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.maruColors.cardBorder),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("campfire_maru_dream_loot")
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Text(
+                text = loot.itemName,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            val sourceText = if (loot.bossName.isNotBlank() &&
+                !loot.bossName.equals(loot.dungeonName, ignoreCase = true)
+            ) {
+                "${loot.dungeonName} · ${loot.bossName}"
+            } else {
+                loot.dungeonName
+            }
+            Text(
+                text = sourceText,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            if (loot.isClassicEstimate) {
+                Text(
+                    text = "Classic data estimate",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.maruColors.mutedText
+                )
             }
         }
     }

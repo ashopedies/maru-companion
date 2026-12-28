@@ -40,6 +40,17 @@ interface AdvisorRemoteClient {
         userQuestion = reflection.textFor(contextBundle.memorySharingAllowed)
     )
 
+    /** One sleeping Campfire dream. Memory snippet is gated at payload construction. */
+    suspend fun generateDream(
+        apiKey: String,
+        modelId: String,
+        dreamPrompt: MaruDreamPrompt,
+        memorySharingAllowed: Boolean
+    ): AdvisorRemoteResult = AdvisorRemoteResult.Failure(
+        kind = AskMaruErrorKind.PROVIDER_ERROR,
+        userMessage = "Dreams are not supported by this client."
+    )
+
     suspend fun testConnection(
         apiKey: String,
         modelId: String
@@ -102,15 +113,37 @@ class GeminiAdvisorClient(
         return executeRequest(apiKey = apiKey, modelId = model.id, bodyJson = payload)
     }
 
+    override suspend fun generateDream(
+        apiKey: String,
+        modelId: String,
+        dreamPrompt: MaruDreamPrompt,
+        memorySharingAllowed: Boolean
+    ): AdvisorRemoteResult {
+        val model = AdvisorModelConfig.resolve(modelId)
+        val payload = structuredPayload(
+            systemInstruction = AskMaruPromptAndPersonality.dreamSystemInstruction,
+            contents = AskMaruPromptAndPersonality.buildDreamContents(
+                dreamPrompt = dreamPrompt,
+                memorySharingAllowed = memorySharingAllowed
+            ),
+            responseSchema = AskMaruPromptAndPersonality.buildDreamSchema(),
+            maxOutputTokens = model.reflectionMaxOutputTokens,
+            thinkingLevel = model.reflectionThinkingLevel.takeIf { model.supportsThinkingConfig },
+            temperature = DREAM_TEMPERATURE
+        )
+        return executeRequest(apiKey = apiKey, modelId = model.id, bodyJson = payload)
+    }
+
     private fun structuredPayload(
         systemInstruction: String,
         contents: JSONArray,
         responseSchema: JSONObject,
         maxOutputTokens: Int,
-        thinkingLevel: String?
+        thinkingLevel: String?,
+        temperature: Double = 0.35
     ): JSONObject {
         val generationConfig = JSONObject()
-            .put("temperature", 0.35)
+            .put("temperature", temperature)
             .put("maxOutputTokens", maxOutputTokens)
             .put("responseMimeType", "application/json")
             .put("responseSchema", responseSchema)
@@ -391,6 +424,7 @@ class GeminiAdvisorClient(
     companion object {
         const val HEADER_API_KEY = "x-goog-api-key"
         private const val CONNECTION_TEST_MAX_OUTPUT_TOKENS = 256
+        private const val DREAM_TEMPERATURE = 0.7
         private const val JSON_CONTENT_TYPE = "application/json; charset=utf-8"
         private val JSON_MEDIA_TYPE = JSON_CONTENT_TYPE.toMediaType()
 

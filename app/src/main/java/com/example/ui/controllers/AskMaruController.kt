@@ -14,6 +14,10 @@ import com.example.advisor.AskMaruResponseValidator
 import com.example.advisor.AskMaruSessionKey
 import com.example.advisor.AskMaruSettingsStore
 import com.example.advisor.AskMaruUiState
+import com.example.advisor.MaruDream
+import com.example.advisor.MaruDreamFallbackLines
+import com.example.advisor.MaruDreamPrompt
+import com.example.advisor.MaruDreamSelector
 import com.example.advisor.ReflectionFallbackText
 import com.example.advisor.CompanionAiReflection
 import com.example.advisor.CompanionReflectionPrompt
@@ -21,6 +25,7 @@ import com.example.advisor.CredentialReadResult
 import com.example.data.CompanionReflectionTopic
 import com.example.ui.MaruUiState
 import kotlinx.coroutines.CancellationException
+import kotlin.random.Random
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -47,19 +52,24 @@ class AskMaruController(
     private val credentialStore: AskMaruCredentialStore,
     private val remoteClient: AdvisorRemoteClient,
     private val clockMillis: () -> Long = { System.currentTimeMillis() },
-    private val isOnlineProvider: () -> Boolean = { true }
+    private val isOnlineProvider: () -> Boolean = { true },
+    private val lootDreamDecider: () -> Boolean = { Random.nextInt(3) == 0 }
 ) {
-    // Counted separately, so testing the connection never disowns a reflection in progress or the reverse.
+    // Counted separately, so testing the connection never disowns a reflection/dream in progress or the reverse.
     private val requestGeneration = AtomicLong(0L)
+    private val dreamGeneration = AtomicLong(0L)
     private val testGeneration = AtomicLong(0L)
     private val messageIdCounter = AtomicLong(0L)
     private val settingsNonceCounter = AtomicLong(0L)
+    private val dreamSeedCounter = AtomicLong(0L)
 
     // Bounded character/realm/ruleset/faction scoped IN-MEMORY history & transient reflections only.
+    // Dreams are never stored here or anywhere else: they vanish on wake or character switch.
     private val sessionsLock = Any()
     private val sessions = LinkedHashMap<String, MutableList<AskMaruMessage>>()
     private val reflectionsBySession = LinkedHashMap<String, CompanionAiReflection>()
     private var activeJob: Job? = null
+    private var dreamJob: Job? = null
     private var testJob: Job? = null
 
     private val _state = MutableStateFlow(buildInitialState())
@@ -112,6 +122,7 @@ class AskMaruController(
         if (previousKey == nextKey) return
         if (previousKey != null) {
             cancelActiveRequest(reasonMessage = null)
+            cancelActiveDream(clearDream = true)
         }
         val prefs = settingsStore.load(clockMillis())
         val (currentMessages, currentReflection, hasAnySaved) = synchronized(sessionsLock) {
@@ -149,6 +160,7 @@ class AskMaruController(
         val previousKey = _state.value.activeSessionKey
         if (previousKey != null && previousKey != nextKey) {
             cancelActiveRequest(reasonMessage = null)
+            cancelActiveDream(clearDream = true)
         }
         val prefs = settingsStore.load(clockMillis())
         val (currentMessages, currentReflection, hasAnySaved) = synchronized(sessionsLock) {
@@ -186,13 +198,16 @@ class AskMaruController(
         settingsStore.setEnabled(enabled)
         if (!enabled) {
             cancelActiveRequest(reasonMessage = null)
+            cancelActiveDream(clearDream = true)
             cancelTestRequest()
             _state.update {
                 it.copy(
                     isEnabled = false,
                     isSending = false,
+                    isDreamSending = false,
                     isTestingConnection = false,
                     activeReflection = null,
+                    activeDream = null,
                     lastErrorKind = null,
                     lastErrorMessage = null,
                     focusContext = null,
@@ -227,6 +242,7 @@ class AskMaruController(
     fun saveApiKey(rawKey: String): Result<Unit> {
         // Cancel any in-flight request using a previous key so late results cannot mix.
         cancelActiveRequest(reasonMessage = null)
+        cancelActiveDream(clearDream = true)
         cancelTestRequest()
         val result = credentialStore.saveKey(rawKey)
         if (result.isSuccess) {
@@ -255,6 +271,7 @@ class AskMaruController(
 
     fun removeApiKey() {
         cancelActiveRequest(reasonMessage = null)
+        cancelActiveDream(clearDream = true)
         cancelTestRequest()
         credentialStore.clearKey()
         _state.update {
@@ -262,8 +279,10 @@ class AskMaruController(
                 hasApiKey = false,
                 credentialError = null,
                 isSending = false,
+                isDreamSending = false,
                 isTestingConnection = false,
                 activeReflection = null,
+                activeDream = null,
                 connectionTestMessage = "API key removed from this device.",
                 connectionTestIsError = false
             )
@@ -299,8 +318,13 @@ class AskMaruController(
 
     fun setIncludeMemoryContext(include: Boolean, currentUiState: MaruUiState? = null) {
         settingsStore.setIncludeMemoryContext(include)
-        if (!include && _state.value.includeMemoryContext && _state.value.isSending) {
-            cancelActiveRequest(reasonMessage = "Stopped because Personal Memory sharing was turned off.")
+        if (!include && _state.value.includeMemoryContext) {
+            if (_state.value.isSending) {
+                cancelActiveRequest(reasonMessage = "Stopped because Personal Memory sharing was turned off.")
+            }
+            if (_state.value.isDreamSending) {
+                cancelActiveDream(clearDream = true)
+            }
         }
         val knowledge = if (_state.value.isEnabled && currentUiState != null) {
             AskMaruContextBuilder.buildKnowledgeSummary(
@@ -711,6 +735,187 @@ class AskMaruController(
         }
     }
 
+    /**
+     * Explicit, single-request sleeping dream powered by Gemini.
+     * - Only runs when [isAsleep] is true and AI-enhanced Maru is enabled.
+     * - Never runs automatically or retries on failure.
+     * - Never saves or persists the dream text; clearing it on wake or character switch.
+     * - Roughly one dream in three attempts to weave in a qualifying dungeon drop chosen locally.
+     */
+    fun requestMaruDream(
+        uiState: MaruUiState,
+        isAsleep: Boolean
+    ) {
+        if (!isAsleep) return
+        val hero = uiState.activeCharacter ?: return
+        val current = _state.value
+        if (!current.isEnabled) return
+        if (current.isDreamSending) return
+
+        val nowMs = clockMillis()
+        val seed = dreamSeedCounter.incrementAndGet()
+        val sessionKey = AskMaruSessionKey(
+            characterId = hero.id,
+            regionCode = uiState.region.name,
+            rulesetName = uiState.ruleset.name,
+            factionName = uiState.faction.name
+        )
+
+        fun publishLocalLine() {
+            val fallback = MaruDream(
+                id = nextMessageId("df"),
+                text = MaruDreamFallbackLines.pick(seed),
+                loot = null,
+                isLocalFallback = true,
+                timestampMs = clockMillis()
+            )
+            _state.update {
+                it.copy(
+                    activeSessionKey = sessionKey,
+                    activeDream = fallback,
+                    isDreamSending = false
+                )
+            }
+        }
+
+        if (!safeIsOnline()) {
+            _state.update { it.copy(isOffline = true) }
+            publishLocalLine()
+            return
+        }
+
+        val prefs = settingsStore.load(nowMs)
+        if (prefs.dailyLimit > 0 && prefs.dailyRequestCount >= prefs.dailyLimit) {
+            _state.update {
+                it.copy(
+                    dailyRequestCount = prefs.dailyRequestCount,
+                    dailyDateUtc = prefs.dailyDateUtc
+                )
+            }
+            publishLocalLine()
+            return
+        }
+
+        val keyResult = readCredential()
+        val apiKey = when (keyResult) {
+            is CredentialReadResult.Found -> keyResult.apiKey
+            CredentialReadResult.Missing, is CredentialReadResult.Unavailable -> {
+                publishLocalLine()
+                return
+            }
+        }
+
+        val memorySnippet = if (prefs.includeMemoryContext) {
+            MaruDreamSelector.extractActiveCharacterMemorySnippet(uiState, selectionSeed = seed)
+        } else {
+            null
+        }
+        val shouldTryLoot = runCatching { lootDreamDecider() }.getOrDefault(false)
+        val lootSuggestion = if (shouldTryLoot) {
+            val recentIds = settingsStore.recentLootDreamItemIds(
+                characterId = hero.id,
+                nowMs = nowMs,
+                cooldownMs = MaruDreamSelector.LOOT_DREAM_COOLDOWN_MS
+            )
+            MaruDreamSelector.selectLootCandidate(
+                uiState = uiState,
+                recentlyDreamedItemIds = recentIds,
+                selectionSeed = seed
+            )
+        } else {
+            null
+        }
+
+        val dreamPrompt = MaruDreamPrompt(
+            characterName = hero.name,
+            characterClass = hero.wowClass.displayName,
+            characterSpec = hero.spec,
+            characterLevel = hero.level,
+            memorySnippet = memorySnippet,
+            lootItemName = lootSuggestion?.itemName,
+            lootDungeonName = lootSuggestion?.dungeonName
+        )
+
+        cancelActiveDream(clearDream = true)
+        val gen = dreamGeneration.incrementAndGet()
+        val modelOption = AdvisorModelConfig.resolve(prefs.selectedModelId)
+        val (dateUtc, nextCount) = settingsStore.incrementDailyRequestCount(nowMs)
+
+        _state.update {
+            it.copy(
+                activeSessionKey = sessionKey,
+                activeDream = null,
+                isDreamSending = true,
+                isOffline = false,
+                dailyRequestCount = nextCount,
+                dailyDateUtc = dateUtc
+            )
+        }
+
+        dreamJob = scope.launch {
+            try {
+                val result = callRemote {
+                    remoteClient.generateDream(
+                        apiKey = apiKey,
+                        modelId = modelOption.id,
+                        dreamPrompt = dreamPrompt,
+                        memorySharingAllowed = prefs.includeMemoryContext
+                    )
+                }
+                if (dreamGeneration.get() != gen || !_state.value.isEnabled) return@launch
+                if (_state.value.activeSessionKey != sessionKey) return@launch
+
+                when (result) {
+                    is AdvisorRemoteResult.Success -> {
+                        val dreamText = AskMaruResponseValidator.validateDream(
+                            rawText = result.rawText,
+                            finishReason = result.finishReason
+                        )
+                        if (dreamText == null) {
+                            publishLocalLine()
+                            return@launch
+                        }
+                        if (lootSuggestion != null) {
+                            settingsStore.recordLootDreamItem(
+                                characterId = hero.id,
+                                itemId = lootSuggestion.itemId,
+                                nowMs = clockMillis()
+                            )
+                        }
+                        _state.update {
+                            it.copy(
+                                isDreamSending = false,
+                                activeDream = MaruDream(
+                                    id = nextMessageId("d"),
+                                    text = dreamText,
+                                    loot = lootSuggestion,
+                                    modelShortBadge = modelOption.shortBadge,
+                                    isLocalFallback = false,
+                                    timestampMs = clockMillis()
+                                )
+                            )
+                        }
+                    }
+                    is AdvisorRemoteResult.Failure -> if (result.kind != AskMaruErrorKind.CANCELLED) {
+                        publishLocalLine()
+                    }
+                }
+            } finally {
+                if (dreamGeneration.get() == gen) {
+                    _state.update { if (it.isDreamSending) it.copy(isDreamSending = false) else it }
+                }
+            }
+        }
+    }
+
+    fun stopMaruDream() {
+        cancelActiveDream(clearDream = true)
+    }
+
+    fun dismissMaruDream() {
+        cancelActiveDream(clearDream = true)
+    }
+
     fun sendMessage(
         uiState: MaruUiState,
         rawPrompt: String? = null
@@ -938,6 +1143,7 @@ class AskMaruController(
 
     fun clearActiveSession() {
         cancelActiveRequest(reasonMessage = null)
+        cancelActiveDream(clearDream = true)
         val key = _state.value.activeSessionKey ?: return
         val hasAnySaved = synchronized(sessionsLock) {
             sessions.remove(key.storageKey)
@@ -948,6 +1154,7 @@ class AskMaruController(
             it.copy(
                 messages = emptyList(),
                 activeReflection = null,
+                activeDream = null,
                 lastErrorKind = null,
                 lastErrorMessage = null,
                 focusContext = null,
@@ -958,6 +1165,7 @@ class AskMaruController(
 
     fun clearAllSessions() {
         cancelActiveRequest(reasonMessage = null)
+        cancelActiveDream(clearDream = true)
         synchronized(sessionsLock) {
             sessions.clear()
             reflectionsBySession.clear()
@@ -966,6 +1174,7 @@ class AskMaruController(
             it.copy(
                 messages = emptyList(),
                 activeReflection = null,
+                activeDream = null,
                 lastErrorKind = null,
                 lastErrorMessage = null,
                 focusContext = null,
@@ -977,7 +1186,10 @@ class AskMaruController(
     fun onCharacterDeleted(characterId: String) {
         val prefix = "$characterId|"
         val removedActive = _state.value.activeSessionKey?.characterId == characterId
-        if (removedActive) cancelActiveRequest(reasonMessage = null)
+        if (removedActive) {
+            cancelActiveRequest(reasonMessage = null)
+            cancelActiveDream(clearDream = true)
+        }
         val hasAnySaved = synchronized(sessionsLock) {
             val keysToRemove = sessions.keys.filter { it.startsWith(prefix) }
             keysToRemove.forEach { sessions.remove(it) }
@@ -989,6 +1201,7 @@ class AskMaruController(
             it.copy(
                 messages = if (removedActive) emptyList() else it.messages,
                 activeReflection = if (removedActive) null else it.activeReflection,
+                activeDream = if (removedActive) null else it.activeDream,
                 focusContext = if (removedActive) null else it.focusContext,
                 hasAnySavedMessages = hasAnySaved
             )
@@ -997,6 +1210,7 @@ class AskMaruController(
 
     fun cancelAll() {
         cancelActiveRequest(reasonMessage = null)
+        cancelActiveDream(clearDream = true)
         cancelTestRequest()
     }
 
@@ -1010,6 +1224,22 @@ class AskMaruController(
                     isSending = false,
                     lastErrorKind = if (reasonMessage != null) AskMaruErrorKind.CANCELLED else it.lastErrorKind,
                     lastErrorMessage = reasonMessage ?: it.lastErrorMessage
+                )
+            } else {
+                it
+            }
+        }
+    }
+
+    private fun cancelActiveDream(clearDream: Boolean) {
+        dreamGeneration.incrementAndGet()
+        dreamJob?.cancel()
+        dreamJob = null
+        _state.update {
+            if (it.isDreamSending || (clearDream && it.activeDream != null)) {
+                it.copy(
+                    isDreamSending = false,
+                    activeDream = if (clearDream) null else it.activeDream
                 )
             } else {
                 it

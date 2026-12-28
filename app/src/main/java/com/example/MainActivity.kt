@@ -641,16 +641,9 @@ internal fun MaruCompanionShell(viewModel: MaruViewModel) {
                                                 onRestoreSkippedAttuneChains = viewModel::clearSkippedAttuneChains,
                                                 nowMs = campfireNowMs,
                                                 listState = campfireListState,
-                                                onRequestAiReflection = { topic, prompt, fallbackHeadline, fallbackSummary ->
-                                                    viewModel.requestCompanionReflection(
-                                                        topic = topic,
-                                                        prompt = prompt,
-                                                        localFallbackHeadline = fallbackHeadline,
-                                                        localFallbackSummary = fallbackSummary
-                                                    )
-                                                },
-                                                onStopAiReflection = viewModel::stopAskMaruRequest,
-                                                onDismissAiReflection = viewModel::dismissCompanionReflection,
+                                                onRequestMaruDream = viewModel::requestMaruDream,
+                                                onStopMaruDream = viewModel::stopMaruDream,
+                                                onDismissMaruDream = viewModel::dismissMaruDream,
                                                 onOpenAiSettings = viewModel::requestOpenAskMaruSettings
                                             )
                                         }

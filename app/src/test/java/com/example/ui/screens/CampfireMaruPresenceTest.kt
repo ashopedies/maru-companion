@@ -102,7 +102,7 @@ class CampfireMaruPresenceTest {
                             onPinCampfireGreeting = { pin = it },
                             onRecordMaruGreeting = { said, _ -> store.recordMaruPresentation(said.presentation!!) },
                             onRecordMaruPresentation = store::recordMaruPresentation,
-                            onRequestAiReflection = { _, _, _, _ -> aiRequests++ },
+                            onRequestMaruDream = { _ -> aiRequests++ },
                             reducedMotionOverride = true,
                             isOfflineOverride = false,
                             nowMs = nowMs

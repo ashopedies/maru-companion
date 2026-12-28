@@ -100,7 +100,6 @@ internal class CampfireMaruPresence(
         tray: CampfireCompanionTrayState,
         reaction: HearthHeroReactionState,
         wake: CampfireWakeState,
-        isReflecting: Boolean,
         reducedMotion: Boolean,
         hasBlinkDrawable: Boolean
     ) {
@@ -111,18 +110,18 @@ internal class CampfireMaruPresence(
         if (isAsleep && wake.isStirring) {
             if (!wake.isReadyToWake) return
             if (wake.wouldRatherNot(isLateNight && MaruTapReplies.isReluctantAtNight(familiarity, history))) {
-                if (isOpening) tray.open(snapshot, isReflecting)
+                if (isOpening) tray.open(snapshot)
                 val line = MaruTapReplies.notYet(history, visitId, tray.tapCount + 1)
-                tray.hear(line, isReflecting)
+                tray.hear(line)
                 reaction.closePeek()
                 wake.refuse()
                 record(line)
                 return
             }
-            if (isOpening) tray.open(snapshot, isReflecting)
+            if (isOpening) tray.open(snapshot)
             val line = MaruTapReplies.waking(history, visitId, tray.tapCount + 1)
             // Not from the dark, unless there is nothing else in the tray to look at meanwhile.
-            tray.hear(line, isReflecting, isHeldBack = !isOpening)
+            tray.hear(line, isHeldBack = !isOpening)
             wake.wake()
             record(line)
             return
@@ -131,7 +130,7 @@ internal class CampfireMaruPresence(
         val situation = MaruTapSituation(nowMs, wake.wasJustPetted, wake.isNoddingOff, isLateNight)
         wake.touch()
         wake.forgetPetting()
-        if (isOpening) tray.open(snapshot, isReflecting)
+        if (isOpening) tray.open(snapshot)
         val reply = MaruTapReplies.reply(
             tapNumber = tray.tapCount + 1,
             isAsleep = isAsleep,
@@ -142,7 +141,7 @@ internal class CampfireMaruPresence(
             visitId = visitId,
             situation = situation
         )
-        tray.hear(reply.line, isReflecting)
+        tray.hear(reply.line)
         if (isAsleep) {
             // Whatever he says about it, the first tap always shows one eye.
             reaction.closePeek()

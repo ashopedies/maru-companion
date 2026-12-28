@@ -28,6 +28,7 @@ object AskMaruResponseValidator {
     private const val MAX_ITEM_REFS = 6
     private const val MAX_CAVEATS = 5
     private const val MAX_REFLECTION_CAVEATS = 2
+    private const val MAX_DREAM_CHARS = 420
     private const val MAX_FOLLOW_UPS = 3
     private const val MAX_FOLLOW_UP_CHARS = 64
 
@@ -76,6 +77,16 @@ object AskMaruResponseValidator {
         val summary: String,
         val caveats: List<String>
     )
+
+    /** Strict check for a sleeping dream. Null means malformed, empty, or cut short. */
+    fun validateDream(
+        rawText: String,
+        finishReason: String? = null
+    ): String? {
+        if (!finishReason.isNullOrBlank() && !finishReason.equals("STOP", ignoreCase = true)) return null
+        val json = parseObject(rawText) ?: return null
+        return displayText(json, "dream", MAX_DREAM_CHARS)
+    }
 
     /** Like [validateOrNull], but always returns something displayable. Never contains raw model output. */
     fun validate(
@@ -304,7 +315,7 @@ object AskMaruResponseValidator {
 
     private fun looksStructured(text: String): Boolean =
         text.startsWith("{") || text.startsWith("[") || text.startsWith("```") ||
-            text.contains("\"headline\"") || text.contains("\"summary\"")
+            text.contains("\"headline\"") || text.contains("\"summary\"") || text.contains("\"dream\"")
 
     private fun stripMarkdownFence(raw: String): String {
         val trimmed = raw.trim()
