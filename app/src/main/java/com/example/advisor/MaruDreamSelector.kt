@@ -65,7 +65,7 @@ object MaruDreamSelector {
         )
     }
 
-    fun selectLootCandidate(
+    internal fun selectLootCandidate(
         character: ForeverCharacter,
         scorer: GearScore,
         currentHit: Double? = null,
@@ -88,7 +88,7 @@ object MaruDreamSelector {
         return pool[index]
     }
 
-    fun findEligibleLootCandidates(
+    internal fun findEligibleLootCandidates(
         character: ForeverCharacter,
         scorer: GearScore,
         currentHit: Double? = null,
