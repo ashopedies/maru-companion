@@ -571,7 +571,7 @@ class PersonalJourneyPhase3StoryTest {
         composeRule.onNodeWithTag("sketchbook_tab_story").assertIsSelected()
         composeRule.onNodeWithTag("sketchbook_lazy_list").performScrollToKey("story_mem_m_drug_58")
         composeRule.onNodeWithTag("sketchbook_story_entry_story_mem_m_drug_58")
-            .assertTextContains("Drug Freeyth", substring = true)
+            .assert(hasAnyDescendant(hasText("Drug Freeyth", substring = true)))
 
         // Switch active character to Drug Freeyth
         composeRule.runOnUiThread { activeHero = drug }
