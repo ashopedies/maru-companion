@@ -606,6 +606,12 @@ class MaruGoldGearRenderTest {
         // 1. Gold - My Materials (Shared Firebloom + Wintersbite observation, zero repeated "Why?" pills)
         screenMode = 0
         composeRule.waitForIdle()
+        composeRule.waitUntil(10_000L) {
+            composeRule.onAllNodes(
+                hasTestTag("gold_single_maru_observation"),
+                useUnmergedTree = true
+            ).fetchSemanticsNodes().isNotEmpty()
+        }
         composeRule.onNodeWithTag("make_gold_list").performScrollToNode(hasTestTag("material_row_4625"))
         composeRule.onNodeWithTag("gold_single_maru_observation").assertIsDisplayed()
         assertTrue(composeRule.onAllNodes(hasTestTag("gold_empty_maru_check"), useUnmergedTree = true).fetchSemanticsNodes().isEmpty())

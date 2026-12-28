@@ -1,11 +1,14 @@
 package com.example
 
 import androidx.activity.ComponentActivity
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.hasAnyDescendant
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -493,7 +496,7 @@ class SketchbookCleanupRegressionTest {
         composeRule.onNodeWithTag("sketchbook_lazy_list").performScrollToKey(levelEntry.id)
         composeRule.onNodeWithTag("sketchbook_story_level_badge_${levelEntry.id}", useUnmergedTree = true)
             .assertIsDisplayed()
-            .assertTextContains("59", substring = false)
+            .assert(hasAnyDescendant(hasText("59")))
         composeRule.onAllNodesWithTag("sketchbook_story_portrait_${levelEntry.id}", useUnmergedTree = true)
             .assertCountEquals(0)
         composeRule.onAllNodesWithText("View memory", useUnmergedTree = true).assertCountEquals(0)
@@ -504,7 +507,7 @@ class SketchbookCleanupRegressionTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("sketchbook_page_level_badge_lv_59", useUnmergedTree = true)
             .assertIsDisplayed()
-            .assertTextContains("59", substring = false)
+            .assert(hasAnyDescendant(hasText("59")))
     }
 
     @Test
@@ -695,7 +698,7 @@ class SketchbookCleanupRegressionTest {
         composeRule.onNodeWithTag("sketchbook_tab_keepsakes").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("sketchbook_keepsakes_section", useUnmergedTree = true)
-            .assertTextContains("2 / $heroTotalKinds unlocked", substring = true)
+            .assert(hasAnyDescendant(hasText("2 / $heroTotalKinds unlocked")))
 
         // Switch to All characters: Pages tab -> 2, Keepsakes tab & header -> 3/allTotalKinds
         composeRule.onNodeWithTag("sketchbook_filter_all").performClick()
@@ -703,6 +706,6 @@ class SketchbookCleanupRegressionTest {
         composeRule.onNodeWithTag("sketchbook_tab_pages").assertTextContains("2", substring = true)
         composeRule.onNodeWithTag("sketchbook_tab_keepsakes").assertTextContains("3/$allTotalKinds", substring = true)
         composeRule.onNodeWithTag("sketchbook_keepsakes_section", useUnmergedTree = true)
-            .assertTextContains("3 / $allTotalKinds unlocked", substring = true)
+            .assert(hasAnyDescendant(hasText("3 / $allTotalKinds unlocked")))
     }
 }
