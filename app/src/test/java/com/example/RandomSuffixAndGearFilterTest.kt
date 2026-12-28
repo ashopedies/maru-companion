@@ -1455,12 +1455,16 @@ class RandomSuffixAndGearFilterTest {
         composeRule.waitForIdle()
 
         composeRule.onNodeWithTag("sim_lazy_column").performScrollToNode(hasTestTag("gear_upgrade_card_9912"))
+        assertTrue(
+            "Suffix cards must omit the 'Unverified roll' badge",
+            composeRule.onAllNodes(
+                hasAnyAncestor(hasTestTag("gear_upgrade_card_9912")) and hasText("Unverified roll", substring = true),
+                useUnmergedTree = true
+            ).fetchSemanticsNodes().isEmpty()
+        )
         composeRule.onNode(
-            hasAnyAncestor(hasTestTag("gear_offer_verdict_9912")) and hasText("Unverified roll"),
-            useUnmergedTree = true
-        ).assertIsDisplayed()
-        composeRule.onNode(
-            hasTestTag("gear_random_suffix_best_roll_9912") and hasText("Possible roll:", substring = true),
+            hasTestTag("gear_random_suffix_best_roll_9912") and
+                hasText("Possible roll (not confirmed on AH):", substring = true),
             useUnmergedTree = true
         ).assertIsDisplayed()
         val royalSuffix = unverifiedRoyal.evaluatedSuffixLabel
@@ -2526,7 +2530,7 @@ class RandomSuffixAndGearFilterTest {
     @Test
     fun formatBestRollPillLabel_omitsDuplicateSuffixWhenIncludedInTitle_andKeepsFallbackOtherwise() {
         assertEquals(
-            "Possible roll: +10 Str, +10 Int",
+            "Possible roll (not confirmed on AH): +10 Str, +10 Int",
             RandomSuffixResolver.formatBestRollPillLabel(
                 itemTitle = "Royal Boots of the Gorilla",
                 bestRollLabel = "of the Gorilla · +10 Str, +10 Int",
@@ -2542,7 +2546,7 @@ class RandomSuffixAndGearFilterTest {
             )
         )
         assertEquals(
-            "Possible roll: of the Gorilla · +10 Str, +10 Int",
+            "Possible roll (not confirmed on AH): of the Gorilla · +10 Str, +10 Int",
             RandomSuffixResolver.formatBestRollPillLabel(
                 itemTitle = "Royal Boots",
                 bestRollLabel = "of the Gorilla · +10 Str, +10 Int",

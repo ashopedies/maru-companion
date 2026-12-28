@@ -52,6 +52,41 @@ data class GearStatTradeOffRow(
 )
 
 /**
+ * Compact chip label shown on Gear cards when a comparison involves an unscored effect/proc/stat
+ * or an item set bonus.
+ */
+enum class UnscoredEffectChipKind(val label: String) {
+    EFFECT("Effect not scored"),
+    SET_BONUS("Set bonus not scored")
+}
+
+/**
+ * Identifies a single item involved in an unscored-effect or set-bonus comparison warning.
+ */
+data class UnscoredEffectAffectedItem(
+    val roleLabel: String,
+    val itemName: String,
+    val effectLines: List<String> = emptyList(),
+    val setBonusLines: List<String> = emptyList()
+) {
+    val flaggedLines: List<String>
+        get() = effectLines + setBonusLines
+}
+
+/**
+ * Structured detail backing the tappable `"Effect not scored"` / `"Set bonus not scored"` chip
+ * on Gear upgrade cards so tapping opens the full explanation and names the affected item(s).
+ */
+data class UnscoredEffectWarningDetail(
+    val chipKind: UnscoredEffectChipKind,
+    val explanation: String,
+    val affectedItems: List<UnscoredEffectAffectedItem>
+) {
+    val chipLabel: String
+        get() = chipKind.label
+}
+
+/**
  * Transparent, human-readable comparison assessment built exclusively from verified
  * [GearScore], [GearUpgradeBrowser.UnifiedGearSwapEvaluation], and equipped/candidate item metadata.
  * Shared across Companion and Journey product flavors.
@@ -67,7 +102,8 @@ data class GearComparisonAssessment(
     val filteredWeightedContributions: List<Pair<String, Double>> = emptyList(),
     val isEmptySlot: Boolean = false,
     val hasMissingCriticalData: Boolean = false,
-    val canTrustScore: Boolean = true
+    val canTrustScore: Boolean = true,
+    val unscoredEffectWarning: UnscoredEffectWarningDetail? = null
 )
 
 internal object GearComparisonAssessor {
@@ -109,7 +145,13 @@ internal object GearComparisonAssessor {
         val candidateStats = candidateStatsOverride ?: item.stats
         val candidateDb = ItemDisplayResolver.upgradeDbItemDetails(item.itemId)
         val effectiveCandidateEffects = candidateEffectLines.ifEmpty { candidateDb?.effectLines.orEmpty() }
-        val candidateHasUnscoredEffects = effectiveCandidateEffects.isNotEmpty() || candidateDb?.hasUnscoredEffects == true
+        val candidateEffectClassification = UnscoredEffectClassifier.classify(
+            lines = effectiveCandidateEffects,
+            itemName = candidateDb?.name?.takeIf { it.isNotBlank() } ?: item.name,
+            knownFlavorLines = candidateDb?.flavorDescriptionLines.orEmpty(),
+            fallbackHasUnscoredEffects = candidateDb?.hasUnscoredEffects == true
+        )
+        val candidateHasUnscoredEffects = candidateEffectClassification.hasAny
         val candidateSpeed = candidateWeaponSpeedOverride?.takeIf { it > 0.0 }
             ?: eval.candidateWeaponSpeedSec.takeIf { it > 0.0 }
             ?: item.weaponSpeedSec?.takeIf { it > 0.0 }
@@ -188,20 +230,131 @@ internal object GearComparisonAssessor {
             downgradeReliability(GearComparisonReliability.MODERATE)
         }
 
-        // Unscored procs, effects, or set bonuses (when item still has base stats)
-        val equippedHasEffects = resolvedEquipped?.hasUnscoredEffects == true && !eval.equippedUnknown
-        val offHandHasEffects = eval.isTwoHandSwap && resolvedOffHand?.hasUnscoredEffects == true && !eval.offHandUnknownFor2H
-        if (candidateHasUnscoredEffects && !eval.candidateUnknown && (equippedHasEffects || offHandHasEffects)) {
-            caveats += "Both items have unscored effects, procs, or set bonuses not included in the score."
-            downgradeReliability(GearComparisonReliability.MODERATE)
-        } else if (candidateHasUnscoredEffects && !eval.candidateUnknown) {
-            caveats += "Candidate has an unscored effect, proc, or set bonus not included in the score."
-            downgradeReliability(GearComparisonReliability.MODERATE)
-        } else if (equippedHasEffects) {
-            caveats += "Equipped item has an unscored effect, proc, or set bonus not included in the score."
-            downgradeReliability(GearComparisonReliability.MODERATE)
-        } else if (offHandHasEffects) {
-            caveats += "Unequipped off-hand has an unscored effect or set bonus not included in the score."
+        // Unscored procs, effects, uncounted stats, or set bonuses
+        val equippedClassification = resolvedEquipped?.unscoredEffectClassification ?: UnscoredEffectClassification()
+        val offHandClassification = if (eval.isTwoHandSwap) {
+            resolvedOffHand?.unscoredEffectClassification ?: UnscoredEffectClassification()
+        } else {
+            UnscoredEffectClassification()
+        }
+        val equippedHasAnyUnscored = equippedClassification.hasAny
+        val offHandHasAnyUnscored = eval.isTwoHandSwap && offHandClassification.hasAny
+        val candidateDisplayName = ItemDisplayResolver.displayOfferName(offer)
+        val equippedDisplayName = equipped?.let { ItemDisplayResolver.displayName(it) }
+            ?: offer.currentItemName.takeIf { it.isNotBlank() }
+            ?: "Equipped item"
+        val offHandDisplayName = eval.removedOffhandName?.takeIf { it.isNotBlank() }
+            ?: resolvedOffHand?.equipped?.let { ItemDisplayResolver.displayName(it) }
+            ?: "Unequipped off-hand"
+
+        val affectedUnscoredItems = buildList {
+            if (candidateHasUnscoredEffects) {
+                add(
+                    UnscoredEffectAffectedItem(
+                        roleLabel = "Candidate",
+                        itemName = candidateDisplayName,
+                        effectLines = candidateEffectClassification.unscoredEffectLines,
+                        setBonusLines = candidateEffectClassification.setBonusLines
+                    )
+                )
+            }
+            if (equippedHasAnyUnscored) {
+                add(
+                    UnscoredEffectAffectedItem(
+                        roleLabel = "Equipped",
+                        itemName = equippedDisplayName,
+                        effectLines = equippedClassification.unscoredEffectLines,
+                        setBonusLines = equippedClassification.setBonusLines
+                    )
+                )
+            }
+            if (offHandHasAnyUnscored) {
+                add(
+                    UnscoredEffectAffectedItem(
+                        roleLabel = "Unequipped off-hand",
+                        itemName = offHandDisplayName,
+                        effectLines = offHandClassification.unscoredEffectLines,
+                        setBonusLines = offHandClassification.setBonusLines
+                    )
+                )
+            }
+        }
+        val anyFlaggedUnscoredEffect =
+            candidateEffectClassification.hasUnscoredEffect ||
+                equippedClassification.hasUnscoredEffect ||
+                (eval.isTwoHandSwap && offHandClassification.hasUnscoredEffect)
+        val anyFlaggedSetBonus =
+            candidateEffectClassification.hasSetBonus ||
+                equippedClassification.hasSetBonus ||
+                (eval.isTwoHandSwap && offHandClassification.hasSetBonus)
+
+        val unscoredEffectWarning: UnscoredEffectWarningDetail? = if (affectedUnscoredItems.isNotEmpty()) {
+            val chipKind = if (anyFlaggedUnscoredEffect) {
+                UnscoredEffectChipKind.EFFECT
+            } else {
+                UnscoredEffectChipKind.SET_BONUS
+            }
+            val warningExplanation = when {
+                affectedUnscoredItems.size == 1 -> {
+                    val only = affectedUnscoredItems.single()
+                    when {
+                        chipKind == UnscoredEffectChipKind.SET_BONUS ->
+                            "${only.roleLabel} (${only.itemName}) is part of an item set. Set bonuses are not included in the score."
+                        anyFlaggedSetBonus ->
+                            "${only.roleLabel} (${only.itemName}) has an unscored effect and set bonus not included in the score."
+                        else ->
+                            "${only.roleLabel} (${only.itemName}) has an unscored effect, proc, or stat not included in the score."
+                    }
+                }
+                chipKind == UnscoredEffectChipKind.SET_BONUS -> {
+                    val itemList = affectedUnscoredItems.joinToString(" and ") { "${it.roleLabel} (${it.itemName})" }
+                    "$itemList are part of item sets. Set bonuses are not included in the score."
+                }
+                else -> {
+                    val itemList = affectedUnscoredItems.joinToString(" and ") { "${it.roleLabel} (${it.itemName})" }
+                    "$itemList have unscored effects, procs, or set bonuses not included in the score."
+                }
+            }
+            UnscoredEffectWarningDetail(
+                chipKind = chipKind,
+                explanation = warningExplanation,
+                affectedItems = affectedUnscoredItems
+            )
+        } else {
+            null
+        }
+
+        val equippedHasEffects = equippedHasAnyUnscored && !eval.equippedUnknown
+        val offHandHasEffects = offHandHasAnyUnscored && !eval.offHandUnknownFor2H
+        val unscoredCaveat: String? = when {
+            candidateHasUnscoredEffects && !eval.candidateUnknown && (equippedHasEffects || offHandHasEffects) ->
+                if (anyFlaggedUnscoredEffect) {
+                    "Both items have unscored effects, procs, or set bonuses not included in the score."
+                } else {
+                    "Both items are part of item sets; set bonuses are not included in the score."
+                }
+            candidateHasUnscoredEffects && !eval.candidateUnknown ->
+                if (candidateEffectClassification.hasUnscoredEffect) {
+                    "Candidate has an unscored effect, proc, or set bonus not included in the score."
+                } else {
+                    "Candidate is part of an item set; set bonuses are not included in the score."
+                }
+            equippedHasEffects ->
+                if (equippedClassification.hasUnscoredEffect) {
+                    "Equipped item has an unscored effect, proc, or set bonus not included in the score."
+                } else {
+                    "Equipped item is part of an item set; set bonuses are not included in the score."
+                }
+            offHandHasEffects ->
+                if (offHandClassification.hasUnscoredEffect) {
+                    "Unequipped off-hand has an unscored effect or set bonus not included in the score."
+                } else {
+                    "Unequipped off-hand is part of an item set; set bonuses are not included in the score."
+                }
+            else -> null
+        }
+        if (unscoredCaveat != null) {
+            caveats += unscoredCaveat
             downgradeReliability(GearComparisonReliability.MODERATE)
         }
 
@@ -344,18 +497,24 @@ internal object GearComparisonAssessor {
         )
 
         if (cantTellReason != null) {
+            val isCantTellDrivenByUnscored = unscoredEffectWarning != null && (
+                (eval.equippedUnknown && equippedHasAnyUnscored) ||
+                    (eval.candidateUnknown && candidateHasUnscoredEffects) ||
+                    (eval.offHandUnknownFor2H && offHandHasAnyUnscored)
+                )
             return GearComparisonAssessment(
                 verdict = GearComparisonVerdict.CANT_TELL,
                 reliability = GearComparisonReliability.LOW,
                 explanation = cantTellReason,
-                compactCardHint = cantTellReason,
+                compactCardHint = if (isCantTellDrivenByUnscored) null else cantTellReason,
                 caveats = caveats.distinct(),
                 pairedSlotNote = pairedSlotNote,
                 tradeOffRows = tradeOffRows,
                 filteredWeightedContributions = emptyList(),
                 isEmptySlot = isEmptySlot,
                 hasMissingCriticalData = true,
-                canTrustScore = false
+                canTrustScore = false,
+                unscoredEffectWarning = unscoredEffectWarning
             )
         }
 
@@ -408,10 +567,15 @@ internal object GearComparisonAssessor {
             requiredLevel = item.requiredLevel
         )
 
+        val nonUnscoredCaveats = if (unscoredCaveat != null) {
+            caveats.filterNot { it == unscoredCaveat }
+        } else {
+            caveats
+        }
         val compactCardHint = buildCompactCardHint(
             verdict = verdict,
             explanation = explanation,
-            caveats = caveats,
+            caveats = nonUnscoredCaveats,
             equippedEnchant = equippedEnchant,
             displacedOffHandEnchant = displacedOffHandEnchant,
             removedOffhandName = eval.removedOffhandName,
@@ -429,7 +593,8 @@ internal object GearComparisonAssessor {
             filteredWeightedContributions = filteredWeighted,
             isEmptySlot = isEmptySlot,
             hasMissingCriticalData = false,
-            canTrustScore = true
+            canTrustScore = true,
+            unscoredEffectWarning = unscoredEffectWarning
         )
     }
 

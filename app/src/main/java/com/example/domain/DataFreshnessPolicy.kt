@@ -467,6 +467,42 @@ object DataFreshnessPolicy {
     }
 
     /**
+     * Explains whether an outdated Gear scoring state can be recalculated purely offline from
+     * data already on the phone, or why a manual download/refresh is still needed.
+     */
+    enum class GearLocalRescoreReason {
+        READY_LOCALLY,
+        MISSING_DB_AND_AH_SNAPSHOT,
+        MISSING_ITEM_DATABASE,
+        MISSING_AH_SNAPSHOT,
+        LOCAL_RESCORE_FAILED
+    }
+
+    fun resolveGearLocalRescoreReason(
+        hasCachedItemDatabase: Boolean,
+        hasCachedMarketSnapshot: Boolean,
+        localRescoreFailed: Boolean = false
+    ): GearLocalRescoreReason = when {
+        localRescoreFailed -> GearLocalRescoreReason.LOCAL_RESCORE_FAILED
+        !hasCachedItemDatabase && !hasCachedMarketSnapshot -> GearLocalRescoreReason.MISSING_DB_AND_AH_SNAPSHOT
+        !hasCachedItemDatabase -> GearLocalRescoreReason.MISSING_ITEM_DATABASE
+        !hasCachedMarketSnapshot -> GearLocalRescoreReason.MISSING_AH_SNAPSHOT
+        else -> GearLocalRescoreReason.READY_LOCALLY
+    }
+
+    fun outdatedScoringReasonLabel(reason: GearLocalRescoreReason): String? = when (reason) {
+        GearLocalRescoreReason.READY_LOCALLY -> null
+        GearLocalRescoreReason.MISSING_DB_AND_AH_SNAPSHOT ->
+            "Scoring outdated · needs item DB & AH scan"
+        GearLocalRescoreReason.MISSING_ITEM_DATABASE ->
+            "Scoring outdated · item DB not on phone"
+        GearLocalRescoreReason.MISSING_AH_SNAPSHOT ->
+            "Scoring outdated · no local AH scan"
+        GearLocalRescoreReason.LOCAL_RESCORE_FAILED ->
+            "Scoring outdated · couldn't rescore locally"
+    }
+
+    /**
      * Aggregates per-source freshness evaluations for Campfire's "Gather Latest" (Sync All) action.
      * Always preserves clear full-refresh intent while communicating whether sources are all fresh,
      * partially outdated, missing, or failed.

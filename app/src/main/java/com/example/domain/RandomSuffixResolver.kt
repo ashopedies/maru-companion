@@ -502,7 +502,7 @@ object RandomSuffixResolver {
         bestRollLabel: String,
         isUnverifiedRoll: Boolean
     ): String {
-        val prefix = if (isUnverifiedRoll) "Possible roll" else "Best roll"
+        val prefix = if (isUnverifiedRoll) "Possible roll (not confirmed on AH)" else "Best roll"
         val cleanRoll = bestRollLabel.trim()
         if (cleanRoll.isEmpty()) return prefix
 

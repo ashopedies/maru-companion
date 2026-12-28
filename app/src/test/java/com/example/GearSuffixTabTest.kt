@@ -631,14 +631,22 @@ class GearSuffixTabTest {
                 .fetchSemanticsNodes().isEmpty()
         )
 
-        // 3. Suffix cards keep roll info, omit pts / gold, and show Base market / Median / 7d avg reference prices
+        // 3. Suffix cards drop "Unverified roll", mark "Possible roll" as not confirmed on AH, omit pts / gold, and show reference prices
         composeRule.onNodeWithTag("sim_lazy_column").performScrollToNode(hasTestTag("gear_upgrade_card_10255"))
+        assertTrue(
+            "Suffix cards must not display the redundant 'Unverified roll' badge",
+            composeRule.onAllNodes(
+                hasAnyAncestor(hasTestTag("gear_upgrade_card_10255")) and hasText("Unverified roll", substring = true),
+                useUnmergedTree = true
+            ).fetchSemanticsNodes().isEmpty()
+        )
+        assertTrue(
+            composeRule.onAllNodes(hasTestTag("gear_offer_verdict_10255"), useUnmergedTree = true)
+                .fetchSemanticsNodes().isEmpty()
+        )
         composeRule.onNode(
-            hasAnyAncestor(hasTestTag("gear_offer_verdict_10255")) and hasText("Unverified roll"),
-            useUnmergedTree = true
-        ).assertIsDisplayed()
-        composeRule.onNode(
-            hasTestTag("gear_random_suffix_best_roll_10255") and hasText("Possible roll: +10 Str, +10 Int"),
+            hasTestTag("gear_random_suffix_best_roll_10255") and
+                hasText("Possible roll (not confirmed on AH): +10 Str, +10 Int"),
             useUnmergedTree = true
         ).assertIsDisplayed()
         composeRule.onNode(

@@ -38,6 +38,8 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.FileUpload
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
@@ -68,6 +70,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -101,6 +105,7 @@ import com.example.domain.MakeGoldEngine
 import com.example.domain.PoiseWeightsResolver
 import com.example.domain.RandomSuffixResolver
 import com.example.domain.SimEngine
+import com.example.domain.UnscoredEffectWarningDetail
 import com.example.domain.UpgradeCandidateResult
 import com.example.domain.formatGoldCompact
 import com.example.domain.formatRelativeAge
@@ -247,7 +252,7 @@ fun SimScreen(
     ) {
         mutableStateOf<UpgradeScanResult?>(null)
     }
-    var request by remember(
+    var scanRequestSeq by remember(
         activeChar,
         effectiveConfig,
         uiState.savedArmoryProfile,
@@ -257,7 +262,7 @@ fun SimScreen(
     ) {
         mutableIntStateOf(0)
     }
-    var recalcRequest by remember(
+    var scanRequestRefresh by remember(
         activeChar,
         effectiveConfig,
         uiState.savedArmoryProfile,
@@ -265,7 +270,7 @@ fun SimScreen(
         uiState.poisePackage,
         uiState.activePoiseSelection
     ) {
-        mutableIntStateOf(0)
+        mutableStateOf(true)
     }
     var localLoading by remember(
         activeChar,
@@ -288,7 +293,12 @@ fun SimScreen(
         mutableStateOf<String?>(null)
     }
 
-    // Manual-only Gear AH scan & local recalculation: never runs unsolicited on tab open or character switch.
+    fun triggerScan(refresh: Boolean) {
+        scanRequestRefresh = refresh
+        scanRequestSeq++
+    }
+
+    // Runs when user taps Scan/Refresh or when an offline local rescore is triggered below.
     LaunchedEffect(
         activeChar,
         effectiveConfig,
@@ -296,11 +306,10 @@ fun SimScreen(
         uiState.activePlayIntent,
         uiState.poisePackage,
         uiState.activePoiseSelection,
-        request,
-        recalcRequest
+        scanRequestSeq
     ) {
-        if (request == 0 && recalcRequest == 0) return@LaunchedEffect
-        val wantsRefresh = request > 0
+        if (scanRequestSeq == 0) return@LaunchedEffect
+        val wantsRefresh = scanRequestRefresh
         if (onScanAhUpgrades != null) {
             onScanAhUpgrades(wantsRefresh)
         } else {
@@ -343,6 +352,103 @@ fun SimScreen(
     val scan = if (onScanAhUpgrades != null) uiState.ahUpgradeScan else localScan
     val loading = if (onScanAhUpgrades != null) uiState.isScanningAhUpgrades else localLoading
     val error = if (onScanAhUpgrades != null) uiState.ahUpgradeScanError else localError
+
+    val gearClockNowMs = rememberFreshnessClockMs(overrideNowMs = nowMs)
+    val ahScopeKey = DataFreshnessPolicy.ahMarketScopeKey(
+        activeChar.region,
+        activeChar.ruleset,
+        activeChar.faction
+    )
+    val gearScopeKey = DataFreshnessPolicy.gearScanScopeKey(
+        activeChar.id,
+        activeChar.region,
+        activeChar.ruleset,
+        activeChar.faction
+    )
+    val marketFreshness = uiState.sourceFreshness[ahScopeKey]
+        ?: uiState.marketLastSyncedMs.takeIf { it > 0L }?.let { obs ->
+            com.example.domain.PersistedSourceFreshness(
+                scopeKey = ahScopeKey,
+                sourceId = com.example.domain.FreshnessSource.AH_MARKET.id,
+                lastSyncedAtMs = uiState.marketLastCheckedAtMs.takeIf { it > 0L } ?: obs,
+                dataObservedAtMs = obs
+            )
+        }
+    val gearFreshness = uiState.sourceFreshness[gearScopeKey]
+    val gearEval = DataFreshnessPolicy.evaluateGearRecommendations(
+        nowMs = gearClockNowMs,
+        marketFreshness = marketFreshness,
+        gearFreshness = gearFreshness,
+        currentScoringProfileKey = uiState.currentGearScoringProfileKey,
+        inMemoryScanObservedMs = scan?.observed,
+        hasExactCurrentScanInMemory = uiState.hasExactGearScanForCurrentScoring ||
+            (onScanAhUpgrades == null && scan != null),
+        isScanning = loading,
+        lastAttemptFailed = error != null || scan?.refreshFailed == true
+    )
+    val hasCachedDb = remember(context, scan?.observed, loading, error) {
+        scanner.hasCachedDatabase()
+    }
+    val hasCachedAhSnapshot = remember(
+        context,
+        activeChar.region,
+        activeChar.ruleset,
+        activeChar.faction,
+        scan?.observed,
+        loading,
+        error
+    ) {
+        scanner.hasCachedMarketSnapshot(activeChar)
+    }
+    val autoRescoreAttemptKey = listOf(
+        activeChar.id,
+        activeChar.region.code,
+        activeChar.ruleset.apiName,
+        activeChar.faction.name,
+        uiState.currentGearScoringProfileKey ?: activeScorer.profile.id,
+        marketFreshness?.effectiveDataTimestampMs?.toString() ?: "0",
+        scanner.databaseLastModifiedMillis().toString()
+    ).joinToString("|")
+    var lastAutoRescoreKey by remember { mutableStateOf<String?>(null) }
+    var autoRescoreSawLoadingKey by remember { mutableStateOf<String?>(null) }
+    var autoRescoreFailedKey by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(loading, lastAutoRescoreKey, autoRescoreAttemptKey, gearEval.isDerivedScoringOutdated) {
+        if (loading && lastAutoRescoreKey == autoRescoreAttemptKey) {
+            autoRescoreSawLoadingKey = autoRescoreAttemptKey
+        } else if (!loading &&
+            autoRescoreSawLoadingKey == autoRescoreAttemptKey &&
+            gearEval.isDerivedScoringOutdated
+        ) {
+            autoRescoreFailedKey = autoRescoreAttemptKey
+        }
+    }
+
+    val localRescoreReason = DataFreshnessPolicy.resolveGearLocalRescoreReason(
+        hasCachedItemDatabase = hasCachedDb,
+        hasCachedMarketSnapshot = hasCachedAhSnapshot,
+        localRescoreFailed = autoRescoreFailedKey == autoRescoreAttemptKey && gearEval.isDerivedScoringOutdated
+    )
+
+    // Auto-rescore offline (zero network I/O) whenever Scoring outdated can be resolved
+    // strictly from cached item DB + saved AH pool snapshot already on the phone.
+    LaunchedEffect(
+        gearEval.isDerivedScoringOutdated,
+        localRescoreReason,
+        loading,
+        error,
+        autoRescoreAttemptKey
+    ) {
+        if (gearEval.isDerivedScoringOutdated &&
+            localRescoreReason == DataFreshnessPolicy.GearLocalRescoreReason.READY_LOCALLY &&
+            !loading &&
+            error == null &&
+            lastAutoRescoreKey != autoRescoreAttemptKey
+        ) {
+            lastAutoRescoreKey = autoRescoreAttemptKey
+            triggerScan(refresh = false)
+        }
+    }
     val candidateOffers = remember(scan) {
         val all = scan?.allRankedOffers.orEmpty()
         if (all.isNotEmpty()) all else scan?.offers.orEmpty()
@@ -612,6 +718,58 @@ fun SimScreen(
         }
     }
 
+    var inspectedUnscoredWarning by remember(activeChar.id) {
+        mutableStateOf<UnscoredEffectWarningDetail?>(null)
+    }
+
+    inspectedUnscoredWarning?.let { warning ->
+        AlertDialog(
+            onDismissRequest = { inspectedUnscoredWarning = null },
+            modifier = Modifier.testTag("gear_unscored_effect_dialog"),
+            title = {
+                Text(
+                    text = warning.chipLabel,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = warning.explanation,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    warning.affectedItems.forEach { affected ->
+                        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Text(
+                                text = "${affected.roleLabel}: ${affected.itemName}",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            affected.flaggedLines.forEach { line ->
+                                Text(
+                                    text = "• $line",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = { inspectedUnscoredWarning = null },
+                    modifier = Modifier.testTag("gear_unscored_effect_dialog_close")
+                ) {
+                    Text("Got it")
+                }
+            }
+        )
+    }
+
     inspectedOffer?.let { offer ->
         val matchedHistory = inspectedOfferHistory?.takeIf { it.itemId == offer.item.itemId }
             ?: uiState.marketHistoriesByItemId[offer.item.itemId]
@@ -649,7 +807,8 @@ fun SimScreen(
         item(key = "gear_summary_and_caps") {
             MaruCard(
                 accentBorder = MaterialTheme.maruColors.cardBorder,
-                contentPadding = PaddingValues(10.dp)
+                contentPadding = PaddingValues(10.dp),
+                modifier = Modifier.testTag("gear_summary_and_caps_card")
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     AnimatedContent(
@@ -686,7 +845,7 @@ fun SimScreen(
                                     .testTag("gear_spec_profile_title")
                             )
                             Text(
-                                text = "${normalizedSpec ?: activeChar.wowClass.displayName} · Lv ${activeChar.level}",
+                                text = "Lv ${activeChar.level}",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.primary,
                                 maxLines = 1
@@ -695,7 +854,13 @@ fun SimScreen(
                     }
 
                     val scoringSourceBadgeText = activeScorer.poiseContext?.let { poise ->
-                        "Active weights: Poise v${poise.addonVersion} · ${poise.scaleName}"
+                        val scaleAlreadyNamed = poise.scaleName.isNotBlank() &&
+                            activeScorer.profile.displayName.contains(poise.scaleName, ignoreCase = true)
+                        if (scaleAlreadyNamed) {
+                            "Active weights: Poise v${poise.addonVersion}"
+                        } else {
+                            "Active weights: Poise v${poise.addonVersion} · ${poise.scaleName}"
+                        }
                     } ?: "Active weights: Maru Forever default"
                     Text(
                         text = scoringSourceBadgeText,
@@ -797,56 +962,35 @@ fun SimScreen(
                             .weight(1f)
                             .padding(end = 8.dp)
                     )
-                    val gearClockNowMs = rememberFreshnessClockMs(overrideNowMs = nowMs)
-                    val ahScopeKey = DataFreshnessPolicy.ahMarketScopeKey(
-                        activeChar.region,
-                        activeChar.ruleset,
-                        activeChar.faction
-                    )
-                    val gearScopeKey = DataFreshnessPolicy.gearScanScopeKey(
-                        activeChar.id,
-                        activeChar.region,
-                        activeChar.ruleset,
-                        activeChar.faction
-                    )
-                    val marketFreshness = uiState.sourceFreshness[ahScopeKey]
-                        ?: uiState.marketLastSyncedMs.takeIf { it > 0L }?.let { obs ->
-                            com.example.domain.PersistedSourceFreshness(
-                                scopeKey = ahScopeKey,
-                                sourceId = com.example.domain.FreshnessSource.AH_MARKET.id,
-                                lastSyncedAtMs = uiState.marketLastCheckedAtMs.takeIf { it > 0L } ?: obs,
-                                dataObservedAtMs = obs
-                            )
-                        }
-                    val gearFreshness = uiState.sourceFreshness[gearScopeKey]
-                    val gearEval = DataFreshnessPolicy.evaluateGearRecommendations(
-                        nowMs = gearClockNowMs,
-                        marketFreshness = marketFreshness,
-                        gearFreshness = gearFreshness,
-                        currentScoringProfileKey = uiState.currentGearScoringProfileKey,
-                        inMemoryScanObservedMs = scan?.observed,
-                        hasExactCurrentScanInMemory = uiState.hasExactGearScanForCurrentScoring ||
-                            (onScanAhUpgrades == null && scan != null),
-                        isScanning = loading,
-                        lastAttemptFailed = error != null || scan?.refreshFailed == true
-                    )
+                    val outdatedUnavailableReason = if (gearEval.isDerivedScoringOutdated) {
+                        DataFreshnessPolicy.outdatedScoringReasonLabel(localRescoreReason)
+                    } else {
+                        null
+                    }
+                    val buttonLabelOverride = if (
+                        gearEval.isDerivedScoringOutdated &&
+                        localRescoreReason != DataFreshnessPolicy.GearLocalRescoreReason.READY_LOCALLY &&
+                        gearEval.primaryButtonLabel == "Recalculate"
+                    ) {
+                        "Scan to update"
+                    } else {
+                        null
+                    }
                     MaruFreshnessScanButton(
                         evaluation = gearEval,
                         compact = true,
+                        labelOverride = buttonLabelOverride,
+                        secondaryTextOverride = outdatedUnavailableReason,
                         showSecondaryInline = gearEval.isFailed || gearEval.isDerivedScoringOutdated,
                         reducedMotion = reducedMotion,
                         onClick = {
                             val marketObsMs = marketFreshness?.effectiveDataTimestampMs
-                            if (gearEval.isDerivedScoringOutdated &&
+                            val canLocalRecalc = gearEval.isDerivedScoringOutdated &&
                                 gearEval.tier == DataFreshnessTier.REFRESH_USEFUL &&
                                 marketObsMs != null &&
                                 (gearClockNowMs - marketObsMs) < com.example.domain.FreshnessSource.AH_MARKET.freshThresholdMs &&
-                                scanner.hasCachedDatabase()
-                            ) {
-                                recalcRequest++
-                            } else {
-                                request++
-                            }
+                                localRescoreReason == DataFreshnessPolicy.GearLocalRescoreReason.READY_LOCALLY
+                            triggerScan(refresh = !canLocalRecalc)
                         },
                         modifier = Modifier.testTag("ah_upgrade_scan_button")
                     )
@@ -1052,7 +1196,7 @@ fun SimScreen(
 
                 if (scan == null && error == null && !loading && sourceFilter != GearUpgradeSourceFilter.DUNGEONS) {
                     OutlinedButton(
-                        onClick = { request++ },
+                        onClick = { triggerScan(refresh = true) },
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(min = 42.dp)
@@ -1187,6 +1331,10 @@ fun SimScreen(
             }
         }
 
+        val summaryShowsScanAge = scan != null &&
+            scan.observed > 0L &&
+            sourceFilter != GearUpgradeSourceFilter.DUNGEONS
+
         items(displayedEntries, key = { "${if (it.isAhOffer) "ah" else "cat"}_${it.offer.item.itemId}" }) { entry ->
             GearUpgradeEntryCard(
                 entry = entry,
@@ -1199,6 +1347,7 @@ fun SimScreen(
                 marketItems = uiState.marketItems,
                 marketHistory = uiState.marketHistoriesByItemId[entry.offer.item.itemId],
                 scan = scan,
+                summaryShowsScanAge = summaryShowsScanAge,
                 nowMs = nowMs,
                 isLiveMarketApi = uiState.isLiveMarketApi,
                 currentHitPct = currentHitPct,
@@ -1206,6 +1355,7 @@ fun SimScreen(
                     entry.offer.item.itemId in uiState.marketRadarPrefs.pinnedItemIds,
                 reducedMotion = reducedMotion,
                 onInspect = { inspectedOffer = entry.offer },
+                onInspectUnscoredWarning = { inspectedUnscoredWarning = it },
                 onToggleWatchItem = onToggleWatchItem,
                 onOpenAhledger = { itemId, itemName ->
                     uri.openUri(
@@ -1267,13 +1417,26 @@ fun SimScreen(
                 } else {
                     "Can't tell"
                 }
-                val rowFreshnessCue = run {
-                    val quoteAge = scan?.observed?.takeIf { it > 0L }?.let { formatRelativeAge(it, nowMs) }
-                    when {
-                        scan?.refreshFailed == true -> "Cached · ${quoteAge ?: "saved snapshot"}"
-                        !uiState.isLiveMarketApi && quoteAge != null -> "Cached · $quoteAge"
-                        else -> quoteAge
-                    }
+                val compareMarketDiff = remember(
+                    activeChar.region,
+                    activeChar.ruleset,
+                    uiState.marketItems[candidate.item.itemId],
+                    scan?.observed,
+                    scan?.refreshFailed,
+                    summaryShowsScanAge,
+                    nowMs,
+                    uiState.isLiveMarketApi
+                ) {
+                    GearUpgradeBrowser.resolveCardMarketAndAgeDiff(
+                        activeRegion = activeChar.region,
+                        activeRuleset = activeChar.ruleset,
+                        marketItem = uiState.marketItems[candidate.item.itemId],
+                        summaryScanObservedMs = scan?.observed,
+                        summaryShowsScanAge = summaryShowsScanAge,
+                        nowMs = nowMs,
+                        isCachedFallback = scan?.refreshFailed == true || !uiState.isLiveMarketApi,
+                        formatAge = ::formatRelativeAge
+                    )
                 }
                 MaruCard(
                     modifier = Modifier
@@ -1289,8 +1452,8 @@ fun SimScreen(
                             rarity = candidate.item.rarity,
                             subtitle = "Replaces $resolvedReplacedName",
                             priceCopper = candidate.ahPriceCopper,
-                            marketLabel = "${activeChar.region.code} ${activeChar.ruleset.apiName}",
-                            quoteAgeLabel = rowFreshnessCue,
+                            marketLabel = compareMarketDiff.marketLabel,
+                            quoteAgeLabel = compareMarketDiff.quoteAgeLabel,
                             pointsDeltaLabel = signedScoreLabel,
                             isVerifiedPositiveDelta = false,
                             sourceLabel = candidate.item.sourceLocation.ifBlank { "Auction House" },
@@ -1328,6 +1491,13 @@ fun SimScreen(
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f)
+                            )
+                        }
+                        compareAssessment.unscoredEffectWarning?.let { warning ->
+                            UnscoredEffectChip(
+                                warning = warning,
+                                itemId = candidate.item.itemId,
+                                onClick = { inspectedUnscoredWarning = warning }
                             )
                         }
                     }
@@ -2040,12 +2210,14 @@ private fun GearUpgradeEntryCard(
     marketItems: Map<Int, com.example.domain.MarketItemSnapshot>,
     marketHistory: com.example.domain.ItemPriceHistoryRecord? = null,
     scan: UpgradeScanResult?,
+    summaryShowsScanAge: Boolean,
     nowMs: Long,
     isLiveMarketApi: Boolean,
     currentHitPct: Double?,
     isWatched: Boolean,
     reducedMotion: Boolean,
     onInspect: () -> Unit,
+    onInspectUnscoredWarning: (UnscoredEffectWarningDetail) -> Unit,
     onToggleWatchItem: ((Int) -> Unit)?,
     onOpenAhledger: (Int, String) -> Unit
 ) {
@@ -2100,21 +2272,38 @@ private fun GearUpgradeEntryCard(
                 animationSpec = if (reducedMotion) snap() else tween(380, easing = FastOutSlowInEasing),
                 label = "sim_delta_pts_${upgrade.item.itemId}"
             )
-            val rowFreshnessCue = if (entry.isAhOffer) {
-                val quoteAge = scan?.observed?.takeIf { it > 0L }?.let { formatRelativeAge(it, nowMs) }
-                when {
-                    scan?.refreshFailed == true -> "Cached · ${quoteAge ?: "saved snapshot"}"
-                    !isLiveMarketApi && quoteAge != null -> "Cached · $quoteAge"
-                    else -> quoteAge
+            val cardMarketDiff = remember(
+                entry.isAhOffer,
+                activeChar.region,
+                activeChar.ruleset,
+                marketItems[upgrade.item.itemId],
+                scan?.observed,
+                scan?.refreshFailed,
+                summaryShowsScanAge,
+                nowMs,
+                isLiveMarketApi
+            ) {
+                if (!entry.isAhOffer) {
+                    GearUpgradeBrowser.GearCardMarketDiffLabels()
+                } else {
+                    GearUpgradeBrowser.resolveCardMarketAndAgeDiff(
+                        activeRegion = activeChar.region,
+                        activeRuleset = activeChar.ruleset,
+                        marketItem = marketItems[upgrade.item.itemId],
+                        summaryScanObservedMs = scan?.observed,
+                        summaryShowsScanAge = summaryShowsScanAge,
+                        nowMs = nowMs,
+                        isCachedFallback = scan?.refreshFailed == true || !isLiveMarketApi,
+                        formatAge = ::formatRelativeAge
+                    )
                 }
-            } else null
+            }
             val missingHitCue = currentHitPct == null && upgrade.item.stats.hitPct > 0
             val isRandomEstimate = upgrade.isRandomSuffixRollEstimate
             val isUnverifiedRoll = upgrade.isUnverifiedRandomSuffixGuess
             val isSuffixEntry = GearUpgradeBrowser.isSuffixEntry(entry)
             val verdictLabel = when {
-                isUnverifiedRoll -> "Unverified roll"
-                isRandomEstimate -> "Check AH roll"
+                isRandomEstimate && !isUnverifiedRoll -> "Check AH roll"
                 assessment.verdict == GearComparisonVerdict.SMALL_GAIN -> assessment.verdict.label
                 assessment.verdict == GearComparisonVerdict.SIDEGRADE -> assessment.verdict.label
                 assessment.verdict == GearComparisonVerdict.CANT_TELL -> assessment.verdict.label
@@ -2128,14 +2317,18 @@ private fun GearUpgradeEntryCard(
                 if (!isRandomEstimate) null
                 else RandomSuffixResolver.parseTopRollsBreakdown(upgrade.longevityLabel)
             }
-            val suffixReferenceLine = remember(upgrade, marketItems, rowFreshnessCue, isSuffixEntry) {
+            val suffixDiffMeta = listOfNotNull(
+                cardMarketDiff.marketLabel,
+                cardMarketDiff.quoteAgeLabel
+            ).joinToString(" · ").takeIf { it.isNotBlank() }
+            val suffixReferenceLine = remember(upgrade, marketItems, suffixDiffMeta, isSuffixEntry) {
                 if (!isSuffixEntry) null
                 else GearUpgradeBrowser.formatSuffixReferencePriceLine(
                     prices = GearUpgradeBrowser.resolveSuffixReferencePrices(
                         offer = upgrade,
                         marketItem = marketItems[upgrade.item.itemId]
                     ),
-                    quoteAgeLabel = rowFreshnessCue,
+                    quoteAgeLabel = suffixDiffMeta,
                     formatCopper = ::formatGoldCompact
                 )
             }
@@ -2183,8 +2376,8 @@ private fun GearUpgradeEntryCard(
                     else -> "${upgrade.item.acquireType.label} · Replaces $resolvedReplacedName"
                 },
                 priceCopper = if (entry.isAhOffer && !isSuffixEntry) upgrade.ahPriceCopper else null,
-                marketLabel = if (entry.isAhOffer && !isSuffixEntry) "${activeChar.region.code} ${activeChar.ruleset.apiName}" else null,
-                quoteAgeLabel = if (!isSuffixEntry) rowFreshnessCue else null,
+                marketLabel = if (entry.isAhOffer && !isSuffixEntry) cardMarketDiff.marketLabel else null,
+                quoteAgeLabel = if (!isSuffixEntry) cardMarketDiff.quoteAgeLabel else null,
                 pointsDeltaLabel = primaryDeltaLabel,
                 pointsDeltaTag = "gear_delta_pts_${upgrade.item.itemId}",
                 isVerifiedPositiveDelta = assessment.verdict == GearComparisonVerdict.UPGRADE &&
@@ -2253,7 +2446,7 @@ private fun GearUpgradeEntryCard(
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.SemiBold,
                             color = rollAccent,
-                            maxLines = 1,
+                            maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier
                                 .padding(horizontal = 8.dp, vertical = 4.dp)
@@ -2275,18 +2468,23 @@ private fun GearUpgradeEntryCard(
 
             val value = entry.ptsPerGold
             val showAhValueMetric = sourceFilter == GearUpgradeSourceFilter.AH && entry.isAhOffer && !isSuffixEntry
-            val showVerdictBadge = isUnverifiedRoll ||
-                isRandomEstimate ||
+            val showVerdictBadge = (isRandomEstimate && !isUnverifiedRoll) ||
                 assessment.verdict == GearComparisonVerdict.SMALL_GAIN ||
                 assessment.verdict == GearComparisonVerdict.SIDEGRADE ||
                 assessment.verdict == GearComparisonVerdict.CANT_TELL
+            val unscoredWarning = assessment.unscoredEffectWarning
             val showReqLevelBadge = !canEquipNow
             val dropSummary = if (!isSuffixEntry && !entry.isAhOffer) {
                 (entry.dropMeta?.summaryBadge() ?: upgrade.item.sourceLocation).takeIf { it.isNotBlank() }
             } else {
                 null
             }
-            val hasFooterMeta = showVerdictBadge || showReqLevelBadge || weaponSpeedDps != null || showAhValueMetric || missingHitCue
+            val hasFooterMeta = showVerdictBadge ||
+                unscoredWarning != null ||
+                showReqLevelBadge ||
+                weaponSpeedDps != null ||
+                showAhValueMetric ||
+                missingHitCue
 
             if (isSuffixEntry && !suffixReferenceLine.isNullOrBlank()) {
                 Text(
@@ -2343,7 +2541,6 @@ private fun GearUpgradeEntryCard(
                                             MaterialTheme.maruColors.volatilityAmber.copy(alpha = 0.16f)
                                         "Sidegrade" ->
                                             MaterialTheme.maruColors.arcaneBlue.copy(alpha = 0.16f)
-                                        "Unverified roll" -> MaterialTheme.colorScheme.surfaceVariant
                                         else -> MaterialTheme.colorScheme.surfaceVariant
                                     },
                                     modifier = Modifier.testTag("gear_offer_verdict_${upgrade.item.itemId}")
@@ -2361,6 +2558,14 @@ private fun GearUpgradeEntryCard(
                                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                     )
                                 }
+                            }
+
+                            if (unscoredWarning != null) {
+                                UnscoredEffectChip(
+                                    warning = unscoredWarning,
+                                    itemId = upgrade.item.itemId,
+                                    onClick = { onInspectUnscoredWarning(unscoredWarning) }
+                                )
                             }
 
                             if (showReqLevelBadge) {
@@ -2448,6 +2653,46 @@ private fun GearUpgradeEntryCard(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun UnscoredEffectChip(
+    warning: UnscoredEffectWarningDetail,
+    itemId: Int,
+    onClick: () -> Unit
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(6.dp),
+        color = MaterialTheme.maruColors.volatilityAmber.copy(alpha = 0.14f),
+        border = BorderStroke(0.75.dp, MaterialTheme.maruColors.volatilityAmber.copy(alpha = 0.45f)),
+        modifier = Modifier
+            .testTag("gear_unscored_effect_chip_$itemId")
+            .semantics {
+                contentDescription = "${warning.chipLabel}. Tap for details."
+            }
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.Info,
+                contentDescription = null,
+                tint = MaterialTheme.maruColors.volatilityAmber,
+                modifier = Modifier.size(12.dp)
+            )
+            Text(
+                text = warning.chipLabel,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.maruColors.volatilityAmber,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }

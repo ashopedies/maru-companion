@@ -157,7 +157,8 @@ object GearUpgradeBrowser {
         val excludedReason: String? = null,
         val hasUnscoredEffects: Boolean = false,
         val effectLines: List<String> = emptyList(),
-        val isShield: Boolean = false
+        val isShield: Boolean = false,
+        val unscoredEffectClassification: UnscoredEffectClassification = UnscoredEffectClassification()
     )
 
     internal fun mergeMissingFixedStats(raw: CharacterStats, catalog: CharacterStats): CharacterStats = CharacterStats(
@@ -243,7 +244,13 @@ object GearUpgradeBrowser {
             dbMeta?.isTwoHanded == true ||
             catalogItem?.let { it.isTwoHanded || it.weaponType?.isTwoHanded == true } == true
         val effectLines = dbMeta?.effectLines.orEmpty()
-        val hasEffectLines = dbMeta?.hasUnscoredEffects == true || effectLines.isNotEmpty()
+        val effectClassification = UnscoredEffectClassifier.classify(
+            lines = effectLines,
+            itemName = dbMeta?.name?.takeIf { it.isNotBlank() } ?: equipped.name,
+            knownFlavorLines = dbMeta?.flavorDescriptionLines.orEmpty(),
+            fallbackHasUnscoredEffects = dbMeta?.hasUnscoredEffects == true
+        )
+        val hasEffectLines = effectClassification.hasAny
         val isEffectOnlyOrUnknown = when {
             mergedStats == CharacterStats() -> true
             hasEffectLines && equipped.slot in setOf(GearSlot.TRINKET1, GearSlot.TRINKET2) && equipped.stats == CharacterStats() -> true
@@ -278,7 +285,8 @@ object GearUpgradeBrowser {
             excludedReason = excludedReason,
             hasUnscoredEffects = hasEffectLines,
             effectLines = effectLines,
-            isShield = isShield
+            isShield = isShield,
+            unscoredEffectClassification = effectClassification
         )
     }
 
@@ -774,6 +782,55 @@ object GearUpgradeBrowser {
         if (parts.isEmpty()) return null
         val priceText = parts.joinToString(" · ")
         return if (!quoteAgeLabel.isNullOrBlank()) "$priceText · $quoteAgeLabel" else priceText
+    }
+
+    internal data class GearCardMarketDiffLabels(
+        val marketLabel: String? = null,
+        val quoteAgeLabel: String? = null
+    )
+
+    /**
+     * Returns realm/pool and scan-age labels for a Gear card only when they differ from what the
+     * Gear summary box already displays (or when the summary box is not showing an AH scan age).
+     */
+    internal fun resolveCardMarketAndAgeDiff(
+        activeRegion: WowRegion,
+        activeRuleset: WowRuleset,
+        marketItem: MarketItemSnapshot?,
+        summaryScanObservedMs: Long?,
+        summaryShowsScanAge: Boolean,
+        nowMs: Long,
+        isCachedFallback: Boolean = false,
+        formatAge: (Long, Long) -> String
+    ): GearCardMarketDiffLabels {
+        val cardRegion = marketItem?.observedRegion ?: activeRegion
+        val cardRuleset = marketItem?.observedRuleset ?: activeRuleset
+        val marketLabel = if (cardRegion != activeRegion || cardRuleset != activeRuleset) {
+            "${cardRegion.code} ${cardRuleset.apiName}"
+        } else {
+            null
+        }
+
+        val cleanSummaryMs = summaryScanObservedMs?.takeIf { it > 0L }
+        val cardObservedMs = marketItem?.observedAtEpochMs?.takeIf { it > 0L } ?: cleanSummaryMs
+        val summaryAge = if (summaryShowsScanAge && cleanSummaryMs != null) {
+            formatAge(cleanSummaryMs, nowMs)
+        } else {
+            null
+        }
+        val rawCardAge = cardObservedMs?.let { formatAge(it, nowMs) }
+        val quoteAgeLabel = when {
+            rawCardAge == null -> null
+            !summaryShowsScanAge || summaryAge == null ->
+                if (isCachedFallback) "Cached · $rawCardAge" else rawCardAge
+            rawCardAge != summaryAge ->
+                if (isCachedFallback) "Cached · $rawCardAge" else rawCardAge
+            else -> null
+        }
+        return GearCardMarketDiffLabels(
+            marketLabel = marketLabel,
+            quoteAgeLabel = quoteAgeLabel
+        )
     }
 
     fun matchesSource(entry: GearBrowserEntry, sourceFilter: GearUpgradeSourceFilter): Boolean = when (sourceFilter) {

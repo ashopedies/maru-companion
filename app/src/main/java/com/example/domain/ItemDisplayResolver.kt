@@ -56,7 +56,8 @@ data class UpgradeDbItemDetails(
     val inventoryType: Int = 0,
     val isTwoHanded: Boolean = false,
     val isEstimatedRandomEnchant: Boolean = false,
-    val hasUnscoredEffects: Boolean = false
+    val hasUnscoredEffects: Boolean = false,
+    val flavorDescriptionLines: Set<String> = emptySet()
 )
 
 /**
@@ -279,14 +280,21 @@ object ItemDisplayResolver {
                         val subclass = text("subclass")
                         val bonding = text("bonding")
                         val sourceSummary = text("source_summary")
+                        val rawEffects = text("effects")
+                        val rawOtherStats = text("other_stats")
+                        val rawItemSet = text("item_set")
+                        val rawDescription = text("description")
+                        val rawSpellDescription = text("spell_description")
+                        val rawUseEffect = text("use_effect")
+                        val rawTooltip = text("tooltip")
                         val effectLines = parseUpgradeDbEffectLines(
-                            effects = text("effects"),
-                            otherStats = text("other_stats"),
-                            itemSet = text("item_set"),
-                            description = text("description"),
-                            spellDescription = text("spell_description"),
-                            useEffect = text("use_effect"),
-                            tooltip = text("tooltip")
+                            effects = rawEffects,
+                            otherStats = rawOtherStats,
+                            itemSet = rawItemSet,
+                            description = rawDescription,
+                            spellDescription = rawSpellDescription,
+                            useEffect = rawUseEffect,
+                            tooltip = rawTooltip
                         )
                         val speed = num("speed").takeIf { it > 0.0 }
                         val stats = CharacterStats(
@@ -310,12 +318,34 @@ object ItemDisplayResolver {
                             blockPct = num("block"),
                             blockValue = num("block_value")
                         )
-                        val rawEffects = text("effects")
-                        val rawOtherStats = text("other_stats")
-                        val rawItemSet = text("item_set")
-                        val hasUnscoredEffects = rawEffects.isNotBlank() ||
+                        val nonDescriptionEffectSegments = buildSet {
+                            listOf(rawUseEffect, rawEffects, rawSpellDescription, rawTooltip, rawOtherStats, rawItemSet)
+                                .forEach { col ->
+                                    if (col.isNotBlank()) {
+                                        col.split('\n', '\r', '|').forEach { part ->
+                                            val cleaned = part.trim()
+                                            if (cleaned.isNotBlank()) add(cleaned.lowercase(Locale.ROOT))
+                                        }
+                                    }
+                                }
+                        }
+                        val flavorDescriptionLines = if (rawDescription.isBlank()) {
+                            emptySet()
+                        } else {
+                            rawDescription.split('\n', '\r', '|')
+                                .map { it.trim() }
+                                .filter { it.isNotBlank() && it.lowercase(Locale.ROOT) !in nonDescriptionEffectSegments }
+                                .toSet()
+                        }
+                        val effectClassification = UnscoredEffectClassifier.classify(
+                            lines = effectLines,
+                            itemName = name,
+                            knownFlavorLines = flavorDescriptionLines
+                        )
+                        val hasRawEffectColumn = rawEffects.isNotBlank() ||
                             rawOtherStats.isNotBlank() ||
                             rawItemSet.isNotBlank()
+                        val hasUnscoredEffects = effectClassification.hasAny
                         val estimatedInt = intOrNull("estimated") ?: 0
                         val rawSuffix = text("suffix").ifBlank { text("random_suffix") }
                         val hasExplicitSuffix = rawSuffix.isNotBlank() ||
@@ -342,7 +372,7 @@ object ItemDisplayResolver {
                         val isEstimatedRandomEnchant = qualityInt == 2 &&
                             estimatedInt == 1 &&
                             !hasExplicitSuffix &&
-                            !hasUnscoredEffects &&
+                            !hasRawEffectColumn &&
                             !hasNonSuffixStats &&
                             !noSecondaryStats &&
                             isBoeWorldDrop
@@ -376,7 +406,8 @@ object ItemDisplayResolver {
                                 inventoryType = invType,
                                 isTwoHanded = invType == 17,
                                 isEstimatedRandomEnchant = isEstimatedRandomEnchant,
-                                hasUnscoredEffects = hasUnscoredEffects
+                                hasUnscoredEffects = hasUnscoredEffects,
+                                flavorDescriptionLines = flavorDescriptionLines
                             )
                         }
                     }

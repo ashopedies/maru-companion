@@ -16,6 +16,15 @@ public final class LedgerScanStore {
         return new File(directory, market + ".ahl");
     }
 
+    public boolean hasSavedScan(String market) {
+        try {
+            File target = file(market);
+            return target.isFile() && target.length() > 0L;
+        } catch (IOException ignored) {
+            return false;
+        }
+    }
+
     public LedgerTable read(String market) throws IOException {
         File target = file(market);
         if (!target.isFile()) return null;

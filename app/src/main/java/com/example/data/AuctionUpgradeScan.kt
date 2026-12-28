@@ -664,6 +664,16 @@ class AuctionUpgradeScan(
     internal fun hasCachedDatabase(): Boolean =
         File(context.filesDir, "forever-upgrade-items.db").let { it.isFile && it.length() > 0L }
 
+    internal fun poolKey(character: ForeverCharacter): String = listOf(
+        "forever",
+        character.ruleset.apiName.lowercase().replace("-", ""),
+        character.faction.name.lowercase(),
+        character.region.code.lowercase()
+    ).joinToString(".")
+
+    internal fun hasCachedMarketSnapshot(character: ForeverCharacter): Boolean =
+        store.hasSavedScan(poolKey(character))
+
     internal suspend fun database(refresh: Boolean): File = downloadLock.withLock {
         val file = File(context.filesDir, "forever-upgrade-items.db")
         if (file.exists() && (!refresh || System.currentTimeMillis() - file.lastModified() < FreshnessSource.ITEM_DATABASE.freshThresholdMs)) return@withLock file
