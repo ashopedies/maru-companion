@@ -423,7 +423,7 @@ class GearTabCleanupTest {
                     itemLevel = 59,
                     requiredLevel = 55,
                     effectLines = listOf("Set: Bloodmail Regalia"),
-                    stats = CharacterStats(strength = 16.0, stamina = 14.0, armor = 350.0),
+                    stats = CharacterStats(strength = 20.0, stamina = 14.0, armor = 350.0),
                     hasUnscoredEffects = true
                 )
             )
@@ -456,7 +456,7 @@ class GearTabCleanupTest {
         val offers = listOf(
             ahOffer(95201, "Clean Lore Hauberk", 18.0),
             ahOffer(95202, "Tempest Proc Hauberk", 17.0),
-            ahOffer(95203, "Bloodmail Chestpiece", 16.0)
+            ahOffer(95203, "Bloodmail Chestpiece", 20.0)
         )
         val scan = UpgradeScanResult(
             observed = nowMs - 10 * 60_000L,
@@ -495,6 +495,10 @@ class GearTabCleanupTest {
                 )
             }
         }
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag("sim_lazy_column").performScrollToNode(hasTestTag("gear_source_ah"))
+        composeRule.onNodeWithTag("gear_source_ah").performClick()
         composeRule.waitForIdle()
 
         // Benign lore-description card has no unscored chip
