@@ -608,7 +608,7 @@ class MaruGoldGearRenderTest {
         composeRule.waitForIdle()
         composeRule.waitUntil(10_000L) {
             composeRule.onAllNodes(
-                hasTestTag("material_row_4625"),
+                hasTestTag("gold_single_maru_observation"),
                 useUnmergedTree = true
             ).fetchSemanticsNodes().isNotEmpty()
         }
