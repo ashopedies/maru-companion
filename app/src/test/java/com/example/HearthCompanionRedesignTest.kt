@@ -557,13 +557,12 @@ class HearthCompanionRedesignTest {
         composeRule.onNodeWithText("That one's new.").assertIsDisplayed()
         captureUiPng("03_hearth_wita_gear_upgrade_360dp.png")
 
-        // Open Sketchbook -> switch to Pages (newest-first list) and tap the earlier wand sketch directly
+        // Open Sketchbook -> Story shows the earlier wand sketch directly
         composeRule.onNodeWithTag("campfire_sketchbook_btn").performScrollTo().performClick()
         composeRule.onNodeWithTag("maru_sketchbook_sheet").assertIsDisplayed()
-        composeRule.onNodeWithTag("sketchbook_tab_pages").performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("sketchbook_lazy_list").performScrollToKey("page_${wandSketch.id}")
-        composeRule.onNodeWithTag("sketchbook_memory_${wandSketch.id}").performClick()
+        composeRule.onNodeWithTag("sketchbook_tab_story").assertIsSelected()
+        composeRule.onNodeWithTag("sketchbook_lazy_list").performScrollToKey("story_mem_${wandSketch.id}")
+        composeRule.onNodeWithTag("sketchbook_story_entry_story_mem_${wandSketch.id}").performClick()
 
         // Verify exact historical items & score delta (NOT Gravestone Scepter!)
         composeRule.onNodeWithTag("item_sheet_compare_view", useUnmergedTree = true).assertIsDisplayed()
@@ -572,12 +571,12 @@ class HearthCompanionRedesignTest {
         composeRule.onNodeWithTag("compare_raw_stat_deltas", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithTag("compare_weighted_contributions", useUnmergedTree = true).assertIsDisplayed()
 
-        // Dismiss detail sheet -> returns straight back to Pages tab with the exact same wand sketch visible
+        // Dismiss detail sheet -> returns straight back to Story tab with the exact same wand sketch visible
         composeRule.onNodeWithTag("item_sheet_close_button", useUnmergedTree = true).performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("maru_sketchbook_sheet").assertIsDisplayed()
-        composeRule.onNodeWithTag("sketchbook_tab_pages").assertIsSelected()
-        composeRule.onNodeWithTag("sketchbook_memory_${wandSketch.id}").assertIsDisplayed()
+        composeRule.onNodeWithTag("sketchbook_tab_story").assertIsSelected()
+        composeRule.onNodeWithTag("sketchbook_story_entry_story_mem_${wandSketch.id}").assertIsDisplayed()
     }
 
     @Test

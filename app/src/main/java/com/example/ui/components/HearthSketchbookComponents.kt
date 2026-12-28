@@ -102,6 +102,7 @@ import com.example.data.PersonalJourneyResolver
 import com.example.data.SavedArmoryProfileRecord
 import com.example.data.SketchbookMemoryKind
 import com.example.data.SketchbookMemoryRecord
+import com.example.data.orderStoryChapters
 import com.example.domain.CharacterProfessionEntry
 import com.example.domain.CharacterStats
 import com.example.domain.ForeverCharacter
@@ -115,13 +116,11 @@ import com.example.domain.formatRelativeAge
 import com.example.ui.theme.maruTabularFontFamily
 import com.example.ui.theme.maruColors
 
-private const val SKETCHBOOK_INDEX_PAGE_SIZE = 40
 private const val STORY_ENTRIES_PAGE_SIZE = 24
 private val REDUNDANT_STORY_DATE_SUFFIX = Regex("""\s+(?:on|as of|by)\s+[A-Z][a-z]{2}\s+\d{1,2},\s+\d{4}\.$""")
 
 internal enum class SketchbookTab {
     STORY,
-    PAGES,
     KEEPSAKES
 }
 
@@ -1250,7 +1249,6 @@ internal fun HearthChronicleEmptyCard(
 private fun SketchbookTabBar(
     activeTab: SketchbookTab,
     storyCount: Int,
-    pagesCount: Int,
     keepsakesCountLabel: String,
     onSelectTab: (SketchbookTab) -> Unit,
     modifier: Modifier = Modifier
@@ -1277,14 +1275,12 @@ private fun SketchbookTabBar(
         ) {
             val tabs = listOf(
                 Triple(SketchbookTab.STORY, "Story", storyCount.toString()),
-                Triple(SketchbookTab.PAGES, "Pages", pagesCount.toString()),
                 Triple(SketchbookTab.KEEPSAKES, "Keepsakes", keepsakesCountLabel)
             )
             tabs.forEach { (tab, title, countText) ->
                 val isSelected = activeTab == tab
                 val tag = when (tab) {
                     SketchbookTab.STORY -> "sketchbook_tab_story"
-                    SketchbookTab.PAGES -> "sketchbook_tab_pages"
                     SketchbookTab.KEEPSAKES -> "sketchbook_tab_keepsakes"
                 }
                 Surface(
@@ -1362,366 +1358,10 @@ private fun SketchbookLevelNumberBadge(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun SketchbookPageListRow(
-    mem: SketchbookMemoryRecord,
-    marketItems: Map<Int, MarketItemSnapshot>,
-    nowMs: Long,
-    showCharacterBadge: Boolean,
-    onInspectGearMemory: (SketchbookMemoryRecord) -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val palette = rememberHearthChroniclePalette()
-    val hasGearCompare = mem.kind == SketchbookMemoryKind.GEAR_CHANGE && mem.incomingItem != null
-    val display = remember(mem, marketItems) {
-        formatSketchbookMemoryPresentation(mem, marketItems)
-    }
-
-    val cardColor = MaterialTheme.colorScheme.surfaceVariant.copy(
-        alpha = if (hasGearCompare) ChronicleUnlockedCardAlpha else ChronicleEntryCardAlpha
-    )
-    val cardBorder = BorderStroke(
-        width = 1.dp,
-        color = if (hasGearCompare) palette.unlockedCardBorder else MaterialTheme.maruColors.cardBorder
-    )
-
-    val rowContent: @Composable () -> Unit = {
-        if (mem.kind == SketchbookMemoryKind.LEVEL_UP) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                mem.newLevel?.takeIf { it > 0 }?.let { newLv ->
-                    SketchbookLevelNumberBadge(
-                        levelNumber = newLv,
-                        modifier = Modifier.testTag("sketchbook_page_level_badge_${mem.id}")
-                    )
-                }
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
-                ) {
-                    FlowRow(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(2.dp)
-                    ) {
-                        if (showCharacterBadge) {
-                            Text(
-                                text = mem.characterName,
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = palette.accentText
-                            )
-                        }
-                        Text(
-                            text = "${HearthCompanion.formatHearthDate(mem.observedAtEpochMs)} · ${formatRelativeAge(mem.observedAtEpochMs, nowMs)}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.maruColors.mutedText,
-                            modifier = Modifier.testTag("sketchbook_page_date_${mem.id}")
-                        )
-                    }
-                    Text(
-                        text = display.headline ?: display.progressionText ?: mem.headline,
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    display.progressionText?.takeIf { it != display.headline }?.let { prog ->
-                        Text(
-                            text = prog,
-                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = maruTabularFontFamily()),
-                            color = palette.accentText
-                        )
-                    }
-                }
-            }
-        } else {
-            Column(
-                modifier = Modifier.padding(12.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                FlowRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    if (showCharacterBadge) {
-                        HearthChronicleBadgeChip(
-                            text = mem.characterName,
-                            tint = palette.accentText,
-                            containerColor = palette.pillContainer,
-                            borderColor = palette.pillBorder
-                        )
-                    }
-                    Text(
-                        text = "${HearthCompanion.formatHearthDate(mem.observedAtEpochMs)} · ${formatRelativeAge(mem.observedAtEpochMs, nowMs)}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.maruColors.mutedText,
-                        modifier = Modifier
-                            .align(Alignment.CenterVertically)
-                            .testTag("sketchbook_page_date_${mem.id}")
-                    )
-                }
-
-                display.headline?.let { heading ->
-                    Text(
-                        text = heading,
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                }
-
-                when (mem.kind) {
-                    SketchbookMemoryKind.GEAR_CHANGE -> {
-                        display.subtitle?.let { sub ->
-                            Text(
-                                text = sub,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        val inc = mem.incomingItem
-                        if (inc != null) {
-                            val outgoingName = display.gearOutgoingName
-                            val incomingName = display.gearIncomingName ?: inc.name.ifBlank { inc.slot.label }
-                            val incomingColor = if (inc.rarity == ItemRarity.COMMON) {
-                                MaterialTheme.colorScheme.onSurface
-                            } else {
-                                itemRarityColor(inc.rarity)
-                            }
-                            val outgoingColor = display.gearOutgoingRarity
-                                ?.takeIf { it != ItemRarity.COMMON }
-                                ?.let { itemRarityColor(it) }
-                                ?: MaterialTheme.colorScheme.onSurfaceVariant
-                            val transitionAnnotated = remember(outgoingName, incomingName, outgoingColor, incomingColor) {
-                                buildAnnotatedString {
-                                    if (outgoingName != null) {
-                                        withStyle(SpanStyle(color = outgoingColor)) {
-                                            append(outgoingName)
-                                        }
-                                        append(" → ")
-                                    }
-                                    withStyle(SpanStyle(color = incomingColor, fontWeight = FontWeight.SemiBold)) {
-                                        append(incomingName)
-                                    }
-                                }
-                            }
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                HearthItemIcon(
-                                    slot = inc.slot,
-                                    rarity = inc.rarity,
-                                    itemName = incomingName,
-                                    size = 30.dp,
-                                    itemId = inc.itemId.takeIf { it > 0 },
-                                    iconName = inc.iconName
-                                )
-                                Text(
-                                    text = transitionAnnotated,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    modifier = Modifier.weight(1f)
-                                )
-                            }
-                        }
-                        if (display.showGearDelta && mem.scoreDeltaPoints != null) {
-                            val roleLabel = mem.scoreRoleLabel ?: "Saved score"
-                            Text(
-                                text = "$roleLabel: ${"%+.2f pts".format(mem.scoreDeltaPoints)}",
-                                style = MaterialTheme.typography.labelMedium,
-                                fontFamily = maruTabularFontFamily(),
-                                color = MaterialTheme.colorScheme.primary,
-                                fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier.testTag("sketchbook_page_score_delta_${mem.id}")
-                            )
-                            mem.scoringContextLabel?.takeIf { it.isNotBlank() }?.let { contextLabel ->
-                                Text(
-                                    text = "Scored with $contextLabel",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.maruColors.mutedText,
-                                    modifier = Modifier.testTag("sketchbook_page_scoring_context_${mem.id}")
-                                )
-                            }
-                            if (mem.alternateRoleLabel != null && mem.alternateDeltaPoints != null) {
-                                Text(
-                                    text = "${mem.alternateRoleLabel}: ${"%+.2f pts".format(mem.alternateDeltaPoints)}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontFamily = maruTabularFontFamily(),
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            if (mem.statBreakdown.isNotEmpty()) {
-                                Text(
-                                    text = mem.statBreakdown.take(3).joinToString(" · ") { (stat, pts) ->
-                                        "$stat ${"%+.1f".format(pts)}"
-                                    },
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontFamily = maruTabularFontFamily(),
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                        if (hasGearCompare) {
-                            Row(
-                                modifier = Modifier.padding(top = 2.dp),
-                                horizontalArrangement = Arrangement.spacedBy(2.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = "Compare equipment",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = palette.accentText
-                                )
-                                Icon(
-                                    imageVector = Icons.Filled.ChevronRight,
-                                    contentDescription = null,
-                                    tint = palette.accentText,
-                                    modifier = Modifier.size(14.dp)
-                                )
-                            }
-                        }
-                    }
-
-                    SketchbookMemoryKind.PROFESSION_MILESTONE,
-                    SketchbookMemoryKind.PROFESSION_GAIN -> {
-                        display.subtitle?.let { sub ->
-                            Text(
-                                text = sub,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        val prof = mem.professionName ?: "Profession"
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            WowIconBadge(
-                                iconName = WowIconResolver.professionIconName(prof),
-                                size = 24.dp,
-                                cornerRadius = 6.dp,
-                                borderColor = palette.iconBadgeBorder,
-                                backgroundColor = palette.iconBadgeContainer
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.AutoStories,
-                                    contentDescription = null,
-                                    tint = palette.accentText,
-                                    modifier = Modifier.size(13.dp)
-                                )
-                            }
-                            display.progressionText?.let { prog ->
-                                Text(
-                                    text = prog,
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontFamily = maruTabularFontFamily(),
-                                    color = MaterialTheme.colorScheme.primary
-                                )
-                            }
-                        }
-                        mem.recipeName?.trim()?.takeIf { recipe ->
-                            recipe.isNotEmpty() &&
-                                display.headline?.contains(recipe, ignoreCase = true) != true &&
-                                display.subtitle?.contains(recipe, ignoreCase = true) != true
-                        }?.let { recipe ->
-                            Text(
-                                text = recipe,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-
-                    SketchbookMemoryKind.BANK_INSIGHT -> {
-                        display.subtitle?.let { sub ->
-                            Text(
-                                text = sub,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        val recipe = mem.recipeName
-                        val gain = mem.recipeGainCopper
-                        if (!recipe.isNullOrBlank() && gain != null) {
-                            Text(
-                                text = "$recipe (+${formatGoldCompact(gain)} vs selling materials)",
-                                style = MaterialTheme.typography.labelMedium,
-                                fontFamily = maruTabularFontFamily(),
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                        } else if (!recipe.isNullOrBlank()) {
-                            Text(
-                                text = "Around $recipe",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-
-                    SketchbookMemoryKind.FRIEND_PAIRED -> {
-                        display.subtitle?.let { sub ->
-                            Text(
-                                text = sub,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        Text(
-                            text = "Companion pairing for ${mem.characterName}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-
-                    SketchbookMemoryKind.LEVEL_UP -> Unit
-                }
-            }
-        }
-    }
-
-    if (hasGearCompare) {
-        Surface(
-            onClick = { onInspectGearMemory(mem) },
-            shape = RoundedCornerShape(ChronicleCardCornerRadius),
-            color = cardColor,
-            border = cardBorder,
-            tonalElevation = 0.dp,
-            shadowElevation = 0.dp,
-            modifier = modifier
-                .fillMaxWidth()
-                .testTag("sketchbook_memory_${mem.id}")
-        ) {
-            rowContent()
-        }
-    } else {
-        Surface(
-            shape = RoundedCornerShape(ChronicleCardCornerRadius),
-            color = cardColor,
-            border = cardBorder,
-            tonalElevation = 0.dp,
-            shadowElevation = 0.dp,
-            modifier = modifier
-                .fillMaxWidth()
-                .testTag("sketchbook_memory_${mem.id}")
-        ) {
-            rowContent()
-        }
-    }
-}
-
 /**
- * Maru's automatic Sketchbook sheet: three focused tabs — Story (opens first), Pages (newest-first
- * list), and Keepsakes (including the character's retirement shelf) — with consistent counts and
- * utility-swap filtering across every tab and control.
+ * Maru's automatic Sketchbook sheet: two focused tabs — Story (opens first, with Newest first /
+ * Oldest first toggle and every recorded moment) and Keepsakes (including the character's
+ * retirement shelf) — with consistent counts and utility-swap filtering across every control.
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -1753,10 +1393,10 @@ fun MaruSketchbookSheet(
     savedScrollIndex: Int = 0,
     savedScrollOffset: Int = 0,
     onSaveScrollPosition: ((Int, Int) -> Unit)? = null,
-    savedDisplayedIndexCount: Int? = null,
-    onSavedDisplayedIndexCountChange: ((Int) -> Unit)? = null,
     savedDisplayedStoryEntries: Int? = null,
     onSavedDisplayedStoryEntriesChange: ((Int) -> Unit)? = null,
+    savedSortNewestFirst: Boolean? = null,
+    onSavedSortNewestFirstChange: ((Boolean) -> Unit)? = null,
     savedExpandedBundleIds: Set<String>? = null,
     onSavedExpandedBundleIdsChange: ((Set<String>) -> Unit)? = null,
     retiredGear: List<EquipmentTenureRecord> = emptyList(),
@@ -1794,14 +1434,6 @@ fun MaruSketchbookSheet(
         localTab = tab
         onSavedViewModeKeyChange?.invoke(tab.name)
     }
-    var localDisplayedIndexCount by remember(activeCharacter?.id, effectiveFilterByActiveHero, activeTab) {
-        mutableIntStateOf(savedDisplayedIndexCount ?: SKETCHBOOK_INDEX_PAGE_SIZE)
-    }
-    val displayedIndexCount = savedDisplayedIndexCount ?: localDisplayedIndexCount
-    val updateDisplayedIndexCount: (Int) -> Unit = { count ->
-        localDisplayedIndexCount = count
-        onSavedDisplayedIndexCountChange?.invoke(count)
-    }
     var localDisplayedStoryEntries by remember(activeCharacter?.id, effectiveFilterByActiveHero, activeTab) {
         mutableIntStateOf(savedDisplayedStoryEntries ?: STORY_ENTRIES_PAGE_SIZE)
     }
@@ -1809,6 +1441,14 @@ fun MaruSketchbookSheet(
     val updateDisplayedStoryEntries: (Int) -> Unit = { count ->
         localDisplayedStoryEntries = count
         onSavedDisplayedStoryEntriesChange?.invoke(count)
+    }
+    var localSortNewestFirst by remember {
+        mutableStateOf(savedSortNewestFirst ?: true)
+    }
+    val sortNewestFirst = savedSortNewestFirst ?: localSortNewestFirst
+    val updateSortNewestFirst: (Boolean) -> Unit = { newestFirst ->
+        localSortNewestFirst = newestFirst
+        onSavedSortNewestFirstChange?.invoke(newestFirst)
     }
     var localExpandedBundleIds by remember(activeCharacter?.id) {
         mutableStateOf(savedExpandedBundleIds ?: emptySet())
@@ -1876,12 +1516,6 @@ fun MaruSketchbookSheet(
             visibleAllMemories
         }
     }
-    val visibleMemories = if (effectiveFilterByActiveHero && activeCharacter != null) {
-        visibleHeroMemories
-    } else {
-        visibleAllMemories
-    }
-
     val matchingRecordsByKind = remember(keepsakes) {
         keepsakes.groupBy { it.kind }
     }
@@ -1913,24 +1547,7 @@ fun MaruSketchbookSheet(
     }
     val totalKinds = visibleKinds.size
 
-    LaunchedEffect(activeTab, selectedMemoryId, visibleMemories.size) {
-        if (activeTab == SketchbookTab.PAGES &&
-            selectedMemoryId != null &&
-            savedScrollIndex == 0 &&
-            savedScrollOffset == 0
-        ) {
-            val idx = visibleMemories.indexOfFirst { it.id == selectedMemoryId }
-            if (idx >= 0) {
-                if (idx >= displayedIndexCount) {
-                    val needed = ((idx / SKETCHBOOK_INDEX_PAGE_SIZE) + 1) * SKETCHBOOK_INDEX_PAGE_SIZE
-                    updateDisplayedIndexCount(needed)
-                }
-                if (idx >= 2) {
-                    listState.scrollToItem(1 + idx)
-                }
-            }
-        }
-    }
+    var pendingAutoScrollMemoryId by remember(selectedMemoryId) { mutableStateOf(selectedMemoryId) }
 
     inspectedKeepsake?.let { activeKs ->
         HearthKeepsakeStoryDialog(
@@ -2006,15 +1623,56 @@ fun MaruSketchbookSheet(
             nowMs = nowMs
         )
     }
-    val visibleStoryChapters = remember(storyTimeline, displayedStoryEntries) {
+    val orderedStoryChapters = remember(storyTimeline.chapters, sortNewestFirst) {
+        orderStoryChapters(storyTimeline.chapters, newestFirst = sortNewestFirst)
+    }
+    val visibleStoryChapters = remember(orderedStoryChapters, displayedStoryEntries) {
         var remaining = displayedStoryEntries
         buildList {
-            for (chapter in storyTimeline.chapters) {
+            for (chapter in orderedStoryChapters) {
                 if (remaining <= 0) break
                 val slice = chapter.entries.take(remaining)
                 if (slice.isNotEmpty()) {
                     add(chapter.copy(entries = slice))
                     remaining -= slice.size
+                }
+            }
+        }
+    }
+    val showStoryHeaderRow = !storySummaryLine.isNullOrBlank() || !storyTimeline.isEmpty
+    LaunchedEffect(activeTab, pendingAutoScrollMemoryId, orderedStoryChapters, displayedStoryEntries) {
+        val targetId = pendingAutoScrollMemoryId
+        if (activeTab == SketchbookTab.STORY &&
+            targetId != null &&
+            savedScrollIndex == 0 &&
+            savedScrollOffset == 0
+        ) {
+            var entryPosition = 0
+            var lazyItemIndex = if (showStoryHeaderRow) 2 else 1
+            var foundLazyIndex: Int? = null
+            var foundEntryPos: Int? = null
+            for (chapter in orderedStoryChapters) {
+                lazyItemIndex += 1
+                for (entry in chapter.entries) {
+                    if (entry.primaryMemoryId == targetId || targetId in entry.groupedMemoryIds) {
+                        foundLazyIndex = lazyItemIndex
+                        foundEntryPos = entryPosition
+                        break
+                    }
+                    entryPosition += 1
+                    lazyItemIndex += 1
+                }
+                if (foundLazyIndex != null) break
+            }
+            if (foundEntryPos != null && foundLazyIndex != null) {
+                if (foundEntryPos >= displayedStoryEntries) {
+                    val needed = ((foundEntryPos / STORY_ENTRIES_PAGE_SIZE) + 1) * STORY_ENTRIES_PAGE_SIZE
+                    updateDisplayedStoryEntries(needed)
+                } else {
+                    pendingAutoScrollMemoryId = null
+                    if (foundEntryPos >= 2) {
+                        listState.scrollToItem(foundLazyIndex)
+                    }
                 }
             }
         }
@@ -2133,7 +1791,6 @@ fun MaruSketchbookSheet(
                         SketchbookTabBar(
                             activeTab = activeTab,
                             storyCount = storyTimeline.totalEntryCount,
-                            pagesCount = visibleMemories.size,
                             keepsakesCountLabel = "${displayedUnlockedByKind.size}/$totalKinds",
                             onSelectTab = setActiveTab
                         )
@@ -2142,22 +1799,77 @@ fun MaruSketchbookSheet(
 
                 when (activeTab) {
                     SketchbookTab.STORY -> {
-                        if (!storySummaryLine.isNullOrBlank()) {
+                        if (showStoryHeaderRow) {
                             item(key = "sketchbook_story_summary") {
-                                Text(
-                                    text = storySummaryLine,
-                                    style = MaterialTheme.typography.labelLarge.copy(
-                                        fontFamily = maruTabularFontFamily()
-                                    ),
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = chroniclePalette.accentText,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
+                                val sortLabel = if (sortNewestFirst) "Newest first" else "Oldest first"
+                                val sortShape = RoundedCornerShape(ChronicleBadgeCornerRadius)
+                                FlowRow(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(top = 2.dp)
-                                        .testTag("sketchbook_story_summary_line")
-                                )
+                                        .padding(top = 2.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    if (!storySummaryLine.isNullOrBlank()) {
+                                        Text(
+                                            text = storySummaryLine,
+                                            style = MaterialTheme.typography.labelLarge.copy(
+                                                fontFamily = maruTabularFontFamily()
+                                            ),
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = chroniclePalette.accentText,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier
+                                                .align(Alignment.CenterVertically)
+                                                .testTag("sketchbook_story_summary_line")
+                                        )
+                                    }
+                                    if (!storyTimeline.isEmpty) {
+                                        Surface(
+                                            shape = sortShape,
+                                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.25f),
+                                            border = BorderStroke(ChronicleBadgeBorderWidth, MaterialTheme.maruColors.cardBorder),
+                                            tonalElevation = 0.dp,
+                                            shadowElevation = 0.dp,
+                                            modifier = Modifier
+                                                .align(Alignment.CenterVertically)
+                                                .heightIn(min = 44.dp)
+                                                .clip(sortShape)
+                                                .clickable(
+                                                    role = Role.Button,
+                                                    onClickLabel = if (sortNewestFirst) {
+                                                        "Switch to oldest first"
+                                                    } else {
+                                                        "Switch to newest first"
+                                                    },
+                                                    onClick = { updateSortNewestFirst(!sortNewestFirst) }
+                                                )
+                                                .semantics { stateDescription = sortLabel }
+                                                .testTag("sketchbook_story_sort_toggle")
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Text(
+                                                    text = sortLabel,
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = chroniclePalette.accentText,
+                                                    maxLines = 1
+                                                )
+                                                Icon(
+                                                    imageVector = if (sortNewestFirst) Icons.Filled.ExpandMore else Icons.Filled.ExpandLess,
+                                                    contentDescription = null,
+                                                    tint = chroniclePalette.accentText,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
 
@@ -2208,44 +1920,6 @@ fun MaruSketchbookSheet(
                                             .testTag("sketchbook_story_load_more_btn")
                                     ) {
                                         Text("Show more moments ($remainingMoments remaining)")
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    SketchbookTab.PAGES -> {
-                        if (visibleMemories.isEmpty()) {
-                            item(key = "sketchbook_empty") {
-                                HearthChronicleEmptyCard(
-                                    title = "Blank pages waiting for your next session",
-                                    body = "As you adventure and sync, Maru gathers gear changes, level milestones, craft progress, and keepsakes here.",
-                                    modifier = Modifier.testTag("sketchbook_empty")
-                                )
-                            }
-                        } else {
-                            val pagedMemories = visibleMemories.take(displayedIndexCount)
-                            val showCharacterBadge = !effectiveFilterByActiveHero || activeCharacter == null
-                            items(pagedMemories, key = { "page_${it.id}" }) { mem ->
-                                SketchbookPageListRow(
-                                    mem = mem,
-                                    marketItems = marketItems,
-                                    nowMs = nowMs,
-                                    showCharacterBadge = showCharacterBadge,
-                                    onInspectGearMemory = openGearMemory
-                                )
-                            }
-                            if (visibleMemories.size > displayedIndexCount) {
-                                val remainingPages = visibleMemories.size - displayedIndexCount
-                                item(key = "sketchbook_index_load_more") {
-                                    OutlinedButton(
-                                        onClick = { updateDisplayedIndexCount(displayedIndexCount + SKETCHBOOK_INDEX_PAGE_SIZE) },
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .heightIn(min = 48.dp)
-                                            .testTag("sketchbook_load_more_pages_btn")
-                                    ) {
-                                        Text("Show more pages ($remainingPages remaining)")
                                     }
                                 }
                             }

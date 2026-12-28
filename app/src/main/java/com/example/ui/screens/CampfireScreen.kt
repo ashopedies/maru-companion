@@ -511,12 +511,17 @@ fun CampfireScreen(
             skipFn(chainId)
         }
     }
+    val sketchbookUiPrefs = remember(context) {
+        context.getSharedPreferences("maru_campfire_ui_prefs", Context.MODE_PRIVATE)
+    }
+    var sketchbookSortNewestFirst by remember(sketchbookUiPrefs) {
+        mutableStateOf(sketchbookUiPrefs.getBoolean("sketchbook_story_newest_first", true))
+    }
     var selectedSketchMemoryId by rememberSaveable(activeHero?.id) { mutableStateOf<String?>(null) }
     var sketchbookFilterByActiveHero by rememberSaveable(activeHero?.id) { mutableStateOf(activeHero != null) }
     var sketchbookViewModeKey by rememberSaveable(activeHero?.id) { mutableStateOf<String?>(null) }
     var sketchbookScrollIndex by rememberSaveable(activeHero?.id) { mutableStateOf(0) }
     var sketchbookScrollOffset by rememberSaveable(activeHero?.id) { mutableStateOf(0) }
-    var sketchbookDisplayedIndexCount by rememberSaveable(activeHero?.id) { mutableStateOf<Int?>(null) }
     var sketchbookDisplayedStoryEntries by rememberSaveable(activeHero?.id) { mutableStateOf<Int?>(null) }
     var sketchbookExpandedBundleIds by remember(activeHero?.id) { mutableStateOf<Set<String>>(emptySet()) }
     var reopenSketchbookAfterDetailDismiss by remember(activeHero?.id) { mutableStateOf(false) }
@@ -643,7 +648,7 @@ fun CampfireScreen(
             mem != null -> {
                 selectedSketchMemoryId = mem.id
                 sketchbookFilterByActiveHero = activeHero != null && mem.characterId == activeHero.id
-                sketchbookViewModeKey = SketchbookTab.PAGES.name
+                sketchbookViewModeKey = SketchbookTab.STORY.name
                 unseenKeepsakesAtSheetOpen = unseenKeepsakeIds
                 sketchbookOpen = true
             }
@@ -764,7 +769,6 @@ fun CampfireScreen(
                 sketchbookFilterByActiveHero = next
                 sketchbookScrollIndex = 0
                 sketchbookScrollOffset = 0
-                sketchbookDisplayedIndexCount = null
                 sketchbookDisplayedStoryEntries = null
             },
             savedViewModeKey = sketchbookViewModeKey,
@@ -782,10 +786,17 @@ fun CampfireScreen(
                 sketchbookScrollIndex = index
                 sketchbookScrollOffset = offset
             },
-            savedDisplayedIndexCount = sketchbookDisplayedIndexCount,
-            onSavedDisplayedIndexCountChange = { sketchbookDisplayedIndexCount = it },
             savedDisplayedStoryEntries = sketchbookDisplayedStoryEntries,
             onSavedDisplayedStoryEntriesChange = { sketchbookDisplayedStoryEntries = it },
+            savedSortNewestFirst = sketchbookSortNewestFirst,
+            onSavedSortNewestFirstChange = { nextNewestFirst ->
+                if (sketchbookSortNewestFirst != nextNewestFirst) {
+                    sketchbookSortNewestFirst = nextNewestFirst
+                    sketchbookUiPrefs.edit().putBoolean("sketchbook_story_newest_first", nextNewestFirst).apply()
+                    sketchbookScrollIndex = 0
+                    sketchbookScrollOffset = 0
+                }
+            },
             savedExpandedBundleIds = sketchbookExpandedBundleIds,
             onSavedExpandedBundleIdsChange = { sketchbookExpandedBundleIds = it },
             retiredGear = remember(uiState.equipmentTenure, activeHero) {
@@ -806,7 +817,6 @@ fun CampfireScreen(
                 sketchbookViewModeKey = null
                 sketchbookScrollIndex = 0
                 sketchbookScrollOffset = 0
-                sketchbookDisplayedIndexCount = null
                 sketchbookDisplayedStoryEntries = null
                 sketchbookExpandedBundleIds = emptySet()
                 markOpenKeepsakesSeen()

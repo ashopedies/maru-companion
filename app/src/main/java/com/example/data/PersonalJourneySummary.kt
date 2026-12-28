@@ -8,6 +8,7 @@ import com.example.domain.ItemDisplayResolver
 import com.example.domain.ItemRarity
 import com.example.domain.MarketItemSnapshot
 import com.example.domain.WowClass
+import com.example.domain.formatGoldCompact
 import java.util.Locale
 
 data class PersonalJourneyMetric(
@@ -854,6 +855,28 @@ data class CharacterStoryTimeline(
         get() = chapters.isEmpty()
 }
 
+internal fun orderStoryChapters(
+    chapters: List<CharacterStoryChapter>,
+    newestFirst: Boolean
+): List<CharacterStoryChapter> {
+    if (!newestFirst) return chapters
+    return chapters
+        .map { chapter ->
+            chapter.copy(
+                entries = chapter.entries.sortedWith(
+                    compareByDescending<CharacterStoryEntry> { it.observedAtEpochMs }
+                        .thenByDescending { it.kind.ordinal }
+                        .thenByDescending { it.id }
+                )
+            )
+        }
+        .sortedWith(
+            compareByDescending<CharacterStoryChapter> { chapter ->
+                chapter.entries.firstOrNull()?.observedAtEpochMs ?: Long.MIN_VALUE
+            }.thenByDescending { it.kind.sortOrder }
+        )
+}
+
 /**
  * Pure, deterministic chronological character biography builder derived strictly from verified
  * stored baselines, immutable Sketchbook memories, Hearth keepsakes, professions, and verified
@@ -871,22 +894,9 @@ object CharacterStoryResolver {
 
     private const val SYNC_GROUP_WINDOW_MS: Long = 120_000L // 2 minutes
     private const val PROFESSION_SESSION_WINDOW_MS: Long = 6L * 60L * 60L * 1000L // 6 hours
-    private const val MIN_MEANINGFUL_PROF_GAIN: Int = 5
     private const val MAX_BUNDLE_ITEM_TITLE_LEN: Int = 26
     private val SIGNIFICANT_LEVELS = setOf(10, 20, 30, 40, 50, 55, 60)
     private val PROFESSION_TIER_THRESHOLDS = listOf(75, 150, 225, 250, 275, 300)
-
-    /**
-     * Identifies housekeeping vault/reagent scan entries that belong in the raw Sketchbook archive
-     * ("All pages") rather than curated Story chapters.
-     */
-    internal fun isHousekeepingVaultScan(mem: SketchbookMemoryRecord): Boolean {
-        if (mem.kind == SketchbookMemoryKind.BANK_INSIGHT) return true
-        val combined = "${mem.headline} ${mem.caption}".lowercase(Locale.ROOT)
-        return combined.contains("personal vault") ||
-            combined.contains("vault reagents") ||
-            combined.contains("updated vault")
-    }
 
     internal fun crossedProfessionTierThreshold(oldSkill: Int?, newSkill: Int?): Int? {
         if (newSkill == null || newSkill <= 0) return null
@@ -950,8 +960,7 @@ object CharacterStoryResolver {
             } else {
                 memories
             }
-        ).filterNot(::isHousekeepingVaultScan)
-            .filterNot { NonMilestoneUtilityItems.isUtilitySwap(it) }
+        ).filterNot { NonMilestoneUtilityItems.isUtilitySwap(it) }
 
         val scopedKeepsakes = deduplicateKeepsakes(
             if (isIndividual && activeCharacter != null) {
@@ -1129,8 +1138,9 @@ object CharacterStoryResolver {
             }
         }
 
-        // Track observed keepsakes that get merged directly into level/profession memory entries
+        // Track observed keepsakes merged into memories and memory IDs already represented in Story
         val mergedKeepsakeIds = hashSetOf<String>()
+        val handledMemoryIds = hashSetOf<String>()
         val observedKeepsakes = scopedKeepsakes.filterNot { it.isBaselineSighting }
 
         // 2. Level-up memories (merging matching observed level keepsakes to avoid duplicate cards)
@@ -1231,6 +1241,7 @@ object CharacterStoryResolver {
                             levelNumber = newLv
                         )
                     )
+                    handledMemoryIds += mem.id
                     if (mem.observedAtEpochMs > 0L) {
                         prevObservedLevel = newLv to mem.observedAtEpochMs
                     }
@@ -1278,6 +1289,12 @@ object CharacterStoryResolver {
             }
             val subtitle = buildList {
                 if (recipeTitle != null && !isMastery && crossedTier == null) add(prof)
+                if (recipeTitle != null &&
+                    !title.contains(recipeTitle, ignoreCase = true) &&
+                    none { it.contains(recipeTitle, ignoreCase = true) }
+                ) {
+                    add(recipeTitle)
+                }
                 if (range != null) add(range)
                 matchingKs?.let { add(it.title) }
             }.joinToString(" · ")
@@ -1292,6 +1309,7 @@ object CharacterStoryResolver {
                 recipeTitle != null -> "Tucked $recipeTitle into the $prof notes."
                 else -> null
             }
+            handledMemoryIds += lead.id
             addEntry(
                 CharacterStoryEntry(
                     id = "story_mem_${lead.id}",
@@ -1345,19 +1363,20 @@ object CharacterStoryResolver {
                             if (o != null && n != null && n > o) n - o else 0
                         }
                     }
-                    if (netGain < MIN_MEANINGFUL_PROF_GAIN) return@forEach
-
                     val prof = first.professionName?.takeIf { it.isNotBlank() } ?: "Profession"
-                    val range = if (firstOld != null && lastNew != null) {
-                        "$firstOld → $lastNew (+$netGain)"
-                    } else {
-                        "+$netGain"
+                    val range = when {
+                        firstOld != null && lastNew != null && netGain > 0 -> "$firstOld → $lastNew (+$netGain)"
+                        firstOld != null && lastNew != null -> "$firstOld → $lastNew"
+                        netGain > 0 -> "+$netGain"
+                        lastNew != null -> "$lastNew"
+                        else -> first.caption.trim()
                     }
-                    val subtitle = if (run.size >= 2) {
-                        "$range · ${run.size} updates"
-                    } else {
-                        range
+                    val subtitle = when {
+                        run.size >= 2 && range.isNotBlank() -> "$range · ${run.size} updates"
+                        run.size >= 2 -> "${run.size} updates"
+                        else -> range
                     }
+                    run.forEach { handledMemoryIds += it.id }
                     addEntry(
                         CharacterStoryEntry(
                             id = if (run.size >= 2) "story_prof_group_${first.id}" else "story_mem_${first.id}",
@@ -1388,6 +1407,7 @@ object CharacterStoryResolver {
         val gearGroups = groupBySyncWindow(gearMemories) { a, b -> a.characterId == b.characterId }
 
         gearGroups.forEach { group ->
+            group.forEach { handledMemoryIds += it.id }
             val anchor = group.maxWithOrNull(
                 compareBy<SketchbookMemoryRecord> {
                     val out = it.outgoingItem
@@ -1610,11 +1630,76 @@ object CharacterStoryResolver {
             }
         }
 
-        // 7. Remaining non-housekeeping memories (FRIEND_PAIRED only; BANK_INSIGHT stays in All Pages)
+        // 7. Remaining memories so every entry previously shown in Pages appears in Story
         scopedMemories
-            .filter { it.kind == SketchbookMemoryKind.FRIEND_PAIRED }
+            .filter { it.id !in handledMemoryIds }
             .forEach { mem ->
                 val stageLevel = inferredStageLevelAt(mem.characterId, mem.observedAtEpochMs)
+                val title: String
+                val subtitle: String
+                val levelNumber: Int?
+                when (mem.kind) {
+                    SketchbookMemoryKind.BANK_INSIGHT -> {
+                        title = mem.headline.ifBlank { "Sketchbook note" }
+                        val recipe = mem.recipeName?.trim()
+                        val gain = mem.recipeGainCopper
+                        subtitle = buildList {
+                            mem.caption.trim().takeIf { it.isNotEmpty() }?.let(::add)
+                            if (!recipe.isNullOrBlank() && gain != null) {
+                                add("$recipe (+${formatGoldCompact(gain)} vs selling materials)")
+                            } else if (!recipe.isNullOrBlank()) {
+                                add("Around $recipe")
+                            }
+                        }.joinToString(" · ")
+                        levelNumber = null
+                    }
+                    SketchbookMemoryKind.FRIEND_PAIRED -> {
+                        title = mem.headline.ifBlank { "Sketchbook note" }
+                        subtitle = buildList {
+                            mem.caption.trim().takeIf { it.isNotEmpty() }?.let(::add)
+                            if (mem.characterName.isNotBlank()) {
+                                add("Companion pairing for ${mem.characterName}")
+                            }
+                        }.joinToString(" · ")
+                        levelNumber = null
+                    }
+                    SketchbookMemoryKind.GEAR_CHANGE -> {
+                        title = mem.headline.ifBlank { "Equipment note" }
+                        subtitle = buildList {
+                            mem.caption.trim().takeIf { it.isNotEmpty() }?.let(::add)
+                            if (mem.scoreDeltaPoints != null) {
+                                val roleLabel = mem.scoreRoleLabel ?: "Saved score"
+                                add("$roleLabel: ${"%+.2f pts".format(Locale.US, mem.scoreDeltaPoints)}")
+                            }
+                            mem.scoringContextLabel?.trim()?.takeIf { it.isNotEmpty() }?.let { contextLabel ->
+                                add("Scored with $contextLabel")
+                            }
+                            if (mem.alternateRoleLabel != null && mem.alternateDeltaPoints != null) {
+                                add("${mem.alternateRoleLabel}: ${"%+.2f pts".format(Locale.US, mem.alternateDeltaPoints)}")
+                            }
+                            if (mem.statBreakdown.isNotEmpty()) {
+                                add(
+                                    mem.statBreakdown.joinToString(" · ") { (stat, pts) ->
+                                        "$stat ${"%+.1f".format(Locale.US, pts)}"
+                                    }
+                                )
+                            }
+                        }.joinToString(" · ")
+                        levelNumber = null
+                    }
+                    SketchbookMemoryKind.LEVEL_UP -> {
+                        val newLv = mem.newLevel?.takeIf { it > 0 }
+                        title = mem.headline.ifBlank { newLv?.let { "Level $it" } ?: "Level note" }
+                        subtitle = mem.caption.trim()
+                        levelNumber = newLv
+                    }
+                    SketchbookMemoryKind.PROFESSION_MILESTONE,
+                    SketchbookMemoryKind.PROFESSION_GAIN -> {
+                        title = mem.headline.ifBlank { "Profession note" }
+                        subtitle = mem.caption.trim()
+                        levelNumber = null
+                    }
+                }
                 addEntry(
                     CharacterStoryEntry(
                         id = "story_mem_${mem.id}",
@@ -1622,14 +1707,15 @@ object CharacterStoryResolver {
                         kind = CharacterStoryMomentKind.MEMORY_PAGE,
                         observedAtEpochMs = mem.observedAtEpochMs,
                         dateLabel = HearthCompanion.formatHearthDate(mem.observedAtEpochMs),
-                        title = mem.headline.ifBlank { "Sketchbook note" },
-                        subtitle = mem.caption,
+                        title = title,
+                        subtitle = subtitle,
                         characterId = mem.characterId,
                         characterName = mem.characterName,
                         wowClass = mem.wowClass,
                         isMemorableHighlight = false,
                         primaryMemoryId = mem.id,
-                        groupedMemoryIds = listOf(mem.id)
+                        groupedMemoryIds = listOf(mem.id),
+                        levelNumber = levelNumber
                     )
                 )
             }

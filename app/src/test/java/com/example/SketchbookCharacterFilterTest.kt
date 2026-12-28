@@ -504,15 +504,15 @@ class SketchbookCharacterFilterTest {
         composeRule.onNodeWithTag("sketchbook_filter_all").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("sketchbook_filter_all").assertIsSelected()
-        composeRule.onNodeWithTag("sketchbook_tab_pages").performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("sketchbook_memory_mem_wita_wand").performClick()
+        composeRule.onNodeWithTag("sketchbook_tab_story").assertIsSelected()
+        composeRule.onNodeWithTag("sketchbook_lazy_list").performScrollToKey("story_mem_mem_wita_wand")
+        composeRule.onNodeWithTag("sketchbook_story_entry_story_mem_mem_wita_wand").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("item_sheet_close_button", useUnmergedTree = true).performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("maru_sketchbook_sheet").assertIsDisplayed()
         composeRule.onNodeWithTag("sketchbook_filter_all").assertIsSelected()
-        composeRule.onNodeWithTag("sketchbook_tab_pages").assertIsSelected()
+        composeRule.onNodeWithTag("sketchbook_tab_story").assertIsSelected()
     }
 
     @Test

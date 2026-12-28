@@ -39,6 +39,7 @@ import com.example.domain.WowClass
 import com.example.domain.WowFaction
 import com.example.domain.WowRegion
 import com.example.domain.WowRuleset
+import com.example.data.orderStoryChapters
 import com.example.ui.components.MaruItemSheetData
 import com.example.ui.components.MaruSketchbookSheet
 import com.example.ui.components.displayedUnlockedKeepsakesByKind
@@ -56,8 +57,8 @@ import org.robolectric.annotation.Config
 
 /**
  * Focused regression tests for the cleaned-up Maru's Sketchbook:
- * 1. Three clear tabs (Story default, Pages, Keepsakes) with the retirement shelf under Keepsakes.
- * 2. Newest-first Pages list without Prev/Next pager, direct tap-to-compare, and preserved details.
+ * 1. Two clear tabs (Story default, Keepsakes; Pages removed) with the retirement shelf under Keepsakes.
+ * 2. Story defaults to Newest first, toggles to Oldest first, opens gear comparison with all moved details preserved, and keeps every memory entry visible.
  * 3. Utility swaps (Carrot on a Stick, Fishing Pole) hidden in every list and count without deleting stored records.
  * 4. Maru portrait only on "When we first met", compact level-up rows with level badges, and no "View memory".
  * 5. One-line Story summary replacing the large journey card.
@@ -183,16 +184,13 @@ class SketchbookCleanupRegressionTest {
         }
         composeRule.waitForIdle()
 
-        // Three clear tabs; Story opens first
+        // Two clear tabs; Story opens first and Pages is removed
         composeRule.onNodeWithTag("sketchbook_tab_bar").assertIsDisplayed()
         composeRule.onNodeWithTag("sketchbook_tab_story").assertIsDisplayed().assertIsSelected()
-        composeRule.onNodeWithTag("sketchbook_tab_pages").assertIsDisplayed()
+        composeRule.onAllNodesWithTag("sketchbook_tab_pages").assertCountEquals(0)
         composeRule.onNodeWithTag("sketchbook_tab_keepsakes").assertIsDisplayed()
 
-        // Retirement shelf is NOT on Story or Pages
-        composeRule.onAllNodesWithTag("sketchbook_retirement_shelf").assertCountEquals(0)
-        composeRule.onNodeWithTag("sketchbook_tab_pages").performClick()
-        composeRule.waitForIdle()
+        // Retirement shelf is NOT on Story
         composeRule.onAllNodesWithTag("sketchbook_retirement_shelf").assertCountEquals(0)
 
         // Retirement shelf lives under Keepsakes
@@ -281,42 +279,63 @@ class SketchbookCleanupRegressionTest {
             }
         }
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("sketchbook_tab_pages").performClick()
-        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("sketchbook_tab_story").assertIsSelected()
+        composeRule.onAllNodesWithTag("sketchbook_tab_pages").assertCountEquals(0)
 
         // No Prev/Next pager controls
         composeRule.onAllNodesWithTag("sketchbook_prev_page_btn", useUnmergedTree = true).assertCountEquals(0)
         composeRule.onAllNodesWithTag("sketchbook_next_page_btn", useUnmergedTree = true).assertCountEquals(0)
         composeRule.onAllNodesWithTag("sketchbook_page_indicator", useUnmergedTree = true).assertCountEquals(0)
 
-        // Newest-first ordering verified by vertical position
-        val newestTop = composeRule.onNodeWithTag("sketchbook_memory_gear_newest").getUnclippedBoundsInRoot().top
-        val friendTop = composeRule.onNodeWithTag("sketchbook_memory_friend_paired_1").getUnclippedBoundsInRoot().top
+        // Default is Newest first
+        composeRule.onNodeWithTag("sketchbook_story_sort_toggle")
+            .assertIsDisplayed()
+            .assertTextContains("Newest first", substring = true)
+        val newestTop = composeRule.onNodeWithTag("sketchbook_story_entry_story_mem_gear_newest").getUnclippedBoundsInRoot().top
+        val friendTop = composeRule.onNodeWithTag("sketchbook_story_entry_story_mem_friend_paired_1").getUnclippedBoundsInRoot().top
+        val bankTop = composeRule.onNodeWithTag("sketchbook_story_entry_story_mem_bank_insight_1").getUnclippedBoundsInRoot().top
         assertTrue("Expected newest gear entry above older friend entry", newestTop < friendTop)
+        assertTrue("Expected friend entry above oldest bank insight entry", friendTop < bankTop)
 
-        // Details previously only in single-page view remain visible on the row and in comparison
-        composeRule.onNodeWithTag("sketchbook_page_score_delta_gear_newest", useUnmergedTree = true)
-            .assertIsDisplayed()
-            .assertTextContains("+18.5", substring = true)
-        composeRule.onNodeWithTag("sketchbook_page_scoring_context_gear_newest", useUnmergedTree = true)
-            .assertIsDisplayed()
-            .assertTextContains("Enhancement Melee", substring = true)
-        composeRule.onNodeWithText("Restoration: -2.40 pts", useUnmergedTree = true).assertIsDisplayed()
+        // Toggling to Oldest first reverses Story order
+        composeRule.onNodeWithTag("sketchbook_story_sort_toggle").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("sketchbook_story_sort_toggle")
+            .assertTextContains("Oldest first", substring = true)
+        val bankTopOldest = composeRule.onNodeWithTag("sketchbook_story_entry_story_mem_bank_insight_1").getUnclippedBoundsInRoot().top
+        val friendTopOldest = composeRule.onNodeWithTag("sketchbook_story_entry_story_mem_friend_paired_1").getUnclippedBoundsInRoot().top
+        val newestTopOldest = composeRule.onNodeWithTag("sketchbook_story_entry_story_mem_gear_newest").getUnclippedBoundsInRoot().top
+        assertTrue("Expected oldest bank entry above friend entry in Oldest first mode", bankTopOldest < friendTopOldest)
+        assertTrue("Expected friend entry above newest gear entry in Oldest first mode", friendTopOldest < newestTopOldest)
 
-        // Tapping gear row opens comparison and saves scroll position + assumptions
-        composeRule.onNodeWithTag("sketchbook_memory_gear_newest").performClick()
+        // Toggle back to Newest first
+        composeRule.onNodeWithTag("sketchbook_story_sort_toggle").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("sketchbook_story_sort_toggle")
+            .assertTextContains("Newest first", substring = true)
+
+        // Tapping gear row opens comparison and saves scroll position + all Pages score/context/breakdown details
+        composeRule.onNodeWithTag("sketchbook_lazy_list").performScrollToKey("story_mem_gear_newest")
+        composeRule.onNodeWithTag("sketchbook_story_entry_story_mem_gear_newest").performClick()
         composeRule.waitForIdle()
         assertEquals("gear_newest", inspectedMemId)
         assertNotNull(inspectedSheet)
         assertNotNull(savedScroll)
-        val assumptions = inspectedSheet!!.swapComparison!!.scoringAssumptions.orEmpty()
+        val swap = inspectedSheet!!.swapComparison!!
+        assertEquals("Enhancement Shaman", swap.profileLabel)
+        assertEquals(18.5, swap.deltaPoints!!, 0.001)
+        val assumptions = swap.scoringAssumptions.orEmpty()
         assertTrue(assumptions.contains("Enhancement Melee"))
         assertTrue(assumptions.contains("Restoration"))
+        assertTrue(assumptions.contains("-2.40 pts"))
+        assertTrue(swap.weightedContributions.contains("Strength" to 4.2))
+        assertTrue(swap.weightedContributions.contains("Stamina" to 2.3))
+        assertTrue(swap.rawStatDeltas.isNotEmpty())
 
-        // FRIEND_PAIRED and BANK_INSIGHT details remain reachable in Pages
-        composeRule.onNodeWithTag("sketchbook_lazy_list").performScrollToKey("page_friend_paired_1")
-        composeRule.onNodeWithText("Companion pairing for Toren", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNodeWithTag("sketchbook_lazy_list").performScrollToKey("page_bank_insight_1")
+        // FRIEND_PAIRED and BANK_INSIGHT details remain reachable in Story
+        composeRule.onNodeWithTag("sketchbook_lazy_list").performScrollToKey("story_mem_friend_paired_1")
+        composeRule.onNodeWithText("Companion pairing for Toren", substring = true, useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("sketchbook_lazy_list").performScrollToKey("story_mem_bank_insight_1")
         composeRule.onNodeWithText("Elixir of the Mongoose", substring = true, useUnmergedTree = true).assertIsDisplayed()
     }
 
@@ -397,15 +416,15 @@ class SketchbookCleanupRegressionTest {
 
         composeRule.onNodeWithTag("sketchbook_filter_hero").assertTextContains("Toren (1)", substring = true)
         composeRule.onNodeWithTag("sketchbook_filter_all").assertTextContains("All characters (1)", substring = true)
-        composeRule.onNodeWithTag("sketchbook_tab_pages").assertTextContains("1", substring = true)
+        composeRule.onAllNodesWithTag("sketchbook_tab_pages").assertCountEquals(0)
+        composeRule.onNodeWithTag("sketchbook_tab_story").assertTextContains("2", substring = true) // first snapshot + real ring
         composeRule.onAllNodesWithText("Carrot on a Stick", substring = true, useUnmergedTree = true).assertCountEquals(0)
         composeRule.onAllNodesWithText("Fishing Pole", substring = true, useUnmergedTree = true).assertCountEquals(0)
 
-        composeRule.onNodeWithTag("sketchbook_tab_pages").performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("sketchbook_memory_real_ring").assertIsDisplayed()
-        composeRule.onAllNodesWithTag("sketchbook_memory_util_carrot").assertCountEquals(0)
-        composeRule.onAllNodesWithTag("sketchbook_memory_util_fishing").assertCountEquals(0)
+        composeRule.onNodeWithTag("sketchbook_lazy_list").performScrollToKey("story_mem_real_ring")
+        composeRule.onNodeWithTag("sketchbook_story_entry_story_mem_real_ring").assertIsDisplayed()
+        composeRule.onAllNodesWithTag("sketchbook_story_entry_story_mem_util_carrot").assertCountEquals(0)
+        composeRule.onAllNodesWithTag("sketchbook_story_entry_story_mem_util_fishing").assertCountEquals(0)
         assertEquals(3, storedMemories.size)
     }
 
@@ -500,14 +519,6 @@ class SketchbookCleanupRegressionTest {
         composeRule.onAllNodesWithTag("sketchbook_story_portrait_${levelEntry.id}", useUnmergedTree = true)
             .assertCountEquals(0)
         composeRule.onAllNodesWithText("View memory", useUnmergedTree = true).assertCountEquals(0)
-
-        // Pages tab also renders compact level badge for level-up row
-        composeRule.onNodeWithTag("sketchbook_lazy_list").performScrollToKey("sketchbook_filter_controls")
-        composeRule.onNodeWithTag("sketchbook_tab_pages").performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("sketchbook_page_level_badge_lv_59", useUnmergedTree = true)
-            .assertIsDisplayed()
-            .assert(hasAnyDescendant(hasText("59")))
     }
 
     @Test
@@ -685,13 +696,22 @@ class SketchbookCleanupRegressionTest {
         }
         composeRule.waitForIdle()
 
+        val allStoryCount = CharacterStoryResolver.resolve(
+            activeCharacter = toren,
+            filterByActiveHero = false,
+            baselines = mapOf(torenKey to CharacterHearthBaseline(torenKey, toren.id, anchorMs - 18L * dayMs, 52, 59)),
+            memories = memories,
+            keepsakes = keepsakes,
+            nowMs = anchorMs
+        ).totalEntryCount
+
         // Hero filter: 1 visible page + 2 unlocked keepsakes = 3
         composeRule.onNodeWithTag("sketchbook_filter_hero").assertTextContains("Toren (3)", substring = true)
         // All filter: 2 visible pages + 3 unique unlocked keepsakes = 5
         composeRule.onNodeWithTag("sketchbook_filter_all").assertTextContains("All characters (5)", substring = true)
         // Tab counts match listed entries exactly
         composeRule.onNodeWithTag("sketchbook_tab_story").assertTextContains(heroStoryCount.toString(), substring = true)
-        composeRule.onNodeWithTag("sketchbook_tab_pages").assertTextContains("1", substring = true)
+        composeRule.onAllNodesWithTag("sketchbook_tab_pages").assertCountEquals(0)
         composeRule.onNodeWithTag("sketchbook_tab_keepsakes").assertTextContains("2/$heroTotalKinds", substring = true)
 
         // Keepsakes section header matches tab count
@@ -700,12 +720,199 @@ class SketchbookCleanupRegressionTest {
         composeRule.onNodeWithTag("sketchbook_keepsakes_section", useUnmergedTree = true)
             .assert(hasAnyDescendant(hasText("2 / $heroTotalKinds unlocked")))
 
-        // Switch to All characters: Pages tab -> 2, Keepsakes tab & header -> 3/allTotalKinds
+        // Switch to All characters: Story tab -> allStoryCount, Keepsakes tab & header -> 3/allTotalKinds
         composeRule.onNodeWithTag("sketchbook_filter_all").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("sketchbook_tab_pages").assertTextContains("2", substring = true)
+        composeRule.onNodeWithTag("sketchbook_tab_story").assertTextContains(allStoryCount.toString(), substring = true)
         composeRule.onNodeWithTag("sketchbook_tab_keepsakes").assertTextContains("3/$allTotalKinds", substring = true)
         composeRule.onNodeWithTag("sketchbook_keepsakes_section", useUnmergedTree = true)
             .assert(hasAnyDescendant(hasText("3 / $allTotalKinds unlocked")))
+    }
+
+    @Test
+    fun storySortOrder_persistsViaCallback_andOrderStoryChaptersReversesChaptersAndEntries() {
+        val toren = hero(level = 59)
+        val torenKey = CampfireMemory.key(toren)
+        val olderLevel = SketchbookMemoryRecord(
+            id = "lv_30",
+            characterId = toren.id,
+            characterKey = torenKey,
+            characterName = toren.name,
+            wowClass = toren.wowClass,
+            observedAtEpochMs = anchorMs - 10L * dayMs,
+            kind = SketchbookMemoryKind.LEVEL_UP,
+            headline = "Toren reached 30",
+            caption = "Level 29 → 30",
+            oldLevel = 29,
+            newLevel = 30
+        )
+        val newerProf = SketchbookMemoryRecord(
+            id = "prof_alch_150",
+            characterId = toren.id,
+            characterKey = torenKey,
+            characterName = toren.name,
+            wowClass = toren.wowClass,
+            observedAtEpochMs = anchorMs - dayMs,
+            kind = SketchbookMemoryKind.PROFESSION_MILESTONE,
+            headline = "Alchemy 150",
+            caption = "Alchemy 145 → 150",
+            professionName = "Alchemy",
+            oldSkill = 145,
+            newSkill = 150,
+            isMilestoneCrossing = true
+        )
+        val resolved = CharacterStoryResolver.resolve(
+            activeCharacter = toren,
+            filterByActiveHero = true,
+            memories = listOf(olderLevel, newerProf),
+            nowMs = anchorMs
+        )
+        val oldestOrdered = orderStoryChapters(resolved.chapters, newestFirst = false)
+        val newestOrdered = orderStoryChapters(resolved.chapters, newestFirst = true)
+        assertEquals("lv_30", oldestOrdered.first().entries.first().primaryMemoryId)
+        assertEquals("prof_alch_150", newestOrdered.first().entries.first().primaryMemoryId)
+
+        val savedValues = mutableListOf<Boolean>()
+        composeRule.setContent {
+            MaruTheme(darkTheme = true, activeClass = toren.wowClass, useClassColor = false) {
+                MaruSketchbookSheet(
+                    memories = listOf(olderLevel, newerProf),
+                    activeCharacter = toren,
+                    marketItems = emptyMap(),
+                    marketPoolLabel = "EU Normal · Horde",
+                    nowMs = anchorMs,
+                    reducedMotion = true,
+                    onInspectGearSketch = {},
+                    savedSortNewestFirst = false,
+                    onSavedSortNewestFirstChange = { savedValues += it },
+                    onDismiss = {}
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("sketchbook_story_sort_toggle")
+            .assertTextContains("Oldest first", substring = true)
+            .performClick()
+        composeRule.waitForIdle()
+        assertEquals(listOf(true), savedValues)
+    }
+
+    @Test
+    fun story_preservesEveryEntryKindAndDetail_includingBankInsightLegacyGearIncompleteLevelAndFriend() {
+        val toren = hero(level = 59)
+        val torenKey = CampfireMemory.key(toren)
+        val bankWithGain = SketchbookMemoryRecord(
+            id = "bank_gain",
+            characterId = toren.id,
+            characterKey = torenKey,
+            characterName = toren.name,
+            wowClass = toren.wowClass,
+            observedAtEpochMs = anchorMs - 6L * dayMs,
+            kind = SketchbookMemoryKind.BANK_INSIGHT,
+            headline = "Alchemy stock ready",
+            caption = "Checked against AH",
+            recipeName = "Elixir of the Mongoose",
+            recipeGainCopper = 42_500L
+        )
+        val bankNoGain = SketchbookMemoryRecord(
+            id = "bank_nogain",
+            characterId = toren.id,
+            characterKey = torenKey,
+            characterName = toren.name,
+            wowClass = toren.wowClass,
+            observedAtEpochMs = anchorMs - 5L * dayMs,
+            kind = SketchbookMemoryKind.BANK_INSIGHT,
+            headline = "Bank reagents updated",
+            caption = "SavedVariables scan",
+            recipeName = "Major Healing Potion"
+        )
+        val legacyGearNoIncoming = SketchbookMemoryRecord(
+            id = "legacy_gear_raw",
+            characterId = toren.id,
+            characterKey = torenKey,
+            characterName = toren.name,
+            wowClass = toren.wowClass,
+            observedAtEpochMs = anchorMs - 4L * dayMs,
+            kind = SketchbookMemoryKind.GEAR_CHANGE,
+            headline = "Historical weapon note",
+            caption = "Imported without item payload",
+            scoreRoleLabel = "Enhancement",
+            scoreDeltaPoints = 5.25,
+            scoringContextLabel = "Enhancement Melee",
+            alternateRoleLabel = "Restoration",
+            alternateDeltaPoints = -1.5,
+            statBreakdown = listOf("Strength" to 3.0, "Agility" to 2.25)
+        )
+        val incompleteLevel = SketchbookMemoryRecord(
+            id = "incomplete_lv",
+            characterId = toren.id,
+            characterKey = torenKey,
+            characterName = toren.name,
+            wowClass = toren.wowClass,
+            observedAtEpochMs = anchorMs - 3L * dayMs,
+            kind = SketchbookMemoryKind.LEVEL_UP,
+            headline = "Reached level 58",
+            caption = "Observed at login",
+            oldLevel = null,
+            newLevel = 58
+        )
+        val profTierWithRecipe = SketchbookMemoryRecord(
+            id = "prof_tier_recipe",
+            characterId = toren.id,
+            characterKey = torenKey,
+            characterName = toren.name,
+            wowClass = toren.wowClass,
+            observedAtEpochMs = anchorMs - 2L * dayMs,
+            kind = SketchbookMemoryKind.PROFESSION_MILESTONE,
+            headline = "Alchemy 275",
+            caption = "Alchemy 270 → 275",
+            professionName = "Alchemy",
+            oldSkill = 270,
+            newSkill = 275,
+            recipeName = "Flask of the Titans",
+            isMilestoneCrossing = true
+        )
+        val friendMem = SketchbookMemoryRecord(
+            id = "friend_1",
+            characterId = toren.id,
+            characterKey = torenKey,
+            characterName = toren.name,
+            wowClass = toren.wowClass,
+            observedAtEpochMs = anchorMs - dayMs,
+            kind = SketchbookMemoryKind.FRIEND_PAIRED,
+            headline = "Paired with friend",
+            caption = "Shared hearth"
+        )
+
+        val timeline = CharacterStoryResolver.resolve(
+            activeCharacter = toren,
+            filterByActiveHero = true,
+            memories = listOf(bankWithGain, bankNoGain, legacyGearNoIncoming, incompleteLevel, profTierWithRecipe, friendMem),
+            nowMs = anchorMs
+        )
+        val entriesByMemId = timeline.chapters.flatMap { it.entries }.associateBy { it.primaryMemoryId }
+
+        val bankGainEntry = entriesByMemId["bank_gain"]!!
+        assertTrue(bankGainEntry.subtitle.contains("Elixir of the Mongoose"))
+        assertTrue(bankGainEntry.subtitle.contains("vs selling materials"))
+
+        val bankNoGainEntry = entriesByMemId["bank_nogain"]!!
+        assertTrue(bankNoGainEntry.subtitle.contains("Around Major Healing Potion"))
+
+        val legacyGearEntry = entriesByMemId["legacy_gear_raw"]!!
+        assertTrue(legacyGearEntry.subtitle.contains("Enhancement: +5.25 pts"))
+        assertTrue(legacyGearEntry.subtitle.contains("Scored with Enhancement Melee"))
+        assertTrue(legacyGearEntry.subtitle.contains("Restoration: -1.50 pts"))
+        assertTrue(legacyGearEntry.subtitle.contains("Strength +3.0"))
+
+        val incompleteLvEntry = entriesByMemId["incomplete_lv"]!!
+        assertEquals("Reached level 58", incompleteLvEntry.title)
+        assertEquals(58, incompleteLvEntry.levelNumber)
+
+        val profEntry = entriesByMemId["prof_tier_recipe"]!!
+        assertTrue(profEntry.subtitle.contains("Flask of the Titans"))
+
+        val friendEntry = entriesByMemId["friend_1"]!!
+        assertTrue(friendEntry.subtitle.contains("Companion pairing for Toren"))
     }
 }

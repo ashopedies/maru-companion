@@ -585,7 +585,8 @@ class MaruRemembersTest {
         composeRule.onNodeWithTag("campfire_quiet_memory_tap", useUnmergedTree = true).performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("maru_sketchbook_sheet", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNodeWithTag("sketchbook_memory_${alchMem.id}", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("sketchbook_tab_story", useUnmergedTree = true).assertIsSelected()
+        composeRule.onNodeWithTag("sketchbook_story_entry_story_mem_${alchMem.id}", useUnmergedTree = true).assertIsDisplayed()
 
         // Close sketchbook -> back on Campfire
         composeRule.onNodeWithTag("close_sketchbook_sheet", useUnmergedTree = true).performClick()

@@ -951,28 +951,23 @@ class GuildOneTapAndOfflineSketchbookTest {
             composeRule.onNodeWithTag("campfire_maru_quiet_peek", useUnmergedTree = true).assertIsDisplayed()
             composeRule.onNodeWithTag("campfire_maru_reaction", useUnmergedTree = true).assertDoesNotExist()
 
-            // 2. Re-enable autoAdvance cleanly for ModalBottomSheet transitions -> Wita's Sketchbook opens on Story,
-            //    and switching to Pages shows Wita's 2 pages newest-first with no Prev/Next pager.
+            // 2. Re-enable autoAdvance cleanly for ModalBottomSheet transitions -> Wita's Sketchbook opens on Story
+            //    newest-first with no Prev/Next pager and no Pages tab.
             composeRule.mainClock.autoAdvance = true
             composeRule.onNodeWithTag("campfire_sketchbook_btn").performScrollTo().performClick()
             composeRule.waitForIdle()
             composeRule.onNodeWithTag("maru_sketchbook_sheet").assertIsDisplayed()
             composeRule.onNodeWithTag("sketchbook_tab_story").assertIsSelected()
-            composeRule.onNodeWithTag("sketchbook_tab_pages").performClick()
-            composeRule.waitForIdle()
-            composeRule.onNodeWithTag("sketchbook_tab_pages").assertIsSelected()
-            composeRule.onNodeWithTag("sketchbook_memory_${witaWandMemory.id}").assertIsDisplayed()
-            composeRule.onNodeWithTag("sketchbook_page_score_delta_${witaWandMemory.id}", useUnmergedTree = true)
-                .assertTextContains("+14.35 pts", substring = true)
+            composeRule.onAllNodesWithTag("sketchbook_tab_pages").assertCountEquals(0)
+            composeRule.onNodeWithTag("sketchbook_story_sort_toggle").assertTextContains("Newest first", substring = true)
+            composeRule.onNodeWithTag("sketchbook_story_entry_story_mem_${witaWandMemory.id}").assertIsDisplayed()
 
             captureUiPng("07_sketchbook_wand_page_360dp.png", includeDialogs = true)
 
-            // 3. Second card in Pages (missing scoreDeltaPoints) -> must NEVER fabricate a number on card;
-            //    tapping the card opens the comparison sheet with the full "Score unavailable" notice.
-            composeRule.onNodeWithTag("sketchbook_lazy_list").performScrollToKey("page_${witaMissingScoreMemory.id}")
-            composeRule.onNodeWithTag("sketchbook_page_score_delta_${witaMissingScoreMemory.id}", useUnmergedTree = true)
-                .assertDoesNotExist()
-            composeRule.onNodeWithTag("sketchbook_memory_${witaMissingScoreMemory.id}").performClick()
+            // 3. Second card in Story (missing scoreDeltaPoints) -> tapping the card opens the comparison sheet
+            //    with the full "Score unavailable" notice.
+            composeRule.onNodeWithTag("sketchbook_lazy_list").performScrollToKey("story_mem_${witaMissingScoreMemory.id}")
+            composeRule.onNodeWithTag("sketchbook_story_entry_story_mem_${witaMissingScoreMemory.id}").performClick()
             composeRule.waitForIdle()
             composeRule.onNodeWithTag("item_sheet_compare_view", useUnmergedTree = true).assertIsDisplayed()
             composeRule.onNode(
@@ -981,36 +976,37 @@ class GuildOneTapAndOfflineSketchbookTest {
             ).performScrollTo().assertIsDisplayed()
             composeRule.onNodeWithTag("item_sheet_close_button", useUnmergedTree = true).performScrollTo().performClick()
             composeRule.waitForIdle()
-            composeRule.onNodeWithTag("sketchbook_tab_pages").assertIsSelected()
+            composeRule.onNodeWithTag("sketchbook_tab_story").assertIsSelected()
 
-            // Tap wand card directly -> inspect wand comparison -> dismiss -> returns straight to Pages!
-            composeRule.onNodeWithTag("sketchbook_lazy_list").performScrollToKey("page_${witaWandMemory.id}")
-            composeRule.onNodeWithTag("sketchbook_memory_${witaWandMemory.id}").performClick()
+            // Tap wand card directly -> inspect wand comparison (preserving +14.35 pts) -> dismiss -> returns straight to Story!
+            composeRule.onNodeWithTag("sketchbook_lazy_list").performScrollToKey("story_mem_${witaWandMemory.id}")
+            composeRule.onNodeWithTag("sketchbook_story_entry_story_mem_${witaWandMemory.id}").performClick()
             composeRule.waitForIdle()
             composeRule.onNodeWithTag("item_sheet_compare_view", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.onNodeWithTag("compare_score_headline", useUnmergedTree = true)
+                .assertTextContains("+14.35 pts", substring = true)
             composeRule.onAllNodes(hasText("Excavation Rod", substring = true), useUnmergedTree = true).onFirst().assertIsDisplayed()
             composeRule.onNodeWithTag("item_sheet_close_button", useUnmergedTree = true).performClick()
             composeRule.waitForIdle()
             composeRule.onNodeWithTag("maru_sketchbook_sheet").assertIsDisplayed()
-            composeRule.onNodeWithTag("sketchbook_tab_pages").assertIsSelected()
-            composeRule.onNodeWithTag("sketchbook_memory_${witaWandMemory.id}").assertIsDisplayed()
+            composeRule.onNodeWithTag("sketchbook_tab_story").assertIsSelected()
+            composeRule.onNodeWithTag("sketchbook_story_entry_story_mem_${witaWandMemory.id}").assertIsDisplayed()
             composeRule.onNodeWithTag("close_sketchbook_sheet").performClick()
             composeRule.waitForIdle()
 
-            // 4. Switch active character to Drug -> Pages shows Drug's 1 memory, then "All characters" shows all 3 pages
+            // 4. Switch active character to Drug -> Story shows Drug's memory, then "All characters" shows all 5 Story entries (3 memories + 2 baselines)
             composeRule.runOnUiThread { currentHero.value = drug }
             composeRule.waitForIdle()
             composeRule.onNodeWithTag("campfire_sketchbook_btn").performScrollTo().performClick()
             composeRule.waitForIdle()
-            composeRule.onNodeWithTag("sketchbook_tab_pages").performClick()
-            composeRule.waitForIdle()
-            composeRule.onNodeWithTag("sketchbook_memory_${drugAlchemyMemory.id}").assertIsDisplayed()
+            composeRule.onNodeWithTag("sketchbook_tab_story").assertIsSelected()
+            composeRule.onNodeWithTag("sketchbook_story_entry_story_mem_${drugAlchemyMemory.id}").assertIsDisplayed()
             composeRule.onNodeWithTag("sketchbook_filter_all").performClick()
             composeRule.waitForIdle()
-            composeRule.onNodeWithTag("sketchbook_tab_pages", useUnmergedTree = true)
-                .assert(hasAnyDescendant(hasText("3")))
-            composeRule.onNodeWithTag("sketchbook_lazy_list").performScrollToKey("page_${witaWandMemory.id}")
-            composeRule.onNodeWithTag("sketchbook_memory_${witaWandMemory.id}").assertIsDisplayed()
+            composeRule.onNodeWithTag("sketchbook_tab_story", useUnmergedTree = true)
+                .assert(hasAnyDescendant(hasText("5")))
+            composeRule.onNodeWithTag("sketchbook_lazy_list").performScrollToKey("story_mem_${witaWandMemory.id}")
+            composeRule.onNodeWithTag("sketchbook_story_entry_story_mem_${witaWandMemory.id}").assertIsDisplayed()
         } finally {
             composeRule.mainClock.autoAdvance = true
         }

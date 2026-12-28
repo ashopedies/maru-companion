@@ -555,13 +555,11 @@ class PersonalJourneyPhase3StoryTest {
         composeRule.onNodeWithTag("hearth_keepsake_dialog_close", useUnmergedTree = true).performClick()
         composeRule.waitForIdle()
 
-        // Non-gear entries in Story no longer show redundant "View memory"; Pages lists the entry directly
+        // Non-gear entries in Story no longer show redundant "View memory"; Story lists the entry directly and Pages is removed
+        composeRule.onAllNodesWithTag("sketchbook_tab_pages").assertCountEquals(0)
         composeRule.onNodeWithTag("sketchbook_lazy_list").performScrollToKey("story_mem_m_wita_tailor")
         composeRule.onAllNodesWithText("View memory", useUnmergedTree = true).assertCountEquals(0)
-        composeRule.onNodeWithTag("sketchbook_lazy_list").performScrollToKey("sketchbook_filter_controls")
-        composeRule.onNodeWithTag("sketchbook_tab_pages").performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("sketchbook_memory_m_wita_tailor", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("sketchbook_story_entry_story_mem_m_wita_tailor", useUnmergedTree = true).assertIsDisplayed()
 
         // Switch to All Characters in Story tab -> shows both Wita and Drug Freeyth
         composeRule.onNodeWithTag("sketchbook_lazy_list").performScrollToKey("sketchbook_filter_controls")
@@ -665,9 +663,7 @@ class PersonalJourneyPhase3StoryTest {
         composeRule.onNodeWithTag("sketchbook_lazy_list").performScrollToIndex(0)
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("sketchbook_story_empty", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNodeWithTag("sketchbook_tab_pages").performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("sketchbook_empty", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onAllNodesWithTag("sketchbook_tab_pages").assertCountEquals(0)
     }
 
     @Test
@@ -785,29 +781,30 @@ class PersonalJourneyPhase3StoryTest {
             }
         }
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("sketchbook_tab_pages").performClick()
-        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("sketchbook_tab_story").assertIsSelected()
+        composeRule.onAllNodesWithTag("sketchbook_tab_pages").assertCountEquals(0)
 
         // Empty collection: empty card and no pager controls
-        composeRule.onNodeWithTag("sketchbook_empty", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("sketchbook_story_empty", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onAllNodesWithTag("sketchbook_prev_page_btn", useUnmergedTree = true).assertCountEquals(0)
         composeRule.onAllNodesWithTag("sketchbook_next_page_btn", useUnmergedTree = true).assertCountEquals(0)
         composeRule.onAllNodesWithTag("sketchbook_page_indicator", useUnmergedTree = true).assertCountEquals(0)
 
-        // Single memory: shown directly in Pages list, still no pager controls
+        // Single memory: shown directly in Story, still no pager controls
         composeRule.runOnUiThread { listState = listOf(mem1) }
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("sketchbook_memory_single_mem_1", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("sketchbook_story_entry_story_mem_single_mem_1", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onAllNodesWithTag("sketchbook_prev_page_btn", useUnmergedTree = true).assertCountEquals(0)
         composeRule.onAllNodesWithTag("sketchbook_next_page_btn", useUnmergedTree = true).assertCountEquals(0)
         composeRule.onAllNodesWithTag("sketchbook_page_indicator", useUnmergedTree = true).assertCountEquals(0)
 
-        // Multiple memories: both shown in Pages list (newest first), no Prev/Next controls
+        // Multiple memories: both shown in Story (newest first by default), toggleable to oldest first, no Prev/Next controls
         composeRule.runOnUiThread { listState = listOf(mem1, mem2) }
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("sketchbook_memory_single_mem_2", useUnmergedTree = true).assertIsDisplayed()
-        composeRule.onNodeWithTag("sketchbook_lazy_list").performScrollToKey("page_single_mem_1")
-        composeRule.onNodeWithTag("sketchbook_memory_single_mem_1", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("sketchbook_story_sort_toggle").assertTextContains("Newest first", substring = true)
+        composeRule.onNodeWithTag("sketchbook_story_entry_story_mem_single_mem_2", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNodeWithTag("sketchbook_lazy_list").performScrollToKey("story_mem_single_mem_1")
+        composeRule.onNodeWithTag("sketchbook_story_entry_story_mem_single_mem_1", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onAllNodesWithTag("sketchbook_prev_page_btn", useUnmergedTree = true).assertCountEquals(0)
         composeRule.onAllNodesWithTag("sketchbook_next_page_btn", useUnmergedTree = true).assertCountEquals(0)
         composeRule.onAllNodesWithTag("sketchbook_page_indicator", useUnmergedTree = true).assertCountEquals(0)
@@ -868,10 +865,9 @@ class PersonalJourneyPhase3StoryTest {
             }
         }
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("sketchbook_tab_pages").performClick()
-        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("sketchbook_tab_story").assertIsSelected()
 
-        // Gear row shows clean heading, transition, and no technical warning
+        // Gear row in Story shows clean heading, transition, and no technical warning
         composeRule.onNodeWithText("A change of trinkets", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithText("Compare equipment", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onAllNodesWithText("score unavailable", substring = true, ignoreCase = true, useUnmergedTree = true)
@@ -882,14 +878,15 @@ class PersonalJourneyPhase3StoryTest {
             .assertCountEquals(0)
 
         // Tapping the gear row opens detailed comparison and preserves missing score (never invents a delta)
-        composeRule.onNodeWithTag("sketchbook_memory_trinket_no_score").performClick()
+        composeRule.onNodeWithTag("sketchbook_story_entry_story_mem_trinket_no_score").performClick()
         composeRule.waitForIdle()
         assertNotNull(inspectedSheet)
         assertNull(inspectedSheet!!.swapComparison!!.deltaPoints)
 
-        // Profession row in Pages list: "Tailoring 160 → 166" appears only once
-        composeRule.onNodeWithTag("sketchbook_lazy_list").performScrollToKey("page_prof_tailor_166")
-        composeRule.onAllNodesWithText("Tailoring 160 → 166", useUnmergedTree = true).assertCountEquals(1)
+        // Profession row in Story shows progression cleanly without duplicating the headline
+        composeRule.onNodeWithTag("sketchbook_lazy_list").performScrollToKey("story_mem_prof_tailor_166")
+        composeRule.onNodeWithText("Progress in Tailoring", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onAllNodesWithText("160 → 166 (+6)", useUnmergedTree = true).assertCountEquals(1)
         composeRule.onAllNodesWithText("progressed in Tailoring", substring = true, useUnmergedTree = true)
             .assertCountEquals(0)
     }
@@ -962,13 +959,13 @@ class PersonalJourneyPhase3StoryTest {
         composeRule.onNodeWithTag("sketchbook_lazy_list").performScrollToKey("keepsake_${ksNew.id}")
         composeRule.onNodeWithTag("sketchbook_keepsake_new_${ksNew.id}", useUnmergedTree = true).assertIsDisplayed()
 
-        // Switch to All Characters mode in Pages tab: character identity appears on Drug's memory card
+        // Switch to All Characters mode in Story tab: character identity appears on Drug's memory card
         composeRule.onNodeWithTag("sketchbook_lazy_list").performScrollToKey("sketchbook_filter_controls")
         composeRule.onNodeWithTag("sketchbook_filter_all").performClick()
-        composeRule.onNodeWithTag("sketchbook_tab_pages").performClick()
+        composeRule.onNodeWithTag("sketchbook_tab_story").performClick()
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("sketchbook_lazy_list").performScrollToKey("page_drug_only_mem")
-        composeRule.onNodeWithTag("sketchbook_memory_drug_only_mem", useUnmergedTree = true)
+        composeRule.onNodeWithTag("sketchbook_lazy_list").performScrollToKey("story_mem_drug_only_mem")
+        composeRule.onNodeWithTag("sketchbook_story_entry_story_mem_drug_only_mem", useUnmergedTree = true)
             .assert(hasAnyDescendant(hasText("Drug Freeyth", substring = true)))
     }
 
@@ -1107,8 +1104,12 @@ class PersonalJourneyPhase3StoryTest {
             nowMs = anchorMs
         )
         val storyEntries = timeline.chapters.flatMap { it.entries }
-        assertTrue(storyEntries.none { it.primaryMemoryId == "vault_scan_1" || it.primaryMemoryId == "vault_scan_legacy" })
-        assertTrue(storyEntries.none { it.title.contains("vault", ignoreCase = true) })
+        val vaultBankEntry = storyEntries.first { it.primaryMemoryId == "vault_scan_1" }
+        val vaultLegacyEntry = storyEntries.first { it.primaryMemoryId == "vault_scan_legacy" }
+        assertEquals(CharacterStoryMomentKind.MEMORY_PAGE, vaultBankEntry.kind)
+        assertFalse(vaultBankEntry.isMemorableHighlight)
+        assertEquals(CharacterStoryMomentKind.MEMORY_PAGE, vaultLegacyEntry.kind)
+        assertFalse(vaultLegacyEntry.isMemorableHighlight)
         assertTrue(storyEntries.any { it.primaryMemoryId == "drug_lv58_real" })
 
         composeRule.setContent {
@@ -1127,22 +1128,15 @@ class PersonalJourneyPhase3StoryTest {
             }
         }
         composeRule.waitForIdle()
-        // Story opens first and hides vault scans
+        // Pages is removed; both vault scan entries remain reachable in Story
         composeRule.onNodeWithTag("sketchbook_tab_story").assertIsSelected()
-        composeRule.onAllNodesWithText("vault", substring = true, ignoreCase = true, useUnmergedTree = true)
-            .assertCountEquals(0)
-        // Vault scan stays preserved in Pages
-        composeRule.onNodeWithTag("sketchbook_tab_pages").performClick()
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag("sketchbook_lazy_list").performScrollToKey("page_vault_scan_1")
+        composeRule.onAllNodesWithTag("sketchbook_tab_pages").assertCountEquals(0)
+        composeRule.onNodeWithTag("sketchbook_lazy_list").performScrollToKey("story_mem_vault_scan_1")
         composeRule.onNodeWithText("Drug Freeyth updated personal vault reagents", useUnmergedTree = true)
             .assertIsDisplayed()
-        // Switching back to Story hides vault scans again
-        composeRule.onNodeWithTag("sketchbook_lazy_list").performScrollToKey("sketchbook_filter_controls")
-        composeRule.onNodeWithTag("sketchbook_tab_story").performClick()
-        composeRule.waitForIdle()
-        composeRule.onAllNodesWithText("vault", substring = true, ignoreCase = true, useUnmergedTree = true)
-            .assertCountEquals(0)
+        composeRule.onNodeWithTag("sketchbook_lazy_list").performScrollToKey("story_mem_vault_scan_legacy")
+        composeRule.onNodeWithText("Updated personal vault reagents", useUnmergedTree = true)
+            .assertIsDisplayed()
     }
 
     @Test
@@ -1300,8 +1294,16 @@ class PersonalJourneyPhase3StoryTest {
             .first { it.kind == CharacterStoryChapterKind.LEARNING_A_TRADE }
             .entries
 
-        assertTrue(tradeEntries.none { it.subtitle.contains("266 → 267") })
-        assertTrue(tradeEntries.none { it.subtitle.contains("267 → 268") || it.subtitle.contains("267 → 269") })
+        val singleTick = tradeEntries.first { it.primaryMemoryId == "fish_266_267" }
+        assertEquals(CharacterStoryMomentKind.MEMORY_PAGE, singleTick.kind)
+        assertFalse(singleTick.isMemorableHighlight)
+        assertEquals("266 → 267 (+1)", singleTick.subtitle)
+
+        val smallSession = tradeEntries.first { it.groupedMemoryIds == listOf("fish_267_268", "fish_268_269") }
+        assertEquals(CharacterStoryMomentKind.MEMORY_PAGE, smallSession.kind)
+        assertFalse(smallSession.isMemorableHighlight)
+        assertEquals("Fishing session", smallSession.title)
+        assertEquals("267 → 269 (+2) · 2 updates", smallSession.subtitle)
 
         val tier275 = tradeEntries.first { it.primaryMemoryId == "fish_274_275" }
         assertEquals(CharacterStoryMomentKind.PROFESSION_MILESTONE, tier275.kind)
