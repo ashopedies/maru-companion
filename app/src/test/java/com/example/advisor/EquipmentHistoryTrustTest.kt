@@ -26,6 +26,7 @@ import com.example.data.decodeCampfireSyncJson
 import com.example.data.decodeEquipmentTenureMapJson
 import com.example.data.encodeCampfireSyncJson
 import com.example.data.encodeEquipmentTenureMapJson
+import com.example.data.encodeEquipmentTenureRecordJson
 import com.example.data.evidenceKind
 import com.example.data.mergePersonalStateIdempotent
 import com.example.domain.CharacterPlayIntent
@@ -928,5 +929,99 @@ class EquipmentHistoryTrustTest {
         val afterTorenSwap = observe(altTenure, resto, enh, now, now - 4 * day).updatedRecords
         assertEquals("Arms", afterTorenSwap.values.single { it.characterKey == altKey && it.itemId == 7717 }.spec)
         assertFalse(afterTorenSwap.values.single { it.characterKey == altKey && it.itemId == 7717 }.isRetired)
+    }
+
+    private val lokamir = item(GearSlot.MAIN_HAND, 19360, "Lok'amir il Romathis")
+
+    private fun specsOf(record: EquipmentTenureRecord): Map<String, Long> {
+        val specs = encodeEquipmentTenureRecordJson(record).optJSONObject("specLastWornEpochMs") ?: return emptyMap()
+        return specs.keys().asSequence().associateWith { specs.getLong(it) }
+    }
+
+    @Test
+    fun itemWornInTwoSpecs_remembersBothAndCanRetireInEither() {
+        val newChest = item(GearSlot.CHEST, 9102, "New Tunic")
+        val otherArmor = armor.filterNot { it.slot == GearSlot.CHEST }
+        val enh = heroWithSpec("Enhancement", 50, ravager)
+        val resto = heroWithSpec("Restoration", 50, lokamir)
+        val enhUpgraded = heroWithGear("Enhancement", 50, otherArmor + newChest + ravager)
+
+        val r1 = observe(emptyMap(), enh, null, now - 25 * day).updatedRecords
+        val r2 = observe(r1, resto, enh, now - 10 * day, now - 25 * day).updatedRecords
+        assertEquals(mapOf("Enhancement" to now - 25 * day, "Restoration" to now - 10 * day), specsOf(r2.of(9002)))
+        assertEquals(mapOf("Enhancement" to now - 25 * day), specsOf(r2.of(7717)))
+        assertEquals(r2, decodeEquipmentTenureMapJson(encodeEquipmentTenureMapJson(r2)))
+
+        // The check-in that swaps specs still retires nothing.
+        val r3 = observe(r2, enhUpgraded, resto, now - 4 * day, now - 10 * day).updatedRecords
+        assertFalse(r3.of(9002).isRetired)
+
+        // The shared chest was last seen in Restoration, but Enhancement wore it too and has replaced it.
+        val r4 = observe(r3, enhUpgraded, enhUpgraded, now - 2 * day, now - 4 * day)
+        assertEquals(9102, r4.updatedRecords.of(9002).replacedByItemId)
+        assertEquals(listOf(9002), r4.newlyRetiredLongServing.map { it.itemId })
+        // Restoration's own weapon was never part of the Enhancement set.
+        assertFalse(r4.updatedRecords.of(19360).isRetired)
+
+        val r5 = observe(r4.updatedRecords, enhUpgraded, enhUpgraded, now, now - 2 * day).updatedRecords
+        assertTrue(r5.of(9002).isRetirementConfirmed)
+        assertFalse(r5.of(19360).isRetired)
+    }
+
+    @Test
+    fun specUnusedForAMonth_noLongerProtectsItsGear() {
+        val ringA = item(GearSlot.FINGER1, 501, "Shared Ring")
+        val ringB = item(GearSlot.FINGER2, 502, "Healing Ring")
+        val ringC = item(GearSlot.FINGER1, 503, "Fighting Ring")
+        val enh = heroWithSpec("Enhancement", 50, ravager, ringC, ringA.copy(slot = GearSlot.FINGER2))
+        val resto = heroWithSpec("Restoration", 50, lokamir, ringA, ringB)
+
+        val r1 = observe(emptyMap(), enh, null, now - 50 * day).updatedRecords
+        val r2 = observe(r1, resto, enh, now - 45 * day, now - 50 * day).updatedRecords
+        val r3 = observe(r2, enh, resto, now - 40 * day, now - 45 * day).updatedRecords
+
+        // Twenty-five days without Restoration: its set is still only resting.
+        val r4 = observe(r3, enh, enh, now - 20 * day, now - 40 * day).updatedRecords
+        assertTrue(r4.values.none { it.isRetired })
+
+        // Forty-five days: what sits in those slots has taken over, even though it isn't new.
+        val r5 = observe(r4, enh, enh, now, now - 20 * day).updatedRecords
+        assertEquals(7717, r5.of(19360).replacedByItemId)
+        assertEquals("the ring worn beside it is not its replacement", 503, r5.of(502).replacedByItemId)
+        assertEquals(setOf(19360, 502), r5.values.filter { it.isRetired }.map { it.itemId }.toSet())
+        val r6 = observe(r5, enh, enh, now + day, now).updatedRecords
+        assertTrue(r6.of(19360).isRetirementConfirmed)
+
+        // Going back to Restoration simply puts it on again.
+        val r7 = observe(r6, resto, enh, now + 2 * day, now + day).updatedRecords
+        assertFalse(r7.of(19360).isRetired)
+        assertEquals(1, r7.of(19360).returnCount)
+    }
+
+    @Test
+    fun recordsSavedWithOnlyOneSpec_loadAndKeepThatSpecWhenWornInAnother() {
+        fun saved(itemId: Int, slot: String, name: String, spec: String, lastSeen: Long) =
+            """"$key|$slot|$itemId":{"key":"$key|$slot|$itemId","characterKey":"$key","characterId":"hero_toren",
+            "slotGroup":"$slot","lastSlot":"$slot","itemId":$itemId,"itemName":"$name","firstObservedLevel":44,
+            "lastObservedLevel":50,"firstObservedEpochMs":${now - 60 * day},"lastObservedEpochMs":$lastSeen,
+            "distinctObservationCount":3,"wasPresentAtBaseline":true,"spec":"$spec"}"""
+        val old = decodeEquipmentTenureMapJson(
+            "{" + saved(9001, "HEAD", "Test Helm", "Enhancement", now - 3 * day) + "," +
+                saved(9101, "CHEST", "Healing Robe", "Restoration", now - 50 * day) + "}"
+        )
+        assertEquals(setOf(9001, 9101), old.values.map { it.itemId }.toSet())
+        assertEquals(old, decodeEquipmentTenureMapJson(encodeEquipmentTenureMapJson(old)))
+
+        val enh = heroWithSpec("Enhancement", 50, ravager)
+        val resto = heroWithSpec("Restoration", 50, lokamir)
+        // An old record of a spec that has long been dropped is let go too.
+        val inEnh = observe(old, enh, enh, now - 2 * day, now - 3 * day).updatedRecords
+        assertEquals(9002, inEnh.of(9101).replacedByItemId)
+
+        val inResto = observe(old, resto, enh, now, now - 3 * day).updatedRecords
+        assertEquals(mapOf("Enhancement" to now - 3 * day, "Restoration" to now), specsOf(inResto.of(9001)))
+        // Merging a backup keeps every spec either side knew about.
+        val merged = EquipmentTenureTracker.mergeRecords(old, inResto)
+        assertEquals(setOf("Enhancement", "Restoration"), specsOf(merged.of(9001)).keys)
     }
 }

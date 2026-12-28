@@ -238,6 +238,47 @@ class GearTabCleanupTest {
     }
 
     @Test
+    fun effectLines_neverShowRawSpellPlaceholders() {
+        fun shown(raw: String) = ItemDisplayResolver.parseUpgradeDbEffectLines(effects = raw).single()
+
+        assertEquals("Equip: Restores ? mana per 5 sec.", shown("Equip: Restores \$s1 mana per 5 sec."))
+        assertEquals("Use: Cast ? sec faster.", shown("Use: Cast \$/1000;s1 sec faster."))
+        assertEquals("Chance on hit: ? to ? Fire damage.", shown("Chance on hit: \$m1 to \$M1 Fire damage."))
+        assertEquals("Use: ?% haste for an unknown time.", shown("Use: \$12345s1% haste for \$12345d."))
+        assertEquals("Use: Heals ? every ? sec.", shown("Use: Heals \${\$m1*(1+\${\$s2/10})}.1 every \$t1 sec."))
+        assertEquals("Equip: Lasts ? secs.", shown("Equip: Lasts \$/1000;12345S1 \$lsec:secs;."))
+        assertEquals("Equip: ?", shown("Equip: \$?s123|a45[Heals you][Harms you]"))
+        assertEquals("Equip: Effect details unavailable.", shown("Equip: \$@spelldesc12345"))
+        // Real text is left exactly as it is.
+        listOf("Use: Restores 9 health every 5 sec.", "Costs $5 at the fair", "Chance on hit: 35% slow").forEach {
+            assertEquals(it, shown(it))
+        }
+    }
+
+    @Test
+    fun warmFromUpgradeDb_cleansPlaceholders_andStillFlagsTheEffect() {
+        val dbFile = File(appContext.filesDir, "forever-upgrade-items.db")
+        SQLiteDatabase.openOrCreateDatabase(dbFile, null).use { db ->
+            db.execSQL("CREATE TABLE items (id INTEGER PRIMARY KEY, name TEXT NOT NULL, description TEXT, effects TEXT)")
+            db.execSQL(
+                "INSERT INTO items VALUES (95201, 'Humming Charm', 'It hums \$s1 notes.', " +
+                    "'Equip: Reduces cast time by \$/1000;s1 sec.')"
+            )
+        }
+        ItemDisplayResolver.warmFromUpgradeDb(appContext)
+
+        val details = ItemDisplayResolver.upgradeDbItemDetails(95201)!!
+        assertEquals(listOf("Equip: Reduces cast time by ? sec.", "It hums ? notes."), details.effectLines)
+        val flagged = UnscoredEffectClassifier.classify(
+            details.effectLines,
+            itemName = details.name,
+            knownFlavorLines = details.flavorDescriptionLines
+        )
+        assertEquals(listOf("Equip: Reduces cast time by ? sec."), flagged.flaggedLines)
+        assertTrue(details.hasUnscoredEffects)
+    }
+
+    @Test
     fun warmFromUpgradeDb_ignoresDescriptionAndBenignTooltip_flagsRealEffectsSetPiecesAndUnclearLines() {
         val dbFile = File(appContext.filesDir, "forever-upgrade-items.db")
         SQLiteDatabase.openOrCreateDatabase(dbFile, null).use { db ->

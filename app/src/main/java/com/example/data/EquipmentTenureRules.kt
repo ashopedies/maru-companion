@@ -28,6 +28,9 @@ object EquipmentTenureRules {
     /** Syncing again within this gap, without a level gained, is the same visit and not new evidence. */
     const val DISTINCT_CHECK_IN_GAP_MS = 12L * 3_600_000L
 
+    /** Gear of a spec the character hasn't been seen in for this long is no longer kept from retiring. */
+    const val SPEC_PROTECTION_MS = 30L * 24L * 3_600_000L
+
     private val RINGS = setOf(GearSlot.FINGER1, GearSlot.FINGER2)
     private val TRINKETS = setOf(GearSlot.TRINKET1, GearSlot.TRINKET2)
     private val WEAPONS = setOf(GearSlot.MAIN_HAND, GearSlot.OFF_HAND)

@@ -153,7 +153,7 @@ object ItemDisplayResolver {
         val out = LinkedHashSet<String>()
         fun addSegments(raw: String) {
             if (raw.isBlank()) return
-            raw.split('\n', '\r', '|').forEach { part ->
+            SpellPlaceholderText.clean(raw).split('\n', '\r', '|').forEach { part ->
                 val cleaned = part.trim()
                 if (cleaned.isNotBlank()) out.add(cleaned)
             }
@@ -164,7 +164,7 @@ object ItemDisplayResolver {
         addSegments(description)
         addSegments(tooltip)
         addSegments(otherStats)
-        val trimmedSet = itemSet.trim()
+        val trimmedSet = SpellPlaceholderText.clean(itemSet).trim()
         if (trimmedSet.isNotBlank()) {
             out.add(if (trimmedSet.startsWith("Set:", ignoreCase = true)) trimmedSet else "Set: $trimmedSet")
         }
@@ -322,7 +322,7 @@ object ItemDisplayResolver {
                             listOf(rawUseEffect, rawEffects, rawSpellDescription, rawTooltip, rawOtherStats, rawItemSet)
                                 .forEach { col ->
                                     if (col.isNotBlank()) {
-                                        col.split('\n', '\r', '|').forEach { part ->
+                                        SpellPlaceholderText.clean(col).split('\n', '\r', '|').forEach { part ->
                                             val cleaned = part.trim()
                                             if (cleaned.isNotBlank()) add(cleaned.lowercase(Locale.ROOT))
                                         }
@@ -332,7 +332,7 @@ object ItemDisplayResolver {
                         val flavorDescriptionLines = if (rawDescription.isBlank()) {
                             emptySet()
                         } else {
-                            rawDescription.split('\n', '\r', '|')
+                            SpellPlaceholderText.clean(rawDescription).split('\n', '\r', '|')
                                 .map { it.trim() }
                                 .filter { it.isNotBlank() && it.lowercase(Locale.ROOT) !in nonDescriptionEffectSegments }
                                 .toSet()

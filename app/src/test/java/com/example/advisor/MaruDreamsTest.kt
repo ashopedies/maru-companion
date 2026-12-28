@@ -1,6 +1,7 @@
 package com.example.advisor
 
 import com.example.data.CampfireMemory
+import com.example.data.EquipmentTenureRecord
 import com.example.data.GuildChronicleEvent
 import com.example.data.GuildChronicleEventKind
 import com.example.data.GuildChronicleEvidenceKind
@@ -236,6 +237,44 @@ class MaruDreamsTest {
             assertFalse("Guildmate name must never appear", snippet!!.contains(guildmateName))
             assertFalse("Other character memory must never appear", snippet.contains("55") || snippet.contains("Mira"))
         }
+    }
+
+    @Test
+    fun memorySnippet_saysStillWearing_onlyForGearThatIsEquippedNow() {
+        val hero = makeShaman()
+        val heroKey = CampfireMemory.key(hero)
+        fun longServing(slot: GearSlot, itemId: Int, name: String, lastSeenMs: Long) = EquipmentTenureRecord(
+            key = "$heroKey|${slot.name}|$itemId",
+            characterKey = heroKey,
+            characterId = hero.id,
+            slotGroup = slot.name,
+            lastSlot = slot,
+            itemId = itemId,
+            itemName = name,
+            firstObservedLevel = 30,
+            lastObservedLevel = 38,
+            firstObservedEpochMs = anchorMs - 40 * dayMs,
+            lastObservedEpochMs = lastSeenMs,
+            distinctObservationCount = 4
+        )
+        // Three unequipped pieces seen more recently must not crowd out the one he really has on.
+        val stowed = listOf(
+            longServing(GearSlot.HEAD, 99101, "Stowed Helm", anchorMs - dayMs),
+            longServing(GearSlot.CHEST, 99102, "Stowed Tunic", anchorMs - dayMs),
+            longServing(GearSlot.LEGS, 99103, "Stowed Leggings", anchorMs - dayMs)
+        )
+        val worn = longServing(GearSlot.HANDS, 99001, "Worn Leather Gloves", anchorMs - 2 * dayMs)
+        assertTrue((stowed + worn).all { it.isLongServingActive })
+
+        fun snippets(records: List<EquipmentTenureRecord>) = (0L..10L).map { seed ->
+            MaruDreamSelector.extractActiveCharacterMemorySnippet(
+                MaruUiState(activeCharacter = hero, equipmentTenure = records.associateBy { it.key }),
+                selectionSeed = seed
+            )
+        }.toSet()
+
+        assertEquals(setOf<String?>(null), snippets(stowed))
+        assertEquals(setOf<String?>("Still wearing long-serving Worn Leather Gloves"), snippets(stowed + worn))
     }
 
     @Test

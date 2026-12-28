@@ -221,10 +221,11 @@ object MaruDreamSelector {
                 if (title.isNotBlank()) candidates.add("Keepsake: $title")
             }
 
+        val equippedItemIds = hero.equippedItems.mapTo(mutableSetOf()) { it.itemId }
         uiState.equipmentTenure.values
             .asSequence()
             .filter { it.characterKey == heroKey || it.characterId == hero.id }
-            .filter { it.isLongServingActive || it.isSignificantRetirement }
+            .filter { it.isSignificantRetirement || (it.isLongServingActive && it.itemId in equippedItemIds) }
             .filterNot { NonMilestoneUtilityItems.isUtilityItem(it.itemId, it.itemName) }
             .sortedByDescending { it.confirmedReplacedAtEpochMs ?: it.lastObservedEpochMs }
             .take(3)
