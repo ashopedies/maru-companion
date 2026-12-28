@@ -95,7 +95,7 @@ class CampfireCompanionSectionTest {
                                 heroKey to CharacterHearthBaseline(heroKey, hero.id, nowMs - 60L * dayMs, 35, 34)
                             ),
                             campfireMemory = CampfireMemory(hero, null, nowMs - 3_600_000L),
-                            sketchbookMemories = listOf(memory("m40", 40, 3), memory("m30", 30, 40)),
+                            sketchbookMemories = listOf(memory("m40", 40, 14), memory("m30", 30, 40)),
                             askMaru = askMaru
                         ),
                         onNavigateTab = {},

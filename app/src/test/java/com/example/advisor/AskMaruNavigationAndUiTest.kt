@@ -124,7 +124,7 @@ class AskMaruNavigationAndUiTest {
             characterKey = heroKey,
             characterName = testHero.name,
             wowClass = testHero.wowClass,
-            observedAtEpochMs = anchorMs - 3L * 24L * 3_600_000L,
+            observedAtEpochMs = anchorMs - 14L * 24L * 3_600_000L,
             kind = SketchbookMemoryKind.LEVEL_UP,
             headline = "Toren reached Lv 40",
             caption = "First mount milestone recorded by the fire.",

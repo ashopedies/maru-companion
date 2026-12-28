@@ -31,6 +31,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -397,7 +398,11 @@ class MaruDreamsTest {
         useGate = true
         controller.requestMaruDream(stateA, isAsleep = true)
         assertTrue(controller.state.value.isDreamSending)
+        scope.runCurrent()
+        assertEquals(1, client.dreamCalls)
         controller.requestMaruDream(stateA, isAsleep = true)
+        scope.runCurrent()
+        assertEquals(1, client.dreamCalls)
         controller.stopMaruDream()
         gate.complete(AdvisorRemoteResult.Success("""{"dream":"Late dream that must be discarded."}""", "STOP"))
         scope.advanceUntilIdle()
