@@ -1077,17 +1077,7 @@ fun MaruItemDetailSheetContent(
 
             if (isMaterialSheet) {
                 // Material priority order:
-                // 1. Market value & price history
-                data.marketQuote?.let { quote ->
-                    MarketQuoteAndHistoryCard(
-                        quote = quote,
-                        priceHistory = data.priceHistory,
-                        referenceNowMs = data.referenceNowMs,
-                        showPriceHistory = data.showPriceHistory || data.priceHistory != null
-                    )
-                }
-
-                // 2. Material crafting verdict & opportunities
+                // 1. Material crafting verdict & opportunities
                 data.recipeContext?.let { recipeCtx ->
                     RecipeContextCard(
                         context = recipeCtx,
@@ -1095,6 +1085,16 @@ fun MaruItemDetailSheetContent(
                         itemName = data.baseItem.name,
                         hasFarmSource = data.farmContext != null,
                         onCloseSheet = onClose
+                    )
+                }
+
+                // 2. Market value & price history
+                data.marketQuote?.let { quote ->
+                    MarketQuoteAndHistoryCard(
+                        quote = quote,
+                        priceHistory = data.priceHistory,
+                        referenceNowMs = data.referenceNowMs,
+                        showPriceHistory = data.showPriceHistory || data.priceHistory != null
                     )
                 }
 
