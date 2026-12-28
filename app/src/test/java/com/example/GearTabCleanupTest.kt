@@ -497,6 +497,10 @@ class GearTabCleanupTest {
         }
         composeRule.waitForIdle()
 
+        composeRule.onNodeWithTag("sim_lazy_column").performScrollToNode(hasTestTag("gear_source_ah"))
+        composeRule.onNodeWithTag("gear_source_ah").performClick()
+        composeRule.waitForIdle()
+
         // Benign lore-description card has no unscored chip
         composeRule.onNodeWithTag("sim_lazy_column").performScrollToNode(hasTestTag("gear_upgrade_card_95201"))
         assertTrue(
