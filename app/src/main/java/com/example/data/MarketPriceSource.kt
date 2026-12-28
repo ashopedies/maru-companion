@@ -50,7 +50,9 @@ data class HouseListingsSnapshot(
     val scannedAtEpochMs: Long = observedAtEpochMs,
     val listings: List<HouseListingRow>,
     val refreshFailed: Boolean = false,
-    val failureReason: String? = null
+    val failureReason: String? = null,
+    /** True after a failed refresh or once the scan is over a day old, matching item snapshots. */
+    val isStale: Boolean = refreshFailed
 ) {
     val hasListings: Boolean get() = listings.isNotEmpty()
     val plainRowsByItemId: Map<Int, HouseListingRow> by lazy {

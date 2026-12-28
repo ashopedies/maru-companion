@@ -457,6 +457,154 @@ class GoldWatchAndCampfireConsolidationTest {
     }
 
     @Test
+    fun priceSourceOfBaselinesAndVerdicts_survivesReloadAndPhoneTransfer_withoutMixing() {
+        val umbral = com.example.domain.MarketPriceSourceId.UMBRAL
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val prefs = context.getSharedPreferences("test_price_source_${System.nanoTime()}", Context.MODE_PRIVATE)
+        val store = SharedPreferencesPersonalStore(prefs)
+        store.saveWatchedItem(
+            WatchedItemRecord(
+                itemId = 13468,
+                itemName = "Black Lotus",
+                baselineBuyoutCopper = 650_000L,
+                watchedAtEpochMs = baseNowMs - 1_000L,
+                baselineSourceId = umbral
+            )
+        )
+        val verdictKey = com.example.data.MaterialVerdictObservation.key(
+            "hero", WowRegion.EU, WowRuleset.Normal, WowFaction.HORDE, 13463
+        )
+        store.recordMaterialVerdictObservations(
+            mapOf(
+                verdictKey to com.example.data.MaterialVerdictObservation(
+                    verdictName = "SELL",
+                    observedAtEpochMs = baseNowMs,
+                    sourceId = umbral
+                )
+            )
+        )
+
+        val reloaded = SharedPreferencesPersonalStore(prefs).state.value
+        assertEquals(650_000L, reloaded.watchedItems.single().baselineFrom(umbral))
+        assertEquals(umbral, reloaded.materialVerdictMemory[verdictKey]?.sourceId)
+
+        val decoded = PhoneTransferCodec.decodeBundle(
+            PhoneTransferCodec.encodeBundle(
+                MaruTransferBundle(
+                    exportedAtEpochMs = baseNowMs,
+                    preferences = TransferPreferences("EU", "Normal", "HORDE", "hero-vaelis", baseNowMs),
+                    characters = listOf(testHero()),
+                    simProfiles = emptyList(),
+                    personalState = reloaded
+                )
+            )
+        ).getOrThrow().personalState
+        assertEquals(umbral, decoded.materialVerdictMemory[verdictKey]?.sourceId)
+
+        // This phone watched the item later but still holds an old AHledger baseline: price and source stay paired.
+        val merged = mergePersonalStateIdempotent(
+            PersonalLocalState(
+                watchedItems = listOf(
+                    WatchedItemRecord(13468, "Black Lotus", 1_000_000L, watchedAtEpochMs = baseNowMs)
+                )
+            ),
+            decoded
+        ).watchedItems.single()
+        assertEquals(1_000_000L, merged.baselineBuyoutCopper)
+        assertNull(merged.baselineFrom(umbral))
+
+        // Without a local baseline the transferred one arrives with its source.
+        val filled = mergePersonalStateIdempotent(
+            PersonalLocalState(
+                watchedItems = listOf(WatchedItemRecord(13468, "Black Lotus", watchedAtEpochMs = baseNowMs))
+            ),
+            decoded
+        ).watchedItems.single()
+        assertEquals(650_000L, filled.baselineFrom(umbral))
+    }
+
+    @Test
+    fun watchBaseline_fromAhledger_isResetQuietlyAndNeverComparedWithUmbral() = runTest {
+        val dispatcher = UnconfinedTestDispatcher(testScheduler)
+        Dispatchers.setMain(dispatcher)
+        val vmStore = androidx.lifecycle.ViewModelStore()
+        try {
+            val context = ApplicationProvider.getApplicationContext<Context>()
+            // Saved before price sources were recorded, so the baseline came from AHledger.
+            val personalStore = InMemoryPersonalStore(
+                PersonalLocalState(
+                    watchedItems = listOf(
+                        WatchedItemRecord(
+                            itemId = 13468,
+                            itemName = "Black Lotus",
+                            baselineBuyoutCopper = 1_000_000L,
+                            watchedAtEpochMs = baseNowMs - 86_400_000L
+                        )
+                    )
+                )
+            )
+            val vm = MaruViewModel(
+                repository = fakeRepo(testHero()),
+                marketClient = SaddlebagAndNewsClient(ioDispatcher = dispatcher),
+                personalStore = personalStore,
+                clockMillis = { baseNowMs },
+                tickIntervalMs = 0L,
+                autoFetchOnInit = false,
+                marketHistoryStore = InMemoryMarketHistoryStore(),
+                priceSource = com.example.data.UmbralMarketClient(context, ioDispatcher = dispatcher),
+                marketLoader = { region, ruleset, faction, _ ->
+                    MarketFetchBundle(
+                        items = mapOf(
+                            13468 to liveQuote(13468, "Black Lotus", 650_000L)
+                                .copy(sourceId = com.example.domain.MarketPriceSourceId.UMBRAL)
+                        ),
+                        sourceSummary = "Umbral",
+                        lastSyncedEpochMs = baseNowMs,
+                        isLiveApi = true,
+                        region = region,
+                        ruleset = ruleset,
+                        faction = faction,
+                        diagnostics = MarketRefreshDiagnostics(
+                            outcome = MarketRefreshOutcome.VERIFIED_QUOTES,
+                            region = region,
+                            ruleset = ruleset,
+                            playerSummary = "Umbral",
+                            technicalDetails = "ok",
+                            endpointLabel = "Umbral Market",
+                            httpStatus = 200,
+                            responseFormatSummary = "json",
+                            usableQuoteCount = 1,
+                            attemptedAtEpochMs = baseNowMs,
+                            retainedVerifiedAtEpochMs = baseNowMs
+                        ),
+                        sourceId = com.example.domain.MarketPriceSourceId.UMBRAL
+                    )
+                }
+            )
+            vmStore.put("vm", vm)
+            val everAlerted = mutableListOf<MarketAlert>()
+            val collectJob = backgroundScope.launch(dispatcher) {
+                vm.uiState.collect { everAlerted += it.marketRadarSummary.alerts }
+            }
+            vm.refreshMarketAndNews(WowRegion.EU, WowRuleset.Normal, WowFaction.HORDE)
+            repeat(60) {
+                advanceUntilIdle()
+                Shadows.shadowOf(Looper.getMainLooper()).idle()
+            }
+            assertEquals(650_000L, vm.uiState.value.watchStatuses.single().currentBuyoutCopper)
+            assertTrue("An AHledger baseline must not trigger an Umbral alert", everAlerted.isEmpty())
+            assertFalse(vm.uiState.value.watchStatuses.single().baselineCopper == 1_000_000L)
+            val saved = personalStore.state.value.watchedItems.single()
+            assertEquals("Black Lotus", saved.itemName)
+            assertFalse("The old baseline must be reset in storage", saved.baselineBuyoutCopper == 1_000_000L)
+            collectJob.cancel()
+        } finally {
+            vmStore.clear()
+            Dispatchers.resetMain()
+        }
+    }
+
+    @Test
     fun watchBaselineCapture_andSwingThresholds_filterSmallCopperNoiseAndSmallPctMoves() = runTest {
         val dispatcher = UnconfinedTestDispatcher(testScheduler)
         Dispatchers.setMain(dispatcher)
@@ -533,6 +681,9 @@ class GoldWatchAndCampfireConsolidationTest {
         val lotusWatch = personalStore.state.value.watchedItems.firstOrNull { it.itemId == 13468 }
         assertNotNull(lotusWatch)
         assertEquals(1_000_000L, lotusWatch?.baselineBuyoutCopper)
+        // With AHledger as the active source, its own captured baseline stays in use.
+        awaitCondition { vm.uiState.value.watchStatuses.any { it.record.itemId == 13468 } }
+        assertEquals(WatchBaselineSource.CAPTURED, vm.uiState.value.watchStatuses.first { it.record.itemId == 13468 }.baselineSource)
 
         // Watching an item without a live quote falls back to its 7d average baseline.
         vm.toggleWatchItem(itemId = 7067, itemName = "Elemental Earth", sourceKind = WatchSourceKind.FARM)

@@ -274,6 +274,8 @@ object MarketAlertEngine {
      * auto-captured Watch baseline (falling back to 7-day rolling median or 7-day average when
      * no baseline buyout was available at the moment the item was watched).
      *
+     * Baselines captured from a price source other than [activeSourceId] are ignored, never compared.
+     *
      * Requires BOTH a meaningful percentage swing (at least 15% on Aggressive, tighter on
      * Balanced/Conservative) AND a minimum copper floor (50s / 2g / 5g) so minor copper noise
      * never creates false alerts.
@@ -286,7 +288,8 @@ object MarketAlertEngine {
         craftMargins: List<CraftVsBuyMargin> = emptyList(),
         preferences: MarketRadarPreferences = MarketRadarPreferences(),
         config: MarketAlertConfig = MarketAlertConfig(sensitivity = preferences.sensitivity),
-        nowMs: Long = System.currentTimeMillis()
+        nowMs: Long = System.currentTimeMillis(),
+        activeSourceId: MarketPriceSourceId = MarketPriceSourceId.AHLEDGER
     ): Pair<MarketAlertSummary, List<WatchedItemStatus>> {
         if (watchedItems.isEmpty()) {
             return MarketAlertSummary(sensitivity = config.sensitivity) to emptyList()
@@ -313,9 +316,10 @@ object MarketAlertEngine {
                 ?.toList()
                 .orEmpty()
 
+            val capturedBaseline = record.baselineFrom(activeSourceId)
             val (baselineCopper, baselineSource, sampleCount) = when {
-                record.baselineBuyoutCopper != null && record.baselineBuyoutCopper > 0L ->
-                    Triple(record.baselineBuyoutCopper, WatchBaselineSource.CAPTURED, sortedSamples.size.coerceAtLeast(1))
+                capturedBaseline != null ->
+                    Triple(capturedBaseline, WatchBaselineSource.CAPTURED, sortedSamples.size.coerceAtLeast(1))
                 sortedSamples.isNotEmpty() ->
                     Triple(medianCopper(sortedSamples), WatchBaselineSource.SEVEN_DAY_MEDIAN, sortedSamples.size)
                 item?.marketAvg7dCopper != null && item.marketAvg7dCopper > 0L ->

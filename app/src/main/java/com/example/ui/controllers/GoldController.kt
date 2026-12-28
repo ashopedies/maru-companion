@@ -519,7 +519,8 @@ internal class GoldController(
             baselineBuyoutCopper = baselineCopper,
             watchedAtEpochMs = clockMillis(),
             sourceKind = sourceKind,
-            sourceNote = sourceNote?.trim()?.takeIf { it.isNotBlank() }
+            sourceNote = sourceNote?.trim()?.takeIf { it.isNotBlank() },
+            baselineSourceId = baselineCopper?.let { currentMarketSourceId() }
         )
         personalStore.saveWatchedItem(record)
         val baselineMsg = baselineCopper?.let { " (baseline ${formatGoldCompact(it)})" }.orEmpty()
@@ -563,13 +564,21 @@ internal class GoldController(
     ) {
         if (marketItems.isEmpty()) return
         val watched = personalStore.state.value.watchedItems
-        if (watched.none { it.baselineBuyoutCopper == null || it.baselineBuyoutCopper <= 0L }) return
+        val sourceId = currentMarketSourceId()
+        if (watched.all { it.baselineFrom(sourceId) != null }) return
         val nowMs = clockMillis()
         var anyUpdated = false
-        val updated = watched.map { rec ->
-            if (rec.baselineBuyoutCopper != null && rec.baselineBuyoutCopper > 0L) {
-                rec
+        val updated = watched.map { stored ->
+            if (stored.baselineFrom(sourceId) != null) {
+                stored
             } else {
+                // A baseline from another price source is dropped, then recaptured like a missing one.
+                val rec = if (stored.baselineBuyoutCopper != null) {
+                    anyUpdated = true
+                    stored.copy(baselineBuyoutCopper = null, baselineSourceId = null)
+                } else {
+                    stored
+                }
                 val hasPriorHistory = historyByItemId[rec.itemId]?.observations?.any {
                     it.unitPriceCopper > 0L && it.observedAtEpochMs < nowMs
                 } == true
@@ -583,7 +592,7 @@ internal class GoldController(
                         ?: snap?.marketAvg7dCopper?.takeIf { it > 0L }
                     if (resolved != null) {
                         anyUpdated = true
-                        rec.copy(baselineBuyoutCopper = resolved)
+                        rec.copy(baselineBuyoutCopper = resolved, baselineSourceId = sourceId)
                     } else {
                         rec
                     }
@@ -636,7 +645,8 @@ internal class GoldController(
             craftOpportunities = state.craftGoldOpportunities,
             craftMargins = state.craftVsBuyMargins,
             preferences = personalStore.state.value.marketRadar,
-            nowMs = clockMillis()
+            nowMs = clockMillis(),
+            activeSourceId = currentMarketSourceId()
         ).first
     }
 

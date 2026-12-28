@@ -308,6 +308,7 @@ fun MakeGoldScreen(
         uiState.ruleset,
         uiState.faction,
         uiState.marketLastSyncedMs,
+        uiState.marketSourceId,
         materialView,
         activeProfessionRows,
         materialDecisions
@@ -335,7 +336,8 @@ fun MakeGoldScreen(
                                     bestRecipeId = decision.best?.spec?.finishedItemId,
                                     bestRecipeName = decision.best?.spec?.name,
                                     markedGainCopper = decision.best?.markedGain,
-                                    observedAtEpochMs = obsTs
+                                    observedAtEpochMs = obsTs,
+                                    sourceId = uiState.marketSourceId
                                 )
                             )
                         }
@@ -353,7 +355,8 @@ fun MakeGoldScreen(
         activeChar?.id,
         uiState.region,
         uiState.ruleset,
-        uiState.faction
+        uiState.faction,
+        uiState.marketSourceId
     ) {
         com.example.ui.components.resolveGoldMaterialsObservation(
             decisions = materialDecisions,
@@ -361,7 +364,8 @@ fun MakeGoldScreen(
             characterId = activeChar?.id,
             region = uiState.region,
             ruleset = uiState.ruleset,
-            faction = uiState.faction
+            faction = uiState.faction,
+            sourceId = uiState.marketSourceId
         )
     }
     var lastScrolledSegment by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(filter.segment) }

@@ -3462,7 +3462,7 @@ internal fun buildUpgradeOfferSheetData(
         precomputedEval = eval
     )
     val estimatedSuffixNote = if (offer.isEstimatedSuffixStats && !offer.longevityLabel.contains("Estimated", ignoreCase = true)) {
-        "Estimated suffix stats · live AH price"
+        "Estimated suffix stats · ${if (offer.isStaleListing) "saved" else "live"} AH price"
     } else {
         null
     }

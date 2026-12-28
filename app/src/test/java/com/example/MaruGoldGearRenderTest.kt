@@ -330,6 +330,74 @@ class MaruGoldGearRenderTest {
     }
 
     @Test
+    fun materialVerdictMemory_fromAhledger_isResetInsteadOfReportedAsUmbralFlip() {
+        val drug = drugHero()
+        val profile = CharacterProfessionProfile(
+            characterId = drug.id,
+            professions = listOf(CharacterProfessionEntry("Alchemy", 290)),
+            ownedMaterials = mapOf(13463 to 1)
+        )
+        val umbralScanMs = 1_796_563_600_000L
+        val market = fullAlchemyMarketFor(
+            hero = drug,
+            profile = profile,
+            observedAtMs = umbralScanMs,
+            overrides = mapOf(13463 to 11_800L, 13465 to 9_000L, 13454 to 110_000L)
+        )
+        val crafts = MakeGoldEngine.evaluateCrafts(drug, profile, market, WowRegion.EU, WowRuleset.Normal)
+        val key = MaterialVerdictObservation.key(drug.id, WowRegion.EU, WowRuleset.Normal, WowFaction.HORDE, 13463)
+        // Saved before price sources were recorded, so it came from AHledger.
+        val store = com.example.data.InMemoryPersonalStore(
+            com.example.data.PersonalLocalState(
+                materialVerdictMemory = mapOf(
+                    key to MaterialVerdictObservation(
+                        verdictName = MaterialVerdict.SELL.name,
+                        observedAtEpochMs = umbralScanMs - 3_600_000L
+                    )
+                )
+            )
+        )
+        var memory by mutableStateOf(store.state.value.materialVerdictMemory)
+        composeRule.setContent {
+            MaruTheme(darkTheme = true, activeClass = WowClass.SHAMAN, useClassColor = false) {
+                MakeGoldScreen(
+                    uiState = MaruUiState(
+                        activeCharacter = drug,
+                        characters = listOf(drug),
+                        makeGoldFilter = MakeGoldFilterState(segment = MakeGoldSegment.PROFESSIONS),
+                        craftGoldOpportunities = crafts,
+                        activeProfessionProfile = profile,
+                        marketItems = market,
+                        marketLastSyncedMs = umbralScanMs,
+                        materialVerdictMemory = memory,
+                        marketSourceId = com.example.domain.MarketPriceSourceId.UMBRAL
+                    ),
+                    onUpdateFilter = {},
+                    onRefreshMarket = {},
+                    onSaveProfessions = { _, _, _, _ -> },
+                    onPinFarm = {},
+                    onPinCraft = {},
+                    onUnpinPlan = {},
+                    onOpenArmory = {},
+                    onRecordMaterialVerdicts = {
+                        store.recordMaterialVerdictObservations(it)
+                        memory = store.state.value.materialVerdictMemory
+                    }
+                )
+            }
+        }
+        composeRule.waitUntil(10_000L) {
+            memory[key]?.verdictName == MaterialVerdict.KEEP.name
+        }
+        composeRule.waitForIdle()
+        assertNull(memory[key]?.previousVerdictName)
+        assertTrue(
+            composeRule.onAllNodes(hasText("switched from sell raw to craft", substring = true), useUnmergedTree = true)
+                .fetchSemanticsNodes().isEmpty()
+        )
+    }
+
+    @Test
     fun whatif_filters_negative_and_hit_unknown_before_limit_and_ah_tradeoff_respects_threshold() {
         val wita = ForeverCharacter(
             id = "wita_priest",
@@ -528,7 +596,8 @@ class MaruGoldGearRenderTest {
                 markedGainCopper = 4_500L,
                 observedAtEpochMs = 1_796_563_600_000L,
                 previousVerdictName = MaterialVerdict.SELL.name,
-                previousObservedAtEpochMs = 1_796_560_000_000L
+                previousObservedAtEpochMs = 1_796_560_000_000L,
+                sourceId = com.example.domain.MarketPriceSourceId.UMBRAL
             )
         )
 

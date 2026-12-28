@@ -110,7 +110,9 @@ object MakeGoldEngine {
         if (provenance != QuoteProvenance.VERIFIED_UNIT_BUYOUT) return false
         if (minBuyoutCopper == null || minBuyoutCopper <= 0L) return false
         if (observedRegion != region || observedRuleset != ruleset) return false
+        // Saved scans of a named price source stay usable while stale; callers show their age.
         if (!isCarriedForward &&
+            sourceId == null &&
             !sourceLabel.startsWith("Cached", ignoreCase = true) &&
             !sourceLabel.startsWith("AHledger ·", ignoreCase = true)
         ) return false

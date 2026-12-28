@@ -493,7 +493,9 @@ data class UpgradeCandidateResult(
     val baseAvg7dCopper: Long? = null,
     val bonusKey: String? = null,
     val isEstimatedSuffixStats: Boolean = false,
-    val listedQuantity: Int? = null
+    val listedQuantity: Int? = null,
+    /** True when a live suffix listing was read from a stale saved scan. */
+    val isStaleListing: Boolean = false
 ) {
     val gainPercent: Double get() = pctGain
     val isUnverifiedRandomSuffixGuess: Boolean

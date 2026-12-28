@@ -147,7 +147,9 @@ class UmbralMarketClient(
                 scannedAtEpochMs = scan.scannedAtEpochMs,
                 listings = scan.rows,
                 refreshFailed = result.failure != null,
-                failureReason = result.failure
+                failureReason = result.failure,
+                isStale = result.failure != null ||
+                    (result.nowMs - scan.observedAtEpochMs) > TimeUnit.DAYS.toMillis(1)
             )
         }
     }
@@ -245,10 +247,10 @@ class UmbralMarketClient(
                     throw MarketHttpException(res.code, message = "Umbral Market HTTP ${res.code}")
                 }
                 val rawBody = res.body?.string().orEmpty()
+                // Record the hourly fetch before parsing so even a malformed answer counts toward <= 1 req/house/hour.
+                prefs.edit().putLong("last_fetch.$houseKey", now).apply()
                 val parsed = parseItemsPayload(rawBody, house)
                 val hasUsableBuyout = parsed.rows.any { (it.minBuyoutCopper ?: 0L) > 0L && it.quantity > 0 }
-                // Record hourly fetch timestamp once the server answered HTTP 200 so we strictly obey <= 1 req/house/hour.
-                prefs.edit().putLong("last_fetch.$houseKey", now).apply()
 
                 if (last != null && !hasUsableBuyout) {
                     HouseFetchResult(
