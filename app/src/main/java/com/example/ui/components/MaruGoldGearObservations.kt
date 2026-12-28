@@ -38,6 +38,7 @@ import com.example.domain.GearScore
 import com.example.domain.GearSlot
 import com.example.domain.ItemDisplayResolver
 import com.example.domain.MakeGoldEngine
+import com.example.domain.MarketPriceSourceId
 import com.example.domain.UpgradeCandidateResult
 import com.example.domain.WowClass
 import com.example.domain.WowFaction
@@ -111,7 +112,8 @@ internal fun resolveGoldMaterialsObservation(
     characterId: String?,
     region: WowRegion,
     ruleset: WowRuleset,
-    faction: WowFaction
+    faction: WowFaction,
+    sourceId: MarketPriceSourceId = MarketPriceSourceId.AHLEDGER
 ): MaruSingleObservation? {
     val nonVendorDecisions = decisions.filterNot {
         it.isKnownVendorOrCoal || MakeGoldEngine.isVendorSourcedItem(it.id)
@@ -125,7 +127,7 @@ internal fun resolveGoldMaterialsObservation(
             .mapNotNull { decision ->
                 if (decision.verdict.name !in definitive) return@mapNotNull null
                 val key = MaterialVerdictObservation.key(characterId, region, ruleset, faction, decision.id)
-                val obs = verdictMemory[key] ?: return@mapNotNull null
+                val obs = verdictMemory[key]?.takeIf { it.isFrom(sourceId) } ?: return@mapNotNull null
                 val prevVerdict = obs.previousVerdictName ?: return@mapNotNull null
                 val prevTs = obs.previousObservedAtEpochMs ?: return@mapNotNull null
                 if (prevVerdict !in definitive || obs.verdictName !in definitive) return@mapNotNull null

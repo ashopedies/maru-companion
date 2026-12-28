@@ -2586,15 +2586,16 @@ private fun GearUpgradeEntryCard(
                                     border = BorderStroke(
                                         0.75.dp,
                                         MaterialTheme.maruColors.volatilityAmber.copy(alpha = 0.45f)
-                                    ),
-                                    modifier = Modifier.testTag("gear_estimated_stats_${upgrade.item.itemId}")
+                                    )
                                 ) {
                                     Text(
                                         text = "Estimated stats",
                                         style = MaterialTheme.typography.labelSmall,
                                         fontWeight = FontWeight.SemiBold,
                                         color = MaterialTheme.maruColors.volatilityAmber,
-                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                        modifier = Modifier
+                                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                                            .testTag("gear_estimated_stats_${upgrade.item.itemId}")
                                     )
                                 }
                             }

@@ -438,21 +438,23 @@ private fun MaterialRow(
                 )
             },
             headlineContent = {
-                Text(
-                    text = base.name,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = com.example.ui.components.itemRarityColor(base.rarity),
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = if (row.id > 0) {
-                        Modifier.clickable(onClickLabel = "Open ${base.name} on ${marketSourceId.displayName}") {
-                            runCatching { uriHandler.openUri(marketSourceId.itemUrl(row.id, base.name)) }
+                com.example.ui.components.ExactTapBounds {
+                    Text(
+                        text = base.name,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = com.example.ui.components.itemRarityColor(base.rarity),
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = if (row.id > 0) {
+                            Modifier.clickable(onClickLabel = "Open ${base.name} on ${marketSourceId.displayName}") {
+                                runCatching { uriHandler.openUri(marketSourceId.itemUrl(row.id, base.name)) }
+                            }
+                        } else {
+                            Modifier
                         }
-                    } else {
-                        Modifier
-                    }
-                )
+                    )
+                }
             },
             supportingContent = {
                 val decisionLine = materialDecisionSummary(row)

@@ -243,7 +243,7 @@ class GearSuffixTabTest {
 
         assertNotNull(fixedEntry.ptsPerGold)
         assertNull(cheapLowerGainSuffix.ptsPerGold)
-        assertNull(pricierHigherGainSuffix.ptsPerGold)
+        assertNotNull(pricierHigherGainSuffix.ptsPerGold)
         assertFalse(GearUpgradeBrowser.isSuffixEntry(fixedEntry))
         assertTrue(GearUpgradeBrowser.isSuffixEntry(cheapLowerGainSuffix))
         assertTrue(GearUpgradeBrowser.isSuffixEntry(pricierHigherGainSuffix))

@@ -308,6 +308,7 @@ fun MakeGoldScreen(
         uiState.ruleset,
         uiState.faction,
         uiState.marketLastSyncedMs,
+        uiState.marketSourceId,
         materialView,
         activeProfessionRows,
         materialDecisions
@@ -335,7 +336,8 @@ fun MakeGoldScreen(
                                     bestRecipeId = decision.best?.spec?.finishedItemId,
                                     bestRecipeName = decision.best?.spec?.name,
                                     markedGainCopper = decision.best?.markedGain,
-                                    observedAtEpochMs = obsTs
+                                    observedAtEpochMs = obsTs,
+                                    sourceId = uiState.marketSourceId
                                 )
                             )
                         }
@@ -353,7 +355,8 @@ fun MakeGoldScreen(
         activeChar?.id,
         uiState.region,
         uiState.ruleset,
-        uiState.faction
+        uiState.faction,
+        uiState.marketSourceId
     ) {
         com.example.ui.components.resolveGoldMaterialsObservation(
             decisions = materialDecisions,
@@ -361,7 +364,8 @@ fun MakeGoldScreen(
             characterId = activeChar?.id,
             region = uiState.region,
             ruleset = uiState.ruleset,
-            faction = uiState.faction
+            faction = uiState.faction,
+            sourceId = uiState.marketSourceId
         )
     }
     var lastScrolledSegment by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(filter.segment) }
@@ -1030,23 +1034,25 @@ private fun WatchSwingAlertCard(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
-                Text(
-                    text = alert.itemName,
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = if (alert.itemId > 0) {
-                        Modifier.clickable(onClickLabel = "Open ${alert.itemName} on ${marketSourceId.displayName}") {
-                            runCatching {
-                                uriHandler.openUri(marketSourceId.itemUrl(alert.itemId, alert.itemName))
+                com.example.ui.components.ExactTapBounds {
+                    Text(
+                        text = alert.itemName,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = if (alert.itemId > 0) {
+                            Modifier.clickable(onClickLabel = "Open ${alert.itemName} on ${marketSourceId.displayName}") {
+                                runCatching {
+                                    uriHandler.openUri(marketSourceId.itemUrl(alert.itemId, alert.itemName))
+                                }
                             }
+                        } else {
+                            Modifier
                         }
-                    } else {
-                        Modifier
-                    }
-                )
+                    )
+                }
                 Text(
                     text = "${formatGoldCompact(alert.currentBuyoutCopper)} · $pctLabel ($deltaLabel ${alert.baselineSource.shortLabel})",
                     style = MaterialTheme.typography.bodySmall.copy(fontFamily = maruTabularFontFamily()),
@@ -1135,23 +1141,25 @@ private fun WatchItemCard(
                     modifier = Modifier.weight(1f),
                     verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
-                    Text(
-                        text = baseItem.name,
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = com.example.ui.components.itemRarityColor(baseItem.rarity),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = if (record.itemId > 0) {
-                            Modifier.clickable(onClickLabel = "Open ${baseItem.name} on ${marketSourceId.displayName}") {
-                                runCatching {
-                                    uriHandler.openUri(marketSourceId.itemUrl(record.itemId, baseItem.name))
+                    com.example.ui.components.ExactTapBounds {
+                        Text(
+                            text = baseItem.name,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = com.example.ui.components.itemRarityColor(baseItem.rarity),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = if (record.itemId > 0) {
+                                Modifier.clickable(onClickLabel = "Open ${baseItem.name} on ${marketSourceId.displayName}") {
+                                    runCatching {
+                                        uriHandler.openUri(marketSourceId.itemUrl(record.itemId, baseItem.name))
+                                    }
                                 }
+                            } else {
+                                Modifier
                             }
-                        } else {
-                            Modifier
-                        }
-                    )
+                        )
+                    }
                     val subtitle = buildString {
                         append(record.sourceKind.label)
                         if (!record.sourceNote.isNullOrBlank()) {

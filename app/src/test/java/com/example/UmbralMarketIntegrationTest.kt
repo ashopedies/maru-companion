@@ -24,7 +24,9 @@ import com.example.data.MarketRefreshDiagnostics
 import com.example.data.MarketRefreshOutcome
 import com.example.data.UmbralMarketClient
 import com.example.data.UpgradeScanResult
+import com.example.data.filterCampfireGearFinds
 import com.example.data.local.LocalWorkspaceRepository
+import com.example.data.local.MarketPriceObservationInput
 import com.example.data.local.MaruLocalDatabase
 import com.example.data.local.RoomMarketHistoryStore
 import com.example.domain.ArmorType
@@ -41,8 +43,8 @@ import com.example.domain.HistoricalPricePoint
 import com.example.domain.ItemAcquireType
 import com.example.domain.ItemPriceHistoryRecord
 import com.example.domain.ItemRarity
+import com.example.domain.MakeGoldEngine
 import com.example.domain.MarketItemSnapshot
-import com.example.domain.MarketPriceObservationInput
 import com.example.domain.MarketPriceSourceId
 import com.example.domain.PriceMeasure
 import com.example.domain.QuoteProvenance
@@ -396,6 +398,100 @@ class UmbralMarketIntegrationTest {
     }
 
     @Test
+    fun savedUmbralScan_offline_keepsCraftProfitsWithAge_andNeverUsesAhledger() = runBlocking {
+        var nowMs = 1_796_600_000_000L
+        val scannedAtMs = nowMs - 60_000L
+        val craftIds = MakeGoldEngine.craftSpecs()
+            .flatMap { spec -> spec.reagents.map { it.first } + spec.finishedItemId }
+            .filter { it > 0 }
+            .distinct()
+        val itemsJson = """
+            {"region":"eu","set":"eu-normal","faction":"horde","house":114,
+             "ts":${scannedAtMs / 1000L},"scanned":${scannedAtMs / 1000L},
+             "fields":["id","bkey","sfx","name","q","minp","mkt","med","qty"],
+             "rows":[${craftIds.joinToString(",") { "[$it,\"\",\"\",\"Item $it\",1,1000,1000,1000,50]" }}]}
+        """.trimIndent()
+        // A valid AHledger scan on disk for both factions: any fallback would surface its 7g 77s 77c price.
+        val ahledgerDir = File(appContext.filesDir, "auction-scans").apply { mkdirs() }
+        listOf("horde", "alliance").forEach { faction ->
+            File(ahledgerDir, "forever.normal.$faction.eu.ahl").writeText(
+                "AHL1|forever/normal/$faction/eu|${nowMs / 1000L}|${craftIds.size}\n" +
+                    craftIds.joinToString("\n") { "$it:77777:77777:50:77777" } + "\n"
+            )
+        }
+        var online = true
+        val http = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                val req = chain.request()
+                when {
+                    !online -> throw IOException("offline")
+                    req.url.encodedPath.endsWith("/houses") -> jsonResponse(req, 200, euHousesJson)
+                    else -> jsonResponse(req, 200, itemsJson)
+                }
+            }
+            .build()
+        val client = UmbralMarketClient(appContext, http, Dispatchers.Unconfined, clockMillis = { nowMs })
+        fun crafts(items: Map<Int, MarketItemSnapshot>) = MakeGoldEngine.evaluateCrafts(
+            null, null, items, WowRegion.EU, WowRuleset.Normal, nowMs = nowMs
+        ).filter { it.estimatedEconomicMarginCopper != null }
+
+        val fresh = crafts(client.load(WowRegion.EU, WowRuleset.Normal, WowFaction.HORDE, refresh = true).items)
+        assertTrue(fresh.isNotEmpty())
+        assertTrue(fresh.all { it.cachedFallbackAgeLabel == null })
+
+        // Refresh fails two hours later: same profits, now labelled with the age of the saved scan.
+        online = false
+        nowMs += 2 * 3_600_000L
+        val failedRefresh = client.load(WowRegion.EU, WowRuleset.Normal, WowFaction.HORDE, refresh = true)
+        assertTrue(failedRefresh.refreshFailed)
+        val offline = crafts(failedRefresh.items)
+        assertEquals(fresh.map { it.spec.finishedItemId }, offline.map { it.spec.finishedItemId })
+        assertEquals(
+            fresh.map { it.estimatedEconomicMarginCopper },
+            offline.map { it.estimatedEconomicMarginCopper }
+        )
+        assertEquals(setOf("Last seen 2h ago"), offline.map { it.cachedFallbackAgeLabel }.toSet())
+
+        // Opening the app two days later without any refresh still works, with its age.
+        nowMs += 46 * 3_600_000L
+        val reopened = client.load(WowRegion.EU, WowRuleset.Normal, WowFaction.HORDE, refresh = false)
+        val twoDays = crafts(reopened.items)
+        assertEquals(fresh.size, twoDays.size)
+        assertEquals(setOf("Last seen 2d ago"), twoDays.map { it.cachedFallbackAgeLabel }.toSet())
+        assertTrue((failedRefresh.items + reopened.items).values.none { it.minBuyoutCopper == 77_777L })
+
+        // No saved Umbral scan for Alliance: no prices, even though an AHledger scan exists.
+        val alliance = client.load(WowRegion.EU, WowRuleset.Normal, WowFaction.ALLIANCE, refresh = true)
+        assertTrue(alliance.items.values.none { it.hasObservedQuote })
+        assertTrue(crafts(alliance.items).isEmpty())
+    }
+
+    @Test
+    fun malformedUmbralResponse_countsTowardHourlyLimit() = runBlocking {
+        var nowMs = 1_796_600_000_000L
+        var itemCalls = 0
+        val http = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                val req = chain.request()
+                if (req.url.encodedPath.endsWith("/houses")) {
+                    jsonResponse(req, 200, euHousesJson)
+                } else {
+                    itemCalls += 1
+                    jsonResponse(req, 200, """{"region":"eu","faction":"horde","house":114}""")
+                }
+            }
+            .build()
+        val client = UmbralMarketClient(appContext, http, Dispatchers.Unconfined, clockMillis = { nowMs })
+        assertTrue(client.load(WowRegion.EU, WowRuleset.Normal, WowFaction.HORDE, refresh = true).refreshFailed)
+        nowMs += 5 * 60_000L
+        client.load(WowRegion.EU, WowRuleset.Normal, WowFaction.HORDE, refresh = true)
+        assertEquals("A malformed answer must not be downloaded again within the hour", 1, itemCalls)
+        nowMs += 56 * 60_000L
+        client.load(WowRegion.EU, WowRuleset.Normal, WowFaction.HORDE, refresh = true)
+        assertEquals(2, itemCalls)
+    }
+
+    @Test
     fun historySeparation_andExportGuard_neverMixOrExportUmbralPrices() = runBlocking {
         val nowMs = 1_796_600_000_000L
         val legacyKey = marketHistoryKey(WowRegion.EU, WowRuleset.Normal, WowFaction.HORDE, MarketPriceSourceId.AHLEDGER)
@@ -511,7 +607,7 @@ class UmbralMarketIntegrationTest {
 
     @Test
     fun auctionUpgradeScan_withUmbralSource_scoresLiveSuffixVariantsIndividuallyAndOmitsUnverifiedGuesses() = runBlocking {
-        val nowMs = 1_796_600_000_000L
+        var nowMs = 1_796_600_000_000L
         val tsSec = (nowMs - 60_000L) / 1000L
         val dbFile = File(appContext.filesDir, "forever-upgrade-items.db")
         SQLiteDatabase.openOrCreateDatabase(dbFile, null).use { db ->
@@ -585,6 +681,22 @@ class UmbralMarketIntegrationTest {
             "Umbral scans must not emit speculative unverified random-suffix guesses",
             result.unverifiedOffers.isEmpty()
         )
+
+        assertTrue(tiger.longevityLabel.contains("live AH price"))
+        assertTrue(filterCampfireGearFinds(result, emptySet()).any { it.bonusKey == "12718" })
+
+        // A day-old saved scan still lists the offers, but no longer as verified live prices.
+        nowMs += 25 * 3_600_000L
+        val savedScan = scanner.run(
+            character = testShaman(),
+            config = SimConfig(FightStyle.PATCHWERK, levelingMode = true, leveling = true, bossLevelDelta = 0),
+            refresh = false
+        )!!
+        val savedTiger = savedScan.allRankedOffers.single { it.bonusKey == "12718" }
+        assertEquals(40_000L, savedTiger.ahPriceCopper)
+        assertFalse(savedTiger.longevityLabel.contains("live AH price"))
+        assertTrue(savedTiger.longevityLabel.contains("saved AH price"))
+        assertTrue(filterCampfireGearFinds(savedScan, emptySet()).none { it.bonusKey == "12718" })
     }
 
     @Test

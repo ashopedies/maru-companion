@@ -935,7 +935,8 @@ class MaruViewModel(
             craftOpportunities = state.craftGoldOpportunities,
             craftMargins = state.craftVsBuyMargins,
             preferences = state.marketRadarPrefs,
-            nowMs = clockMillis()
+            nowMs = clockMillis(),
+            activeSourceId = activeMarketSourceId
         )
         val activeChar = state.activeCharacter
         val scoringProfileKey = activeChar?.let {

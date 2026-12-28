@@ -419,8 +419,15 @@ data class WatchedItemRecord(
     val baselineBuyoutCopper: Long? = null,
     val watchedAtEpochMs: Long = 0L,
     val sourceKind: WatchSourceKind = WatchSourceKind.MARKET,
-    val sourceNote: String? = null
-)
+    val sourceNote: String? = null,
+    /** Price source of [baselineBuyoutCopper]; null on records saved before Umbral, which used AHledger. */
+    val baselineSourceId: MarketPriceSourceId? = null
+) {
+    /** The captured baseline, or null when there is none or it came from another price source. */
+    fun baselineFrom(sourceId: MarketPriceSourceId): Long? = baselineBuyoutCopper?.takeIf {
+        it > 0L && (baselineSourceId ?: MarketPriceSourceId.AHLEDGER) == sourceId
+    }
+}
 
 enum class MakeGoldSort(val label: String) {
     READINESS("Readiness"),

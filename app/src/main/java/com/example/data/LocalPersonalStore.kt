@@ -18,6 +18,7 @@ import com.example.domain.GoldPlanKind
 import com.example.domain.ItemDisplayResolver
 import com.example.domain.ItemRarity
 import com.example.domain.MarketAlertSensitivity
+import com.example.domain.MarketPriceSourceId
 import com.example.domain.MarketRadarPreferences
 import com.example.domain.MaruFontChoice
 import com.example.domain.PersistedSourceFreshness
@@ -78,8 +79,12 @@ data class MaterialVerdictObservation(
     val observedAtEpochMs: Long,
     val previousVerdictName: String? = null,
     val previousRecipeName: String? = null,
-    val previousObservedAtEpochMs: Long? = null
+    val previousObservedAtEpochMs: Long? = null,
+    /** Price source behind this verdict; null on records saved before Umbral, which used AHledger. */
+    val sourceId: MarketPriceSourceId? = null
 ) {
+    fun isFrom(source: MarketPriceSourceId): Boolean = (sourceId ?: MarketPriceSourceId.AHLEDGER) == source
+
     companion object {
         fun key(
             characterId: String,
@@ -3299,17 +3304,16 @@ internal fun mergePersonalStateIdempotent(
             mergedWatchedMap[inc.itemId] = inc
         } else {
             val useIncoming = inc.watchedAtEpochMs > cur.watchedAtEpochMs
+            val (preferred, other) = if (useIncoming) inc to cur else cur to inc
+            val baselineRecord = if (preferred.baselineBuyoutCopper != null) preferred else other
             mergedWatchedMap[inc.itemId] = WatchedItemRecord(
                 itemId = inc.itemId,
                 itemName = (if (useIncoming) inc.itemName else cur.itemName).ifBlank { cur.itemName.ifBlank { inc.itemName } },
-                baselineBuyoutCopper = if (useIncoming) {
-                    inc.baselineBuyoutCopper ?: cur.baselineBuyoutCopper
-                } else {
-                    cur.baselineBuyoutCopper ?: inc.baselineBuyoutCopper
-                },
+                baselineBuyoutCopper = baselineRecord.baselineBuyoutCopper,
                 watchedAtEpochMs = maxOf(cur.watchedAtEpochMs, inc.watchedAtEpochMs),
                 sourceKind = if (useIncoming) inc.sourceKind else cur.sourceKind,
-                sourceNote = (if (useIncoming) inc.sourceNote else cur.sourceNote) ?: cur.sourceNote ?: inc.sourceNote
+                sourceNote = (if (useIncoming) inc.sourceNote else cur.sourceNote) ?: cur.sourceNote ?: inc.sourceNote,
+                baselineSourceId = baselineRecord.baselineSourceId
             )
         }
     }
@@ -3882,6 +3886,10 @@ internal fun encodeWatchedItemJson(record: WatchedItemRecord): JSONObject = JSON
     .put("watchedAtEpochMs", record.watchedAtEpochMs)
     .put("sourceKind", record.sourceKind.name)
     .put("sourceNote", record.sourceNote ?: JSONObject.NULL)
+    .put("baselineSourceId", record.baselineSourceId?.name ?: JSONObject.NULL)
+
+private fun JSONObject.optPriceSourceId(key: String): MarketPriceSourceId? =
+    MarketPriceSourceId.entries.firstOrNull { it.name == optString(key) }
 
 internal fun decodeWatchedItemJson(obj: JSONObject): WatchedItemRecord? {
     val itemId = obj.optInt("itemId", 0)
@@ -3909,7 +3917,8 @@ internal fun decodeWatchedItemJson(obj: JSONObject): WatchedItemRecord? {
         baselineBuyoutCopper = baseline,
         watchedAtEpochMs = obj.optLong("watchedAtEpochMs", 0L).coerceAtLeast(0L),
         sourceKind = sourceKind,
-        sourceNote = sourceNote
+        sourceNote = sourceNote,
+        baselineSourceId = obj.optPriceSourceId("baselineSourceId")
     )
 }
 
@@ -4056,7 +4065,8 @@ internal fun mergeMaterialVerdictObservations(
         if (obs.observedAtEpochMs <= 0L || obs.verdictName !in definitive) return@forEach
         val existing = next[key]
         when {
-            existing == null -> {
+            // Verdicts from different price sources are not comparable: start over without a flip.
+            existing == null || !existing.isFrom(obs.sourceId ?: MarketPriceSourceId.AHLEDGER) -> {
                 next[key] = obs.copy(
                     previousVerdictName = null,
                     previousRecipeName = null,
@@ -4089,6 +4099,7 @@ internal fun encodeMaterialVerdictMemory(map: Map<String, MaterialVerdictObserva
                 .put("previousVerdictName", obs.previousVerdictName ?: JSONObject.NULL)
                 .put("previousRecipeName", obs.previousRecipeName ?: JSONObject.NULL)
                 .put("previousObservedAtEpochMs", obs.previousObservedAtEpochMs ?: JSONObject.NULL)
+                .put("sourceId", obs.sourceId?.name ?: JSONObject.NULL)
         )
     }
     return root.toString()
@@ -4114,7 +4125,8 @@ internal fun decodeMaterialVerdictMemory(raw: String?): Map<String, MaterialVerd
                         observedAtEpochMs = observed,
                         previousVerdictName = if (obj.isNull("previousVerdictName")) null else obj.optString("previousVerdictName").takeIf { it.isNotBlank() && it != "null" },
                         previousRecipeName = if (obj.isNull("previousRecipeName")) null else obj.optString("previousRecipeName").takeIf { it.isNotBlank() && it != "null" },
-                        previousObservedAtEpochMs = if (obj.isNull("previousObservedAtEpochMs")) null else obj.optLong("previousObservedAtEpochMs", 0L).takeIf { it > 0L }
+                        previousObservedAtEpochMs = if (obj.isNull("previousObservedAtEpochMs")) null else obj.optLong("previousObservedAtEpochMs", 0L).takeIf { it > 0L },
+                        sourceId = obj.optPriceSourceId("sourceId")
                     )
                 )
             }

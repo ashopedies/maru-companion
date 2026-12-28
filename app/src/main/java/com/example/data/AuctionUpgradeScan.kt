@@ -100,6 +100,7 @@ fun isVerifiedAhGearOffer(
 ): Boolean {
     if (!isEligibleAhGearOffer(offer, marketItems)) return false
     if (!isVerifiedItemName(offer.item.name)) return false
+    if (offer.isStaleListing) return false
     if (offer.item.stats == CharacterStats()) return false
     if (offer.item.sourceLocation.contains("unverified", ignoreCase = true) ||
         offer.item.bossOrQuestName.contains("unverified", ignoreCase = true) ||
@@ -1040,7 +1041,7 @@ class AuctionUpgradeScan(
                                         displacedOffHand = best.second.third
                                     )
                                     val extraNotes = buildList {
-                                        add("Estimated suffix stats · live AH price")
+                                        add("Estimated suffix stats · ${if (snapshot.isStale) "saved" else "live"} AH price")
                                         if (listing.quantity in 1..2) {
                                             add("Thin AH supply (${listing.quantity} listed)")
                                         }
@@ -1060,7 +1061,7 @@ class AuctionUpgradeScan(
                                         rarity = itemRarity,
                                         acquireType = ItemAcquireType.AH_BOE,
                                         sourceLocation = "Auction House",
-                                        bossOrQuestName = "Live AH suffix · estimated stats",
+                                        bossOrQuestName = "${if (snapshot.isStale) "Saved" else "Live"} AH suffix · estimated stats",
                                         suitableClasses = setOf(character.wowClass),
                                         expectedOutscaleLevel = character.level,
                                         stats = variantStats,
@@ -1341,7 +1342,10 @@ class AuctionUpgradeScan(
                     }
                 }
             }
-            val rankedAll = rankAllAuctionOffers(offers)
+            // Marked after ranking so saved suffix offers stay in the scan but no longer count as verified.
+            val rankedAll = rankAllAuctionOffers(offers).map {
+                if (snapshot.isStale && it.isLiveListedSuffixVariant) it.copy(isStaleListing = true) else it
+            }
             val rankedRandomEstimates = rankAllAuctionOffers(randomSuffixEstimates, includeUnverified = true)
             UpgradeScanResult(
                 observed = snapshot.observedAtEpochMs,
