@@ -638,7 +638,7 @@ class EquipmentHistoryTrustTest {
         val enh1 = heroWithSpec("Enhancement", 50, ravager)
         val seed0 = observe(emptyMap(), enhOld, null, now - 30 * day).updatedRecords
         val enhBase = observe(seed0, enh1, enhOld, now - 20 * day, now - 30 * day).updatedRecords
-        val enhMature = observe(enhBase, enh1, enh1, now - 5 * day, now - 20 * day).updatedRecords
+        val enhMature = observe(enhBase, enh1, enh1, now - 20 * day + 6 * hour, now - 20 * day).updatedRecords
         assertEquals(0, enhMature.of(7700).laterReplacementCheckIns)
         assertEquals("Enhancement", enhMature.of(7717).spec)
 
