@@ -1325,24 +1325,26 @@ fun QuickPriceCheckSheet(
                                 itemId = item.itemId.takeIf { it > 0 }
                             )
                             Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = baseQuick.name,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = itemRarityColor(baseQuick.rarity),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = if (item.itemId > 0) {
-                                        Modifier.clickable(
-                                            onClickLabel = "Open ${baseQuick.name} on ${marketSourceId.displayName}"
-                                        ) {
-                                            runCatching {
-                                                uriHandler.openUri(marketSourceId.itemUrl(item.itemId, baseQuick.name))
+                                ExactTapBounds {
+                                    Text(
+                                        text = baseQuick.name,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = itemRarityColor(baseQuick.rarity),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = if (item.itemId > 0) {
+                                            Modifier.clickable(
+                                                onClickLabel = "Open ${baseQuick.name} on ${marketSourceId.displayName}"
+                                            ) {
+                                                runCatching {
+                                                    uriHandler.openUri(marketSourceId.itemUrl(item.itemId, baseQuick.name))
+                                                }
                                             }
+                                        } else {
+                                            Modifier
                                         }
-                                    } else {
-                                        Modifier
-                                    }
-                                )
+                                    )
+                                }
                                 val sub = when {
                                     item.hasObservedQuote -> buildString {
                                         append(item.sourceLabel)

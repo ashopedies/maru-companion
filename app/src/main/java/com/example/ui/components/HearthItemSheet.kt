@@ -60,6 +60,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -77,12 +78,15 @@ import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.LocalViewConfiguration
+import androidx.compose.ui.platform.ViewConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import com.example.data.CampfireMemory
 import com.example.data.GearSlotHistoryResolver
@@ -167,6 +171,21 @@ data class ItemMarketQuoteFacts(
 ) {
     fun resolvedSourceId(): MarketPriceSourceId =
         sourceId ?: MarketPriceSourceId.fromSourceLabel(sourceLabel) ?: MarketPriceSourceId.UMBRAL
+}
+
+/**
+ * Limits taps on a small inline link to its own bounds. Compose otherwise widens a link to 48dp, which
+ * takes taps meant for the clickable row around it and opens the browser instead of the item sheet.
+ */
+@Composable
+internal fun ExactTapBounds(content: @Composable () -> Unit) {
+    val base = LocalViewConfiguration.current
+    val exact = remember(base) {
+        object : ViewConfiguration by base {
+            override val minimumTouchTargetSize: DpSize = DpSize.Zero
+        }
+    }
+    CompositionLocalProvider(LocalViewConfiguration provides exact, content = content)
 }
 
 @Composable
@@ -683,26 +702,28 @@ fun HearthItemSummaryRow(
                     modifier = Modifier.weight(1f),
                     verticalArrangement = Arrangement.spacedBy(if (compactGearMode) 2.dp else 3.dp)
                 ) {
-                    Text(
-                        text = name,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = qualityColor,
-                        maxLines = if (stackPriceBelow) 4 else 3,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier
-                            .then(
-                                if (onItemNameClick != null) {
-                                    Modifier.clickable(
-                                        onClickLabel = "Open $name online",
-                                        onClick = onItemNameClick
-                                    )
-                                } else {
-                                    Modifier
-                                }
-                            )
-                            .testTag("hearth_item_name")
-                    )
+                    ExactTapBounds {
+                        Text(
+                            text = name,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = qualityColor,
+                            maxLines = if (stackPriceBelow) 4 else 3,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .then(
+                                    if (onItemNameClick != null) {
+                                        Modifier.clickable(
+                                            onClickLabel = "Open $name online",
+                                            onClick = onItemNameClick
+                                        )
+                                    } else {
+                                        Modifier
+                                    }
+                                )
+                                .testTag("hearth_item_name")
+                        )
+                    }
                     Text(
                         text = subtitle,
                         style = MaterialTheme.typography.bodySmall,
@@ -1077,7 +1098,17 @@ fun MaruItemDetailSheetContent(
 
             if (isMaterialSheet) {
                 // Material priority order:
-                // 1. Material crafting verdict & opportunities
+                // 1. Market value & price history
+                data.marketQuote?.let { quote ->
+                    MarketQuoteAndHistoryCard(
+                        quote = quote,
+                        priceHistory = data.priceHistory,
+                        referenceNowMs = data.referenceNowMs,
+                        showPriceHistory = data.showPriceHistory || data.priceHistory != null
+                    )
+                }
+
+                // 2. Material crafting verdict & opportunities
                 data.recipeContext?.let { recipeCtx ->
                     RecipeContextCard(
                         context = recipeCtx,
@@ -1085,16 +1116,6 @@ fun MaruItemDetailSheetContent(
                         itemName = data.baseItem.name,
                         hasFarmSource = data.farmContext != null,
                         onCloseSheet = onClose
-                    )
-                }
-
-                // 2. Market value & price history
-                data.marketQuote?.let { quote ->
-                    MarketQuoteAndHistoryCard(
-                        quote = quote,
-                        priceHistory = data.priceHistory,
-                        referenceNowMs = data.referenceNowMs,
-                        showPriceHistory = data.showPriceHistory || data.priceHistory != null
                     )
                 }
 

@@ -586,22 +586,24 @@ fun AuctionsScreen(
                             itemId = baseMarket.itemId.takeIf { it > 0 }
                         )
                         Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = baseMarket.name,
-                                style = MaterialTheme.typography.titleMedium,
-                                color = com.example.ui.components.itemRarityColor(baseMarket.rarity),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = if (item.itemId > 0) {
-                                    Modifier.clickable(onClickLabel = "Open ${baseMarket.name} on ${uiState.marketSourceId.displayName}") {
-                                        runCatching {
-                                            links.openUri(uiState.marketSourceId.itemUrl(item.itemId, baseMarket.name))
+                            com.example.ui.components.ExactTapBounds {
+                                Text(
+                                    text = baseMarket.name,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = com.example.ui.components.itemRarityColor(baseMarket.rarity),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = if (item.itemId > 0) {
+                                        Modifier.clickable(onClickLabel = "Open ${baseMarket.name} on ${uiState.marketSourceId.displayName}") {
+                                            runCatching {
+                                                links.openUri(uiState.marketSourceId.itemUrl(item.itemId, baseMarket.name))
+                                            }
                                         }
+                                    } else {
+                                        Modifier
                                     }
-                                } else {
-                                    Modifier
-                                }
-                            )
+                                )
+                            }
                             val metaTint = if (item.isStale || item.isBidOnlyListing) {
                                 MaterialTheme.maruColors.volatilityAmber
                             } else {

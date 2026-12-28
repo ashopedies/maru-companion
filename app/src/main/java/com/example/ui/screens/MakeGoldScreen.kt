@@ -1030,23 +1030,25 @@ private fun WatchSwingAlertCard(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
-                Text(
-                    text = alert.itemName,
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = if (alert.itemId > 0) {
-                        Modifier.clickable(onClickLabel = "Open ${alert.itemName} on ${marketSourceId.displayName}") {
-                            runCatching {
-                                uriHandler.openUri(marketSourceId.itemUrl(alert.itemId, alert.itemName))
+                com.example.ui.components.ExactTapBounds {
+                    Text(
+                        text = alert.itemName,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = if (alert.itemId > 0) {
+                            Modifier.clickable(onClickLabel = "Open ${alert.itemName} on ${marketSourceId.displayName}") {
+                                runCatching {
+                                    uriHandler.openUri(marketSourceId.itemUrl(alert.itemId, alert.itemName))
+                                }
                             }
+                        } else {
+                            Modifier
                         }
-                    } else {
-                        Modifier
-                    }
-                )
+                    )
+                }
                 Text(
                     text = "${formatGoldCompact(alert.currentBuyoutCopper)} · $pctLabel ($deltaLabel ${alert.baselineSource.shortLabel})",
                     style = MaterialTheme.typography.bodySmall.copy(fontFamily = maruTabularFontFamily()),
@@ -1135,23 +1137,25 @@ private fun WatchItemCard(
                     modifier = Modifier.weight(1f),
                     verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
-                    Text(
-                        text = baseItem.name,
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = com.example.ui.components.itemRarityColor(baseItem.rarity),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = if (record.itemId > 0) {
-                            Modifier.clickable(onClickLabel = "Open ${baseItem.name} on ${marketSourceId.displayName}") {
-                                runCatching {
-                                    uriHandler.openUri(marketSourceId.itemUrl(record.itemId, baseItem.name))
+                    com.example.ui.components.ExactTapBounds {
+                        Text(
+                            text = baseItem.name,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = com.example.ui.components.itemRarityColor(baseItem.rarity),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = if (record.itemId > 0) {
+                                Modifier.clickable(onClickLabel = "Open ${baseItem.name} on ${marketSourceId.displayName}") {
+                                    runCatching {
+                                        uriHandler.openUri(marketSourceId.itemUrl(record.itemId, baseItem.name))
+                                    }
                                 }
+                            } else {
+                                Modifier
                             }
-                        } else {
-                            Modifier
-                        }
-                    )
+                        )
+                    }
                     val subtitle = buildString {
                         append(record.sourceKind.label)
                         if (!record.sourceNote.isNullOrBlank()) {

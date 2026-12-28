@@ -2408,25 +2408,6 @@ private fun GearUpgradeEntryCard(
                     { onOpenAhledger(upgrade.item.itemId, displayItemName) }
                 } else null
             )
-            if (upgrade.isEstimatedSuffixStats) {
-                Surface(
-                    shape = RoundedCornerShape(6.dp),
-                    color = MaterialTheme.maruColors.volatilityAmber.copy(alpha = 0.14f),
-                    border = BorderStroke(
-                        0.75.dp,
-                        MaterialTheme.maruColors.volatilityAmber.copy(alpha = 0.45f)
-                    ),
-                    modifier = Modifier.testTag("gear_estimated_stats_${upgrade.item.itemId}")
-                ) {
-                    Text(
-                        text = "Estimated stats",
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.maruColors.volatilityAmber,
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                    )
-                }
-            }
             if (marketComparison?.compactCardLabel != null) {
                 com.example.ui.components.GearMarketComparisonIndicator(
                     comparison = marketComparison,
@@ -2517,6 +2498,7 @@ private fun GearUpgradeEntryCard(
                 null
             }
             val hasFooterMeta = showVerdictBadge ||
+                upgrade.isEstimatedSuffixStats ||
                 unscoredWarning != null ||
                 showReqLevelBadge ||
                 weaponSpeedDps != null ||
@@ -2593,6 +2575,27 @@ private fun GearUpgradeEntryCard(
                                             else -> MaterialTheme.colorScheme.onSurfaceVariant
                                         },
                                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
+
+                            if (upgrade.isEstimatedSuffixStats) {
+                                Surface(
+                                    shape = RoundedCornerShape(6.dp),
+                                    color = MaterialTheme.maruColors.volatilityAmber.copy(alpha = 0.14f),
+                                    border = BorderStroke(
+                                        0.75.dp,
+                                        MaterialTheme.maruColors.volatilityAmber.copy(alpha = 0.45f)
+                                    )
+                                ) {
+                                    Text(
+                                        text = "Estimated stats",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.maruColors.volatilityAmber,
+                                        modifier = Modifier
+                                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                                            .testTag("gear_estimated_stats_${upgrade.item.itemId}")
                                     )
                                 }
                             }
