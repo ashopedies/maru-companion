@@ -13,6 +13,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import androidx.test.core.app.ApplicationProvider
 import com.example.advisor.MaruDreamSelector
+import com.example.data.UpgradeScanResult
 import com.example.data.gearScoreFor
 import com.example.domain.ArmorType
 import com.example.domain.CharacterPlayIntent
@@ -99,6 +100,7 @@ class GearDungeonDropsTest {
     private companion object {
         const val ARGELMACH = "Drop: Golem Lord Argelmach (lvl 57 elite, Blackrock Depths, 25%)"
         const val GEDDON = "Drop: Baron Geddon (lvl 63 boss, Molten Core (raid), 7.84%)"
+        const val SEVEN = "Chest/object: Chest of The Seven (Blackrock Depths, 25%)"
         val STRONG = CharacterStats(strength = 25.0, stamina = 10.0, armor = 200.0)
     }
 
@@ -572,6 +574,153 @@ class GearDungeonDropsTest {
         val drops = (1..20).map { dbItem(it, stats = CharacterStats(strength = 200.0)) }
         ItemDisplayResolver.registerUpgradeDbDetails(drops.associateBy { it.itemId })
         assertEquals(before, dreams())
+    }
+
+    // Chests and the new dungeons
+
+    @Test
+    fun parser_readsChestSources_separatelyFromCreatures() {
+        fun chests(text: String) = ItemSourceSummaryParser.parse(text).chests
+
+        assertEquals(
+            listOf(ItemDropSource("Chest of The Seven", place = "Blackrock Depths", dropPct = 25.0)),
+            chests(SEVEN)
+        )
+        assertEquals(
+            listOf(
+                ItemDropSource("Battered Chest", dropPct = 14.3),
+                ItemDropSource("Alliance Chest", dropPct = 0.301)
+            ),
+            chests("Chest/object: Battered Chest (14.3%); Alliance Chest (0.301%) +5 more")
+        )
+        assertEquals(
+            listOf(ItemDropSource("Coffer", place = "Blackrock Depths")),
+            chests("Chest/object: Coffer (Blackrock Depths)")
+        )
+        val mixed = ItemSourceSummaryParser.parse("$ARGELMACH | $SEVEN")
+        assertEquals(listOf("Golem Lord Argelmach"), mixed.drops.map { it.creatureName })
+        assertEquals(listOf("Chest of The Seven"), mixed.chests.map { it.creatureName })
+    }
+
+    @Test
+    fun chestDrops_countOnlyWithAKnownPlace() {
+        val index = index(
+            dbItem(1, SEVEN),
+            dbItem(2, "Chest/object: Battered Chest (14.3%); Alliance Chest (0.301%) +5 more"),
+            dbItem(3, "Chest/object: Cache of the Firelord (Molten Core (raid), 20%)"),
+            dbItem(4, "$SEVEN | World drop: 502 other creatures, lvl 44-63, up to 0.88% each"),
+            dbItem(5, "Chest/object: Sunken Chest (Tanaris, 30%)"),
+            // A chest never borrows a place from another row with the same chest name.
+            dbItem(6, "Chest/object: Chest of The Seven (25%)"),
+            dbItem(7, "Drop: Nobody Knows (lvl 56 elite, 15%) | $SEVEN")
+        )
+        assertEquals(
+            mapOf(1 to ItemAcquireType.DUNGEON, 3 to ItemAcquireType.RAID, 7 to ItemAcquireType.DUNGEON),
+            index.catalogItems(ScoringAttackStyle.MELEE).associate { it.itemId to it.acquireType }
+        )
+        assertEquals(0, index.unknownPlaceCount)
+    }
+
+    @Test
+    fun chestAndCreature_showTheBetterChance_andChestsHaveNoLevel() {
+        fun badge(source: String) = GearUpgradeBrowser.resolveDropMeta(
+            index(dbItem(1, source)).catalogItems(ScoringAttackStyle.MELEE).single()
+        )?.summaryBadge()
+
+        assertEquals("Blackrock Depths · Chest of The Seven · 25.0% drop", badge(SEVEN))
+        assertEquals(
+            "Blackrock Depths · Chest of The Seven · 25.0% drop",
+            badge("Drop: Some Guard (lvl 55 elite, Blackrock Depths, 2%) | $SEVEN")
+        )
+        assertEquals(
+            "Blackrock Depths · Golem Lord Argelmach (57) · 25.0% drop",
+            badge("$ARGELMACH | Chest/object: Poor Chest (Blackrock Depths, 1%)")
+        )
+    }
+
+    @Test
+    fun newDungeons_matchTheirVariants_butNotOpenWorldPlaces() {
+        val matching = listOf(
+            "The Hall of Thanes" to "The Hall of Thanes",
+            "hall of thanes" to "The Hall of Thanes",
+            "Ruins of Lordaeron" to "Ruins of Lordaeron",
+            "Excavation Site: Wetlands" to "Excavation Site: Wetlands",
+            "The City of Dalaran" to "City of Dalaran",
+            "Drowned City" to "The Drowned City",
+            "KROL\u2019DOK STRONGHOLD" to "Krol'dok Stronghold",
+            "Alcaz Prison" to "Alcaz Prison",
+            "Blackmaw Hold" to "Blackmaw Hold",
+            "Shaper\u2019s Terrace" to "The Shaper's Terrace"
+        )
+        matching.forEachIndexed { i, (place, shown) ->
+            val item = index(dbItem(i + 1, "Drop: Somebody (lvl 55 elite, $place, 10%)"))
+                .catalogItems(ScoringAttackStyle.MELEE).single()
+            assertEquals(place, shown, item.sourceLocation)
+        }
+        val openWorld = index(
+            dbItem(1, "Drop: Somebody (lvl 55 elite, Alcaz Island, 10%)"),
+            dbItem(2, "Chest/object: Some Chest (Dalaran, 10%)")
+        )
+        assertEquals(emptyList<Int>(), openWorld.ids())
+        assertTrue(openWorld.isNewDungeonLootMissing)
+    }
+
+    @Test
+    fun newDungeonNote_dependsOnTheLoadedData() {
+        assertFalse("Nothing loaded says nothing", index().isNewDungeonLootMissing)
+        assertTrue(index(dbItem(1)).isNewDungeonLootMissing)
+        assertFalse(index(dbItem(1), dbItem(2, "Chest/object: Vault (Blackmaw Hold, 5%)")).isNewDungeonLootMissing)
+    }
+
+    @Test
+    fun dreams_ignoreDatabaseChests() {
+        val hero = hero()
+        fun dreams() = MaruDreamSelector.findEligibleLootCandidates(hero, scorer(hero))
+        val before = dreams()
+        val chests = (1..20).map { dbItem(it, SEVEN, stats = CharacterStats(strength = 200.0)) }
+        ItemDisplayResolver.registerUpgradeDbDetails(chests.associateBy { it.itemId })
+        assertEquals(before, dreams())
+    }
+
+    private fun showNewDungeonNote(vararg items: UpgradeDbItemDetails) {
+        ItemDisplayResolver.registerUpgradeDbDetails(items.associateBy { it.itemId })
+        val hero = hero()
+        val scan = UpgradeScanResult(1_700_000_000_000L, 1, 0, emptyMap(), emptyList(), refreshFailed = false)
+        composeRule.setContent {
+            MaruTheme(darkTheme = true) {
+                SimScreen(
+                    uiState = MaruUiState(
+                        activeCharacter = hero,
+                        characters = listOf(hero),
+                        simConfig = config,
+                        simResult = SimEngine.simulate(hero, config, emptyMap()),
+                        region = WowRegion.EU,
+                        ruleset = WowRuleset.Normal,
+                        faction = WowFaction.HORDE,
+                        ahUpgradeScan = scan
+                    ),
+                    onOpenArmory = {},
+                    onScanAhUpgrades = {},
+                    currentEpochDay = 20_500L
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        tap("ah_upgrade_scan_age")
+    }
+
+    @Test
+    fun screen_showsTheNewDungeonNote_whileNoNewDungeonLootIsLoaded() {
+        showNewDungeonNote(dbItem(1))
+        composeRule.waitUntil(20_000) { exists("gear_new_dungeon_loot_missing") }
+    }
+
+    @Test
+    fun screen_hidesTheNewDungeonNote_onceNewDungeonLootExists() {
+        showNewDungeonNote(dbItem(1), dbItem(2, "Drop: Somebody (lvl 55 elite, Alcaz Prison, 10%)"))
+        // The loaded drops show up as cards, so the hidden note isn't just a slow load.
+        composeRule.waitUntil(20_000) { runCatching { scrollTo("gear_upgrade_card_2") }.isSuccess }
+        assertFalse(exists("gear_new_dungeon_loot_missing"))
     }
 
     // Screen

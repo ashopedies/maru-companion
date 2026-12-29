@@ -609,6 +609,7 @@ class GuildOneTapAndOfflineSketchbookTest {
         composeRule.onAllNodesWithTag("guild_refresh_profiles_btn").assertCountEquals(0)
 
         // Our professions has highest Alchemy = 265/300 (from Kora!) and unverified Enchanting shows "Skill unknown"
+        composeRule.onNodeWithTag("guild_screen_list").performScrollToKey("guild_our_professions")
         composeRule.onNodeWithTag("guild_prof_skill_alchemy", useUnmergedTree = true).assertTextContains("265/300")
         composeRule.onNodeWithTag("guild_prof_row_enchanting").performScrollTo().performClick()
         composeRule.waitForIdle()
@@ -814,7 +815,9 @@ class GuildOneTapAndOfflineSketchbookTest {
             composeRule.onNodeWithTag("guild_header_more_btn").performClick()
             composeRule.onNodeWithTag("guild_change_partner_menu_item").assertTextContains("Change partner")
             composeRule.onNodeWithTag("guild_header_more_btn").performClick()
+            composeRule.onNodeWithTag("guild_screen_list").performScrollToKey("guild_our_professions")
             composeRule.onNodeWithTag("guild_professions_section").assertIsDisplayed()
+            composeRule.onNodeWithTag("guild_screen_list").performScrollToKey("guild_header")
 
             // Zero "Next time we play" UI anywhere
             composeRule.onAllNodesWithTag("guild_next_play_note_display").assertCountEquals(0)
@@ -1096,6 +1099,7 @@ class GuildOneTapAndOfflineSketchbookTest {
         }
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("guild_pair_headline", useUnmergedTree = true).assertTextContains("Playing with Kora Heilt")
+        composeRule.onNodeWithTag("guild_screen_list").performScrollToKey("guild_our_professions")
         composeRule.onNodeWithTag("guild_professions_section").assertIsDisplayed()
         composeRule.onNodeWithTag("guild_screen_list").performScrollToKey("guild_roster_controls")
         composeRule.onNodeWithTag("guild_refresh_details_btn").assertTextContains("Checking 2 of 4…")

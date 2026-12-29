@@ -4,9 +4,11 @@ package com.example.domain
 internal class DungeonDropIndex(
     private val drops: List<Drop>,
     /** Items that only drop from creatures whose place the database doesn't know. */
-    val unknownPlaceCount: Int
+    val unknownPlaceCount: Int,
+    /** True when a loaded database names none of the new Forever dungeons as a source. */
+    val isNewDungeonLootMissing: Boolean = false
 ) {
-    /** One item with every creature that drops it in the same [kind] of place. */
+    /** One item with every creature and chest that drops it in the same [kind] of place. */
     class Drop(val details: UpgradeDbItemDetails, val kind: DropPlaceKind, val sources: List<ItemDropSource>)
 
     val size: Int get() = drops.size
@@ -71,21 +73,26 @@ internal class DungeonDropIndex(
 
             var unknownPlaceCount = 0
             val drops = summaries.mapNotNull { (item, summary) ->
-                if (summary.isWorldDrop || summary.drops.isEmpty() || !isSafeGear(item)) return@mapNotNull null
-                val sourcesByKind = summary.drops
-                    .map { source ->
-                        val placed = if (source.place == null) placedSourceByCreature[source.creatureName.lowercase()] else null
-                        if (placed == null) source else source.copy(place = placed.place, isRaid = placed.isRaid)
-                    }
-                    .groupBy { DropPlaces.kindOf(it) }
+                if (summary.isWorldDrop || (summary.drops.isEmpty() && summary.chests.isEmpty()) || !isSafeGear(item)) {
+                    return@mapNotNull null
+                }
+                val creatures = summary.drops.map { source ->
+                    val placed = if (source.place == null) placedSourceByCreature[source.creatureName.lowercase()] else null
+                    if (placed == null) source else source.copy(place = placed.place, isRaid = placed.isRaid)
+                }
+                // A chest without a place stays unplaced: it is neither guessed nor counted as left out.
+                val sourcesByKind = (creatures + summary.chests).groupBy { DropPlaces.kindOf(it) }
                 val kind = listOf(DropPlaceKind.DUNGEON, DropPlaceKind.RAID).firstOrNull { it in sourcesByKind }
                 if (kind == null) {
-                    if (DropPlaceKind.UNKNOWN in sourcesByKind) unknownPlaceCount++
+                    if (creatures.any { DropPlaces.kindOf(it) == DropPlaceKind.UNKNOWN }) unknownPlaceCount++
                     return@mapNotNull null
                 }
                 Drop(item, kind, sourcesByKind.getValue(kind))
             }
-            return DungeonDropIndex(drops, unknownPlaceCount)
+            val hasNewDungeonLoot = summaries.any { (_, summary) ->
+                (summary.drops + summary.chests).any { source -> source.place?.let(DropPlaces::isNewDungeon) == true }
+            }
+            return DungeonDropIndex(drops, unknownPlaceCount, details.isNotEmpty() && !hasNewDungeonLoot)
         }
 
         private fun isSafeGear(item: UpgradeDbItemDetails): Boolean {
@@ -121,7 +128,8 @@ internal class DungeonDropIndex(
 /** Scored database drops for one character, gear and scoring setup. */
 internal data class DungeonDropUpgrades(
     val entries: List<GearBrowserEntry>,
-    val unknownPlaceCount: Int
+    val unknownPlaceCount: Int,
+    val isNewDungeonLootMissing: Boolean
 )
 
 /** Scores the database drops and keeps the last result, so reopening the Gear tab is instant. */
@@ -176,6 +184,7 @@ internal object DungeonDropCatalog {
             currentHit = currentHit,
             playIntent = playIntent
         ),
-        unknownPlaceCount = index.unknownPlaceCount
+        unknownPlaceCount = index.unknownPlaceCount,
+        isNewDungeonLootMissing = index.isNewDungeonLootMissing
     )
 }

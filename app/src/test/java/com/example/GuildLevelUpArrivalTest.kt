@@ -16,13 +16,16 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.assertCountEquals
-import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToIndex
+import androidx.compose.ui.test.performScrollToKey
+import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.ArmoryProfessionSnapshot
 import com.example.data.CachedGuildMemberProfile
 import com.example.data.FollowedGuildRecord
+import com.example.data.GuildCharacterPairing
 import com.example.data.GuildFetchResult
 import com.example.data.GuildLedger
 import com.example.data.GuildPlanning
@@ -45,6 +48,7 @@ import com.example.ui.MaruUiState
 import com.example.ui.MaruViewModel
 import com.example.ui.screens.CampfireScreen
 import com.example.ui.screens.GuildScreen
+import com.example.ui.screens.guildObservationStatusItemIndex
 import com.example.ui.theme.MaruTheme
 import java.io.File
 import java.io.FileOutputStream
@@ -375,8 +379,7 @@ class GuildLevelUpArrivalTest {
             rec.recentMilestones(t0 + 60_000L).size > 1
         )
 
-        // Populate a full set of guild professions so "Our professions" pushes guild_observation_status
-        // well beyond the phone viewport (and far beyond the old 700px fallback).
+        // A full set of guild professions makes the card below the roster tall.
         val cachedProfiles = listOf(
             "elorah-dahna" to listOf("Alchemy" to 225, "Herbalism" to 240),
             "bram" to listOf("Blacksmithing" to 215, "Mining" to 230),
@@ -435,26 +438,128 @@ class GuildLevelUpArrivalTest {
         }
         composeRule.waitForIdle()
 
-        // Expand Alchemy (6 holders) to push guild_observation_status even further off-screen.
+        // Expanding Alchemy below the roster must not disturb the shortcut.
+        composeRule.onNodeWithTag("guild_screen_list").performScrollToKey("guild_our_professions")
         composeRule.onNodeWithTag("guild_prof_row_alchemy").performClick()
         composeRule.waitForIdle()
-
-        // Confirm guild_observation_status / Confirmed changes is genuinely off-screen before tapping.
-        val initiallyComposed = composeRule.onAllNodesWithTag("guild_milestones_section").fetchSemanticsNodes().size
-        if (initiallyComposed > 0) {
-            composeRule.onNodeWithTag("guild_milestones_section").assertIsNotDisplayed()
-        }
+        composeRule.onNodeWithTag("guild_screen_list").performScrollToIndex(0)
 
         // User taps the level-up shortcut (no direct LazyColumn scrolling in the test).
         composeRule.onNodeWithTag("guild_latest_level_up").assertIsDisplayed().performClick()
         composeRule.waitForIdle()
 
         // Must land directly on the confirmed recent guild activity section without opening a profile.
+        val listTop = composeRule.onNodeWithTag("guild_screen_list").getUnclippedBoundsInRoot().top
+        val landedTop = composeRule.onNodeWithTag("guild_observation_status").getUnclippedBoundsInRoot().top
+        assertEquals((listTop + 8.dp).value, landedTop.value, 1f)
         composeRule.onNodeWithTag("guild_observation_status").assertIsDisplayed()
         composeRule.onNodeWithTag("guild_milestones_section").assertIsDisplayed()
         composeRule.onNodeWithTag("guild_milestones_header").assertIsDisplayed()
         composeRule.onNodeWithTag("guild_milestone_0").assertIsDisplayed()
         assertEquals("Multi-event shortcut should scroll to activity, not open a member profile", 0, inspectedMembers.size)
+    }
+
+    private fun longRosterRecord(): FollowedGuildRecord {
+        val before = (1..8).map { member("mate-$it", "Mate $it", 30 + it) }
+        val after = before.map { if (it.normalizedSlug == "mate-1") it.copy(level = it.level + 1) else it }
+        return record(
+            snapshot(t0, elorah = 20, memberCount = 10, extra = before),
+            snapshot(t0 + 5_000L, elorah = 21, memberCount = 10, extra = after)
+        )
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h3000dp-xhdpi")
+    fun professions_sitBetweenTheMemberListAndTheFooter_alsoWhenTheSearchIsEmpty() {
+        val rec = longRosterRecord()
+        var query by mutableStateOf("")
+        composeRule.setContent {
+            MaruTheme {
+                GuildScreen(
+                    uiState = uiState(rec),
+                    searchQuery = query,
+                    onSearchQueryChange = {},
+                    nearLevelOnly = false,
+                    onNearLevelOnlyChange = {},
+                    onFollowGuild = { _, _, _ -> },
+                    onSyncGuild = {},
+                    onSelectManualGuild = {},
+                    onInspectGuildmate = { _, _, _ -> },
+                    onOpenArmory = {},
+                    isOfflineOverride = false,
+                    nowMs = t0 + 60_000L
+                )
+            }
+        }
+        composeRule.waitForIdle()
+        fun bounds(tag: String) = composeRule.onNodeWithTag(tag).getUnclippedBoundsInRoot()
+
+        val professions = bounds("guild_professions_section")
+        assertTrue(bounds("guild_milestones_section").bottom <= bounds("guild_roster_header").top)
+        rec.latest!!.members.forEach {
+            assertTrue(it.name, bounds("guild_roster_member_${it.normalizedSlug}").bottom <= professions.top)
+        }
+        assertTrue(professions.bottom <= bounds("guild_online_caveat").top)
+
+        query = "nobody by this name"
+        composeRule.waitForIdle()
+        val filtered = bounds("guild_professions_section")
+        assertTrue(bounds("guild_search_empty").bottom <= filtered.top)
+        assertTrue(filtered.bottom <= bounds("guild_online_caveat").top)
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h640dp-xhdpi")
+    fun levelUpShortcut_landsOnConfirmedChanges_withAndWithoutPartnerAndSyncError() {
+        val rec = longRosterRecord()
+        val pairing = GuildCharacterPairing(guildKey, hero.id, "mate-2", "", t0)
+        val pairings = mapOf(GuildPlanning.pairingKey(guildKey, hero.id) to pairing)
+        var state by mutableStateOf(uiState(rec))
+        composeRule.setContent {
+            MaruTheme {
+                GuildScreen(
+                    uiState = state,
+                    searchQuery = "",
+                    onSearchQueryChange = {},
+                    nearLevelOnly = false,
+                    onNearLevelOnlyChange = {},
+                    onFollowGuild = { _, _, _ -> },
+                    onSyncGuild = {},
+                    onSelectManualGuild = {},
+                    onInspectGuildmate = { _, _, _ -> },
+                    onOpenArmory = {},
+                    isOfflineOverride = false,
+                    nowMs = t0 + 60_000L
+                )
+            }
+        }
+        for (hasPartner in listOf(false, true)) {
+            for (hasError in listOf(false, true)) {
+                val case = "partner=$hasPartner error=$hasError"
+                state = uiState(rec).copy(
+                    guildPairings = if (hasPartner) pairings else emptyMap(),
+                    guildSyncError = if (hasError) "Showing cached roster." else null
+                )
+                composeRule.waitForIdle()
+                fun assertAtTop(how: String) {
+                    val listTop = composeRule.onNodeWithTag("guild_screen_list").getUnclippedBoundsInRoot().top
+                    val landedTop = composeRule.onNodeWithTag("guild_observation_status").getUnclippedBoundsInRoot().top
+                    assertEquals(" ", (listTop + 8.dp).value, landedTop.value, 1f)
+                }
+
+                // The computed index must be the confirmed changes, for when they are not composed yet.
+                composeRule.onNodeWithTag("guild_screen_list").performScrollToIndex(
+                    guildObservationStatusItemIndex(hasError, hasPartner, hasLatestLevelUp = true)
+                )
+                assertAtTop("by index")
+
+                composeRule.onNodeWithTag("guild_screen_list").performScrollToIndex(0)
+                composeRule.onNodeWithTag("guild_latest_level_up").performClick()
+                composeRule.waitForIdle()
+
+                assertAtTop("by tap")
+            }
+        }
     }
 
     @Test

@@ -391,8 +391,7 @@ fun GuildScreen(
     val observationStatusIndex = guildObservationStatusItemIndex(
         hasSyncError = hasSyncError,
         hasPairedMember = pairedMember != null,
-        hasLatestLevelUp = latestLevelUp != null,
-        hasProfessionsCard = latest != null
+        hasLatestLevelUp = latestLevelUp != null
     )
 
     LazyColumn(
@@ -614,26 +613,7 @@ fun GuildScreen(
                 }
             }
 
-            // 5. "Our professions" immediately below the pair row so it stays easy to reach
-            if (latest != null) {
-                item(key = "guild_our_professions") {
-                    GuildProfessionsCard(
-                        directory = professionDirectory,
-                        isOffline = isOffline,
-                        expandedProfessionName = expandedProfessionName,
-                        onToggleExpandProfession = { name ->
-                            expandedProfessionName = if (expandedProfessionName == name) null else name
-                        },
-                        showMissingProfiles = showMissingProfiles,
-                        onToggleMissingProfiles = { showMissingProfiles = !showMissingProfiles },
-                        onInspectMember = { resolved ->
-                            onInspectGuildmate(resolved.member, guild.name, guild.region)
-                        }
-                    )
-                }
-            }
-
-            // 6. Partial-roster coverage notice, confirmed changes, or compact quiet/baseline status
+            // 5. Partial-roster coverage notice, confirmed changes, or compact quiet/baseline status
             val partialComparison = latest?.isPartialRoster == true || guild.previous?.isPartialRoster == true
             val recentMilestones = guild.recentMilestones(currentNowMs)
             val singleMilestoneAlreadyShownAbove = latestLevelUp != null &&
@@ -799,7 +779,7 @@ fun GuildScreen(
                 }
             }
 
-            // 7. Roster & "Who can heal?" Role Filter + Search + ±5 Levels + One-Tap Refresh
+            // 6. Roster & "Who can heal?" Role Filter + Search + ±5 Levels + One-Tap Refresh
             val guildRefresh = uiState.guildRefreshByKey[guild.guildKey]
             val isRefreshingDetails = guildRefresh?.isRefreshing ?: uiState.isRefreshingGuildProfiles
             val refreshButtonLabel = guildRefresh?.actionLabel
@@ -1026,7 +1006,7 @@ fun GuildScreen(
                     }
                 }
 
-                // 8. Roster Rows (grouped by Recorded vs Spec-inferred when a role filter is active)
+                // 7. Roster Rows (grouped by Recorded vs Spec-inferred when a role filter is active)
                 val showEmpty = if (selectedRoleFilter != null) roleFilterResult.isEmpty else filteredResolvedMembers.isEmpty()
                 if (showEmpty) {
                     item(key = "guild_roster_empty") {
@@ -1187,6 +1167,23 @@ fun GuildScreen(
                             onClick = { onInspectGuildmate(resolved.member, guild.name, guild.region) }
                         )
                     }
+                }
+
+                // 8. "Our professions" below the whole member list, whatever the filters show
+                item(key = "guild_our_professions") {
+                    GuildProfessionsCard(
+                        directory = professionDirectory,
+                        isOffline = isOffline,
+                        expandedProfessionName = expandedProfessionName,
+                        onToggleExpandProfession = { name ->
+                            expandedProfessionName = if (expandedProfessionName == name) null else name
+                        },
+                        showMissingProfiles = showMissingProfiles,
+                        onToggleMissingProfiles = { showMissingProfiles = !showMissingProfiles },
+                        onInspectMember = { resolved ->
+                            onInspectGuildmate(resolved.member, guild.name, guild.region)
+                        }
+                    )
                 }
 
                 item(key = "guild_footer_note") {
@@ -2388,14 +2385,12 @@ private fun GuildRosterMemberRow(
 internal fun guildObservationStatusItemIndex(
     hasSyncError: Boolean,
     hasPairedMember: Boolean,
-    hasLatestLevelUp: Boolean,
-    hasProfessionsCard: Boolean
+    hasLatestLevelUp: Boolean
 ): Int {
     var index = 1 // 0: guild_header
     if (hasSyncError) index++
     if (hasPairedMember) index++
     if (hasLatestLevelUp) index++
-    if (hasProfessionsCard) index++
     return index
 }
 

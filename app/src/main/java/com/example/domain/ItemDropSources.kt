@@ -4,7 +4,7 @@ import java.util.Locale
 
 enum class DropCreatureRank { NORMAL, RARE, ELITE, RARE_ELITE, BOSS }
 
-/** One creature that drops an item, as written in the item database's `source_summary`. */
+/** One creature or chest that drops an item, as written in the item database's `source_summary`. */
 data class ItemDropSource(
     val creatureName: String,
     val minLevel: Int? = null,
@@ -27,18 +27,22 @@ data class ItemDropSource(
 
 data class ItemSourceSummary(
     val drops: List<ItemDropSource> = emptyList(),
-    val isWorldDrop: Boolean = false
+    val isWorldDrop: Boolean = false,
+    /** `Chest/object:` sources. The chest name is in [ItemDropSource.creatureName], without a level. */
+    val chests: List<ItemDropSource> = emptyList()
 )
 
 /**
  * Reads `source_summary` texts such as
- * `Drop: Baron Geddon (lvl 63 boss, Molten Core (raid), 7.84%); Magmadar (...) +2 more | Vendor: ...`.
+ * `Drop: Baron Geddon (lvl 63 boss, Molten Core (raid), 7.84%); Magmadar (...) +2 more | Vendor: ...`
+ * or `Chest/object: Chest of The Seven (Blackrock Depths, 25%)`.
  * Parts that are missing stay null, and nothing is guessed.
  */
 object ItemSourceSummaryParser {
 
     private const val DROP_PREFIX = "Drop:"
     private const val WORLD_DROP_PREFIX = "World drop:"
+    private const val CHEST_PREFIX = "Chest/object:"
     private const val RAID_MARK = "(raid)"
     private val moreSourcesRegex = Regex("""\s*\+\d+ more$""")
     private val percentRegex = Regex("""^(\d+(?:\.\d+)?)%$""")
@@ -52,22 +56,29 @@ object ItemSourceSummaryParser {
 
     fun parse(summary: String): ItemSourceSummary {
         val segments = summary.split('|').map { it.trim() }
+        fun sources(prefix: String, isChest: Boolean) = segments
+            .filter { it.startsWith(prefix, ignoreCase = true) }
+            .flatMap { it.substring(prefix.length).replace(moreSourcesRegex, "").split(';') }
+            .mapNotNull { parseSource(it.trim(), isChest) }
         return ItemSourceSummary(
-            drops = segments
-                .filter { it.startsWith(DROP_PREFIX, ignoreCase = true) }
-                .flatMap { it.substring(DROP_PREFIX.length).replace(moreSourcesRegex, "").split(';') }
-                .mapNotNull { parseDrop(it.trim()) },
-            isWorldDrop = segments.any { it.startsWith(WORLD_DROP_PREFIX, ignoreCase = true) }
+            drops = sources(DROP_PREFIX, isChest = false),
+            isWorldDrop = segments.any { it.startsWith(WORLD_DROP_PREFIX, ignoreCase = true) },
+            chests = sources(CHEST_PREFIX, isChest = true)
         )
     }
 
-    private fun parseDrop(text: String): ItemDropSource? {
+    private fun parseSource(text: String, isChest: Boolean): ItemDropSource? {
         if (text.isBlank()) return null
         val detailStart = trailingParenthesisStart(text)
         val details = detailStart?.let { text.substring(it + 1, text.length - 1) }
         // "Plague Slime (Blue)" is a whole name, so only accept details that look like details.
         val tokens = details?.split(',')?.map { it.trim() }.orEmpty()
-        if (detailStart == null || tokens.none { it.startsWith("lvl ") || percentRegex.matches(it) }) {
+        // A chest can name its place without a chance, so a known dungeon or raid counts as a detail too.
+        val looksLikeDetails = tokens.any {
+            it.startsWith("lvl ") || percentRegex.matches(it) ||
+                (isChest && (it.endsWith(RAID_MARK) || DropPlaces.isDungeonOrRaid(it)))
+        }
+        if (detailStart == null || !looksLikeDetails) {
             return ItemDropSource(creatureName = text)
         }
         val name = text.substring(0, detailStart).trim()
@@ -143,6 +154,31 @@ internal object DropPlaces {
         "the stockade" to "Stormwind Stockade"
     )
 
+    /** The new Forever dungeons, keyed by [looseKey]. */
+    private val newDungeons: Map<String, String> = listOf(
+        "The Hall of Thanes",
+        "Ruins of Lordaeron",
+        "Excavation Site: Wetlands",
+        "City of Dalaran",
+        "The Drowned City",
+        "Krol'dok Stronghold",
+        "Alcaz Prison",
+        "Blackmaw Hold",
+        "The Shaper's Terrace"
+    ).associateBy { looseKey(it) }
+
+    /** Ignores case, a leading "The" and straight or curly apostrophes. */
+    private fun looseKey(place: String): String =
+        place.trim().lowercase(Locale.ROOT).replace('\u2019', '\'').replace('\u2018', '\'').removePrefix("the ")
+
+    private fun dungeonName(place: String): String? =
+        dungeons[place.trim().lowercase(Locale.ROOT)] ?: newDungeons[looseKey(place)]
+
+    fun isNewDungeon(place: String): Boolean = looseKey(place) in newDungeons
+
+    fun isDungeonOrRaid(place: String): Boolean =
+        dungeonName(place) != null || place.trim().lowercase(Locale.ROOT) in raids
+
     /** Needed because a few rows name a raid without its "(raid)" mark. */
     private val raids: Set<String> = setOf(
         "molten core",
@@ -154,14 +190,14 @@ internal object DropPlaces {
         "naxxramas"
     )
 
-    fun displayName(place: String): String = dungeons[place.trim().lowercase(Locale.ROOT)] ?: place.trim()
+    fun displayName(place: String): String = dungeonName(place) ?: place.trim()
 
     fun kindOf(source: ItemDropSource): DropPlaceKind {
         val place = source.place?.trim()?.lowercase(Locale.ROOT)
         return when {
             source.isRaid || (place != null && place in raids) -> DropPlaceKind.RAID
             place.isNullOrBlank() -> DropPlaceKind.UNKNOWN
-            place in dungeons -> DropPlaceKind.DUNGEON
+            dungeonName(place) != null -> DropPlaceKind.DUNGEON
             else -> DropPlaceKind.OPEN_WORLD
         }
     }

@@ -1222,6 +1222,16 @@ fun SimScreen(
                                         modifier = Modifier.testTag("gear_unknown_place_drops")
                                     )
                                 }
+                                if (sourceFilter == GearUpgradeSourceFilter.DUNGEONS &&
+                                    loadedDatabaseDrops?.isNewDungeonLootMissing == true
+                                ) {
+                                    Text(
+                                        text = "Loot from the new Forever dungeons isn't in the item data yet.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.testTag("gear_new_dungeon_loot_missing")
+                                    )
+                                }
                                 Text(
                                     text = "Sorted by ${effectiveSortOrder.label}. Tap any item to inspect & compare stats.",
                                     style = MaterialTheme.typography.bodySmall,

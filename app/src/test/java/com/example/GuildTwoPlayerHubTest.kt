@@ -757,6 +757,7 @@ class GuildTwoPlayerHubTest {
         }
         composeRule.waitForIdle()
         // Expand Alchemy so two alts with the same profession are visible in the render
+        composeRule.onNodeWithTag("guild_screen_list").performScrollToKey("guild_our_professions")
         composeRule.onNodeWithTag("guild_prof_row_alchemy").performClick()
         composeRule.waitForIdle()
         captureActivityToPng(File(outDir, "guild_two_player_landing_360dp.png"))
