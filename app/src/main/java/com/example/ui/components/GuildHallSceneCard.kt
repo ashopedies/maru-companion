@@ -200,21 +200,23 @@ private data class GuildHallScenePair(
 )
 
 /**
- * Current time of day for the painting. Checks the clock when the hall opens, on [resumeTick] and at each
- * full local hour, so the scene follows the evening without a sync. Kept apart from [GuildHallSceneState]
- * so a passing hour never touches status text, freshness or level-up celebrations.
+ * Current time of day for the painting. Checks the clock when the hall opens, on [resumeTick], when [nowMs]
+ * changes and at each full local hour, so the scene follows the evening without a sync. Kept apart from
+ * [GuildHallSceneState] so a passing hour never touches status text, freshness or level-up celebrations.
+ * A fixed [nowMs] without a [clock] stays fixed; without either, the system clock is used.
  */
 @Composable
 internal fun rememberGuildHallTimeAmbience(
     nowMs: Long?,
     resumeTick: Int,
-    clock: () -> Long = System::currentTimeMillis
+    clock: (() -> Long)? = null
 ): GuildHallTimeAmbience {
-    if (nowMs != null) return GuildHallSceneResolver.resolveTimeAmbience(nowMs)
-    var ambience by remember { mutableStateOf(GuildHallSceneResolver.resolveTimeAmbience(clock())) }
-    LaunchedEffect(resumeTick) {
+    if (clock == null && nowMs != null) return GuildHallSceneResolver.resolveTimeAmbience(nowMs)
+    val readClock = clock ?: System::currentTimeMillis
+    var ambience by remember(nowMs) { mutableStateOf(GuildHallSceneResolver.resolveTimeAmbience(readClock())) }
+    LaunchedEffect(nowMs, resumeTick) {
         while (true) {
-            val now = clock()
+            val now = readClock()
             ambience = GuildHallSceneResolver.resolveTimeAmbience(now)
             val localMs = now + TimeZone.getDefault().getOffset(now)
             delay((HOUR_MS - Math.floorMod(localMs, HOUR_MS)).milliseconds)

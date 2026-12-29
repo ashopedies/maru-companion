@@ -760,7 +760,8 @@ internal fun MaruCompanionShell(viewModel: MaruViewModel) {
                                                 onUnfollowGuild = viewModel::unfollowGuild,
                                                 onAcknowledgeGuildHallEvent = viewModel::acknowledgeHearthArrival,
                                                 listState = guildListState,
-                                                nowMs = guildNowMs
+                                                nowMs = guildNowMs,
+                                                clock = viewModel::currentClockMillis
                                             )
                                         }
                                     }

@@ -145,7 +145,8 @@ fun GuildScreen(
     listState: LazyListState = rememberLazyListState(),
     isOfflineOverride: Boolean? = null,
     nowMs: Long? = null,
-    isTabActive: Boolean = true
+    isTabActive: Boolean = true,
+    clock: (() -> Long)? = null
 ) {
     val context = LocalContext.current
     val isOffline = isOfflineOverride ?: rememberIsDeviceOffline(context)
@@ -159,7 +160,7 @@ fun GuildScreen(
         uiState.cachedGuildMemberProfiles,
         uiState.selectedManualGuildKey
     ) { System.currentTimeMillis() }
-    val hallTimeAmbience = rememberGuildHallTimeAmbience(nowMs = nowMs, resumeTick = foregroundResumeTick)
+    val hallTimeAmbience = rememberGuildHallTimeAmbience(nowMs = nowMs, resumeTick = foregroundResumeTick, clock = clock)
 
     var selectedRoleFilter by rememberSaveable { mutableStateOf<GuildPlanningRole?>(null) }
     var expandedProfessionName by rememberSaveable { mutableStateOf<String?>(null) }

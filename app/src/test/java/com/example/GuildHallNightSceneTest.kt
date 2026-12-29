@@ -2,6 +2,10 @@ package com.example
 
 import android.graphics.BitmapFactory
 import androidx.activity.ComponentActivity
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertContentDescriptionContains
@@ -14,6 +18,9 @@ import androidx.compose.ui.test.performClick
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleRegistry
 import com.example.data.GuildHallMood
+import com.example.data.GuildLedger
+import com.example.data.GuildRosterMemberSnapshot
+import com.example.data.GuildSnapshot
 import com.example.data.GuildHallSceneResolver
 import com.example.data.GuildHallSceneState
 import com.example.data.GuildHallTimeAmbience
@@ -24,6 +31,12 @@ import com.example.ui.components.GuildHallSemantics
 import com.example.ui.components.rememberForegroundResumeTick
 import com.example.ui.components.rememberGuildHallTimeAmbience
 import com.example.ui.components.resolveGuildHallSceneDrawableRes
+import com.example.domain.WowClass
+import com.example.domain.WowFaction
+import com.example.domain.WowRegion
+import com.example.domain.WowRuleset
+import com.example.ui.MaruUiState
+import com.example.ui.screens.GuildScreen
 import com.example.ui.theme.MaruTheme
 import java.time.Instant
 import java.util.TimeZone
@@ -219,6 +232,121 @@ class GuildHallNightSceneTest {
         assertFrames(R.drawable.guild_hall_idle)
         composeRule.mainClock.advanceTimeBy(2_050L)
         assertFrames(R.drawable.guild_hall_night)
+    }
+
+    /** A followed guild with one guildmate level-up observed just before [nowMs]. */
+    private fun guildState(nowMs: Long): MaruUiState {
+        val slug = "dahna-and-friends"
+        fun snapshot(at: Long, level: Int) = GuildSnapshot(
+            guildKey = GuildLedger.guildKey(WowRegion.EU, slug),
+            slug = slug,
+            name = "Dahna And Friends",
+            region = WowRegion.EU,
+            faction = WowFaction.HORDE,
+            ruleset = WowRuleset.Normal,
+            memberCount = 1,
+            members = listOf(GuildRosterMemberSnapshot("elorah", "Elorah", level, WowClass.DRUID, 1, "Member")),
+            observedAtEpochMs = at,
+            guildUrl = GuildLedger.canonicalGuildUrl(WowRegion.EU, slug)
+        )
+        val first = GuildLedger.recordSync(null, snapshot(nowMs - 120_000L, 20))
+        val record = GuildLedger.recordSync(first, snapshot(nowMs - 60_000L, 21))
+        return MaruUiState(followedGuilds = listOf(record), selectedManualGuildKey = record.guildKey)
+    }
+
+    /** Renders the screen as MainActivity does: a fixed [nowMs], optionally with a moving clock. */
+    private fun openGuildScreen(
+        state: MaruUiState,
+        nowMs: () -> Long,
+        clock: (() -> Long)?,
+        onSeen: (String) -> Unit = {}
+    ) {
+        composeRule.mainClock.autoAdvance = false
+        composeRule.setContent {
+            MaruTheme(darkTheme = true) {
+                GuildScreen(
+                    uiState = state,
+                    searchQuery = "",
+                    onSearchQueryChange = {},
+                    nearLevelOnly = false,
+                    onNearLevelOnlyChange = {},
+                    onFollowGuild = { _, _, _ -> },
+                    onSyncGuild = {},
+                    onSelectManualGuild = {},
+                    onInspectGuildmate = { _, _, _ -> },
+                    onOpenArmory = {},
+                    onAcknowledgeGuildHallEvent = onSeen,
+                    isOfflineOverride = false,
+                    nowMs = nowMs(),
+                    clock = clock
+                )
+            }
+        }
+        composeRule.mainClock.advanceTimeByFrame()
+    }
+
+    /** A clock that follows the test clock, starting at [startMs]. */
+    private fun movingClock(startMs: Long): () -> Long {
+        val openedAt = composeRule.mainClock.currentTime
+        return { startMs + composeRule.mainClock.currentTime - openedAt }
+    }
+
+    private fun statusText(): String = composeRule
+        .onNodeWithTag("guild_hall_status_text", useUnmergedTree = true)
+        .fetchSemanticsNode().config[SemanticsProperties.Text].joinToString { it.text }
+
+    @Test
+    fun openGuildScreenTurnsToNightAtTwentyTwoWithoutANewEvent() {
+        val start = local("21:59:50")
+        val seen = mutableListOf<String>()
+        openGuildScreen(guildState(start), nowMs = { start }, clock = movingClock(start)) { seen += it }
+
+        composeRule.mainClock.advanceTimeBy(5_000L)
+        assertEquals(1, seen.size)
+        assertFrames(R.drawable.guild_hall_idle)
+        val statusBefore = statusText()
+
+        composeRule.mainClock.advanceTimeBy(7_000L)
+        assertFrames(R.drawable.guild_hall_night)
+        composeRule.onNodeWithTag("guild_hall_scene_card")
+            .assert(diagnosticsContains("reactions:0|"))
+            .assert(diagnosticsContains("levelUpCelebrations:1|mood:idle"))
+        assertEquals(statusBefore, statusText())
+        assertEquals(1, seen.size)
+    }
+
+    @Test
+    fun openGuildScreenReturnsToTheCurrentPairAtFive() {
+        val start = local("04:59:58")
+        openGuildScreen(guildState(start), nowMs = { start }, clock = movingClock(start))
+        assertFrames(R.drawable.guild_hall_night)
+        composeRule.mainClock.advanceTimeBy(4_000L)
+        assertFrames(R.drawable.guild_hall_idle)
+        composeRule.onNodeWithTag("guild_hall_scene_card").assert(diagnosticsContains("reactions:0|"))
+    }
+
+    @Test
+    fun aNewNowMsChecksTheTimeImmediately() {
+        var wallClock = local("20:00:00")
+        var nowMs by mutableLongStateOf(wallClock)
+        openGuildScreen(guildState(wallClock), nowMs = { nowMs }, clock = { wallClock })
+        composeRule.mainClock.advanceTimeBy(5_000L) // let the opening level-up celebration settle
+        assertFrames(R.drawable.guild_hall_idle)
+
+        composeRule.runOnIdle {
+            wallClock = local("23:30:00")
+            nowMs = wallClock
+        }
+        composeRule.mainClock.advanceTimeBy(2_000L)
+        assertFrames(R.drawable.guild_hall_night)
+    }
+
+    @Test
+    fun fixedNowMsWithoutAClockStaysPut() {
+        val start = local("21:59:58")
+        openGuildScreen(guildState(start), nowMs = { start }, clock = null)
+        composeRule.mainClock.advanceTimeBy(10_000L)
+        assertFrames(R.drawable.guild_hall_idle)
     }
 
     @Test
