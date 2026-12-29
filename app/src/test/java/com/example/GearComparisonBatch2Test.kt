@@ -8,6 +8,7 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
 import com.example.data.UpgradeScanResult
 import com.example.domain.ArmorType
@@ -747,6 +748,9 @@ class GearComparisonBatch2Test {
         }
         composeRule.waitForIdle()
 
+        composeRule.onNodeWithTag("sim_lazy_column").performScrollToNode(hasTestTag("gear_source_ah"))
+        composeRule.onNodeWithTag("gear_source_ah").performClick()
+        composeRule.waitForIdle()
         // Clear upgrade stays clean without redundant Upgrade badge
         composeRule.onNodeWithTag("sim_lazy_column").performScrollToNode(hasTestTag("gear_upgrade_card_91703"))
         assertTrue(

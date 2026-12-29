@@ -416,6 +416,9 @@ class RandomSuffixAndGearFilterTest {
         assertTrue(composeRule.onAllNodes(hasTestTag("gear_filters_sheet_button"), useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
 
         // Nightshade Boots surfaces with evaluated suffix in title, Check AH roll pill, ilvl 59, highlighted #1 Best roll, and compact Also good line (max 2 runners-up)
+        composeRule.onNodeWithTag("sim_lazy_column").performScrollToNode(hasTestTag("gear_source_ah"))
+        composeRule.onNodeWithTag("gear_source_ah").performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("sim_lazy_column").performScrollToNode(hasTestTag("gear_upgrade_card_10222"))
         composeRule.onNode(
             hasAnyAncestor(hasTestTag("gear_upgrade_card_10222")) and hasText("Nightshade Boots of the Gorilla"),
@@ -455,12 +458,6 @@ class RandomSuffixAndGearFilterTest {
         )
         assertEquals("Nightshade Boots of the Gorilla", nightshadeSheet.baseItem.name)
         assertEquals("Nightshade Boots of the Gorilla", nightshadeSheet.swapComparison?.candidateName)
-
-        // All tab keeps combined AH + Suffix view unfiltered (secondary category filters are hidden)
-        assertTrue(
-            composeRule.onAllNodes(hasTestTag("gear_category_filters"), useUnmergedTree = true)
-                .fetchSemanticsNodes().isEmpty()
-        )
 
         // Suffix tab is removed; AH tab + Armor filter keeps Nightshade Boots and hides Totem relic
         assertTrue(
@@ -987,7 +984,7 @@ class RandomSuffixAndGearFilterTest {
         assertTrue(
             GearUpgradeBrowser.filterAndSortEntries(
                 entries = listOf(wrappedDowngrade),
-                sourceFilter = GearUpgradeSourceFilter.ALL,
+                sourceFilter = GearUpgradeSourceFilter.AH,
                 categoryFilter = GearCategoryFilter.ALL,
                 sortOrder = GearUpgradeSortOrder.BEST_VALUE
             ).isEmpty()
@@ -1111,6 +1108,9 @@ class RandomSuffixAndGearFilterTest {
                 }
             }
         }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("sim_lazy_column").performScrollToNode(hasTestTag("gear_source_ah"))
+        composeRule.onNodeWithTag("gear_source_ah").performClick()
         composeRule.waitForIdle()
 
         assertTrue(
@@ -1349,7 +1349,7 @@ class RandomSuffixAndGearFilterTest {
             unverifiedEntries.first().displayedDelta >= unverifiedEntries.last().displayedDelta
         )
 
-        // Exact ties in value and gain still break in favor of the confirmed item under ALL
+        // Exact ties in value and gain still break in favor of the confirmed item
         val tiedUnverified = GearBrowserEntry(
             offer = unverifiedRoyal.copy(
                 item = unverifiedRoyal.item.copy(itemId = 99120),
@@ -1377,7 +1377,7 @@ class RandomSuffixAndGearFilterTest {
         for (sortOrder in GearUpgradeSortOrder.entries) {
             val tieRanked = GearUpgradeBrowser.filterAndSortEntries(
                 entries = listOf(tiedUnverified, tiedConfirmed),
-                sourceFilter = GearUpgradeSourceFilter.ALL,
+                sourceFilter = GearUpgradeSourceFilter.AH,
                 categoryFilter = GearCategoryFilter.ALL,
                 sortOrder = sortOrder
             )
@@ -1449,6 +1449,9 @@ class RandomSuffixAndGearFilterTest {
         }
         composeRule.waitForIdle()
 
+        composeRule.onNodeWithTag("sim_lazy_column").performScrollToNode(hasTestTag("gear_source_ah"))
+        composeRule.onNodeWithTag("gear_source_ah").performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("sim_lazy_column").performScrollToNode(hasTestTag("gear_upgrade_card_9912"))
         assertTrue(
             "Suffix cards must omit the 'Unverified roll' badge",
@@ -1999,6 +2002,9 @@ class RandomSuffixAndGearFilterTest {
             }
             composeRule.waitForIdle()
 
+            composeRule.onNodeWithTag("sim_lazy_column").performScrollToNode(hasTestTag("gear_source_ah"))
+            composeRule.onNodeWithTag("gear_source_ah").performClick()
+            composeRule.waitForIdle()
             composeRule.onNodeWithTag("sim_lazy_column").performScrollToNode(hasTestTag("gear_upgrade_card_20201"))
             composeRule.onNode(
                 hasAnyAncestor(hasTestTag("gear_upgrade_card_20201")) and hasText("Nightshade Boots of the Monkey"),
@@ -2341,6 +2347,9 @@ class RandomSuffixAndGearFilterTest {
             }
             composeRule.waitForIdle()
 
+            composeRule.onNodeWithTag("sim_lazy_column").performScrollToNode(hasTestTag("gear_source_ah"))
+            composeRule.onNodeWithTag("gear_source_ah").performClick()
+            composeRule.waitForIdle()
             composeRule.onNodeWithTag("sim_lazy_column").performScrollToNode(hasTestTag("gear_upgrade_card_8298"))
             composeRule.onNode(
                 hasAnyAncestor(hasTestTag("gear_upgrade_card_8298")) and hasText(travelerTitle),
@@ -2471,7 +2480,7 @@ class RandomSuffixAndGearFilterTest {
         val allEntries = fixedFillerEntries + mercurialEntry
 
         // Under BEST_VALUE and LARGEST_GAIN, Mercurial Greaves must NOT be pushed out of Top 18
-        for (sortOrder in GearUpgradeSortOrder.entries) {
+        for (sortOrder in GearUpgradeBrowser.availableSortOrders(GearUpgradeSourceFilter.AH)) {
             val top18 = GearUpgradeBrowser.curateUpgradeEntries(
                 entries = allEntries,
                 maxTotal = GearUpgradeBrowser.CURATED_UPGRADE_LIMIT,
@@ -2484,7 +2493,7 @@ class RandomSuffixAndGearFilterTest {
             )
             val sorted = GearUpgradeBrowser.filterAndSortEntries(
                 entries = allEntries,
-                sourceFilter = GearUpgradeSourceFilter.ALL,
+                sourceFilter = GearUpgradeSourceFilter.AH,
                 categoryFilter = GearCategoryFilter.ALL,
                 sortOrder = sortOrder
             )

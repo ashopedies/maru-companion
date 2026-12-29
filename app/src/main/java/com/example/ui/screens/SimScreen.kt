@@ -89,6 +89,7 @@ import com.example.domain.CharacterPlayIntent
 import com.example.domain.CharacterStats
 import com.example.domain.ClassEquipmentRules
 import com.example.domain.DownrankSpellRow
+import com.example.domain.DungeonDropCatalog
 import com.example.domain.EquippedSlotItem
 import com.example.domain.ForeverCatalog
 import com.example.domain.GearCategoryFilter
@@ -141,6 +142,8 @@ import java.util.Date
 import java.util.Locale
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.math.abs
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -245,6 +248,7 @@ fun SimScreen(
     }
     val uri = LocalUriHandler.current
     val catalogVersion by MakeGoldEngine.catalogVersionFlow.collectAsState()
+    val upgradeDbRevision by ItemDisplayResolver.upgradeDbRevision.collectAsState()
     LaunchedEffect(context) {
         MakeGoldEngine.ensureForeverDropRatesLoaded(context.assets)
     }
@@ -557,7 +561,7 @@ fun SimScreen(
         if (includeRandomSuffixBoes) offers + randomSuffixRollOffers else offers
     }
 
-    // Combine AH offers (verified + optional random-suffix estimates) + Dungeon/Raid/Quest drops
+    // AH offers (verified + optional random-suffix estimates)
     val ahBrowserEntries = remember(activeAhOffers, activeScorer, equippedBySlot, currentHitPct, catalogVersion) {
         activeAhOffers.map { offer ->
             GearUpgradeBrowser.wrapAhOffer(
@@ -568,21 +572,72 @@ fun SimScreen(
             )
         }
     }
-    val dungeonCatalogEntries = remember(activeChar, activeScorer, currentHitPct, activeAhOffers, catalogVersion) {
-        val ahItemIds = activeAhOffers.map { it.item.itemId }.toSet()
-        GearUpgradeBrowser.buildDungeonCatalogEntries(
+    // Few enough to score right away, so the tab opens with these while the database drops load.
+    val curatedDungeonEntries = remember(
+        activeChar,
+        activeScorer,
+        currentHitPct,
+        uiState.activePlayIntent,
+        catalogVersion,
+        upgradeDbRevision
+    ) {
+        GearUpgradeBrowser.markSmallGains(
+            entries = GearUpgradeBrowser.buildDungeonCatalogEntries(
+                character = activeChar,
+                scorer = activeScorer,
+                currentHit = currentHitPct
+            ),
             character = activeChar,
             scorer = activeScorer,
             currentHit = currentHitPct,
-            maxSoonLevels = 3,
-            excludeItemIds = ahItemIds
+            playIntent = uiState.activePlayIntent
         )
     }
-    val combinedEntries = remember(ahBrowserEntries, dungeonCatalogEntries) {
-        ahBrowserEntries + dungeonCatalogEntries
+    val databaseDropsKey = remember(
+        activeChar,
+        effectiveConfig,
+        activeSaved,
+        uiState.activePlayIntent,
+        uiState.poisePackage,
+        uiState.activePoiseSelection,
+        currentHitPct,
+        catalogVersion,
+        upgradeDbRevision
+    ) {
+        DungeonDropCatalog.Key(
+            character = activeChar,
+            scoringInputs = listOf(
+                effectiveConfig,
+                activeSaved,
+                uiState.activePlayIntent,
+                uiState.poisePackage,
+                uiState.activePoiseSelection
+            ),
+            currentHit = currentHitPct,
+            databaseRevision = upgradeDbRevision,
+            dropRatesRevision = catalogVersion
+        )
+    }
+    var loadedDatabaseDrops by remember(databaseDropsKey) {
+        mutableStateOf(DungeonDropCatalog.cached(databaseDropsKey))
+    }
+    LaunchedEffect(databaseDropsKey) {
+        if (loadedDatabaseDrops == null) {
+            loadedDatabaseDrops = withContext(Dispatchers.Default) {
+                DungeonDropCatalog.load(databaseDropsKey, activeScorer, uiState.activePlayIntent)
+            }
+        }
+    }
+    var includeRaids by rememberSaveable(activeChar.id) { mutableStateOf(false) }
+    val dungeonEntries = remember(curatedDungeonEntries, loadedDatabaseDrops, includeRaids) {
+        val all = curatedDungeonEntries + loadedDatabaseDrops?.entries.orEmpty()
+        if (includeRaids) all else GearUpgradeBrowser.withoutRaidDrops(all)
+    }
+    val combinedEntries = remember(ahBrowserEntries, dungeonEntries) {
+        ahBrowserEntries + dungeonEntries
     }
 
-    var sourceFilterName by rememberSaveable(activeChar.id) { mutableStateOf(GearUpgradeSourceFilter.ALL.name) }
+    var sourceFilterName by rememberSaveable(activeChar.id) { mutableStateOf(GearUpgradeBrowser.DEFAULT_SOURCE.name) }
     var sortOrdersBySourceRaw by rememberSaveable(activeChar.id) {
         mutableStateOf(GearUpgradeBrowser.encodeSortOrdersBySource(GearUpgradeBrowser.defaultSortOrdersBySource()))
     }
@@ -591,7 +646,7 @@ fun SimScreen(
     var capBarsExpanded by rememberSaveable(activeChar.id) { mutableStateOf(false) }
 
     val sourceFilter = remember(sourceFilterName) {
-        GearUpgradeSourceFilter.entries.firstOrNull { it.name == sourceFilterName } ?: GearUpgradeSourceFilter.ALL
+        GearUpgradeBrowser.resolveSourceFilter(sourceFilterName)
     }
     val sortOrdersBySource = remember(sortOrdersBySourceRaw) {
         GearUpgradeBrowser.decodeSortOrdersBySource(sortOrdersBySourceRaw)
@@ -610,57 +665,37 @@ fun SimScreen(
             GearFilterSlot.entries.firstOrNull { it.name == name && it != GearFilterSlot.ALL }
         }
     }
-    val effectiveCategoryFilter = if (sourceFilter == GearUpgradeSourceFilter.ALL) {
-        GearCategoryFilter.ALL
-    } else {
-        categoryFilter
-    }
-    val baseDisplayedEntries = remember(
-        combinedEntries,
-        sourceFilter,
-        effectiveCategoryFilter,
-        effectiveSortOrder
-    ) {
-        GearUpgradeBrowser.filterAndSortEntries(
+    val basePages = remember(combinedEntries, sourceFilter, categoryFilter, effectiveSortOrder) {
+        GearUpgradeBrowser.pageUpgradeEntries(
             entries = combinedEntries,
             sourceFilter = sourceFilter,
-            categoryFilter = effectiveCategoryFilter,
+            categoryFilter = categoryFilter,
             sortOrder = effectiveSortOrder
         )
     }
-    val displayedEntries = remember(
-        combinedEntries,
-        baseDisplayedEntries,
-        sourceFilter,
-        effectiveCategoryFilter,
-        focusedSlotFilter,
-        effectiveSortOrder
-    ) {
+    val upgradePages = remember(basePages, focusedSlotFilter) {
         if (focusedSlotFilter == null) {
-            baseDisplayedEntries
+            basePages
         } else {
-            GearUpgradeBrowser.filterAndSortEntries(
+            GearUpgradeBrowser.pageUpgradeEntries(
                 entries = combinedEntries,
                 sourceFilter = sourceFilter,
                 slotFilter = focusedSlotFilter,
-                categoryFilter = effectiveCategoryFilter,
+                categoryFilter = categoryFilter,
                 sortOrder = effectiveSortOrder
             )
         }
     }
-    val totalMatchingUpgradeCount = remember(
-        combinedEntries,
+    var shownPageCount by rememberSaveable(
+        activeChar.id,
         sourceFilter,
-        effectiveCategoryFilter,
-        focusedSlotFilter
-    ) {
-        GearUpgradeBrowser.countPositiveMatches(
-            entries = combinedEntries,
-            sourceFilter = sourceFilter,
-            slotFilter = focusedSlotFilter ?: GearFilterSlot.ALL,
-            categoryFilter = effectiveCategoryFilter
-        )
-    }
+        categoryFilter,
+        focusedSlotFilter,
+        effectiveSortOrder,
+        includeRaids
+    ) { mutableIntStateOf(1) }
+    val baseDisplayedEntries = remember(basePages) { basePages.shown(1) }
+    val displayedEntries = remember(upgradePages, shownPageCount) { upgradePages.shown(shownPageCount) }
 
     val liveStatCaps = remember(
         activeChar,
@@ -698,7 +733,7 @@ fun SimScreen(
     val topMaruCallout = remember(
         activeChar,
         baseDisplayedEntries,
-        effectiveCategoryFilter,
+        categoryFilter,
         uiState.ignoreRareTrinketsRingsRelicsForUpgradePrompts,
         uiState.marketItems,
         resolvedEpochDay
@@ -706,7 +741,7 @@ fun SimScreen(
         GearMaruVoice.resolveTopCallout(
             character = activeChar,
             displayedEntries = baseDisplayedEntries,
-            categoryFilter = effectiveCategoryFilter,
+            categoryFilter = categoryFilter,
             ignoreRareTrinketsRingsRelics = uiState.ignoreRareTrinketsRingsRelicsForUpgradePrompts,
             marketItems = uiState.marketItems,
             epochDay = resolvedEpochDay
@@ -965,14 +1000,11 @@ fun SimScreen(
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 val curatedCountLabel = GearUpgradeBrowser.formatUpgradeCountSummary(
                     displayedCount = displayedEntries.size,
-                    totalMatchingCount = totalMatchingUpgradeCount
+                    totalMatchingCount = upgradePages.totalCount,
+                    sortOrder = effectiveSortOrder
                 )
                 val realmModeSummary = "$marketPoolLabel · ${if (isLeveling) "Leveling" else "Endgame"}"
-                val activeTabSummary = if (sourceFilter == GearUpgradeSourceFilter.ALL) {
-                    "All · +pts"
-                } else {
-                    "${sourceFilter.label} · ${effectiveSortOrder.label}"
-                }
+                val activeTabSummary = "${sourceFilter.label} · ${effectiveSortOrder.label}"
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -1135,7 +1167,7 @@ fun SimScreen(
                                 val fixedOfferCount = offers.count { !it.isLiveListedSuffixVariant }
                                 val suffixOfferCount = offers.count { it.isLiveListedSuffixVariant } + randomSuffixRollOffers.size
                                 Text(
-                                    text = "Observed $shortTime · ${result.scored} of ${result.totalListedEligible} listed items scored · $fixedOfferCount fixed AH + $suffixOfferCount suffix AH · ${dungeonCatalogEntries.size} drops",
+                                    text = "Observed $shortTime · ${result.scored} of ${result.totalListedEligible} listed items scored · $fixedOfferCount fixed AH + $suffixOfferCount suffix AH · ${dungeonEntries.size} drops",
                                     style = MaterialTheme.typography.bodySmall.copy(fontFamily = maruTabularFontFamily()),
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.testTag("ah_upgrade_coverage")
@@ -1179,6 +1211,15 @@ fun SimScreen(
                                                 .joinToString(" · ") { (reason, count) -> "$reason ($count)" },
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                val unknownPlaceCount = loadedDatabaseDrops?.unknownPlaceCount ?: 0
+                                if (sourceFilter == GearUpgradeSourceFilter.DUNGEONS && unknownPlaceCount > 0) {
+                                    Text(
+                                        text = "$unknownPlaceCount drops left out because the item data doesn't say where they drop.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.testTag("gear_unknown_place_drops")
                                     )
                                 }
                                 Text(
@@ -1241,33 +1282,60 @@ fun SimScreen(
                     )
                 }
 
-                // Filter Row 1: Source (AH | Dungeons | All)
+                // Filter Row 1: Source (AH | Dungeons)
                 GearSourceAndSortBar(
                     sourceFilter = sourceFilter,
-                    onSelectSource = { nextSource ->
-                        sourceFilterName = nextSource.name
-                        if (nextSource == GearUpgradeSourceFilter.ALL) {
-                            focusedSlotFilterName = null
-                        }
+                    onSelectSource = { nextSource -> sourceFilterName = nextSource.name }
+                )
+
+                // Filter Row 2: Category filter + Sort
+                GearCategorySegmentedRow(
+                    categoryFilter = categoryFilter,
+                    onSelectCategory = { nextCategory ->
+                        categoryFilterName = nextCategory.name
+                        focusedSlotFilterName = null
+                    },
+                    sourceFilter = sourceFilter,
+                    sortOrder = effectiveSortOrder,
+                    onSelectSortOrder = { nextSort ->
+                        val sanitized = GearUpgradeBrowser.effectiveSortOrder(sourceFilter, nextSort)
+                        val updated = sortOrdersBySource + (sourceFilter to sanitized)
+                        sortOrdersBySourceRaw = GearUpgradeBrowser.encodeSortOrdersBySource(updated)
                     }
                 )
 
-                // Filter Row 2: Secondary category filter + Sort (hidden on All so All stays an unfiltered +pts view)
-                if (GearUpgradeBrowser.showsSecondaryFilterBar(sourceFilter)) {
-                    GearCategorySegmentedRow(
-                        categoryFilter = categoryFilter,
-                        onSelectCategory = { nextCategory ->
-                            categoryFilterName = nextCategory.name
-                            focusedSlotFilterName = null
-                        },
-                        sourceFilter = sourceFilter,
-                        sortOrder = effectiveSortOrder,
-                        onSelectSortOrder = { nextSort ->
-                            val sanitized = GearUpgradeBrowser.effectiveSortOrder(sourceFilter, nextSort)
-                            val updated = sortOrdersBySource + (sourceFilter to sanitized)
-                            sortOrdersBySourceRaw = GearUpgradeBrowser.encodeSortOrdersBySource(updated)
+                if (sourceFilter == GearUpgradeSourceFilter.DUNGEONS) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        FilterChip(
+                            selected = includeRaids,
+                            onClick = { includeRaids = !includeRaids },
+                            label = { Text("Include raids") },
+                            modifier = Modifier.testTag("gear_include_raids")
+                        )
+                        if (upgradePages.hiddenSmallGainCount > 0) {
+                            Text(
+                                text = GearUpgradeBrowser.formatHiddenSmallGains(upgradePages.hiddenSmallGainCount),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.testTag("gear_small_gains_hidden")
+                            )
                         }
-                    )
+                    }
+                    val hasItemDatabase = remember(upgradeDbRevision, hasCachedDb) {
+                        hasCachedDb || ItemDisplayResolver.hasUpgradeDbItemDetails()
+                    }
+                    if (!hasItemDatabase) {
+                        Text(
+                            text = "The full dungeon list appears after your first gear refresh.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.testTag("gear_dungeon_list_incomplete")
+                        )
+                    }
                 }
 
                 if (focusedSlotFilter != null) {
@@ -1312,18 +1380,13 @@ fun SimScreen(
                             is GearMaruCallout.LaggingSlot -> {
                                 val targetFilterSlot = GearFilterSlot.fromGearSlot(activeCallout.slot)
                                 focusedSlotFilterName = targetFilterSlot.name
-                                if (sourceFilter != GearUpgradeSourceFilter.ALL) {
-                                    val hasCurrentSourceMatch = GearUpgradeBrowser.filterAndSortEntries(
-                                        entries = combinedEntries,
-                                        sourceFilter = sourceFilter,
-                                        slotFilter = targetFilterSlot,
-                                        categoryFilter = categoryFilter,
-                                        sortOrder = effectiveSortOrder
-                                    ).isNotEmpty()
-                                    if (!hasCurrentSourceMatch) {
-                                        sourceFilterName = GearUpgradeSourceFilter.ALL.name
-                                    }
-                                }
+                                sourceFilterName = GearUpgradeBrowser.sourceForSlot(
+                                    entries = combinedEntries,
+                                    current = sourceFilter,
+                                    slotFilter = targetFilterSlot,
+                                    categoryFilter = categoryFilter,
+                                    sortOrder = effectiveSortOrder
+                                ).name
                             }
                         }
                     }
@@ -1331,7 +1394,13 @@ fun SimScreen(
             }
         }
 
-        if (displayedEntries.isEmpty() && (combinedEntries.isNotEmpty() || focusedSlotFilter != null)) {
+        val hasListFilter = focusedSlotFilter != null || categoryFilter != GearCategoryFilter.ALL
+        // Without filters, the AH tab already explains an empty list next to its scan button.
+        val showsEmptyCard = displayedEntries.isEmpty() && when (sourceFilter) {
+            GearUpgradeSourceFilter.AH -> hasListFilter
+            GearUpgradeSourceFilter.DUNGEONS -> loadedDatabaseDrops != null
+        }
+        if (showsEmptyCard) {
             item(key = "ah_upgrade_filtered_empty") {
                 MaruCard(
                     modifier = Modifier.fillMaxWidth(),
@@ -1339,21 +1408,23 @@ fun SimScreen(
                 ) {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(
-                            text = if (focusedSlotFilter != null) {
-                                "No upgrades found for ${focusedSlotFilter.displayLabel(activeChar.wowClass)} in this scan."
-                            } else {
-                                "No upgrades match your active source or category filter."
-                            },
+                            text = GearUpgradeBrowser.emptyListMessage(
+                                sourceFilter = sourceFilter,
+                                slotLabel = focusedSlotFilter?.displayLabel(activeChar.wowClass),
+                                categoryFilter = categoryFilter
+                            ),
                             style = MaterialTheme.typography.bodyMedium
                         )
-                        TextButton(
-                            onClick = {
-                                sourceFilterName = GearUpgradeSourceFilter.ALL.name
-                                categoryFilterName = GearCategoryFilter.ALL.name
-                                focusedSlotFilterName = null
+                        if (hasListFilter) {
+                            TextButton(
+                                onClick = {
+                                    categoryFilterName = GearCategoryFilter.ALL.name
+                                    focusedSlotFilterName = null
+                                },
+                                modifier = Modifier.testTag("gear_clear_filters")
+                            ) {
+                                Text("Clear filters")
                             }
-                        ) {
-                            Text("Clear filters")
                         }
                     }
                 }
@@ -1393,6 +1464,20 @@ fun SimScreen(
                     }
                 }
             )
+        }
+
+        if (upgradePages.hasMore(shownPageCount)) {
+            item(key = "gear_show_more") {
+                OutlinedButton(
+                    onClick = { shownPageCount++ },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 42.dp)
+                        .testTag("gear_show_more")
+                ) {
+                    Text("Show more")
+                }
+            }
         }
 
         val shouldDisplayNonUpgrades = nonUpgradeVerifiedOffers.isNotEmpty() &&

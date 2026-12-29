@@ -645,6 +645,9 @@ class MaruCompanionCorrectionTest {
         }
 
         // Direct-entry Gear AH upgrades -> tapping anywhere on card opens comparison sheet directly without repeated "Why?" pills
+        composeRule.onNodeWithTag("sim_lazy_column").performScrollToNode(hasTestTag("gear_source_ah"))
+        composeRule.onNodeWithTag("gear_source_ah").performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("sim_lazy_column").performScrollToNode(hasTestTag("gear_upgrade_card_${upgradeItem.itemId}"))
         assertTrue(
             "Per-row 'Why this upgrade?' pill must be removed",
@@ -1448,6 +1451,9 @@ class MaruCompanionCorrectionTest {
         // 6. Gear tab 1-tap comparison sheet (no repeated "Why?" pill)
         fontScaleOverride = 1.0f
         screenId = "gear_why"
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("sim_lazy_column").performScrollToNode(hasTestTag("gear_source_ah"))
+        composeRule.onNodeWithTag("gear_source_ah").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("sim_lazy_column").performScrollToNode(hasTestTag("gear_upgrade_card_${upgradeItem.itemId}"))
         composeRule.onNodeWithTag("gear_upgrade_card_${upgradeItem.itemId}").performClick()

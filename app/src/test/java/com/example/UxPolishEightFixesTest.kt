@@ -493,6 +493,9 @@ class UxPolishEightFixesTest {
             }
         }
 
+        composeRule.onNodeWithTag("sim_lazy_column").performScrollToNode(hasTestTag("gear_source_ah"))
+        composeRule.onNodeWithTag("gear_source_ah").performClick()
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag("sim_lazy_column").performScrollToNode(hasTestTag("gear_upgrade_card_19950"))
         assertTrue(
             "Redundant Upgrade badge should be omitted on verified upgrade cards",

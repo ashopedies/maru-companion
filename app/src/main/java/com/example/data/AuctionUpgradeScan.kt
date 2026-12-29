@@ -618,19 +618,23 @@ private fun Cursor.fixedGear(
             "fire_res", "frost_res", "nature_res", "shadow_res", "arcane_res"
         )
     }
-    // Note: wow_forever.db marks standard Classic DB2 exports with estimated=1; only hidden/junk/unverified flags are unsafe.
+    val unreliableReason = GearDataSafety.unreliableRowReason(
+        hasApproximateDps = n("dps_approx") != 0.0,
+        weaponDps = stats.weaponDps,
+        isHidden = n("hidden") != 0.0,
+        isJunk = n("junk") != 0.0,
+        isUnverified = explicitUnverified
+    )
     val reason = when {
-        n("dps_approx") != 0.0 && stats.weaponDps > 0.0 -> "Approximate weapon DPS"
-        n("hidden") != 0.0 || n("junk") != 0.0 || explicitUnverified ->
-            "Unverified item data"
+        unreliableReason != null -> unreliableReason
         !hasOnlyPlainStatText &&
             (text("effects").isNotBlank() || text("other_stats").isNotBlank() || text("item_set").isNotBlank()) ->
             "Unscored effect, stat or set bonus"
         unscoredStatCols.any { n(it) != 0.0 } -> "Unscored defensive or specialty stat"
         // Its fixed text is known but worth nothing here, so it isn't a random-suffix item.
         hasOnlyPlainStatText && !isScorableFixedWand && noSecondaryStats -> "No scorable fixed bonus"
-        !isScorableFixedWand && noSecondaryStats && n("quality") == 2.0 ->
-            "Random suffix / unfixed stats"
+        !isScorableFixedWand && GearDataSafety.isMissingRandomSuffix(qualityInt, stats) ->
+            GearDataSafety.RANDOM_SUFFIX
         !isScorableFixedWand && noSecondaryStats && n("quality") <= 1.0 && stats.weaponDps == 0.0 ->
             "Unverified / common item without stats"
         !isScorableFixedWand && noSecondaryStats && (n("quality") > 2.0 || stats == CharacterStats()) ->
@@ -758,10 +762,6 @@ class AuctionUpgradeScan(
             val listingsByItemId = snapshot.listingsByItemId
             val file = database(refresh)
             ItemDisplayResolver.warmFromUpgradeDb(context)
-            val bit = mapOf(
-                "Warrior" to 1, "Paladin" to 2, "Hunter" to 3, "Rogue" to 4, "Priest" to 5,
-                "Shaman" to 7, "Mage" to 8, "Warlock" to 9, "Druid" to 11
-            ).getValue(character.wowClass.displayName)
             val sql = """
                 SELECT i.* FROM items i WHERE COALESCE(required_level, 0) <= CAST(? AS INTEGER) AND inventory_type IN
                 (1,2,3,5,6,7,8,9,10,11,12,13,14,15,16,17,20,21,22,23,25,26,28)
@@ -897,7 +897,8 @@ class AuctionUpgradeScan(
                         dbGear
                     }
                 }
-                db.rawQuery(sql, arrayOf(level, (1 shl (bit - 1)).toString(), cls, cls, level)).use { c ->
+                val classBit = ClassEquipmentRules.classMaskBit(character.wowClass).toString()
+                db.rawQuery(sql, arrayOf(level, classBit, cls, cls, level)).use { c ->
                     fun number(k: String) = c.getDouble(c.getColumnIndexOrThrow(k))
                     fun str(k: String) = c.getString(c.getColumnIndexOrThrow(k)).orEmpty()
                     while (c.moveToNext()) {

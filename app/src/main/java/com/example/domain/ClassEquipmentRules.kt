@@ -92,6 +92,29 @@ enum class WeaponType {
  */
 object ClassEquipmentRules {
 
+    /** The game's own class numbers, used by the item database's `class_mask`. */
+    private val classNumbers: Map<WowClass, Int> = mapOf(
+        WowClass.WARRIOR to 1,
+        WowClass.PALADIN to 2,
+        WowClass.HUNTER to 3,
+        WowClass.ROGUE to 4,
+        WowClass.PRIEST to 5,
+        WowClass.SHAMAN to 7,
+        WowClass.MAGE to 8,
+        WowClass.WARLOCK to 9,
+        WowClass.DRUID to 11
+    )
+
+    fun classMaskBit(wowClass: WowClass): Int = 1 shl (classNumbers.getValue(wowClass) - 1)
+
+    /** Classes allowed by a database `class_mask`. No mask, 0 and -1 all mean every class. */
+    fun classesForMask(classMask: Int?): Set<WowClass> =
+        if (classMask == null || classMask == 0 || classMask == -1) {
+            WowClass.entries.toSet()
+        } else {
+            WowClass.entries.filterTo(mutableSetOf()) { classMask and classMaskBit(it) != 0 }
+        }
+
     fun highestArmorProficiency(wowClass: WowClass, level: Int): ArmorType = when (wowClass) {
         WowClass.MAGE, WowClass.PRIEST, WowClass.WARLOCK -> ArmorType.CLOTH
         WowClass.ROGUE, WowClass.DRUID -> ArmorType.LEATHER

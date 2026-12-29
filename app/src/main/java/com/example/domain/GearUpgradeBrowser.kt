@@ -4,13 +4,13 @@ import java.util.Locale
 
 enum class GearUpgradeSourceFilter(val label: String) {
     AH("AH"),
-    DUNGEONS("Dungeons"),
-    ALL("All")
+    DUNGEONS("Dungeons")
 }
 
 enum class GearUpgradeSortOrder(val label: String) {
     BEST_VALUE("pts / gold"),
-    LARGEST_GAIN("Largest +pts")
+    LARGEST_GAIN("Largest +pts"),
+    LOWEST_ITEM_LEVEL("Lowest ilvl")
 }
 
 data class GearDropMeta(
@@ -18,13 +18,16 @@ data class GearDropMeta(
     val bossOrQuest: String,
     val dropPct: Double?,
     val sampleKills: Int?,
-    val isForeverVerified: Boolean
+    val isForeverVerified: Boolean,
+    /** Level or level range of the boss, e.g. "57" or "56-57". */
+    val bossLevel: String? = null
 ) {
     fun summaryBadge(): String = buildString {
         append(location.ifBlank { "Drop" })
         if (bossOrQuest.isNotBlank() && !bossOrQuest.equals(location, ignoreCase = true)) {
             append(" · ")
             append(bossOrQuest)
+            if (bossLevel != null) append(" ($bossLevel)")
         }
         if (dropPct != null && dropPct > 0.0) {
             append(" · ")
@@ -54,7 +57,9 @@ data class GearBrowserEntry(
         isTwoHanded = offer.item.isTwoHanded || offer.item.weaponType?.isTwoHanded == true
     ),
     val weaponSubtype: GearEquipmentSubtype? = ClassEquipmentRules.resolveWeaponSubtype(offer.item),
-    val itemLevel: Int = GearUpgradeBrowser.resolveItemLevel(offer.item.itemId, offer.item.itemLevel)
+    val itemLevel: Int = GearUpgradeBrowser.resolveItemLevel(offer.item.itemId, offer.item.itemLevel),
+    /** True when the comparison assessment calls this a "Small gain". Only set for dungeon entries. */
+    val isSmallGain: Boolean = false
 ) {
     fun itemLevelLabel(): String? = GearUpgradeBrowser.formatItemLevelLabel(itemLevel)
 
@@ -77,6 +82,19 @@ data class GearBrowserEntry(
             "${String.format(Locale.US, "%.1f", dps)} DPS"
         }
     }
+}
+
+/** The upgrades matching the current filters, split into pages for "Show more". */
+data class GearUpgradePages(
+    val pages: List<List<GearBrowserEntry>>,
+    val totalCount: Int,
+    val hiddenSmallGainCount: Int = 0
+) {
+    val isEmpty: Boolean get() = pages.isEmpty()
+
+    fun shown(pageCount: Int): List<GearBrowserEntry> = pages.take(pageCount.coerceAtLeast(1)).flatten()
+
+    fun hasMore(pageCount: Int): Boolean = pageCount.coerceAtLeast(1) < pages.size
 }
 
 object GearUpgradeBrowser {
@@ -120,6 +138,16 @@ object GearUpgradeBrowser {
 
     fun resolveDropMeta(item: CatalogItem): GearDropMeta? {
         if (item.acquireType == ItemAcquireType.AH_BOE) return null
+        item.dropSource?.let { source ->
+            return GearDropMeta(
+                location = item.sourceLocation,
+                bossOrQuest = source.creatureName,
+                dropPct = source.dropPct?.takeIf { it > 0.0 },
+                sampleKills = source.sampleKills,
+                isForeverVerified = source.isForeverVerified,
+                bossLevel = source.levelLabel()
+            )
+        }
         val tsv = MakeGoldEngine.resolveBestDropRateEntry(
             itemId = item.itemId,
             preferredSourceHint = item.bossOrQuestName,
@@ -137,8 +165,20 @@ object GearUpgradeBrowser {
             bossOrQuest = boss,
             dropPct = tsv?.dropChancePct?.takeIf { it > 0.0 },
             sampleKills = tsv?.sampleKills?.takeIf { it > 0 },
-            isForeverVerified = tsv?.isForeverVerified == true
+            isForeverVerified = tsv?.isForeverVerified == true,
+            bossLevel = bossLevelFromDatabase(item.itemId, boss)
         )
+    }
+
+    /** Level of [boss] when the item database lists it as a source of this item. */
+    private fun bossLevelFromDatabase(itemId: Int, boss: String): String? {
+        val summary = ItemDisplayResolver.upgradeDbItemDetails(itemId)?.sourceSummary.orEmpty()
+        if (boss.isBlank() || summary.isBlank()) return null
+        // Curated names can carry a note, e.g. "Gorosh the Dervish (Arena)".
+        val bossName = boss.substringBefore(" (")
+        return ItemSourceSummaryParser.parse(summary).drops
+            .firstOrNull { it.creatureName.equals(bossName, ignoreCase = true) }
+            ?.levelLabel()
     }
 
     /**
@@ -427,6 +467,30 @@ object GearUpgradeBrowser {
         }
     }
 
+    /** Flags the entries that [assessOffer] calls a "Small gain". */
+    internal fun markSmallGains(
+        entries: List<GearBrowserEntry>,
+        character: ForeverCharacter,
+        scorer: GearScore,
+        currentHit: Double?,
+        playIntent: CharacterPlayIntent
+    ): List<GearBrowserEntry> {
+        val equippedBySlot = character.equippedItems.associateBy { it.slot }
+        return entries.map { entry ->
+            if (!isPositiveUpgrade(entry.displayedDelta, entry.gainPercent)) return@map entry
+            val assessment = assessOffer(
+                offer = entry.offer,
+                scorer = scorer,
+                equipped = equippedBySlot[entry.offer.item.slot],
+                currentHit = currentHit,
+                equippedBySlot = equippedBySlot,
+                character = character,
+                playIntent = playIntent
+            )
+            entry.copy(isSmallGain = assessment.verdict == GearComparisonVerdict.SMALL_GAIN)
+        }
+    }
+
     private fun resolveBestTargetSlot(
         item: CatalogItem,
         equippedBySlot: Map<GearSlot, EquippedSlotItem>,
@@ -694,23 +758,35 @@ object GearUpgradeBrowser {
     fun isSuffixEntry(entry: GearBrowserEntry): Boolean =
         entry.isAhOffer && isRandomSuffixOffer(entry.offer)
 
+    val DEFAULT_SOURCE = GearUpgradeSourceFilter.DUNGEONS
+
+    /** Reads a saved source. Unknown values, such as the removed "ALL", fall back to the default. */
+    fun resolveSourceFilter(rawName: String?): GearUpgradeSourceFilter =
+        GearUpgradeSourceFilter.entries.firstOrNull { it.name == rawName?.trim() } ?: DEFAULT_SOURCE
+
     fun defaultSortOrder(sourceFilter: GearUpgradeSourceFilter): GearUpgradeSortOrder = when (sourceFilter) {
         GearUpgradeSourceFilter.AH -> GearUpgradeSortOrder.BEST_VALUE
-        GearUpgradeSourceFilter.DUNGEONS,
-        GearUpgradeSourceFilter.ALL -> GearUpgradeSortOrder.LARGEST_GAIN
+        GearUpgradeSourceFilter.DUNGEONS -> GearUpgradeSortOrder.LARGEST_GAIN
     }
 
     fun availableSortOrders(sourceFilter: GearUpgradeSourceFilter): List<GearUpgradeSortOrder> = when (sourceFilter) {
-        GearUpgradeSourceFilter.AH -> GearUpgradeSortOrder.entries
-        GearUpgradeSourceFilter.DUNGEONS,
-        GearUpgradeSourceFilter.ALL -> listOf(GearUpgradeSortOrder.LARGEST_GAIN)
+        GearUpgradeSourceFilter.AH -> listOf(GearUpgradeSortOrder.BEST_VALUE, GearUpgradeSortOrder.LARGEST_GAIN)
+        GearUpgradeSourceFilter.DUNGEONS ->
+            listOf(GearUpgradeSortOrder.LARGEST_GAIN, GearUpgradeSortOrder.LOWEST_ITEM_LEVEL)
     }
 
-    fun showsSecondaryFilterBar(sourceFilter: GearUpgradeSourceFilter): Boolean =
-        sourceFilter != GearUpgradeSourceFilter.ALL
-
-    fun formatUpgradeCountSummary(displayedCount: Int, totalMatchingCount: Int = displayedCount): String = when {
+    fun formatUpgradeCountSummary(
+        displayedCount: Int,
+        totalMatchingCount: Int = displayedCount,
+        sortOrder: GearUpgradeSortOrder = GearUpgradeSortOrder.LARGEST_GAIN
+    ): String = when {
         displayedCount <= 0 -> "0 upgrades"
+        // The lowest item levels aren't the "top" upgrades.
+        sortOrder == GearUpgradeSortOrder.LOWEST_ITEM_LEVEL -> when {
+            totalMatchingCount > displayedCount -> "$displayedCount of $totalMatchingCount upgrades"
+            displayedCount == 1 -> "1 upgrade"
+            else -> "$displayedCount upgrades"
+        }
         totalMatchingCount > displayedCount -> "Top $displayedCount of $totalMatchingCount upgrades"
         displayedCount == 1 -> "Top 1 upgrade"
         else -> "Top $displayedCount upgrades"
@@ -857,8 +933,10 @@ object GearUpgradeBrowser {
     fun matchesSource(entry: GearBrowserEntry, sourceFilter: GearUpgradeSourceFilter): Boolean = when (sourceFilter) {
         GearUpgradeSourceFilter.AH -> entry.isAhOffer
         GearUpgradeSourceFilter.DUNGEONS -> !entry.isAhOffer
-        GearUpgradeSourceFilter.ALL -> true
     }
+
+    fun withoutRaidDrops(entries: List<GearBrowserEntry>): List<GearBrowserEntry> =
+        entries.filterNot { it.offer.item.acquireType == ItemAcquireType.RAID }
 
     fun matchesNonSlotFilters(
         entry: GearBrowserEntry,
@@ -906,11 +984,13 @@ object GearUpgradeBrowser {
 
     const val CURATED_UPGRADE_LIMIT = 18
     const val CURATED_PER_SLOT_LIMIT = 3
+    const val ITEM_LEVEL_PAGE_SIZE = 30
 
     private fun isPricedForSort(entry: GearBrowserEntry, sortOrder: GearUpgradeSortOrder): Boolean = when (sortOrder) {
         GearUpgradeSortOrder.BEST_VALUE ->
             entry.ptsPerGold != null && (entry.offer.ahPriceCopper ?: 0L) > 0L
-        GearUpgradeSortOrder.LARGEST_GAIN -> true
+        GearUpgradeSortOrder.LARGEST_GAIN,
+        GearUpgradeSortOrder.LOWEST_ITEM_LEVEL -> true
     }
 
     private fun entryComparator(sortOrder: GearUpgradeSortOrder): Comparator<GearBrowserEntry> = when (sortOrder) {
@@ -931,6 +1011,11 @@ object GearUpgradeBrowser {
             .thenByDescending { !it.offer.isUnverifiedRandomSuffixGuess }
             .thenBy { it.offer.item.itemId }
             .thenBy { it.offer.bonusKey.orEmpty() }
+        GearUpgradeSortOrder.LOWEST_ITEM_LEVEL -> compareBy<GearBrowserEntry> {
+            if (it.itemLevel > 0) it.itemLevel else Int.MAX_VALUE
+        }
+            .thenByDescending { it.displayedDelta }
+            .thenBy { it.offer.item.itemId }
     }
 
     /**
@@ -977,23 +1062,105 @@ object GearUpgradeBrowser {
         weaponSubtypeFilter: GearEquipmentSubtype? = null,
         maxGoldFilter: Int? = null,
         armorTypeFilter: ArmorType? = null
-    ): Int {
-        val isUnfilteredAll = sourceFilter == GearUpgradeSourceFilter.ALL
-        val resolvedCategory = if (isUnfilteredAll) GearCategoryFilter.ALL else categoryFilter
-        val resolvedWeaponSubtype = if (isUnfilteredAll) null else weaponSubtypeFilter
-        val resolvedMaxGold = if (isUnfilteredAll) null else maxGoldFilter
-        val resolvedArmorType = if (isUnfilteredAll) null else armorTypeFilter
-        return entries.count { entry ->
-            isPositiveUpgrade(entry.displayedDelta, entry.gainPercent) &&
-                matchesNonSlotFilters(
-                    entry = entry,
-                    sourceFilter = sourceFilter,
-                    categoryFilter = resolvedCategory,
-                    weaponSubtypeFilter = resolvedWeaponSubtype,
-                    maxGoldFilter = resolvedMaxGold,
-                    armorTypeFilter = resolvedArmorType
-                ) &&
-                (slotFilter == GearFilterSlot.ALL || entry.filterSlot == slotFilter)
+    ): Int = positiveMatches(
+        entries, sourceFilter, slotFilter, categoryFilter, weaponSubtypeFilter, maxGoldFilter, armorTypeFilter
+    ).size
+
+    private fun positiveMatches(
+        entries: List<GearBrowserEntry>,
+        sourceFilter: GearUpgradeSourceFilter,
+        slotFilter: GearFilterSlot,
+        categoryFilter: GearCategoryFilter,
+        weaponSubtypeFilter: GearEquipmentSubtype? = null,
+        maxGoldFilter: Int? = null,
+        armorTypeFilter: ArmorType? = null
+    ): List<GearBrowserEntry> = entries.filter { entry ->
+        isPositiveUpgrade(entry.displayedDelta, entry.gainPercent) &&
+            matchesNonSlotFilters(
+                entry = entry,
+                sourceFilter = sourceFilter,
+                categoryFilter = categoryFilter,
+                weaponSubtypeFilter = weaponSubtypeFilter,
+                maxGoldFilter = maxGoldFilter,
+                armorTypeFilter = armorTypeFilter
+            ) &&
+            (slotFilter == GearFilterSlot.ALL || entry.filterSlot == slotFilter)
+    }
+
+    /**
+     * What the Gear list shows for the current filters. AH keeps its one curated page. Dungeon
+     * upgrades stay complete: "Largest +pts" starts with the curated page and continues with the
+     * rest, and "Lowest ilvl" lists everything except small gains.
+     */
+    fun pageUpgradeEntries(
+        entries: List<GearBrowserEntry>,
+        sourceFilter: GearUpgradeSourceFilter,
+        slotFilter: GearFilterSlot = GearFilterSlot.ALL,
+        categoryFilter: GearCategoryFilter = GearCategoryFilter.ALL,
+        sortOrder: GearUpgradeSortOrder
+    ): GearUpgradePages {
+        val order = effectiveSortOrder(sourceFilter, sortOrder)
+        val comparator = entryComparator(order)
+        val matches = positiveMatches(entries, sourceFilter, slotFilter, categoryFilter)
+        if (order == GearUpgradeSortOrder.LOWEST_ITEM_LEVEL) {
+            val (smallGains, realUpgrades) = matches.partition { it.isSmallGain }
+            return GearUpgradePages(
+                pages = realUpgrades.sortedWith(comparator).chunked(ITEM_LEVEL_PAGE_SIZE),
+                totalCount = realUpgrades.size,
+                hiddenSmallGainCount = smallGains.size
+            )
+        }
+        // Variety between slots means nothing once a single dungeon slot is picked.
+        val isSingleSlot = sourceFilter == GearUpgradeSourceFilter.DUNGEONS && slotFilter != GearFilterSlot.ALL
+        val firstPage = filterAndSortEntries(
+            entries = matches,
+            sourceFilter = sourceFilter,
+            categoryFilter = categoryFilter,
+            sortOrder = order,
+            maxPerSlot = if (isSingleSlot) CURATED_UPGRADE_LIMIT else CURATED_PER_SLOT_LIMIT
+        )
+        val laterPages = if (sourceFilter == GearUpgradeSourceFilter.DUNGEONS) {
+            val alreadyShown = firstPage.toSet()
+            matches.filterNot { it in alreadyShown }
+                .groupBy { it.filterSlot }.values
+                .flatMap { slotEntries -> slotEntries.sortedWith(comparator).withIndex() }
+                .sortedWith(compareBy<IndexedValue<GearBrowserEntry>> { it.index }.thenBy(comparator) { it.value })
+                .map { it.value }
+                .chunked(CURATED_UPGRADE_LIMIT) { page -> page.sortedWith(comparator) }
+        } else {
+            emptyList()
+        }
+        return GearUpgradePages(
+            pages = (listOf(firstPage) + laterPages).filter { it.isNotEmpty() },
+            totalCount = matches.size
+        )
+    }
+
+    /** Where to look for [slotFilter]: the [current] source if it shows a match, otherwise the other one. */
+    fun sourceForSlot(
+        entries: List<GearBrowserEntry>,
+        current: GearUpgradeSourceFilter,
+        slotFilter: GearFilterSlot,
+        categoryFilter: GearCategoryFilter,
+        sortOrder: GearUpgradeSortOrder
+    ): GearUpgradeSourceFilter {
+        val hasMatch = !pageUpgradeEntries(entries, current, slotFilter, categoryFilter, sortOrder).isEmpty
+        return if (hasMatch) current else GearUpgradeSourceFilter.entries.first { it != current }
+    }
+
+    fun formatHiddenSmallGains(count: Int): String =
+        if (count == 1) "1 small gain hidden" else "$count small gains hidden"
+
+    fun emptyListMessage(
+        sourceFilter: GearUpgradeSourceFilter,
+        slotLabel: String?,
+        categoryFilter: GearCategoryFilter
+    ): String {
+        val source = if (sourceFilter == GearUpgradeSourceFilter.AH) "AH" else "dungeon"
+        return when {
+            slotLabel != null -> "No $source upgrades found for $slotLabel."
+            categoryFilter != GearCategoryFilter.ALL -> "No $source upgrades found for ${categoryFilter.label}."
+            else -> "No $source upgrades found for your character right now."
         }
     }
 
@@ -1009,26 +1176,11 @@ object GearUpgradeBrowser {
         maxTotal: Int = CURATED_UPGRADE_LIMIT,
         maxPerSlot: Int = CURATED_PER_SLOT_LIMIT
     ): List<GearBrowserEntry> {
-        val isUnfilteredAll = sourceFilter == GearUpgradeSourceFilter.ALL
         val resolvedSortOrder = effectiveSortOrder(sourceFilter, sortOrder)
-        val resolvedCategory = if (isUnfilteredAll) GearCategoryFilter.ALL else categoryFilter
-        val resolvedWeaponSubtype = if (isUnfilteredAll) null else weaponSubtypeFilter
-        val resolvedMaxGold = if (isUnfilteredAll) null else maxGoldFilter
-        val resolvedArmorType = if (isUnfilteredAll) null else armorTypeFilter
-        val filtered = entries.filter { entry ->
-            isPositiveUpgrade(entry.displayedDelta, entry.gainPercent) &&
-                matchesNonSlotFilters(
-                    entry = entry,
-                    sourceFilter = sourceFilter,
-                    categoryFilter = resolvedCategory,
-                    weaponSubtypeFilter = resolvedWeaponSubtype,
-                    maxGoldFilter = resolvedMaxGold,
-                    armorTypeFilter = resolvedArmorType
-                ) &&
-                (slotFilter == GearFilterSlot.ALL || entry.filterSlot == slotFilter)
-        }
         return curateUpgradeEntries(
-            entries = filtered,
+            entries = positiveMatches(
+                entries, sourceFilter, slotFilter, categoryFilter, weaponSubtypeFilter, maxGoldFilter, armorTypeFilter
+            ),
             maxTotal = maxTotal,
             maxPerSlot = maxPerSlot,
             sortOrder = resolvedSortOrder

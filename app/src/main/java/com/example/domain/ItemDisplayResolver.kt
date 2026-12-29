@@ -5,6 +5,10 @@ import android.database.sqlite.SQLiteDatabase
 import java.io.File
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 
 /**
  * Resolved presentation metadata for an item, strictly separating:
@@ -63,7 +67,11 @@ data class UpgradeDbItemDetails(
     /** True when the row holds old Classic data (`estimated=1`) that may differ in Forever. */
     val isClassicEstimate: Boolean = false,
     /** False when stat text may come from a sampled random enchant, see [PlainStatLines.areFixed]. */
-    val hasFixedStatText: Boolean = true
+    val hasFixedStatText: Boolean = true,
+    /** Which classes may use the item, see [ClassEquipmentRules.classesForMask]. */
+    val classMask: Int? = null,
+    /** Why the row's data can't be trusted, see [GearDataSafety]. Null when it can. */
+    val unreliableReason: String? = null
 ) {
     /** Stats from the numeric columns that suit [style]. */
     internal fun numericStatsFor(style: ScoringAttackStyle): CharacterStats =
@@ -113,6 +121,11 @@ object ItemDisplayResolver {
     @Volatile
     private var upgradeDbLoadedTimestamp: Long = -1L
 
+    private val _upgradeDbRevision = MutableStateFlow(0)
+
+    /** Goes up whenever the loaded item database details change. */
+    val upgradeDbRevision: StateFlow<Int> = _upgradeDbRevision.asStateFlow()
+
     private fun cleanBaseEnglishName(rawName: String): String {
         val clean = rawName.trim()
         if (clean.isBlank()) return clean
@@ -146,11 +159,17 @@ object ItemDisplayResolver {
                 upgradeDbDetails[id] = details
             }
         }
+        _upgradeDbRevision.update { it + 1 }
     }
 
     /** Looks up offline DB item facts/effects cached for [itemId], if loaded from `forever-upgrade-items.db`. */
     fun upgradeDbItemDetails(itemId: Int): UpgradeDbItemDetails? =
         if (itemId > 0) upgradeDbDetails[itemId] else null
+
+    fun hasUpgradeDbItemDetails(): Boolean = upgradeDbDetails.isNotEmpty()
+
+    /** Copy of all loaded item database details. Large, so keep it off the main thread. */
+    internal fun allUpgradeDbItemDetails(): List<UpgradeDbItemDetails> = upgradeDbDetails.values.toList()
 
     /** Snapshot of verified Armory-learned English names for offline persistence in LocalPersonalStore. */
     fun snapshotPersistedEnglishNames(): Map<Int, String> = armoryEnglishNames.toMap()
@@ -161,6 +180,7 @@ object ItemDisplayResolver {
         upgradeDbEnglishNames.clear()
         upgradeDbDetails.clear()
         upgradeDbLoadedTimestamp = -1L
+        _upgradeDbRevision.update { it + 1 }
     }
 
     internal fun parseUpgradeDbEffectLines(
@@ -266,6 +286,7 @@ object ItemDisplayResolver {
                     "healing", "mp5", "armor", "bonus_armor", "hit", "crit", "haste",
                     "dps", "speed", "defense", "dodge", "parry", "block", "block_value",
                     "estimated", "suffix", "random_suffix", "feral_attack_power",
+                    "class_mask", "hidden", "junk", "dps_approx", "unverified", "verified", "is_verified",
                     "fire_res", "frost_res", "nature_res", "shadow_res", "arcane_res", "expertise"
                 ).filter { it in availableCols }
 
@@ -439,6 +460,16 @@ object ItemDisplayResolver {
                                     isEstimated = estimatedInt == 1,
                                     bonding = bonding,
                                     sourceSummary = sourceSummary
+                                ),
+                                classMask = intOrNull("class_mask"),
+                                unreliableReason = GearDataSafety.unreliableRowReason(
+                                    hasApproximateDps = num("dps_approx") != 0.0,
+                                    weaponDps = stats.weaponDps,
+                                    isHidden = num("hidden") != 0.0,
+                                    isJunk = num("junk") != 0.0,
+                                    isUnverified = num("unverified") != 0.0 ||
+                                        intOrNull("verified") == 0 ||
+                                        intOrNull("is_verified") == 0
                                 )
                             )
                         }
@@ -446,6 +477,7 @@ object ItemDisplayResolver {
                 }
             }
             upgradeDbLoadedTimestamp = modified
+            _upgradeDbRevision.update { it + 1 }
         }
     }
 

@@ -27,7 +27,9 @@ data class CatalogItem(
     val weaponType: WeaponType? = null,
     val armorType: ArmorType? = null,
     val weaponSpeedSec: Double? = null,
-    val isTwoHanded: Boolean = false
+    val isTwoHanded: Boolean = false,
+    /** The creature behind an item database drop. Null for curated items. */
+    val dropSource: ItemDropSource? = null
 )
 
 data class CatalogEnchant(

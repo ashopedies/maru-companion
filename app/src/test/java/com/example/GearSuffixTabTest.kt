@@ -297,16 +297,12 @@ class GearSuffixTabTest {
 
         assertEquals(
             "Suffix tab must be removed from GearUpgradeSourceFilter",
-            listOf(GearUpgradeSourceFilter.AH, GearUpgradeSourceFilter.DUNGEONS, GearUpgradeSourceFilter.ALL),
+            listOf(GearUpgradeSourceFilter.AH, GearUpgradeSourceFilter.DUNGEONS),
             GearUpgradeSourceFilter.entries
         )
         assertEquals(
-            listOf(GearUpgradeSortOrder.LARGEST_GAIN),
+            listOf(GearUpgradeSortOrder.LARGEST_GAIN, GearUpgradeSortOrder.LOWEST_ITEM_LEVEL),
             GearUpgradeBrowser.availableSortOrders(GearUpgradeSourceFilter.DUNGEONS)
-        )
-        assertEquals(
-            listOf(GearUpgradeSortOrder.LARGEST_GAIN),
-            GearUpgradeBrowser.availableSortOrders(GearUpgradeSourceFilter.ALL)
         )
         assertEquals(
             listOf(GearUpgradeSortOrder.BEST_VALUE, GearUpgradeSortOrder.LARGEST_GAIN),
@@ -315,20 +311,16 @@ class GearSuffixTabTest {
         assertFalse(GearUpgradeSortOrder.entries.any { it.name == "LOWEST_GOLD" || it.label.equals("Lowest gold", ignoreCase = true) })
         assertEquals(GearUpgradeSortOrder.BEST_VALUE, GearUpgradeBrowser.defaultSortOrder(GearUpgradeSourceFilter.AH))
         assertEquals(GearUpgradeSortOrder.LARGEST_GAIN, GearUpgradeBrowser.defaultSortOrder(GearUpgradeSourceFilter.DUNGEONS))
-        assertEquals(GearUpgradeSortOrder.LARGEST_GAIN, GearUpgradeBrowser.defaultSortOrder(GearUpgradeSourceFilter.ALL))
-        assertFalse(GearUpgradeBrowser.showsSecondaryFilterBar(GearUpgradeSourceFilter.ALL))
-        assertTrue(GearUpgradeBrowser.showsSecondaryFilterBar(GearUpgradeSourceFilter.AH))
-        assertTrue(GearUpgradeBrowser.showsSecondaryFilterBar(GearUpgradeSourceFilter.DUNGEONS))
         assertEquals(
             GearUpgradeSortOrder.LARGEST_GAIN,
-            GearUpgradeBrowser.effectiveSortOrder(GearUpgradeSourceFilter.ALL, GearUpgradeSortOrder.BEST_VALUE)
+            GearUpgradeBrowser.effectiveSortOrder(GearUpgradeSourceFilter.DUNGEONS, GearUpgradeSortOrder.BEST_VALUE)
         )
         val decoded = GearUpgradeBrowser.decodeSortOrdersBySource(
             "AH=LOWEST_GOLD,SUFFIX=BEST_VALUE,DUNGEONS=LOWEST_GOLD,ALL=BEST_VALUE"
         )
         assertEquals(GearUpgradeSortOrder.BEST_VALUE, decoded[GearUpgradeSourceFilter.AH])
         assertEquals(GearUpgradeSortOrder.LARGEST_GAIN, decoded[GearUpgradeSourceFilter.DUNGEONS])
-        assertEquals(GearUpgradeSortOrder.LARGEST_GAIN, decoded[GearUpgradeSourceFilter.ALL])
+        assertEquals("A saved ALL sort order must be ignored", GearUpgradeSourceFilter.entries.toSet(), decoded.keys)
     }
 
     @Test
@@ -560,26 +552,21 @@ class GearSuffixTabTest {
             useUnmergedTree = true
         ).assertIsDisplayed()
 
-        // Switch to All -> hides secondary filter/sort bar (unfiltered +pts view) and merges AH + Suffix items
-        composeRule.onNodeWithTag("gear_source_all").performClick()
-        composeRule.waitForIdle()
+        // The All tab is gone. AH lists its suffix items itself, and Dungeons keeps its own sort order.
         assertTrue(
-            "All tab must hide the secondary category filter bar",
-            composeRule.onAllNodes(hasTestTag("gear_category_filters"), useUnmergedTree = true)
+            composeRule.onAllNodes(hasTestTag("gear_source_all"), useUnmergedTree = true)
                 .fetchSemanticsNodes().isEmpty()
         )
-        assertTrue(
-            "All tab must hide the secondary sort toggle",
-            composeRule.onAllNodes(hasTestTag("gear_sort_toggle"), useUnmergedTree = true)
-                .fetchSemanticsNodes().isEmpty()
-        )
-        composeRule.onNode(
-            hasTestTag("gear_active_tab_summary") and hasText("All · +pts"),
-            useUnmergedTree = true
-        ).assertIsDisplayed()
         composeRule.onNodeWithTag("sim_lazy_column").performScrollToNode(hasTestTag("gear_upgrade_card_10258"))
         composeRule.onNodeWithTag("gear_upgrade_card_10258", useUnmergedTree = true).assertIsDisplayed()
         composeRule.onNodeWithTag("sim_lazy_column").performScrollToNode(hasTestTag("gear_source_toggle"))
+        composeRule.onNodeWithTag("gear_source_dungeons").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("gear_category_filters", useUnmergedTree = true).assertIsDisplayed()
+        composeRule.onNode(
+            hasTestTag("gear_active_tab_summary") and hasText("Dungeons · Largest +pts"),
+            useUnmergedTree = true
+        ).assertIsDisplayed()
 
         // Switch back to AH -> restores AH's chosen Largest +pts, then set AH back to pts / gold
         composeRule.onNodeWithTag("gear_source_ah").performClick()
@@ -670,7 +657,7 @@ class GearSuffixTabTest {
     }
 
     @Test
-    fun allTab_mergesAhSuffixAndDungeons_sortsByPointsGain_andFormatsAccurateCounts() {
+    fun sources_splitAhSuffixAndDungeons_andFormatAccurateCounts() {
         val shaman = testShaman()
         val config = SimConfig(FightStyle.PATCHWERK, levelingMode = true, leveling = true, bossLevelDelta = 0)
         val scorer = gearScoreFor(shaman, config, saved = null)
@@ -772,33 +759,27 @@ class GearSuffixTabTest {
 
         val pool = listOf(ahEntry, suffixEntry, dungeonEntry)
 
-        // All tab ignores categoryFilter/sortOrder, merges AH + Suffix + Dungeons, and sorts strictly by +pts descending
-        val allMerged = GearUpgradeBrowser.filterAndSortEntries(
-            entries = pool,
-            sourceFilter = GearUpgradeSourceFilter.ALL,
-            categoryFilter = GearCategoryFilter.WEAPONS,
-            sortOrder = GearUpgradeSortOrder.BEST_VALUE
-        )
-        val expectedOrderByPoints = pool
-            .sortedByDescending { it.displayedDelta }
-            .map { it.offer.item.itemId }
+        // AH holds the fixed and suffix items sorted by +pts, Dungeons holds the drop
         assertEquals(
-            "All tab must include Dungeon, Suffix, and AH items sorted by raw +pts descending",
-            expectedOrderByPoints,
-            allMerged.map { it.offer.item.itemId }
+            listOf(ahEntry, suffixEntry).sortedByDescending { it.displayedDelta }.map { it.offer.item.itemId },
+            GearUpgradeBrowser.filterAndSortEntries(
+                entries = pool,
+                sourceFilter = GearUpgradeSourceFilter.AH,
+                categoryFilter = GearCategoryFilter.ALL,
+                sortOrder = GearUpgradeSortOrder.LARGEST_GAIN
+            ).map { it.offer.item.itemId }
         )
-        assertTrue(allMerged[0].displayedDelta >= allMerged[1].displayedDelta)
-        assertTrue(allMerged[1].displayedDelta >= allMerged[2].displayedDelta)
+        assertEquals(
+            listOf(dungeonEntry.offer.item.itemId),
+            GearUpgradeBrowser.filterAndSortEntries(
+                entries = pool,
+                sourceFilter = GearUpgradeSourceFilter.DUNGEONS,
+                categoryFilter = GearCategoryFilter.ALL,
+                sortOrder = GearUpgradeSortOrder.LARGEST_GAIN
+            ).map { it.offer.item.itemId }
+        )
 
         // Count helpers accurately reflect active pool and capping
-        assertEquals(
-            3,
-            GearUpgradeBrowser.countPositiveMatches(
-                entries = pool,
-                sourceFilter = GearUpgradeSourceFilter.ALL,
-                categoryFilter = GearCategoryFilter.WEAPONS
-            )
-        )
         assertEquals(
             2,
             GearUpgradeBrowser.countPositiveMatches(
@@ -822,7 +803,7 @@ class GearSuffixTabTest {
     }
 
     @Test
-    fun simScreen_allTabHeaderCountsAndGainBadges_stayConsistentAcrossTabsAndPoiseToggle() {
+    fun simScreen_headerCountsAndGainBadges_stayConsistentAcrossTabsAndPoiseToggle() {
         val priest = ForeverCharacter(
             id = "wita_pargur_test_priest",
             name = "Wita Pargur",
@@ -1126,30 +1107,18 @@ class GearSuffixTabTest {
         }
         composeRule.waitForIdle()
 
-        // 1. Default All tab: metadata row intact, exact Top N count, secondary filters hidden, AH + Suffix merged with +% badges
+        // 1. Default Dungeons tab: metadata row intact, exact Top N count, category filters visible
         composeRule.onNodeWithTag("sim_lazy_column").performScrollToNode(hasTestTag("gear_upgrade_meta_header"))
         composeRule.onNode(
             hasTestTag("gear_upgrade_meta_row") and hasText("EU Normal · Horde · Leveling"),
             useUnmergedTree = true
         ).assertIsDisplayed()
         composeRule.onNode(
-            hasAnyAncestor(hasTestTag("ah_upgrade_scan_age")) and hasText(expectedSummary(false, GearUpgradeSourceFilter.ALL), substring = true),
+            hasAnyAncestor(hasTestTag("ah_upgrade_scan_age")) and hasText(expectedSummary(false, GearUpgradeSourceFilter.DUNGEONS), substring = true),
             useUnmergedTree = true
         ).assertIsDisplayed()
-        assertTrue(
-            composeRule.onAllNodes(hasTestTag("gear_category_filters"), useUnmergedTree = true)
-                .fetchSemanticsNodes().isEmpty()
-        )
-        composeRule.onNodeWithTag("sim_lazy_column").performScrollToNode(hasTestTag("gear_upgrade_card_21003"))
-        assertTrue(
-            "Relative percentage should be moved out of collapsed Gear cards into expanded details",
-            composeRule.onAllNodes(hasTestTag("gear_gain_pct_21003"), useUnmergedTree = true)
-                .fetchSemanticsNodes().isEmpty()
-        )
-        composeRule.onNode(
-            hasAnyAncestor(hasTestTag("gear_delta_pts_21003")) and hasText("pts", substring = true),
-            useUnmergedTree = true
-        ).assertIsDisplayed()
+        composeRule.onNodeWithTag("sim_lazy_column").performScrollToNode(hasTestTag("gear_category_filters"))
+        composeRule.onNodeWithTag("gear_category_filters", useUnmergedTree = true).assertIsDisplayed()
 
         // 2. Switch to AH -> count updates accurately to AH count, secondary filters visible, +% badge shown
         composeRule.onNodeWithTag("sim_lazy_column").performScrollToNode(hasTestTag("gear_source_toggle"))
@@ -1204,8 +1173,8 @@ class GearSuffixTabTest {
             useUnmergedTree = true
         ).assertIsDisplayed()
 
-        // 5. Switch back to All, toggle Poise weights ON -> scorer badge & Top N count update cleanly
-        composeRule.onNodeWithTag("gear_source_all").performClick()
+        // 5. Switch back to AH, toggle Poise weights ON -> scorer badge & Top N count update cleanly
+        composeRule.onNodeWithTag("gear_source_ah").performClick()
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("sim_lazy_column").performScrollToNode(hasTestTag("gear_switch_poise_weights"))
         composeRule.onNodeWithTag("gear_switch_poise_weights").performClick()
@@ -1221,7 +1190,7 @@ class GearSuffixTabTest {
             useUnmergedTree = true
         ).assertIsDisplayed()
         composeRule.onNode(
-            hasAnyAncestor(hasTestTag("ah_upgrade_scan_age")) and hasText(expectedSummary(true, GearUpgradeSourceFilter.ALL), substring = true),
+            hasAnyAncestor(hasTestTag("ah_upgrade_scan_age")) and hasText(expectedSummary(true, GearUpgradeSourceFilter.AH), substring = true),
             useUnmergedTree = true
         ).assertIsDisplayed()
     }

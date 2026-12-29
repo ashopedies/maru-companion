@@ -777,13 +777,17 @@ class UmbralMarketIntegrationTest {
         }
         composeRule.waitForIdle()
 
-        // Attribution visible on Gear tab
+        composeRule.onNodeWithTag("sim_lazy_column").performScrollToNode(hasTestTag("gear_source_ah"))
+        composeRule.onNodeWithTag("gear_source_ah").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag("sim_lazy_column").performScrollToNode(hasTestTag("market_source_attribution"))
+        // Attribution visible on the Gear AH tab
         composeRule.onNode(
             hasTestTag("market_source_attribution") and hasText("Data by Umbral Market", substring = true),
             useUnmergedTree = true
         ).assertIsDisplayed()
 
-        // Switch to AH tab: live suffix variant displays real price, pts / gold, and Estimated stats badge
+        // AH tab: live suffix variant displays real price, pts / gold, and Estimated stats badge
         composeRule.onNodeWithTag("sim_lazy_column").performScrollToNode(hasTestTag("gear_source_toggle"))
         assertTrue(
             composeRule.onAllNodes(hasTestTag("gear_source_suffix"), useUnmergedTree = true)
