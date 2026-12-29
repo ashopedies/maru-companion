@@ -79,11 +79,13 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.EmptyCoroutineContext
 import java.util.Collections
@@ -291,6 +293,20 @@ internal class GoldController(
             }
         }
         hydrateCachedMarketForPool(region, ruleset, faction)
+    }
+
+    /**
+     * Names from the saved market once it is loaded. Gives up after a short wait, so a pool that never
+     * loads cannot hold anything back.
+     */
+    suspend fun awaitSavedMarketItemNames(
+        region: WowRegion,
+        ruleset: WowRuleset,
+        faction: WowFaction
+    ): List<String> {
+        val pool = Triple(region, ruleset, faction)
+        val loaded = withTimeoutOrNull(SAVED_MARKET_WAIT_MS) { marketAndNews.first { it.pool == pool } }
+        return loaded?.items?.values.orEmpty().map { it.name }.filter { it.isNotBlank() }
     }
 
     /**
@@ -1505,6 +1521,7 @@ internal class GoldController(
 
     private companion object {
         const val DEFAULT_ICON_LOOKUP_BATCH_SIZE = 36
+        const val SAVED_MARKET_WAIT_MS = 3_000L
     }
 
     fun setRecipeKnown(

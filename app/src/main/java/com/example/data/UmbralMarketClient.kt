@@ -101,6 +101,9 @@ class UmbralMarketClient(
         return scans.hasSavedScan(houseKey(region, ruleset, faction))
     }
 
+    override fun savedScanModifiedMs(region: WowRegion, ruleset: WowRuleset, faction: WowFaction): Long =
+        scans.savedScanModifiedMs(houseKey(region, ruleset, faction))
+
     override suspend fun load(
         region: WowRegion,
         ruleset: WowRuleset,

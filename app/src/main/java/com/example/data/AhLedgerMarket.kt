@@ -41,6 +41,9 @@ class AhLedgerMarket(
     override fun hasSavedScan(region: WowRegion, ruleset: WowRuleset, faction: WowFaction): Boolean =
         scans.hasSavedScan(key(region, ruleset, faction))
 
+    override fun savedScanModifiedMs(region: WowRegion, ruleset: WowRuleset, faction: WowFaction): Long =
+        scans.savedScanModifiedMs(key(region, ruleset, faction))
+
     private fun rememberBackoff(market: String, now: Long, retryAfter: String?) {
         val seconds = retryAfter?.toLongOrNull()?.coerceIn(60, 86_400) ?: 3_600
         cache.edit().putLong("blocked.$market", now + seconds * 1_000).apply()

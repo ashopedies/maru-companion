@@ -716,6 +716,9 @@ class AuctionUpgradeScan(
     internal fun hasCachedMarketSnapshot(character: ForeverCharacter): Boolean =
         priceSource.hasSavedScan(character.region, character.ruleset, character.faction)
 
+    internal fun savedListingsModifiedMs(character: ForeverCharacter): Long =
+        priceSource.savedScanModifiedMs(character.region, character.ruleset, character.faction)
+
     internal suspend fun database(refresh: Boolean): File = downloadLock.withLock {
         val file = File(context.filesDir, "forever-upgrade-items.db")
         if (file.exists() && (!refresh || System.currentTimeMillis() - file.lastModified() < FreshnessSource.ITEM_DATABASE.freshThresholdMs)) return@withLock file

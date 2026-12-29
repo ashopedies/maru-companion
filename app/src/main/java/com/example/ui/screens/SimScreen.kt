@@ -112,6 +112,8 @@ import com.example.domain.UpgradeCandidateResult
 import com.example.domain.formatGoldCompact
 import com.example.domain.formatRelativeAge
 import com.example.domain.gainPerGold
+import com.example.ui.KNOWN_AH_ITEMS_ONLY_TEXT
+import com.example.ui.LOADING_SAVED_AUCTIONS_TEXT
 import com.example.ui.MaruUiState
 import com.example.ui.PoiseImportState
 import com.example.ui.components.AnimatedRollUpMetricText
@@ -361,7 +363,10 @@ fun SimScreen(
     }
 
     val scan = if (onScanAhUpgrades != null) uiState.ahUpgradeScan else localScan
-    val loading = if (onScanAhUpgrades != null) uiState.isScanningAhUpgrades else localLoading
+    val isRestoringSavedAuctions = onScanAhUpgrades != null && uiState.isRestoringAhUpgrades
+    val isKnownItemsOnly = onScanAhUpgrades != null && uiState.isAhUpgradeKnownItemsOnly
+    val isScanRunning = if (onScanAhUpgrades != null) uiState.isScanningAhUpgrades else localLoading
+    val loading = isScanRunning || isRestoringSavedAuctions
     val error = if (onScanAhUpgrades != null) uiState.ahUpgradeScanError else localError
 
     val gearClockNowMs = rememberFreshnessClockMs(overrideNowMs = nowMs)
@@ -394,7 +399,8 @@ fun SimScreen(
         inMemoryScanObservedMs = scan?.observed,
         hasExactCurrentScanInMemory = uiState.hasExactGearScanForCurrentScoring ||
             (onScanAhUpgrades == null && scan != null),
-        isScanning = loading,
+        // Keeps the refresh button usable while saved auctions load.
+        isScanning = isScanRunning,
         lastAttemptFailed = error != null || scan?.refreshFailed == true
     )
     val hasCachedDb = remember(context, scan?.observed, loading, error) {
@@ -438,7 +444,8 @@ fun SimScreen(
     val localRescoreReason = DataFreshnessPolicy.resolveGearLocalRescoreReason(
         hasCachedItemDatabase = hasCachedDb,
         hasCachedMarketSnapshot = hasCachedAhSnapshot,
-        localRescoreFailed = autoRescoreFailedKey == autoRescoreAttemptKey && gearEval.isDerivedScoringOutdated
+        localRescoreFailed = gearEval.isDerivedScoringOutdated &&
+            (autoRescoreFailedKey == autoRescoreAttemptKey || uiState.hasSavedAhRestoreFailed)
     )
 
     // Auto-rescore offline (zero network I/O) whenever Scoring outdated can be resolved
@@ -1253,12 +1260,29 @@ fun SimScreen(
                     }
                     if (sourceFilter == GearUpgradeSourceFilter.AH &&
                         activeAhOffers.isEmpty() &&
+                        !isKnownItemsOnly &&
                         !loading
                     ) {
                         Text(
                             text = "No AH upgrades found among the scored items.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+
+                if (sourceFilter == GearUpgradeSourceFilter.AH) {
+                    val savedListNote = when {
+                        isRestoringSavedAuctions -> LOADING_SAVED_AUCTIONS_TEXT
+                        isKnownItemsOnly && !loading -> KNOWN_AH_ITEMS_ONLY_TEXT
+                        else -> null
+                    }
+                    savedListNote?.let {
+                        Text(
+                            text = it,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.testTag("gear_saved_auctions_note")
                         )
                     }
                 }
@@ -1414,7 +1438,7 @@ fun SimScreen(
         val hasListFilter = focusedSlotFilter != null || categoryFilter != GearCategoryFilter.ALL
         // Without filters, the AH tab already explains an empty list next to its scan button.
         val showsEmptyCard = displayedEntries.isEmpty() && when (sourceFilter) {
-            GearUpgradeSourceFilter.AH -> hasListFilter
+            GearUpgradeSourceFilter.AH -> hasListFilter && !isRestoringSavedAuctions
             GearUpgradeSourceFilter.DUNGEONS -> loadedDatabaseDrops != null
         }
         if (showsEmptyCard) {

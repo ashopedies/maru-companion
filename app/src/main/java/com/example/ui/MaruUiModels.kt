@@ -103,6 +103,9 @@ sealed class AttuneImportState {
     data class Error(val message: String) : AttuneImportState()
 }
 
+internal const val LOADING_SAVED_AUCTIONS_TEXT = "Loading saved auctions…"
+internal const val KNOWN_AH_ITEMS_ONLY_TEXT = "Only a few known items. Refresh to load all auctions."
+
 data class MaruUiState(
     val selectedTab: MaruTab = MaruTab.CAMPFIRE,
     val region: WowRegion = WowRegion.EU,
@@ -188,6 +191,13 @@ data class MaruUiState(
     val isImportingAttuneZip: Boolean = false,
     val ahUpgradeScan: com.example.data.UpgradeScanResult? = null,
     val isAhUpgradeScanFromFullIndex: Boolean = false,
+    /** [ahUpgradeScan] only covers the few AH items Maru knows by heart, not the whole auction house. */
+    val isAhUpgradeKnownItemsOnly: Boolean = false,
+    /** The full list is being rebuilt from saved listings and there is nothing to show yet. */
+    val isRestoringAhUpgrades: Boolean = false,
+    val hasSavedAhRestoreFailed: Boolean = false,
+    /** Set while the full list can and should be rebuilt from data already on the phone. */
+    val savedAhRestoreKey: String? = null,
     val hasExactGearScanForCurrentScoring: Boolean = false,
     val currentGearScoringProfileKey: String? = null,
     val isScanningAhUpgrades: Boolean = false,

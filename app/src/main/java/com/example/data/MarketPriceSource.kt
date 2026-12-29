@@ -80,6 +80,9 @@ interface MarketPriceSource {
     /** True if this provider has a saved local scan on disk for the requested auction house. */
     fun hasSavedScan(region: WowRegion, ruleset: WowRuleset, faction: WowFaction): Boolean
 
+    /** When the saved local scan file was last written, or 0 if there is none. Changes with every new save. */
+    fun savedScanModifiedMs(region: WowRegion, ruleset: WowRuleset, faction: WowFaction): Long = 0L
+
     /**
      * Loads tracked/market prices for Gold, Watchlist, Item view, and Campfire.
      * When [refresh] is false, reads strictly from this source's local saved scan with zero network I/O.

@@ -42,6 +42,9 @@ class UmbralScanStore(filesDir: File) {
         target.isFile && target.length() > 0L
     }.getOrDefault(false)
 
+    fun savedScanModifiedMs(houseKey: String): Long =
+        runCatching { fileFor(houseKey).lastModified() }.getOrDefault(0L)
+
     fun read(houseKey: String): UmbralSavedHouseScan? {
         val target = fileFor(houseKey)
         if (!target.isFile || target.length() <= 0L) return null

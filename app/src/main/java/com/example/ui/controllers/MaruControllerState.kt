@@ -82,6 +82,12 @@ internal data class AhUpgradeScanState(
     val scansByKey: Map<String, com.example.data.UpgradeScanResult> = emptyMap(),
     val lastScanByCharId: Map<String, Pair<String, com.example.data.UpgradeScanResult>> = emptyMap(),
     val scanningKey: String? = null,
+    /** Scan key whose list is being rebuilt from saved listings. Never a network scan. */
+    val restoringKey: String? = null,
+    /** Attempt keys (scan key plus saved listings version) whose offline rebuild failed. */
+    val failedRestoreKeys: Set<String> = emptySet(),
+    /** Which saved listings version each entry of [scansByKey] was built from. */
+    val listingsStampByKey: Map<String, Long> = emptyMap(),
     val errorByKey: Map<String, String?> = emptyMap(),
     val findIndexByCharId: Map<String, Int> = emptyMap(),
     val lastUpgradeItemIdsByCharId: Map<String, Set<Int>> = emptyMap(),

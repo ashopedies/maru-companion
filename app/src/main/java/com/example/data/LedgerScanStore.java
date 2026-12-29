@@ -25,6 +25,14 @@ public final class LedgerScanStore {
         }
     }
 
+    public long savedScanModifiedMs(String market) {
+        try {
+            return file(market).lastModified();
+        } catch (IOException ignored) {
+            return 0L;
+        }
+    }
+
     public LedgerTable read(String market) throws IOException {
         File target = file(market);
         if (!target.isFile()) return null;

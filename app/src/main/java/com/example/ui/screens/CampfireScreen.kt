@@ -163,6 +163,8 @@ import com.example.domain.formatRelativeAge
 import com.example.domain.gainPerGold
 import com.example.ui.CampfirePinnedGreeting
 import com.example.ui.MaruTab
+import com.example.ui.KNOWN_AH_ITEMS_ONLY_TEXT
+import com.example.ui.LOADING_SAVED_AUCTIONS_TEXT
 import com.example.ui.MaruUiState
 import com.example.ui.components.CampfireAttuneBreakdownSheet
 import com.example.ui.components.CampfireAttuneCard
@@ -1466,6 +1468,8 @@ fun CampfireScreen(
                             scanError = uiState.ahUpgradeScanError,
                             isOffline = isOffline,
                             isFromFullIndex = uiState.isAhUpgradeScanFromFullIndex,
+                            isRestoring = uiState.isRestoringAhUpgrades,
+                            isKnownItemsOnly = uiState.isAhUpgradeKnownItemsOnly,
                             scorer = activeScorer,
                             currentHit = activeSaved?.reportedStats?.hitPct,
                             marketItems = uiState.marketItems,
@@ -2721,6 +2725,8 @@ private fun CampfireFindOpportunityCard(
     scanError: String?,
     isOffline: Boolean,
     isFromFullIndex: Boolean,
+    isRestoring: Boolean = false,
+    isKnownItemsOnly: Boolean = false,
     scorer: GearScore? = null,
     currentHit: Double? = null,
     marketItems: Map<Int, MarketItemSnapshot> = emptyMap(),
@@ -2891,6 +2897,15 @@ private fun CampfireFindOpportunityCard(
                     compact = true
                 )
 
+                if (isKnownItemsOnly) {
+                    Text(
+                        text = KNOWN_AH_ITEMS_ONLY_TEXT,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.testTag("campfire_find_known_items_note")
+                    )
+                }
+
                 FlowRow(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -2919,6 +2934,16 @@ private fun CampfireFindOpportunityCard(
                     ) {
                         Text("Find another")
                     }
+                    if (isKnownItemsOnly && !isOffline && !isScanning) {
+                        OutlinedButton(
+                            onClick = onScanNow,
+                            modifier = Modifier
+                                .heightIn(min = 44.dp)
+                                .testTag("campfire_find_scan_btn")
+                        ) {
+                            Text("Refresh")
+                        }
+                    }
                     TextButton(
                         onClick = { onIgnore(offer.item.itemId) },
                         modifier = Modifier
@@ -2936,6 +2961,7 @@ private fun CampfireFindOpportunityCard(
                 }
             } else {
                 val emptyText = when {
+                    isRestoring -> LOADING_SAVED_AUCTIONS_TEXT
                     isScanning -> "Checking saved auction gear for ${hero.name}…"
                     totalBeforeIgnore > 0 && ignoredCount > 0 ->
                         "You’ve ignored all $ignoredCount eligible gear finds for ${hero.name}. Other characters are unaffected."
@@ -3678,7 +3704,7 @@ private fun CampfireHearthSnapshotCard(
                         verticalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
                         Text(
-                            text = "Top verified AH deal",
+                            text = if (uiState.isAhUpgradeKnownItemsOnly) "Known AH item" else "Top verified AH deal",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.primary,
                             fontWeight = FontWeight.SemiBold,
@@ -3694,7 +3720,11 @@ private fun CampfireHearthSnapshotCard(
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis
                         )
-                        val countNote = if (totalFinds > 1) " · $totalFinds verified finds" else ""
+                        val countNote = if (totalFinds > 1 && !uiState.isAhUpgradeKnownItemsOnly) {
+                            " · $totalFinds verified finds"
+                        } else {
+                            ""
+                        }
                         Text(
                             text = "${topFind.item.slot.label} · Replaces $replacedName$countNote",
                             style = MaterialTheme.typography.bodySmall,
@@ -3702,6 +3732,16 @@ private fun CampfireHearthSnapshotCard(
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis
                         )
+                        if (uiState.isAhUpgradeKnownItemsOnly) {
+                            Text(
+                                text = KNOWN_AH_ITEMS_ONLY_TEXT,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.testTag("campfire_snapshot_known_items_note")
+                            )
+                        }
                     }
                     Column(horizontalAlignment = Alignment.End) {
                         val topFindPctBadge = GearScore.formatGainPercentBadge(
@@ -3727,11 +3767,14 @@ private fun CampfireHearthSnapshotCard(
                 } else {
                     val hasFinishedScan = activeHero != null && (
                         uiState.isAhUpgradeScanFromFullIndex ||
-                            (uiState.ahUpgradeScan != null && !uiState.ahUpgradeScan.refreshFailed)
+                            (uiState.ahUpgradeScan != null &&
+                                !uiState.ahUpgradeScan.refreshFailed &&
+                                !uiState.isAhUpgradeKnownItemsOnly)
                         )
                     val allIgnored = totalBeforeIgnore > 0 && uiState.ignoredFindItemIds.isNotEmpty()
                     val emptyFindTitle = when {
                         activeHero == null -> "Gear upgrades"
+                        uiState.isRestoringAhUpgrades -> LOADING_SAVED_AUCTIONS_TEXT
                         uiState.isScanningAhUpgrades -> "Scanning for gear upgrades…"
                         allIgnored -> "All AH upgrades ignored"
                         hasFinishedScan -> "No verified AH upgrades found"
@@ -3739,6 +3782,7 @@ private fun CampfireHearthSnapshotCard(
                     }
                     val emptyFindDetail = when {
                         activeHero == null -> "Add a character to check verified AH upgrades"
+                        uiState.isRestoringAhUpgrades -> "$marketShortLabel · ${activeHero.name}"
                         uiState.isScanningAhUpgrades -> "Checking $marketShortLabel listings for ${activeHero.name}"
                         allIgnored -> "Tap to review or restore ignored finds"
                         hasFinishedScan -> "Checked $marketShortLabel${quoteAgeLabel?.let { " · $it" }.orEmpty()} · tap to scan again"

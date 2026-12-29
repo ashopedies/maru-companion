@@ -280,6 +280,9 @@ class MaruViewModel(
                 faction = faction,
                 forceReloadDisk = true
             )
+        },
+        savedMarketItemNames = { region, ruleset, faction ->
+            goldController.awaitSavedMarketItemNames(region, ruleset, faction)
         }
     )
 
@@ -965,7 +968,13 @@ class MaruViewModel(
                 priorKey.contains("|${CampfireMemory.key(activeChar)}|")
             }?.second
         } else null
-        val fallbackScan = if (fullScan == null && priorCharacterFullScan == null && activeChar != null && state.marketItems.isNotEmpty()) {
+        val savedAhRestoreKey = if (activeChar != null && scanKey != null) {
+            gearSimController.savedScanRestoreKey(activeChar, scanKey, scanState)
+        } else null
+        val isScanningActive = scanKey != null && scanState.scanningKey == scanKey
+        val hasNoFullScan = fullScan == null && priorCharacterFullScan == null
+        // The few catalog items are a last resort, not a stand-in while the full list is on its way.
+        val fallbackScan = if (hasNoFullScan && savedAhRestoreKey == null && activeChar != null && state.marketItems.isNotEmpty()) {
             scoreCatalogAhGearOffers(
                 character = activeChar,
                 config = state.simConfig,
@@ -1006,9 +1015,14 @@ class MaruViewModel(
         val baseProjectedState = state.copy(
             ahUpgradeScan = effectiveScan,
             isAhUpgradeScanFromFullIndex = fullScan != null || priorCharacterFullScan != null,
+            isAhUpgradeKnownItemsOnly = fallbackScan != null,
+            isRestoringAhUpgrades = hasNoFullScan && savedAhRestoreKey != null && !isScanningActive,
+            hasSavedAhRestoreFailed = activeChar != null && scanKey != null &&
+                gearSimController.hasSavedScanRestoreFailed(activeChar, scanKey, scanState),
+            savedAhRestoreKey = savedAhRestoreKey,
             hasExactGearScanForCurrentScoring = fullScan != null,
             currentGearScoringProfileKey = scoringProfileKey,
-            isScanningAhUpgrades = scanKey != null && scanState.scanningKey == scanKey,
+            isScanningAhUpgrades = isScanningActive,
             ahUpgradeScanError = scanKey?.let { scanState.errorByKey[it] },
             pendingPoiseImport = scanState.pendingPoiseImport,
             poiseImportState = scanState.poiseImportState,
@@ -1135,6 +1149,7 @@ class MaruViewModel(
     }
         .flowOn(computationContext)
         .alsoKeepActive(resetTimers, autoFetchSideEffectFlow, askMaruSessionSyncSideFlow)
+        .onEach { gearSimController.restoreSavedUpgradesIfNeeded(it) }
         .stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(5000),

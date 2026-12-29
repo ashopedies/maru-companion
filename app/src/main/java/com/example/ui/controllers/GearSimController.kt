@@ -46,7 +46,8 @@ internal class GearSimController(
     private val localState: MutableStateFlow<LocalWorkspaceState>,
     private val uiStateProvider: () -> MaruUiState,
     private val onResolveMissingItemIcons: (Collection<Int>) -> Unit = {},
-    private val onAhMarketRefreshedFromGear: ((WowRegion, WowRuleset, WowFaction, Long) -> Unit)? = null
+    private val onAhMarketRefreshedFromGear: ((WowRegion, WowRuleset, WowFaction, Long) -> Unit)? = null,
+    private val savedMarketItemNames: suspend (WowRegion, WowRuleset, WowFaction) -> List<String> = { _, _, _ -> emptyList() }
 ) {
     val ahUpgradeScanFlow = MutableStateFlow(AhUpgradeScanState())
     private var upgradeScanJob: Job? = null
@@ -131,11 +132,56 @@ internal class GearSimController(
         }
     }
 
-    fun scanAhUpgrades(refresh: Boolean) {
-        val state = uiStateProvider()
+    /**
+     * Key of the offline rebuild that would bring back the full list for [scanKey], or null when there is
+     * nothing to do: the list is current, the item database or listings are missing, or this exact
+     * rebuild already failed. Only looks at file metadata.
+     */
+    fun savedScanRestoreKey(
+        character: ForeverCharacter,
+        scanKey: String,
+        scanState: AhUpgradeScanState
+    ): String? {
+        val scanner = upgradeScanner ?: return null
+        if (!scanner.hasCachedDatabase() || !scanner.hasCachedMarketSnapshot(character)) return null
+        val stamp = scanner.savedListingsModifiedMs(character)
+        if (scanKey in scanState.scansByKey && scanState.listingsStampByKey[scanKey] == stamp) return null
+        return restoreAttemptKey(scanKey, stamp).takeIf { it !in scanState.failedRestoreKeys }
+    }
+
+    fun hasSavedScanRestoreFailed(
+        character: ForeverCharacter,
+        scanKey: String,
+        scanState: AhUpgradeScanState
+    ): Boolean {
+        if (scanState.failedRestoreKeys.isEmpty()) return false
+        val stamp = upgradeScanner?.savedListingsModifiedMs(character) ?: 0L
+        return restoreAttemptKey(scanKey, stamp) in scanState.failedRestoreKeys
+    }
+
+    private fun restoreAttemptKey(scanKey: String, listingsStamp: Long): String = "$scanKey|listings:$listingsStamp"
+
+    private fun isManualRefreshRunning(): Boolean =
+        scanningWasRefresh && ahUpgradeScanFlow.value.scanningKey != null
+
+    /**
+     * Rebuilds the full list from saved listings when [state] asks for it. Never uses the network and is
+     * not news: it leaves check times, the new-upgrade time and history alone.
+     */
+    fun restoreSavedUpgradesIfNeeded(state: MaruUiState) {
+        if (state.savedAhRestoreKey == null) return
+        // The state changes again when the refresh ends, which brings us back here if still needed.
+        if (isManualRefreshRunning()) return
+        startUpgradeScan(state, refresh = false, isRestore = true)
+    }
+
+    fun scanAhUpgrades(refresh: Boolean) = startUpgradeScan(uiStateProvider(), refresh, isRestore = false)
+
+    private fun startUpgradeScan(state: MaruUiState, refresh: Boolean, isRestore: Boolean) {
         val activeChar = state.activeCharacter ?: return
         val activePoisePackage = state.poisePackage
         val activePoiseSelection = state.activePoiseSelection
+        var savedMarketNames: List<String> = emptyList()
         val runner: suspend (
             ForeverCharacter,
             SimConfig,
@@ -172,7 +218,7 @@ internal class GearSimController(
                     ref,
                     saved,
                     intent,
-                    observedItemNames = observedNames,
+                    observedItemNames = observedNames + savedMarketNames,
                     poisePackage = activePoisePackage,
                     poiseSelection = activePoiseSelection
                 )
@@ -196,7 +242,20 @@ internal class GearSimController(
             activePoisePackage,
             activePoiseSelection
         )
-        if (!refresh && ahUpgradeScanFlow.value.scansByKey.containsKey(key)) return
+        val scanStateAtStart = ahUpgradeScanFlow.value
+        if (isRestore) {
+            // Check again: another screen may have started or finished the same work meanwhile.
+            if (savedScanRestoreKey(activeChar, key, scanStateAtStart) == null) return
+        } else if (!refresh && scanStateAtStart.scansByKey.containsKey(key)) {
+            return
+        }
+        if (!refresh && scanStateAtStart.restoringKey == key && upgradeScanJob?.isActive == true) return
+        // A manual refresh is never cut short by an offline rescore that can run right after it.
+        if (!refresh && scanStateAtStart.scanningKey != key && isManualRefreshRunning() &&
+            savedScanRestoreKey(activeChar, key, scanStateAtStart) != null
+        ) {
+            return
+        }
         if (!refresh && upgradeScanRunner == null && upgradeScanner != null && !upgradeScanner.hasCachedDatabase()) {
             return
         }
@@ -208,11 +267,20 @@ internal class GearSimController(
         }
         upgradeScanJob?.cancel()
         scanningWasRefresh = refresh
+        val listingsStampAtStart = upgradeScanner?.savedListingsModifiedMs(activeChar) ?: 0L
+        val restoreAttemptKey = restoreAttemptKey(key, listingsStampAtStart)
         ahUpgradeScanFlow.update {
-            it.copy(scanningKey = key, errorByKey = it.errorByKey - key)
+            if (isRestore) {
+                it.copy(scanningKey = null, restoringKey = key)
+            } else {
+                it.copy(scanningKey = key, restoringKey = null, errorByKey = it.errorByKey - key)
+            }
         }
         upgradeScanJob = scope.launch {
             try {
+                if (isRestore) {
+                    savedMarketNames = savedMarketItemNames(state.region, state.ruleset, state.faction)
+                }
                 val result = runner(
                     activeChar,
                     state.simConfig,
@@ -231,18 +299,25 @@ internal class GearSimController(
                 val nowMs = clockMillis()
                 val dbModMs = upgradeScanner?.databaseLastModifiedMillis()?.takeIf { it > 0L }
                 val succeeded = result != null && !result.refreshFailed
-                if (succeeded) {
+                if (succeeded && !isRestore) {
                     val observedMs = result.observed.takeIf { it > 0L } ?: nowMs
+                    val gearScopeKey = DataFreshnessPolicy.gearScanScopeKey(
+                        activeChar.id,
+                        activeChar.region,
+                        activeChar.ruleset,
+                        activeChar.faction
+                    )
+                    // Rescoring saved listings is not a new check of the auction house.
+                    val checkedMs = if (refresh) {
+                        nowMs
+                    } else {
+                        personalStore.state.value.sourceFreshness[gearScopeKey]?.lastSyncedAtMs ?: observedMs
+                    }
                     personalStore.recordSourceFreshness(
                         PersistedSourceFreshness(
-                            scopeKey = DataFreshnessPolicy.gearScanScopeKey(
-                                activeChar.id,
-                                activeChar.region,
-                                activeChar.ruleset,
-                                activeChar.faction
-                            ),
+                            scopeKey = gearScopeKey,
                             sourceId = FreshnessSource.GEAR_AH_UPGRADES.id,
-                            lastSyncedAtMs = nowMs,
+                            lastSyncedAtMs = checkedMs,
                             dataObservedAtMs = observedMs,
                             scoringProfileKey = scoringKey,
                             marketObservedAtMs = observedMs,
@@ -269,6 +344,11 @@ internal class GearSimController(
                         )
                     }
                 }
+                val listingsStamp = if (refresh) {
+                    upgradeScanner?.savedListingsModifiedMs(activeChar) ?: 0L
+                } else {
+                    listingsStampAtStart
+                }
                 ahUpgradeScanFlow.update { current ->
                     val existingForResolved = current.scansByKey[resolvedKey]
                     val shouldStoreScan = result != null && (
@@ -287,7 +367,7 @@ internal class GearSimController(
                     val nextIds = result?.takeIf { !it.refreshFailed }?.offers?.map { it.item.itemId }?.toSet()
                     val prevIds = current.lastUpgradeItemIdsByCharId[activeChar.id]
                     val foundNewUpgrade = refresh && nextIds != null && prevIds != null && (nextIds - prevIds).isNotEmpty()
-                    val nextLastIds = if (nextIds != null) {
+                    val nextLastIds = if (nextIds != null && !isRestore) {
                         current.lastUpgradeItemIdsByCharId + (activeChar.id to nextIds)
                     } else {
                         current.lastUpgradeItemIdsByCharId
@@ -301,10 +381,23 @@ internal class GearSimController(
                     val completedPoiseSuccess = current.pendingAppliedPoiseSuccessMessage
                     current.copy(
                         scansByKey = nextScans,
+                        listingsStampByKey = if (shouldStoreScan) {
+                            current.listingsStampByKey + (resolvedKey to listingsStamp)
+                        } else {
+                            current.listingsStampByKey
+                        },
+                        restoringKey = if (current.restoringKey == key) null else current.restoringKey,
+                        failedRestoreKeys = if (!refresh && !succeeded) {
+                            current.failedRestoreKeys + restoreAttemptKey
+                        } else {
+                            current.failedRestoreKeys
+                        },
                         lastScanByCharId = nextLastByChar,
                         scanningKey = if (current.scanningKey == key) null else current.scanningKey,
                         errorByKey = if (result != null && result.refreshFailed && refresh) {
                             current.errorByKey + (resolvedKey to "Refresh failed · keeping saved scan")
+                        } else if (isRestore) {
+                            current.errorByKey
                         } else {
                             current.errorByKey - key - resolvedKey
                         },
@@ -344,6 +437,12 @@ internal class GearSimController(
                     val completedPoiseSuccess = current.pendingAppliedPoiseSuccessMessage
                     current.copy(
                         scanningKey = if (current.scanningKey == key) null else current.scanningKey,
+                        restoringKey = if (current.restoringKey == key) null else current.restoringKey,
+                        failedRestoreKeys = if (!refresh) {
+                            current.failedRestoreKeys + restoreAttemptKey
+                        } else {
+                            current.failedRestoreKeys
+                        },
                         errorByKey = if (refresh) {
                             current.errorByKey + (resolvedKey to (e.localizedMessage ?: "Scan unavailable"))
                         } else {
