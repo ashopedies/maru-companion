@@ -1064,6 +1064,11 @@ class MaruViewModel(
             marketSourceId = activePriceSource?.sourceId
                 ?: state.marketDiagnostics?.endpointLabel?.let { MarketPriceSourceId.fromSourceLabel(it) }
                 ?: MarketPriceSourceId.UMBRAL,
+            marketNextUpdateAtMs = activePriceSource?.nextRefreshAllowedAtMs(
+                state.region,
+                state.ruleset,
+                state.faction
+            ),
             deliberateQuietSyncToken = activeChar?.let { greetingSession.deliberateQuietSyncTokenByKey[CampfireMemory.key(it)] },
             pinnedCampfireGreeting = activeChar?.let { greetingSession.pinnedByKey[CampfireMemory.key(it)] },
             linkedLuaSourceModifiedMsByUri = auxMeta.linkedLuaModifiedByUri

@@ -345,6 +345,7 @@ internal class CampfireController(
         }
         val job = scope.launch {
             try {
+                val startedAtMs = clockMillis()
                 val startPersonal = personalStore.state.value
                 val previous = startPersonal.syncs[key] ?: CampfireSync()
                 val preSyndicator = startPersonal.syndicatorSnapshots[hero.id]
@@ -570,6 +571,7 @@ internal class CampfireController(
                 var marketChecked = false
                 var marketFailed = false
                 var marketBaselineSaved = false
+                var marketSkipped = false
 
                 if (marketLoader != null || priceSource != null) {
                     localState.update { it.copy(syncStepByKey = it.syncStepByKey + (key to "Syncing AH…")) }
@@ -609,6 +611,7 @@ internal class CampfireController(
                             goldController.publishSyncedMarketForPool(pool, market, mergedMarketItems)
                         } else if (market != null &&
                             !market.refreshFailed &&
+                            !market.refreshSkipped &&
                             market.isLiveApi &&
                             market.lastSyncedEpochMs > 0L
                         ) {
@@ -620,6 +623,7 @@ internal class CampfireController(
                                 syncedAtEpochMs = clockMillis()
                             )
                         }
+                        marketSkipped = market?.refreshSkipped == true
                         if (market == null || market.refreshFailed || !market.isLiveApi || market.lastSyncedEpochMs <= 0L) {
                             marketFailed = true
                         } else if (market.lastSyncedEpochMs >= previous.marketTime) {
@@ -829,7 +833,10 @@ internal class CampfireController(
                         val extra = if (arrivals.size > 1) " (+${arrivals.size - 1} more)" else ""
                         val scorePart = when {
                             gearEval != null && gearEval.unknownRole && gearEval.rolesDisagree ->
-                                "Healing vs Solo damage differ"
+                                listOfNotNull(
+                                    gearEval.primaryVerdict.roleLabel,
+                                    gearEval.alternateVerdict?.roleLabel
+                                ).joinToString(" vs ") + " differ"
                             gearEval?.primaryVerdict?.deltaPoints != null -> {
                                 val pts = gearEval.primaryVerdict.deltaPoints
                                 "%+.1f gear pts (%s)".format(pts, gearEval.primaryVerdict.roleLabel)
@@ -913,8 +920,11 @@ internal class CampfireController(
                                     "Armory failed · saved gear ${ageText(priorGearObserved)}"
                                 }
                                 if (marketChecked) {
-                                    lines += if (marketBaselineSaved) "AH checked · first price snapshot saved"
-                                    else "AH checked · prices updated"
+                                    lines += when {
+                                        marketSkipped -> "AH not checked again yet · prices ${ageText(nextMarketTime)}"
+                                        marketBaselineSaved -> "AH checked · first price snapshot saved"
+                                        else -> "AH checked · prices updated"
+                                    }
                                 }
                             }
                             marketFailed -> {
@@ -972,6 +982,9 @@ internal class CampfireController(
                     }
                 }
 
+                val shownLines = lines.take(2) +
+                    listOfNotNull("Guild check failed · saved roster kept".takeIf { guildFailed })
+
                 val latestSyncNow = personalStore.state.value.syncs[key]
                 if (latestSyncNow != null && nextGearObserved > 0L && latestSyncNow.gearObserved > nextGearObserved) {
                     // A newer Armory observation completed while this sync was in flight; preserve it.
@@ -1016,7 +1029,7 @@ internal class CampfireController(
                         previousGear = nextPrevGear,
                         marketTime = nextMarketTime,
                         margins = nextMargins,
-                        lines = lines.take(2),
+                        lines = shownLines,
                         checked = nowMs,
                         gearObserved = nextGearObserved,
                         marketPool = nextMarketPool,
@@ -1033,7 +1046,8 @@ internal class CampfireController(
                         guildOutcome = guildOutcome,
                         marketOutcome = marketOutcome,
                         luaOutcome = luaOutcome,
-                        spec = EquipmentTenureRules.normalizeSpec(nextGear?.spec)
+                        spec = EquipmentTenureRules.normalizeSpec(nextGear?.spec),
+                        startedAt = startedAtMs
                     )
                 )
                 val syncedHero = nextGear ?: hero

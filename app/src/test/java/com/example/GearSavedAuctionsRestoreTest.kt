@@ -32,6 +32,7 @@ import com.example.domain.CharacterPoiseSelection
 import com.example.domain.CharacterSourceType
 import com.example.domain.CharacterStats
 import com.example.domain.DataFreshnessPolicy
+import com.example.domain.DataFreshnessTier
 import com.example.domain.EquippedSlotItem
 import com.example.domain.FightStyle
 import com.example.domain.ForeverCharacter
@@ -107,6 +108,7 @@ class GearSavedAuctionsRestoreTest {
     private var nowMs = firstSessionMs
     private var isNetworkAllowed = false
     private var networkCalls = 0
+    private var listingCalls = 0
     private var listedPrice = 40_000L
 
     private val shaman = hero("char_shaman", "Toren", WowClass.SHAMAN, "Enhancement")
@@ -249,6 +251,7 @@ class GearSavedAuctionsRestoreTest {
             val body = if (chain.request().url.encodedPath.endsWith("/houses")) {
                 """{"region":"eu","sets":[{"set":"eu-normal","ruleset":"normal","empty":false,"houses":{"horde":114}}]}"""
             } else {
+                listingCalls += 1
                 // 13103 is one of the few items the built-in catalog knows.
                 val rows = (shamanItems + priestItems + 13103).joinToString(",") {
                     """[$it,"","","Listed item $it",3,$listedPrice,60000,55000,2]"""
@@ -362,6 +365,60 @@ class GearSavedAuctionsRestoreTest {
         assertEquals(before.equipmentTenure, after.equipmentTenure)
         assertEquals(before.campfire, after.campfire)
         assertEquals(before.syncs, after.syncs)
+    }
+
+    /** Umbral allows one request per hour. A click before that asks nothing, so it must not look like a check. */
+    @Test
+    fun refreshClicks_duringTheHourlyCooldown_neitherRequestNorMoveTheCheckedTime() = runTest(testDispatcher) {
+        writeItemDatabase()
+        isNetworkAllowed = true
+        val store = InMemoryPersonalStore()
+        val vm = startApp(store)
+        show(vm)
+        val marketScope = DataFreshnessPolicy.ahMarketScopeKey(shaman.region, shaman.ruleset, shaman.faction)
+        fun checkedTimes() = listOf(
+            vm.uiState.value.marketLastCheckedAtMs,
+            store.state.value.sourceFreshness[marketScope]?.lastSyncedAtMs,
+            store.state.value.sourceFreshness[gearScope]?.lastSyncedAtMs
+        )
+        fun clickEveryRefresh() {
+            vm.refreshMarketAndNews()
+            settle(vm, "market refresh") { !it.isRefreshingMarket }
+            vm.scanAhUpgrades(refresh = true)
+            settle(vm, "gear refresh") { !it.isScanningAhUpgrades && it.ahUpgradeScan != null }
+            vm.syncAndCompare()
+            settle(vm, "Campfire sync") { it.syncKey == null && it.sessionSummary?.checked == nowMs }
+        }
+        settle(vm, "active character") { it.activeCharacter?.id == shaman.id }
+
+        clickEveryRefresh()
+        assertEquals("One request serves all three screens", 1, listingCalls)
+        val firstChecked = checkedTimes()
+        assertEquals(listOf(nowMs, nowMs, nowMs), firstChecked)
+
+        listOf(35 to "Next update in 25m", 59 to "Next update in 1m").forEach { (minutes, nextUpdate) ->
+            nowMs = firstSessionMs + minutes * 60_000L
+            clickEveryRefresh()
+            assertEquals("No request at $minutes minutes", 1, listingCalls)
+            assertEquals("Checked times at $minutes minutes", firstChecked, checkedTimes())
+            assertEquals(firstSessionMs + 60 * 60_000L, vm.uiState.value.marketNextUpdateAtMs)
+            val market = DataFreshnessPolicy.evaluate(
+                source = FreshnessSource.AH_MARKET,
+                nowMs = nowMs,
+                lastSyncedAtMs = vm.uiState.value.marketLastCheckedAtMs,
+                dataObservedAtMs = vm.uiState.value.marketLastCheckedAtMs
+            )
+            assertEquals(DataFreshnessTier.FRESH, market.tier)
+            assertEquals(
+                nextUpdate,
+                market.withNextUpdate(vm.uiState.value.marketNextUpdateAtMs, nowMs).secondaryLabel
+            )
+        }
+
+        nowMs = firstSessionMs + 61 * 60_000L
+        clickEveryRefresh()
+        assertEquals("Exactly one new request at 61 minutes", 2, listingCalls)
+        assertEquals(listOf(nowMs, nowMs, nowMs), checkedTimes())
     }
 
     @Test

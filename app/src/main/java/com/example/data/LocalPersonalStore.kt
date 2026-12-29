@@ -3033,6 +3033,7 @@ internal fun encodeCampfireSyncJson(
     .put("marketOutcome", sync.marketOutcome.name)
     .put("luaOutcome", sync.luaOutcome.name)
     .put("spec", EquipmentTenureRules.normalizeSpec(sync.spec))
+    .put("startedAt", sync.startedAt)
 
 internal fun decodeCampfireSyncJson(
     json: JSONObject,
@@ -3081,7 +3082,8 @@ internal fun decodeCampfireSyncJson(
         guildOutcome = decodeOutcome("guildOutcome"),
         marketOutcome = decodeOutcome("marketOutcome"),
         luaOutcome = decodeOutcome("luaOutcome"),
-        spec = spec
+        spec = spec,
+        startedAt = json.optLong("startedAt", 0L)
     )
 }
 

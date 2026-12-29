@@ -26,7 +26,9 @@ data class UpgradeScanResult(
     val profileLabel: String = "",
     val ambiguousRole: Boolean = false,
     val allRankedOffers: List<UpgradeCandidateResult> = offers,
-    val unverifiedOffers: List<UpgradeCandidateResult> = emptyList()
+    val unverifiedOffers: List<UpgradeCandidateResult> = emptyList(),
+    /** True when a requested refresh made no request, so these are the listings already saved. */
+    val refreshSkipped: Boolean = false
 )
 
 internal fun comparableSlot(equipped: EquippedSlotItem?, scorer: GearScore? = null) =
@@ -93,14 +95,16 @@ fun isEligibleAhGearOffer(
  * Strict verification guard for primary AH upgrade lists and Campfire "Find me something".
  * Excludes items with placeholder/blank names, missing stats, unverified labels, or
  * non-verified market quote provenance ([QuoteProvenance.PROVIDER_UNVERIFIED] / [QuoteProvenance.UNOBSERVED]).
+ * [allowSaved] accepts quotes that are only old, for lists that show each offer's age.
  */
 fun isVerifiedAhGearOffer(
     offer: UpgradeCandidateResult,
-    marketItems: Map<Int, MarketItemSnapshot> = emptyMap()
+    marketItems: Map<Int, MarketItemSnapshot> = emptyMap(),
+    allowSaved: Boolean = false
 ): Boolean {
     if (!isEligibleAhGearOffer(offer, marketItems)) return false
     if (!isVerifiedItemName(offer.item.name)) return false
-    if (offer.isStaleListing) return false
+    if (offer.isStaleListing && !allowSaved) return false
     if (offer.item.stats == CharacterStats()) return false
     if (offer.item.sourceLocation.contains("unverified", ignoreCase = true) ||
         offer.item.bossOrQuestName.contains("unverified", ignoreCase = true) ||
@@ -112,8 +116,7 @@ fun isVerifiedAhGearOffer(
         val snap = marketItems[offer.item.itemId]
         if (snap != null && (
                 snap.provenance != QuoteProvenance.VERIFIED_UNIT_BUYOUT ||
-                    snap.isStale ||
-                    snap.isCarriedForward ||
+                    (!allowSaved && (snap.isStale || snap.isCarriedForward)) ||
                     snap.isBidOnlyListing ||
                     snap.sourceLabel.startsWith(AhLedgerMarket.AHLEDGER_AVG_SOURCE_PREFIX, ignoreCase = true)
                 )
@@ -1407,7 +1410,8 @@ class AuctionUpgradeScan(
                 profileLabel = scorer.profile.displayName,
                 ambiguousRole = ambiguousRole,
                 allRankedOffers = rankedAll,
-                unverifiedOffers = rankedRandomEstimates
+                unverifiedOffers = rankedRandomEstimates,
+                refreshSkipped = snapshot.refreshSkipped
             )
         }
 }

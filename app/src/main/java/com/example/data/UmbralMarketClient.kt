@@ -80,7 +80,9 @@ class UmbralMarketClient(
         val httpStatus: Int?,
         val fetchedFreshPayload: Boolean,
         val rateLimitedOrCooldown: Boolean,
-        val nowMs: Long
+        val nowMs: Long,
+        /** When the hourly cooldown answered instead of the server: the time of the last real request. */
+        val skippedSinceFetchMs: Long? = null
     )
 
     private fun rulesetApiCode(ruleset: WowRuleset): String? = when (ruleset) {
@@ -103,6 +105,14 @@ class UmbralMarketClient(
 
     override fun savedScanModifiedMs(region: WowRegion, ruleset: WowRuleset, faction: WowFaction): Long =
         scans.savedScanModifiedMs(houseKey(region, ruleset, faction))
+
+    override fun nextRefreshAllowedAtMs(region: WowRegion, ruleset: WowRuleset, faction: WowFaction): Long? {
+        val key = houseKey(region, ruleset, faction)
+        val now = clockMillis()
+        val lastFetch = prefs.getLong("last_fetch.$key", 0L)
+        val cooldownEnd = if (lastFetch in 1L..now) lastFetch + MIN_POLL_INTERVAL_MS else 0L
+        return maxOf(prefs.getLong("blocked.$key", 0L), cooldownEnd).takeIf { it > now }
+    }
 
     override suspend fun load(
         region: WowRegion,
@@ -152,7 +162,8 @@ class UmbralMarketClient(
                 refreshFailed = result.failure != null,
                 failureReason = result.failure,
                 isStale = result.failure != null ||
-                    (result.nowMs - scan.observedAtEpochMs) > TimeUnit.DAYS.toMillis(1)
+                    (result.nowMs - scan.observedAtEpochMs) > TimeUnit.DAYS.toMillis(1),
+                refreshSkipped = result.skippedSinceFetchMs != null
             )
         }
     }
@@ -214,7 +225,8 @@ class UmbralMarketClient(
                 httpStatus = 304,
                 fetchedFreshPayload = false,
                 rateLimitedOrCooldown = true,
-                nowMs = now
+                nowMs = now,
+                skippedSinceFetchMs = lastFetch
             )
         }
 
@@ -692,13 +704,14 @@ class UmbralMarketClient(
                 httpStatus = result.httpStatus,
                 responseFormatSummary = "Umbral v1 JSON",
                 usableQuoteCount = usableCount,
-                attemptedAtEpochMs = now,
+                attemptedAtEpochMs = result.skippedSinceFetchMs ?: now,
                 retainedVerifiedAtEpochMs = retainedAt
             ),
             faction = faction,
             isFreshFeedObservation = result.fetchedFreshPayload && failure == null && usableCount > 0,
             snapshotKey = scanData?.snapshotKey,
-            sourceId = MarketPriceSourceId.UMBRAL
+            sourceId = MarketPriceSourceId.UMBRAL,
+            refreshSkipped = result.skippedSinceFetchMs != null
         )
     }
 

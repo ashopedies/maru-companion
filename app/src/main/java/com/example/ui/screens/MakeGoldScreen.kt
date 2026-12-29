@@ -1610,7 +1610,9 @@ private fun CraftOpportunityCard(
                     modifier = Modifier.testTag("craft_stock_summary_${opp.spec.finishedItemId}")
                 )
             }
-            if (opp.marketAvg7dCopper != null || opp.priceHistoryCopper.size >= 2) {
+            if (marketSourceId.hasSevenDayAverage &&
+                (opp.marketAvg7dCopper != null || opp.priceHistoryCopper.size >= 2)
+            ) {
                 GoldTrendStrip(
                     marketAvg7dCopper = opp.marketAvg7dCopper,
                     pctVsAvg = opp.pctVsAvg,
@@ -1856,7 +1858,9 @@ private fun CraftOpportunityCard(
                         )
                     }
 
-                    if (opp.marketAvg7dCopper == null && opp.priceHistoryCopper.size < 2) {
+                    if (marketSourceId.hasSevenDayAverage &&
+                        opp.marketAvg7dCopper == null && opp.priceHistoryCopper.size < 2
+                    ) {
                         GoldTrendStrip(
                             marketAvg7dCopper = null,
                             pctVsAvg = null,

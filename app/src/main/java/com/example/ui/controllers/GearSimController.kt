@@ -307,9 +307,21 @@ internal class GearSimController(
                         activeChar.ruleset,
                         activeChar.faction
                     )
-                    // Rescoring saved listings is not a new check of the auction house.
-                    val checkedMs = if (refresh) {
+                    // Neither rescoring saved listings nor a refresh skipped by the source's cooldown is a
+                    // new check of the auction house. After a skip, the last real check still counts.
+                    val checkedMs = if (refresh && !result.refreshSkipped) {
                         nowMs
+                    } else if (refresh) {
+                        val freshness = personalStore.state.value.sourceFreshness
+                        val marketScopeKey = DataFreshnessPolicy.ahMarketScopeKey(
+                            activeChar.region,
+                            activeChar.ruleset,
+                            activeChar.faction
+                        )
+                        listOfNotNull(
+                            freshness[gearScopeKey]?.lastSyncedAtMs,
+                            freshness[marketScopeKey]?.lastSyncedAtMs
+                        ).maxOrNull() ?: observedMs
                     } else {
                         personalStore.state.value.sourceFreshness[gearScopeKey]?.lastSyncedAtMs ?: observedMs
                     }
@@ -336,12 +348,14 @@ internal class GearSimController(
                                 )
                             )
                         }
-                        onAhMarketRefreshedFromGear?.invoke(
-                            activeChar.region,
-                            activeChar.ruleset,
-                            activeChar.faction,
-                            observedMs
-                        )
+                        if (!result.refreshSkipped) {
+                            onAhMarketRefreshedFromGear?.invoke(
+                                activeChar.region,
+                                activeChar.ruleset,
+                                activeChar.faction,
+                                observedMs
+                            )
+                        }
                     }
                 }
                 val listingsStamp = if (refresh) {

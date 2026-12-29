@@ -284,6 +284,8 @@ fun MaruSyncActionButton(
                 delay(2_200L)
                 showDoneConfirmation = false
             }
+        } else if (!showSuccessOnComplete) {
+            showDoneConfirmation = false
         }
     }
 

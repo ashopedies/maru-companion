@@ -91,6 +91,8 @@ import androidx.compose.ui.unit.dp
 import com.example.data.CampfireMemory
 import com.example.data.GearSlotHistoryResolver
 import com.example.data.GearSlotHistorySectionData
+import com.example.data.gearScoreFor
+import com.example.data.matchingScoreProfile
 import com.example.domain.CatalogItem
 import com.example.domain.CharacterPlayIntent
 import com.example.domain.CharacterStats
@@ -334,13 +336,15 @@ object HearthItemCatalogIndex {
         fallbackSource: String = "",
         fallbackStats: CharacterStats = CharacterStats(),
         marketItem: MarketItemSnapshot? = null,
-        databaseStats: CharacterStats? = null
+        databaseStats: CharacterStats? = null,
+        // Ring or trinket slot (or any other) this item is compared with; the catalog only knows the first.
+        comparedSlot: GearSlot? = null
     ): BaseItemFacts {
         val gear = gearById[itemId]
         val marketCatalog = marketCatalogById[itemId]
         val dbMeta = ItemDisplayResolver.upgradeDbItemDetails(itemId)
         val craftSpec = craftSpecById[itemId]
-        val resolvedSlot = gear?.slot ?: fallbackSlot ?: dbMeta?.slot
+        val resolvedSlot = comparedSlot ?: gear?.slot ?: fallbackSlot ?: dbMeta?.slot
         val resolvedName = ItemDisplayResolver.resolve(
             itemId = itemId,
             rawName = fallbackName,
@@ -3445,7 +3449,8 @@ internal fun buildUpgradeOfferSheetData(
         fallbackSource = resolvedSource,
         fallbackStats = item.stats,
         marketItem = marketItem,
-        databaseStats = scorer?.let { itemDetails?.scoringStatsFor(it.attackStyle) }
+        databaseStats = scorer?.let { itemDetails?.scoringStatsFor(it.attackStyle) },
+        comparedSlot = item.slot
     ).copy(statsSourceNote = CLASSIC_STATS_NOTE.takeIf { itemDetails?.isClassicEstimate == true })
     val equippedBySlot = character?.equippedItems?.associateBy { it.slot }
     val equipped = equippedBySlot?.get(item.slot)
@@ -3540,7 +3545,7 @@ internal fun buildUpgradeOfferSheetData(
         ),
         marketQuote = if (includeMarketQuote) {
             ItemMarketQuoteFacts(
-                historyCoverage = com.example.domain.priceHistoryCoverage(item.itemId),
+                historyCoverage = com.example.domain.priceHistoryCoverage(item.itemId, resolvedQuoteSourceId),
                 minBuyoutCopper = offer.ahPriceCopper ?: marketItem?.minBuyoutCopper,
                 marketPoolLabel = marketPoolLabel,
                 observedAtEpochMs = quoteTs,
@@ -3629,7 +3634,8 @@ fun buildEquippedItemSheetData(
         fallbackItemLevel = equipped.itemLevel,
         fallbackSource = "Equipped character gear",
         fallbackStats = equipped.stats,
-        marketItem = marketItem
+        marketItem = marketItem,
+        comparedSlot = equipped.slot
     )
     val quoteTs = marketItem?.observedAtEpochMs
     val quoteAge = if (quoteTs != null && quoteTs > 0L) formatRelativeAge(quoteTs, nowMs) else "No saved quote"
@@ -3642,7 +3648,7 @@ fun buildEquippedItemSheetData(
             isViewingEquippedItem = true
         ),
         marketQuote = ItemMarketQuoteFacts(
-            historyCoverage = com.example.domain.priceHistoryCoverage(equipped.itemId),
+            historyCoverage = com.example.domain.priceHistoryCoverage(equipped.itemId, resolvedQuoteSourceId),
             minBuyoutCopper = marketItem?.takeIf { it.hasObservedQuote }?.minBuyoutCopper,
             marketPoolLabel = marketPoolLabel,
             observedAtEpochMs = quoteTs,
@@ -3719,6 +3725,8 @@ fun buildUnifiedItemSheetData(
     val marketPoolLabel = "${uiState.region.code} ${uiState.ruleset.apiName} · ${uiState.faction.label}"
     val activeHero = uiState.activeCharacter
     val wornExact = activeHero?.equippedItems?.firstOrNull { it.itemId == itemId }
+    val matchingUpgrade = uiState.ahUpgradeScan?.allRankedOffers?.firstOrNull { it.item.itemId == itemId }
+        ?: uiState.ahUpgradeScan?.offers?.firstOrNull { it.item.itemId == itemId }
 
     val base = HearthItemCatalogIndex.resolveBaseItemFacts(
         itemId = itemId,
@@ -3733,11 +3741,9 @@ fun buildUnifiedItemSheetData(
         fallbackCategory = fallbackCategory,
         fallbackItemLevel = wornExact?.itemLevel ?: 0,
         fallbackStats = wornExact?.stats ?: CharacterStats(),
-        marketItem = marketItem
+        marketItem = marketItem,
+        comparedSlot = wornExact?.slot ?: matchingUpgrade?.item?.slot
     )
-
-    val matchingUpgrade = uiState.ahUpgradeScan?.allRankedOffers?.firstOrNull { it.item.itemId == itemId }
-        ?: uiState.ahUpgradeScan?.offers?.firstOrNull { it.item.itemId == itemId }
 
     val equippedInstance = when {
         wornExact != null -> EquippedInstanceFacts(
@@ -3767,7 +3773,7 @@ fun buildUnifiedItemSheetData(
 
     val resolvedUnifiedSourceId = marketItem?.sourceId ?: uiState.marketSourceId
     val marketQuote = ItemMarketQuoteFacts(
-        historyCoverage = com.example.domain.priceHistoryCoverage(itemId),
+        historyCoverage = com.example.domain.priceHistoryCoverage(itemId, resolvedUnifiedSourceId),
         minBuyoutCopper = marketItem?.takeIf { it.hasObservedQuote }?.minBuyoutCopper
             ?: matchingUpgrade?.ahPriceCopper,
         marketPoolLabel = marketPoolLabel,
@@ -3838,6 +3844,8 @@ fun buildUnifiedItemSheetData(
     )
 
     val swapComparison = matchingUpgrade?.let { offer ->
+        // Same scoring inputs as Gear and Campfire, so the item gets the same verdict here.
+        val matchingSaved = activeHero?.let { matchingScoreProfile(it, uiState.savedArmoryProfile) }
         buildUpgradeOfferSheetData(
             offer = offer,
             character = activeHero,
@@ -3846,7 +3854,19 @@ fun buildUnifiedItemSheetData(
             profileLabel = uiState.ahUpgradeScan?.profileLabel.orEmpty(),
             marketItem = marketItem,
             isOfflineOrCached = isOffline,
+            scorer = activeHero?.let {
+                gearScoreFor(
+                    character = it,
+                    config = uiState.simConfig,
+                    saved = matchingSaved,
+                    intent = uiState.activePlayIntent,
+                    poisePackage = uiState.poisePackage,
+                    poiseSelection = uiState.activePoiseSelection
+                )
+            },
+            currentHit = matchingSaved?.reportedStats?.hitPct,
             nowMs = nowMs,
+            playIntent = uiState.activePlayIntent,
             marketSourceId = uiState.marketSourceId
         ).swapComparison
     }

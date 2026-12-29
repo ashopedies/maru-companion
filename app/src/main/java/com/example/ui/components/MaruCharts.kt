@@ -1183,7 +1183,10 @@ fun ItemAnalyticsBottomSheet(
                 fallbackObservedAtEpochMs = item.observedAtEpochMs,
                 fallbackMarketLabel = marketLabel,
                 referenceNowMs = referenceNowMs,
-                coverage = com.example.domain.priceHistoryCoverage(item.itemId),
+                coverage = com.example.domain.priceHistoryCoverage(
+                    item.itemId,
+                    item.sourceId ?: com.example.domain.MarketPriceSourceId.UMBRAL
+                ),
                 hasActiveDealOrSpike = hasActiveDealOrSpike(item)
             )
 

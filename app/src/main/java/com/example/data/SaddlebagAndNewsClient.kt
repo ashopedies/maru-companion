@@ -64,7 +64,9 @@ data class MarketFetchBundle(
     val faction: WowFaction? = null,
     val isFreshFeedObservation: Boolean? = null,
     val snapshotKey: String? = null,
-    val sourceId: MarketPriceSourceId? = null
+    val sourceId: MarketPriceSourceId? = null,
+    /** True when a requested refresh made no request because the source's cooldown is still running. */
+    val refreshSkipped: Boolean = false
 )
 
 private enum class ParseStatus {

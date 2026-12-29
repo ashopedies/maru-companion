@@ -84,7 +84,15 @@ data class GearChangeEvaluation(
     val talentDisclosure: String?,
     val isUsingPoiseWeights: Boolean = false,
     val scoringContextLabel: String? = null
-)
+) {
+    /** Names the roles whose weights differ, or null when one role decides the score. */
+    val roleNote: String?
+        get() = when {
+            !unknownRole && !rolesDisagree -> null
+            alternateVerdict == null -> "Role note: role not confirmed, scored as ${primaryVerdict.roleLabel}."
+            else -> "Role note: ${primaryVerdict.roleLabel} and ${alternateVerdict.roleLabel} weights differ on this piece. Open Compare for both."
+        }
+}
 
 data class CampfireMemory(
     val latest: ForeverCharacter,
@@ -471,8 +479,41 @@ data class CampfireSync(
     val guildOutcome: SyncSourceOutcome = SyncSourceOutcome.NOT_ATTEMPTED,
     val marketOutcome: SyncSourceOutcome = SyncSourceOutcome.NOT_ATTEMPTED,
     val luaOutcome: SyncSourceOutcome = SyncSourceOutcome.NOT_ATTEMPTED,
-    val spec: String = EquipmentTenureRules.normalizeSpec(gear?.spec)
-)
+    val spec: String = EquipmentTenureRules.normalizeSpec(gear?.spec),
+    /** When this sync began. 0 on syncs saved before it was recorded. */
+    val startedAt: Long = 0
+) {
+    /** True when no source failed or came back incomplete. */
+    val nothingFailed: Boolean
+        get() = listOf(armoryOutcome, guildOutcome, marketOutcome, luaOutcome)
+            .none { it == SyncSourceOutcome.FAILED || it == SyncSourceOutcome.INCOMPLETE }
+}
+
+/**
+ * Profession gains confirmed since the last check began, newest first. Gains are saved while the sync is
+ * still running, so they are older than [CampfireSync.checked].
+ */
+internal fun professionProgressSinceLastCheck(
+    memories: List<SketchbookMemoryRecord>,
+    characterKey: String?,
+    summary: CampfireSync?,
+    gearObservedMs: Long
+): List<SketchbookMemoryRecord> {
+    val checkedMs = summary?.checked ?: 0L
+    val sinceMs = if (gearObservedMs > checkedMs) {
+        gearObservedMs
+    } else {
+        summary?.startedAt?.takeIf { it > 0L } ?: checkedMs
+    }
+    return memories
+        .filter {
+            it.characterKey == characterKey &&
+                (it.kind == SketchbookMemoryKind.PROFESSION_MILESTONE || it.kind == SketchbookMemoryKind.PROFESSION_GAIN) &&
+                it.observedAtEpochMs >= sinceMs
+        }
+        .sortedByDescending { it.observedAtEpochMs }
+        .distinctBy { it.professionName to it.newSkill }
+}
 
 fun formatCraftVerdictComparison(markedGain: Long): String {
     return when {

@@ -142,6 +142,7 @@ import com.example.data.SyncSourceOutcome
 import com.example.data.filterCampfireGearFinds
 import com.example.data.gearScoreFor
 import com.example.data.matchingScoreProfile
+import com.example.data.professionProgressSinceLastCheck
 import com.example.domain.AggregateFreshnessEvaluation
 import com.example.domain.CatalogItem
 import com.example.domain.CharacterProfessionEntry
@@ -396,6 +397,14 @@ fun CampfireScreen(
     }
 
     val activeCharKey = activeHero?.let { CampfireMemory.key(it) }
+    val professionChanges = remember(uiState.sketchbookMemories, activeCharKey, summary, gearMemory) {
+        professionProgressSinceLastCheck(
+            memories = uiState.sketchbookMemories,
+            characterKey = activeCharKey,
+            summary = summary,
+            gearObservedMs = gearMemory?.observed ?: 0L
+        )
+    }
     val activeBaseline = activeCharKey?.let { uiState.characterHearthBaselines[it] }
     val hearthKeepsakesList = remember(uiState.hearthKeepsakes) {
         uiState.hearthKeepsakes.values.sortedBy { it.earnedAtEpochMs }
@@ -1152,6 +1161,8 @@ fun CampfireScreen(
                         syncScopeLabel = syncScopeLabel,
                         syncAllFreshness = syncAllFreshness,
                         busySyncing = busySyncing,
+                        lastSyncSucceeded = summary?.nothingFailed == true &&
+                            uiState.linkedLuaFiles.all { it.lastError.isNullOrBlank() },
                         isOffline = isOffline,
                         isDarkSurface = isDarkSurface,
                         reducedMotion = reducedMotion,
@@ -1492,6 +1503,7 @@ fun CampfireScreen(
                                     priceHistory = cachedHistory,
                                     showPriceHistory = cachedHistory != null,
                                     nowMs = currentNowMs,
+                                    playIntent = uiState.activePlayIntent,
                                     marketSourceId = uiState.marketSourceId
                                 )
                                 activeItemSheet = sheet to false
@@ -1511,6 +1523,7 @@ fun CampfireScreen(
                                     priceHistory = cachedHistory,
                                     showPriceHistory = cachedHistory != null,
                                     nowMs = currentNowMs,
+                                    playIntent = uiState.activePlayIntent,
                                     marketSourceId = uiState.marketSourceId
                                 )
                                 activeItemSheet = sheet to true
@@ -1524,13 +1537,6 @@ fun CampfireScreen(
                     }
 
                     CampfirePromptMode.ACCOMPLISHMENTS -> if (activeHero != null) {
-                        val activeKey = CampfireMemory.key(activeHero)
-                        val latestSyncCheckMs = maxOf(gearMemory?.observed ?: 0L, summary?.checked ?: 0L)
-                        val recentProfessionChanges = uiState.sketchbookMemories.filter { mem ->
-                            mem.characterKey == activeKey &&
-                                (mem.kind == SketchbookMemoryKind.PROFESSION_MILESTONE || mem.kind == SketchbookMemoryKind.PROFESSION_GAIN) &&
-                                mem.observedAtEpochMs >= latestSyncCheckMs
-                        }
                         CampfireAccomplishCard(
                             hero = activeHero,
                             summary = summary,
@@ -1538,7 +1544,7 @@ fun CampfireScreen(
                             hasConfirmedBaseline = hasConfirmedBaseline,
                             perItemEvaluations = perItemEvaluations,
                             levelGain = levelGain,
-                            professionChanges = recentProfessionChanges,
+                            professionChanges = professionChanges,
                             marketItems = uiState.marketItems,
                             marketFullLabel = marketFullLabel,
                             isOffline = isOffline,
@@ -1593,6 +1599,7 @@ fun CampfireScreen(
                             totalBeforeIgnore = totalBeforeIgnore,
                             levelGain = levelGain,
                             gearChangeCount = perItemEvaluations.size,
+                            professionGainCount = professionChanges.size,
                             hasConfirmedBaseline = hasConfirmedBaseline,
                             marketShortLabel = marketShortLabel,
                             quoteAgeLabel = quoteAgeLabel,
@@ -1614,6 +1621,7 @@ fun CampfireScreen(
                                         scorer = activeScorer,
                                         currentHit = activeSaved?.reportedStats?.hitPct,
                                         nowMs = currentNowMs,
+                                        playIntent = uiState.activePlayIntent,
                                         marketSourceId = uiState.marketSourceId
                                     )
                                     activeItemSheet = sheet to false
@@ -1675,6 +1683,7 @@ private fun CampfireHeroIdentityHeader(
     syncScopeLabel: String,
     syncAllFreshness: AggregateFreshnessEvaluation,
     busySyncing: Boolean,
+    lastSyncSucceeded: Boolean,
     isOffline: Boolean,
     isDarkSurface: Boolean,
     reducedMotion: Boolean,
@@ -1757,7 +1766,7 @@ private fun CampfireHeroIdentityHeader(
                         activeClass = activeHero.wowClass,
                         reducedMotion = reducedMotion,
                         syncScopeLabel = syncScopeLabel,
-                        showSuccessOnComplete = !isOffline,
+                        showSuccessOnComplete = lastSyncSucceeded && !isOffline,
                         heroKey = activeHero.id,
                         fillMaxWidth = true,
                         idleSubtitle = if (isOffline) null else syncAllFreshness.buttonSubLabel,
@@ -1782,7 +1791,7 @@ private fun CampfireHeroIdentityHeader(
                         activeClass = activeHero.wowClass,
                         reducedMotion = reducedMotion,
                         syncScopeLabel = syncScopeLabel,
-                        showSuccessOnComplete = !isOffline,
+                        showSuccessOnComplete = lastSyncSucceeded && !isOffline,
                         heroKey = activeHero.id,
                         fillMaxWidth = false,
                         idleSubtitle = if (isOffline) null else syncAllFreshness.buttonSubLabel,
@@ -3069,217 +3078,225 @@ private fun CampfireAccomplishCard(
                 }
             }
 
-            when {
-                // Only show gear milestones when the baseline supports it; each item carries its
-                // OWN resolved replacement and OWN per-item score (never combined multi-slot totals).
-                hasConfirmedBaseline && perItemEvaluations.isNotEmpty() -> {
-                    val primaryPair = perItemEvaluations.first()
-                    val primaryChange = primaryPair.first
-                    val primaryEval = primaryPair.second
+            // Only show gear milestones when the baseline supports it; each item carries its
+            // OWN resolved replacement and OWN per-item score (never combined multi-slot totals).
+            if (hasConfirmedBaseline && perItemEvaluations.isNotEmpty()) {
+                val primaryPair = perItemEvaluations.first()
+                val primaryChange = primaryPair.first
+                val primaryEval = primaryPair.second
 
-                    perItemEvaluations.take(4).forEachIndexed { idx, (change, itemEval) ->
-                        val gear = change.incoming
-                        val prior = change.outgoing
-                        val gearDisplay = ItemDisplayResolver.displayName(gear, marketItems)
-                        val priorDisplay = prior?.let { ItemDisplayResolver.displayName(it, marketItems) }
-                            ?: "previously unrecorded"
-                        val deltaPts = itemEval.primaryVerdict.deltaPoints
-                        val ptsPill = deltaPts?.let { "%+.1f pts".format(it) }
+                perItemEvaluations.take(4).forEachIndexed { idx, (change, itemEval) ->
+                    val gear = change.incoming
+                    val prior = change.outgoing
+                    val gearDisplay = ItemDisplayResolver.displayName(gear, marketItems)
+                    val priorDisplay = prior?.let { ItemDisplayResolver.displayName(it, marketItems) }
+                        ?: "previously unrecorded"
+                    val deltaPts = itemEval.primaryVerdict.deltaPoints
+                    val ptsPill = deltaPts?.let { "%+.1f pts".format(it) }
 
-                        Surface(
-                            onClick = { onTapGearItem(gear, prior, itemEval) },
-                            shape = RoundedCornerShape(14.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-                            border = BorderStroke(
-                                1.dp,
-                                if (idx == 0) MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
-                                else MaterialTheme.maruColors.cardBorder
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag(
-                                    if (idx == 0) "campfire_accomplish_gear_milestone"
-                                    else "campfire_accomplish_gear_milestone_$idx"
-                                )
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(12.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                HearthItemSummaryRow(
-                                    name = gearDisplay,
-                                    slot = gear.slot,
-                                    rarity = gear.rarity,
-                                    subtitle = "Replaced $priorDisplay",
-                                    pointsDeltaLabel = ptsPill,
-                                    itemId = gear.itemId.takeIf { it > 0 },
-                                    iconName = gear.iconName
-                                )
-                                if (itemEval.unknownRole || itemEval.rolesDisagree) {
-                                    Text(
-                                        text = "Role note: Healing and Solo damage weights differ on this piece. Open Compare for both.",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.maruColors.volatilityAmber
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    if (perItemEvaluations.size > 4) {
-                        Text(
-                            text = "+${perItemEvaluations.size - 4} more confirmed slot change(s) in this snapshot",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(
-                            onClick = { onTapCompareGear(primaryChange.incoming, primaryChange.outgoing, primaryEval) },
-                            modifier = Modifier.testTag("campfire_accomplish_compare_btn")
-                        ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.CompareArrows,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Compare")
-                        }
-                        TextButton(onClick = { onTapGearItem(primaryChange.incoming, primaryChange.outgoing, primaryEval) }) {
-                            Text("Item sheet")
-                        }
-                    }
-                }
-
-                hasConfirmedBaseline && levelGain != null -> {
                     Surface(
+                        onClick = { onTapGearItem(gear, prior, itemEval) },
                         shape = RoundedCornerShape(14.dp),
-                        color = MaterialTheme.maruColors.dealGreenContainer.copy(alpha = 0.55f),
-                        border = BorderStroke(1.dp, MaterialTheme.maruColors.dealGreen.copy(alpha = 0.45f)),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                        border = BorderStroke(
+                            1.dp,
+                            if (idx == 0) MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+                            else MaterialTheme.maruColors.cardBorder
+                        ),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .testTag("campfire_accomplish_level_milestone")
+                            .testTag(
+                                if (idx == 0) "campfire_accomplish_gear_milestone"
+                                else "campfire_accomplish_gear_milestone_$idx"
+                            )
                     ) {
                         Column(
                             modifier = Modifier.padding(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Text(
-                                text = "Level ${levelGain.first} → ${levelGain.second}",
-                                style = MaterialTheme.typography.titleMedium.copy(fontFamily = maruTabularFontFamily()),
-                                color = MaterialTheme.maruColors.dealGreen,
-                                fontWeight = FontWeight.Bold
+                            HearthItemSummaryRow(
+                                name = gearDisplay,
+                                slot = gear.slot,
+                                rarity = gear.rarity,
+                                subtitle = "Replaced $priorDisplay",
+                                pointsDeltaLabel = ptsPill,
+                                itemId = gear.itemId.takeIf { it > 0 },
+                                iconName = gear.iconName
                             )
-                            Text(
-                                text = "Verified against your prior Armory snapshot for ${hero.name}.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                        }
-                    }
-                }
-
-                hasConfirmedBaseline && professionChanges.isNotEmpty() -> {
-                    Column(
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.testTag("campfire_accomplish_profession_milestone")
-                    ) {
-                        professionChanges.take(3).forEach { mem ->
-                            Surface(
-                                shape = RoundedCornerShape(14.dp),
-                                color = MaterialTheme.maruColors.dealGreenContainer.copy(alpha = 0.55f),
-                                border = BorderStroke(1.dp, MaterialTheme.maruColors.dealGreen.copy(alpha = 0.45f)),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(12.dp),
-                                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
-                                    Text(
-                                        text = mem.headline,
-                                        style = MaterialTheme.typography.titleSmall,
-                                        color = MaterialTheme.maruColors.dealGreen,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                    Text(
-                                        text = mem.caption,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-
-                !hasConfirmedBaseline -> {
-                    val hasCharacterSnapshot = gearMemory != null ||
-                        summary?.gear != null ||
-                        (summary?.gearObserved ?: 0L) > 0L
-                    Column(
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.testTag("campfire_accomplish_first_sync")
-                    ) {
-                        Text(
-                            text = if (hasCharacterSnapshot) {
-                                "First snapshot saved"
-                            } else {
-                                "No baseline saved yet"
-                            },
-                            style = MaterialTheme.typography.titleSmall,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            text = if (hasCharacterSnapshot) {
-                                "Maru saved ${hero.name}’s starting snapshot ($marketFullLabel). Sync again after your next session to verify real gear, level, or profession changes."
-                            } else {
-                                "Sync once to record ${hero.name}’s starting gear and level. Maru only reports a personal milestone once a baseline exists to compare against."
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        if (!isOffline) {
-                            OutlinedButton(
-                                onClick = onSync,
-                                enabled = !busySyncing
-                            ) {
-                                Text(if (busySyncing) "Checking…" else "Sync & Compare")
-                            }
-                        }
-                    }
-                }
-
-                else -> {
-                    Column(
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                        modifier = Modifier.testTag("campfire_accomplish_quiet")
-                    ) {
-                        Text(
-                            text = "No changes since your last sync.",
-                            style = MaterialTheme.typography.titleSmall,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        val age = summary?.checked?.takeIf { it > 0L }?.let { formatRelativeAge(it, nowMs) }
-                            ?: gearMemory?.observed?.takeIf { it > 0L }?.let { formatRelativeAge(it, nowMs) }
-                            ?: "your last snapshot"
-                        Text(
-                            text = "No confirmed gear, level, or profession changes for ${hero.name} since $age.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        if (!ahSupersededAfterSyncFailure) {
-                            summary?.lines?.firstOrNull()?.takeIf { it.contains("failed", ignoreCase = true) }?.let { note ->
+                            itemEval.roleNote?.let { note ->
                                 Text(
                                     text = note,
-                                    style = MaterialTheme.typography.labelSmall,
+                                    style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.maruColors.volatilityAmber
                                 )
                             }
                         }
                     }
                 }
+
+                if (perItemEvaluations.size > 4) {
+                    Text(
+                        text = "+${perItemEvaluations.size - 4} more confirmed slot change(s) in this snapshot",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = { onTapCompareGear(primaryChange.incoming, primaryChange.outgoing, primaryEval) },
+                        modifier = Modifier.testTag("campfire_accomplish_compare_btn")
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.CompareArrows,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Compare")
+                    }
+                    TextButton(onClick = { onTapGearItem(primaryChange.incoming, primaryChange.outgoing, primaryEval) }) {
+                        Text("Item sheet")
+                    }
+                }
+            }
+
+            if (hasConfirmedBaseline && levelGain != null) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.maruColors.dealGreenContainer.copy(alpha = 0.55f),
+                    border = BorderStroke(1.dp, MaterialTheme.maruColors.dealGreen.copy(alpha = 0.45f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("campfire_accomplish_level_milestone")
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            text = "Level ${levelGain.first} → ${levelGain.second}",
+                            style = MaterialTheme.typography.titleMedium.copy(fontFamily = maruTabularFontFamily()),
+                            color = MaterialTheme.maruColors.dealGreen,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "Verified against your prior Armory snapshot for ${hero.name}.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                }
+            }
+
+            // A profession gain is only recorded against an earlier sighting, so it needs no gear baseline.
+            if (professionChanges.isNotEmpty()) {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.testTag("campfire_accomplish_profession_milestone")
+                ) {
+                    professionChanges.forEach { mem ->
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.maruColors.dealGreenContainer.copy(alpha = 0.55f),
+                            border = BorderStroke(1.dp, MaterialTheme.maruColors.dealGreen.copy(alpha = 0.45f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text(
+                                    text = mem.headline,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.maruColors.dealGreen,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = mem.caption,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            val hasProgress = professionChanges.isNotEmpty() ||
+                (hasConfirmedBaseline && (perItemEvaluations.isNotEmpty() || levelGain != null))
+            if (!hasProgress && !hasConfirmedBaseline) {
+                val hasCharacterSnapshot = gearMemory != null ||
+                    summary?.gear != null ||
+                    (summary?.gearObserved ?: 0L) > 0L
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.testTag("campfire_accomplish_first_sync")
+                ) {
+                    Text(
+                        text = if (hasCharacterSnapshot) {
+                            "First snapshot saved"
+                        } else {
+                            "No baseline saved yet"
+                        },
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = if (hasCharacterSnapshot) {
+                            "Maru saved ${hero.name}’s starting snapshot ($marketFullLabel). Sync again after your next session to verify real gear, level, or profession changes."
+                        } else {
+                            "Sync once to record ${hero.name}’s starting gear and level. Maru only reports a personal milestone once a baseline exists to compare against."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    if (!isOffline) {
+                        OutlinedButton(
+                            onClick = onSync,
+                            enabled = !busySyncing
+                        ) {
+                            Text(if (busySyncing) "Checking…" else "Sync & Compare")
+                        }
+                    }
+                }
+            }
+
+            if (!hasProgress && hasConfirmedBaseline) {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.testTag("campfire_accomplish_quiet")
+                ) {
+                    Text(
+                        text = "No changes since your last sync.",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    val age = summary?.checked?.takeIf { it > 0L }?.let { formatRelativeAge(it, nowMs) }
+                        ?: gearMemory?.observed?.takeIf { it > 0L }?.let { formatRelativeAge(it, nowMs) }
+                        ?: "your last snapshot"
+                    Text(
+                        text = "No confirmed gear, level, or profession changes for ${hero.name} since $age.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            // A partly failed sync stays visible as partial, next to whatever it did confirm.
+            if (hasConfirmedBaseline || hasProgress) {
+                summary?.lines.orEmpty()
+                    .filter { line ->
+                        listOf("failed", "incomplete", "needs attention").any { line.contains(it, ignoreCase = true) }
+                    }
+                    .filterNot { ahSupersededAfterSyncFailure && it.contains("AH failed", ignoreCase = true) }
+                    .forEach { note ->
+                        Text(
+                            text = note,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.maruColors.volatilityAmber
+                        )
+                    }
             }
         }
     }
@@ -3622,6 +3639,7 @@ private fun CampfireHearthSnapshotCard(
     totalBeforeIgnore: Int = totalFinds,
     levelGain: Pair<Int, Int>?,
     gearChangeCount: Int,
+    professionGainCount: Int,
     hasConfirmedBaseline: Boolean,
     marketShortLabel: String,
     quoteAgeLabel: String?,
@@ -3862,10 +3880,12 @@ private fun CampfireHearthSnapshotCard(
                         val gainedLevels = levelGain?.let { (before, after) -> (after - before).coerceAtLeast(0) } ?: 0
                         val summary = when {
                             activeHero == null -> "Add a character to track level-ups and gear changes."
-                            !hasConfirmedBaseline -> "Baseline saved at Lv ${activeHero.level} · sync again later to see progress."
-                            gainedLevels > 0 || gearChangeCount > 0 -> buildList {
+                            !hasConfirmedBaseline && professionGainCount == 0 ->
+                                "Baseline saved at Lv ${activeHero.level} · sync again later to see progress."
+                            gainedLevels > 0 || gearChangeCount > 0 || professionGainCount > 0 -> buildList {
                                 if (gainedLevels > 0) add("+$gainedLevels ${if (gainedLevels == 1) "level" else "levels"}")
                                 if (gearChangeCount > 0) add("$gearChangeCount ${if (gearChangeCount == 1) "gear change" else "gear changes"}")
+                                if (professionGainCount > 0) add("$professionGainCount ${if (professionGainCount == 1) "profession gain" else "profession gains"}")
                             }.joinToString(" · ") + " since your last check"
                             else -> "Steady at Lv ${activeHero.level} · no changes since your last Armory sync."
                         }

@@ -14,11 +14,14 @@ enum class FreshnessSource(
     val freshThresholdMs: Long,
     val staleThresholdMs: Long
 ) {
-    /** AHledger market price snapshots shared across Gold, Gear, and Campfire. */
+    /**
+     * Market price snapshots shared across Gold, Gear, and Campfire. Fresh for an hour, because Umbral
+     * allows one request per hour and an earlier refresh could not bring anything new.
+     */
     AH_MARKET(
         id = "ah_market",
         displayName = "AH market",
-        freshThresholdMs = TimeUnit.MINUTES.toMillis(30),
+        freshThresholdMs = TimeUnit.MINUTES.toMillis(60),
         staleThresholdMs = TimeUnit.HOURS.toMillis(6)
     ),
 
@@ -26,7 +29,7 @@ enum class FreshnessSource(
     GEAR_AH_UPGRADES(
         id = "gear_ah_upgrades",
         displayName = "Gear AH upgrades",
-        freshThresholdMs = TimeUnit.MINUTES.toMillis(30),
+        freshThresholdMs = TimeUnit.MINUTES.toMillis(60),
         staleThresholdMs = TimeUnit.HOURS.toMillis(6)
     ),
 
@@ -139,6 +142,17 @@ data class DataFreshnessEvaluation(
     val isScanning: Boolean get() = tier == DataFreshnessTier.SCANNING
     val isFailed: Boolean get() = tier == DataFreshnessTier.FAILED
     val needsAttention: Boolean get() = tier == DataFreshnessTier.STALE || tier == DataFreshnessTier.FAILED
+
+    /**
+     * Says when the source accepts its next request, for example "Next update in 12m". Unchanged when a
+     * refresh is possible now, while scanning, and when local rescoring is what is needed.
+     */
+    fun withNextUpdate(nextUpdateAtMs: Long?, nowMs: Long): DataFreshnessEvaluation {
+        val label = DataFreshnessPolicy.nextUpdateLabel(nextUpdateAtMs, nowMs) ?: return this
+        if (isScanning || isDerivedScoringOutdated) return this
+        val text = if (isFailed) listOfNotNull(secondaryLabel, label).joinToString(" · ") else label
+        return copy(secondaryLabel = text, detailHint = text)
+    }
 }
 
 /**
@@ -161,6 +175,14 @@ data class AggregateFreshnessEvaluation(
  * derived recommendation freshness checks.
  */
 object DataFreshnessPolicy {
+
+    /** "Next update in 12m" while the source accepts no new request, null once it does. */
+    fun nextUpdateLabel(nextUpdateAtMs: Long?, nowMs: Long): String? {
+        val waitMs = (nextUpdateAtMs ?: return null) - nowMs
+        if (waitMs <= 0L) return null
+        val mins = (waitMs + 59_999L) / 60_000L
+        return if (mins <= 60L) "Next update in ${mins}m" else "Next update in ${mins / 60L}h ${mins % 60L}m"
+    }
 
     fun ahMarketScopeKey(region: WowRegion, ruleset: WowRuleset, faction: WowFaction): String =
         "ah|${region.code}|${ruleset.apiName}|${faction.name}"

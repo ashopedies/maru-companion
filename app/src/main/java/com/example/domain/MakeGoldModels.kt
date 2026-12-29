@@ -402,7 +402,16 @@ enum class MarketSortOrder(val label: String) {
     ASKING_PRICE("Asking price"),
     LISTINGS("Listings"),
     FOREVER_DROP_RATE("Forever drop %"),
-    NAME("Name")
+    NAME("Name");
+
+    /** This order, or asking price when [sourceId] has no average to sort by. */
+    fun availableFor(sourceId: MarketPriceSourceId): MarketSortOrder =
+        if (this == PCT_VS_AVG && !sourceId.hasSevenDayAverage) ASKING_PRICE else this
+
+    companion object {
+        fun optionsFor(sourceId: MarketPriceSourceId): List<MarketSortOrder> =
+            entries.filter { it.availableFor(sourceId) == it }
+    }
 }
 
 enum class WatchSourceKind(val label: String) {
@@ -444,7 +453,7 @@ data class MakeGoldFilterState(
     val sort: MakeGoldSort = MakeGoldSort.ASKING_PRICE,
     val expandedOpportunityId: String? = null,
     val marketCategory: String = "All",
-    val marketSort: MarketSortOrder = MarketSortOrder.PCT_VS_AVG,
+    val marketSort: MarketSortOrder = MarketSortOrder.ASKING_PRICE,
     val focusedWatchItemId: Int? = null
 )
 

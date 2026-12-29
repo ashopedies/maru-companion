@@ -402,6 +402,7 @@ internal class ArmoryCharacterController(
                                             previousGear = if (isSpecSwap) null else priorBaseline,
                                             gearObserved = observedMs,
                                             checked = maxOf(prevSync?.checked ?: 0L, observedMs),
+                                            startedAt = observedMs,
                                             spec = savedSpec
                                         )
                                     )
@@ -415,6 +416,7 @@ internal class ArmoryCharacterController(
                                             previousGear = null,
                                             gearObserved = observedMs,
                                             checked = maxOf(prevSync?.checked ?: 0L, observedMs),
+                                            startedAt = observedMs,
                                             spec = savedSpec,
                                             hasNewResult = if (clearGearAlert) false else prevSync?.hasNewResult ?: false,
                                             destinationKind = if (clearGearAlert) com.example.data.CampfireDestinationKind.NONE else prevSync?.destinationKind ?: com.example.data.CampfireDestinationKind.NONE,

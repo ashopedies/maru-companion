@@ -10,6 +10,7 @@ import com.example.domain.ForeverCatalog
 import com.example.domain.HistoricalPricePoint
 import com.example.domain.ItemPriceHistoryRecord
 import com.example.domain.MarketLatestQuoteRecord
+import com.example.domain.MarketPriceSourceId
 import com.example.domain.PriceHistoryCoverage
 import com.example.domain.priceHistoryCoverage
 import com.example.ui.components.ItemPriceHistorySection
@@ -64,9 +65,12 @@ class PriceHistoryCoverageCopyTest {
     @Test
     fun coverageRuleMatchesProviderCatalog() {
         val tracked = ForeverCatalog.trackedMarketItems.first().itemId
-        assertEquals(PriceHistoryCoverage.TRACKED, priceHistoryCoverage(tracked))
-        assertEquals(PriceHistoryCoverage.UNTRACKED, priceHistoryCoverage(987_654_321))
-        assertEquals(PriceHistoryCoverage.UNKNOWN, priceHistoryCoverage(null))
+        assertEquals(PriceHistoryCoverage.TRACKED, priceHistoryCoverage(tracked, MarketPriceSourceId.AHLEDGER))
+        assertEquals(PriceHistoryCoverage.UNTRACKED, priceHistoryCoverage(987_654_321, MarketPriceSourceId.AHLEDGER))
+        assertEquals(PriceHistoryCoverage.UNKNOWN, priceHistoryCoverage(null, MarketPriceSourceId.AHLEDGER))
+        // Umbral returns the whole house, so every verified buyout is recorded.
+        assertEquals(PriceHistoryCoverage.TRACKED, priceHistoryCoverage(987_654_321, MarketPriceSourceId.UMBRAL))
+        assertEquals(PriceHistoryCoverage.UNKNOWN, priceHistoryCoverage(null, MarketPriceSourceId.UMBRAL))
     }
 
     @Test

@@ -896,6 +896,7 @@ object GearUpgradeBrowser {
     /**
      * Returns realm/pool and scan-age labels for a Gear card only when they differ from what the
      * Gear summary box already displays (or when the summary box is not showing an AH scan age).
+     * A saved offer (old listing or carried-forward quote) always shows its own age.
      */
     internal fun resolveCardMarketAndAgeDiff(
         activeRegion: WowRegion,
@@ -905,6 +906,7 @@ object GearUpgradeBrowser {
         summaryShowsScanAge: Boolean,
         nowMs: Long,
         isCachedFallback: Boolean = false,
+        isSavedListing: Boolean = false,
         formatAge: (Long, Long) -> String
     ): GearCardMarketDiffLabels {
         val cardRegion = marketItem?.observedRegion ?: activeRegion
@@ -924,6 +926,8 @@ object GearUpgradeBrowser {
         }
         val rawCardAge = cardObservedMs?.let { formatAge(it, nowMs) }
         val quoteAgeLabel = when {
+            isSavedListing || marketItem?.isStale == true || marketItem?.isCarriedForward == true ->
+                "Saved · ${rawCardAge ?: "age unknown"}"
             rawCardAge == null -> null
             !summaryShowsScanAge || summaryAge == null ->
                 if (isCachedFallback) "Cached · $rawCardAge" else rawCardAge
@@ -1119,8 +1123,8 @@ object GearUpgradeBrowser {
                 hiddenLowDungeonCount = lowDungeon.size
             )
         }
-        // Variety between slots means nothing once a single dungeon slot is picked.
-        val isSingleSlot = sourceFilter == GearUpgradeSourceFilter.DUNGEONS && slotFilter != GearFilterSlot.ALL
+        // Variety between slots means nothing once a single slot is picked.
+        val isSingleSlot = slotFilter != GearFilterSlot.ALL
         val firstPage = filterAndSortEntries(
             entries = matches,
             sourceFilter = sourceFilter,

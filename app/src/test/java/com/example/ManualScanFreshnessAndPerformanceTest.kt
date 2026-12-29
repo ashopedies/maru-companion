@@ -483,7 +483,7 @@ class ManualScanFreshnessAndPerformanceTest {
         assertEquals(DataFreshnessTier.NEVER_SCANNED, never.tier)
         assertEquals("Scan now", never.primaryButtonLabel)
 
-        // AH market: 30m fresh threshold
+        // AH market: 60m fresh threshold, the same as Umbral's one request per hour
         val ahFresh = DataFreshnessPolicy.evaluate(
             source = FreshnessSource.AH_MARKET,
             nowMs = now,
@@ -497,12 +497,12 @@ class ManualScanFreshnessAndPerformanceTest {
         val ahUseful = DataFreshnessPolicy.evaluate(
             source = FreshnessSource.AH_MARKET,
             nowMs = now,
-            lastSyncedAtMs = now - TimeUnit.MINUTES.toMillis(35),
-            dataObservedAtMs = now - TimeUnit.MINUTES.toMillis(35),
+            lastSyncedAtMs = now - TimeUnit.MINUTES.toMillis(65),
+            dataObservedAtMs = now - TimeUnit.MINUTES.toMillis(65),
             timeZone = utc
         )
         assertEquals(DataFreshnessTier.REFRESH_USEFUL, ahUseful.tier)
-        assertEquals("Refresh · 35m ago", ahUseful.primaryButtonLabel)
+        assertEquals("Refresh · 1h ago", ahUseful.primaryButtonLabel)
 
         // Critical rule: newly downloaded OLD snapshot must NOT appear newly observed!
         val downloadedOldSnapshot = DataFreshnessPolicy.evaluate(

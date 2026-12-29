@@ -403,6 +403,10 @@ fun SimScreen(
         isScanning = isScanRunning,
         lastAttemptFailed = error != null || scan?.refreshFailed == true
     )
+    val nextAhUpdateAtMs = uiState.marketNextUpdateAtMs?.takeIf {
+        it > gearClockNowMs &&
+            ahScopeKey == DataFreshnessPolicy.ahMarketScopeKey(uiState.region, uiState.ruleset, uiState.faction)
+    }
     val hasCachedDb = remember(context, scan?.observed, loading, error) {
         scanner.hasCachedDatabase()
     }
@@ -474,7 +478,7 @@ fun SimScreen(
     val verifiedOffers = remember(candidateOffers, uiState.marketItems) {
         candidateOffers.filter { offer ->
             val probe = if (offer.metricDelta <= 0.0) offer.copy(metricDelta = 1.0) else offer
-            isVerifiedAhGearOffer(probe, uiState.marketItems)
+            isVerifiedAhGearOffer(probe, uiState.marketItems, allowSaved = true)
         }
     }
     var includeRandomSuffixBoes by rememberSaveable(activeChar.id) { mutableStateOf(true) }
@@ -482,7 +486,7 @@ fun SimScreen(
         val explicit = scan?.unverifiedOffers.orEmpty()
         val leftover = candidateOffers.filterNot { offer ->
             val probe = if (offer.metricDelta <= 0.0) offer.copy(metricDelta = 1.0) else offer
-            isVerifiedAhGearOffer(probe, uiState.marketItems)
+            isVerifiedAhGearOffer(probe, uiState.marketItems, allowSaved = true)
         }
         (explicit + leftover).distinctBy { it.offerIdentityKey }
     }
@@ -1048,11 +1052,15 @@ fun SimScreen(
                         null
                     }
                     MaruFreshnessScanButton(
-                        evaluation = gearEval,
+                        evaluation = gearEval.withNextUpdate(
+                            nextUpdateAtMs = nextAhUpdateAtMs,
+                            nowMs = maxOf(gearClockNowMs, uiState.marketLastCheckedAtMs)
+                        ),
                         compact = true,
                         labelOverride = buttonLabelOverride,
                         secondaryTextOverride = outdatedUnavailableReason,
-                        showSecondaryInline = gearEval.isFailed || gearEval.isDerivedScoringOutdated,
+                        showSecondaryInline = gearEval.isFailed || gearEval.isDerivedScoringOutdated ||
+                            nextAhUpdateAtMs != null,
                         reducedMotion = reducedMotion,
                         onClick = {
                             val marketObsMs = marketFreshness?.effectiveDataTimestampMs
@@ -1419,7 +1427,10 @@ fun SimScreen(
                                     }
                             }
                             is GearMaruCallout.LaggingSlot -> {
-                                val targetFilterSlot = GearFilterSlot.fromGearSlot(activeCallout.slot)
+                                val targetFilterSlot = GearFilterSlot.fromGearSlot(
+                                    slot = activeCallout.slot,
+                                    isTwoHanded = GearUpgradeBrowser.isMainHandTwoHanded(equippedBySlot)
+                                )
                                 focusedSlotFilterName = targetFilterSlot.name
                                 sourceFilterName = GearUpgradeBrowser.sourceForSlot(
                                     entries = combinedEntries,
@@ -1591,6 +1602,7 @@ fun SimScreen(
                         summaryShowsScanAge = summaryShowsScanAge,
                         nowMs = nowMs,
                         isCachedFallback = scan?.refreshFailed == true || !uiState.isLiveMarketApi,
+                        isSavedListing = candidate.isStaleListing,
                         formatAge = ::formatRelativeAge
                     )
                 }
@@ -2455,6 +2467,7 @@ private fun GearUpgradeEntryCard(
                         summaryShowsScanAge = summaryShowsScanAge,
                         nowMs = nowMs,
                         isCachedFallback = scan?.refreshFailed == true || !isLiveMarketApi,
+                        isSavedListing = upgrade.isStaleListing,
                         formatAge = ::formatRelativeAge
                     )
                 }
@@ -2838,14 +2851,14 @@ private fun GearUpgradeEntryCard(
                                     modifier = Modifier.size(18.dp)
                                 )
                             }
+                            CompactExternalLinkButton(
+                                contentDescription = "Open $displayItemName on ${marketSourceId.displayName}",
+                                onClick = { onOpenAhledger(upgrade.item.itemId, displayItemName) },
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .testTag("ah_upgrade_ahledger_${upgrade.item.itemId}")
+                            )
                         }
-                        CompactExternalLinkButton(
-                            contentDescription = "Open $displayItemName on ${marketSourceId.displayName}",
-                            onClick = { onOpenAhledger(upgrade.item.itemId, displayItemName) },
-                            modifier = Modifier
-                                .size(36.dp)
-                                .testTag("ah_upgrade_ahledger_${upgrade.item.itemId}")
-                        )
                     }
                 }
             }

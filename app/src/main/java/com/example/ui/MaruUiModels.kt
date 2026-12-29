@@ -123,6 +123,8 @@ data class MaruUiState(
     val marketSourceSummary: String = "Awaiting scan",
     val marketLastSyncedMs: Long = 0L,
     val marketLastCheckedAtMs: Long = 0L,
+    /** When the market source accepts its next request, or null when a refresh is possible now. */
+    val marketNextUpdateAtMs: Long? = null,
     val isLiveMarketApi: Boolean = false,
     val isRefreshingMarket: Boolean = false,
     val marketDiagnostics: MarketRefreshDiagnostics? = null,

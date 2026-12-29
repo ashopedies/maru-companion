@@ -52,7 +52,9 @@ data class HouseListingsSnapshot(
     val refreshFailed: Boolean = false,
     val failureReason: String? = null,
     /** True after a failed refresh or once the scan is over a day old, matching item snapshots. */
-    val isStale: Boolean = refreshFailed
+    val isStale: Boolean = refreshFailed,
+    /** True when a requested refresh made no request because the source's cooldown is still running. */
+    val refreshSkipped: Boolean = false
 ) {
     val hasListings: Boolean get() = listings.isNotEmpty()
     val plainRowsByItemId: Map<Int, HouseListingRow> by lazy {
@@ -73,6 +75,9 @@ interface MarketPriceSource {
     val sourceId: MarketPriceSourceId
     val displayName: String get() = sourceId.displayName
     val attributionLabel: String get() = sourceId.attributionLabel
+
+    /** When this house accepts its next request, or null when a refresh is possible now. */
+    fun nextRefreshAllowedAtMs(region: WowRegion, ruleset: WowRuleset, faction: WowFaction): Long? = null
     val attributionUrl: String get() = sourceId.attributionUrl
 
     fun itemUrl(itemId: Int, itemName: String = ""): String = sourceId.itemUrl(itemId, itemName)

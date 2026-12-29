@@ -1654,7 +1654,9 @@ internal class GoldController(
         mergedMarketItems: Map<Int, MarketItemSnapshot>
     ) {
         val syncedNowMs = clockMillis()
+        // A refresh skipped by the source's cooldown checked nothing.
         if (!market.refreshFailed &&
+            !market.refreshSkipped &&
             market.diagnostics.outcome == MarketRefreshOutcome.VERIFIED_QUOTES &&
             market.lastSyncedEpochMs > 0L
         ) {
@@ -1679,7 +1681,8 @@ internal class GoldController(
                 else -> old.lastSyncedMs
             }
             val mergedCheckedMs = when {
-                !market.refreshFailed && market.diagnostics.outcome == MarketRefreshOutcome.VERIFIED_QUOTES ->
+                !market.refreshFailed && !market.refreshSkipped &&
+                    market.diagnostics.outcome == MarketRefreshOutcome.VERIFIED_QUOTES ->
                     maxOf(if (samePool) old.lastCheckedAtMs else 0L, syncedNowMs)
                 samePool -> old.lastCheckedAtMs
                 else -> mergedSyncedMs
@@ -1944,8 +1947,10 @@ internal class GoldController(
             itemsOverride: Map<Int, MarketItemSnapshot> = bundle.items,
             refreshing: Boolean
         ) {
+            // A refresh skipped by the source's cooldown checked nothing.
             val isVerifiedRefresh = !refreshing &&
                 !bundle.refreshFailed &&
+                !bundle.refreshSkipped &&
                 bundle.diagnostics.outcome == MarketRefreshOutcome.VERIFIED_QUOTES &&
                 bundle.lastSyncedEpochMs > 0L
             val checkedNowMs = clockMillis()

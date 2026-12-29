@@ -29,6 +29,7 @@ import androidx.compose.ui.test.performScrollToKey
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTouchInput
 import com.example.data.CampfireMemory
+import com.example.data.CampfireSync
 import com.example.data.CharacterHearthBaseline
 import com.example.data.FollowedGuildRecord
 import com.example.data.GearSlotHistoryEntry
@@ -793,6 +794,8 @@ class MaruVisualPolishTest {
                             activeCharacter = drug,
                             characters = listOf(drug),
                             campfireMemory = CampfireMemory(drug, null, anchorMs - 2L * hourMs, null),
+                            // "Up to Date" needs a sync result in which nothing failed.
+                            sessionSummary = CampfireSync(gear = drug, checked = anchorMs),
                             syncKey = syncingKey
                         ),
                         onNavigateTab = {},

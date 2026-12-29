@@ -132,14 +132,16 @@ fun AuctionsScreen(
     val reducedMotion = rememberReducedMotion()
     var searchQuery by remember { mutableStateOf(filter.searchQuery) }
     var selectedCategory by remember { mutableStateOf(filter.marketCategory.ifBlank { "All" }) }
-    var selectedSort by remember { mutableStateOf(filter.marketSort) }
+    val hasMarketAverage = uiState.marketSourceId.hasSevenDayAverage
+    val filterSort = filter.marketSort.availableFor(uiState.marketSourceId)
+    var selectedSort by remember { mutableStateOf(filterSort) }
     var showDiagnosticsDetails by remember { mutableStateOf(false) }
 
-    LaunchedEffect(filter.searchQuery, filter.marketCategory, filter.marketSort) {
+    LaunchedEffect(filter.searchQuery, filter.marketCategory, filterSort) {
         if (filter.searchQuery != searchQuery) searchQuery = filter.searchQuery
         val normalizedCat = filter.marketCategory.ifBlank { "All" }
         if (normalizedCat != selectedCategory) selectedCategory = normalizedCat
-        if (filter.marketSort != selectedSort) selectedSort = filter.marketSort
+        if (filterSort != selectedSort) selectedSort = filterSort
     }
 
     val categories = listOf("All", "Farmable", "Consumables", "Trade Goods", "Enchants", "BoE Gear")
@@ -349,6 +351,9 @@ fun AuctionsScreen(
                                     dataObservedAtMs = observedMs,
                                     isScanning = uiState.isRefreshingMarket,
                                     lastAttemptFailed = lastFailed
+                                ).withNextUpdate(
+                                    nextUpdateAtMs = uiState.marketNextUpdateAtMs,
+                                    nowMs = maxOf(marketClockNowMs, uiState.marketLastCheckedAtMs)
                                 )
                                 MaruFreshnessScanButton(
                                     evaluation = ahEval,
@@ -434,6 +439,9 @@ fun AuctionsScreen(
                             dataObservedAtMs = observedMs,
                             isScanning = uiState.isRefreshingMarket,
                             lastAttemptFailed = false
+                        ).withNextUpdate(
+                            nextUpdateAtMs = uiState.marketNextUpdateAtMs,
+                            nowMs = maxOf(marketClockNowMs, uiState.marketLastCheckedAtMs)
                         )
                         MaruFreshnessScanButton(
                             evaluation = ahEval,
@@ -469,7 +477,7 @@ fun AuctionsScreen(
 
         // Market Movers (Top 3 Winners & Losers vs. 7d avg, filtered for >= 2 listings & >= 50c avg)
         val marketMovers = computeMarketMovers(uiState.marketItems.values)
-        if (!marketMovers.isEmpty) {
+        if (hasMarketAverage && !marketMovers.isEmpty) {
             item(key = "market_movers_card") {
                 MarketMoversCard(
                     movers = marketMovers,
@@ -511,7 +519,9 @@ fun AuctionsScreen(
                         selected = farmableSelected,
                         onClick = {
                             val nextCategory = if (farmableSelected) "All" else "Farmable"
-                            val nextSort = if (nextCategory == "Farmable" && selectedSort == MarketSortOrder.PCT_VS_AVG) {
+                            val isGeneralSort = selectedSort == MarketSortOrder.ASKING_PRICE ||
+                                selectedSort == MarketSortOrder.PCT_VS_AVG
+                            val nextSort = if (nextCategory == "Farmable" && isGeneralSort) {
                                 MarketSortOrder.FOREVER_DROP_RATE
                             } else {
                                 selectedSort
@@ -542,7 +552,7 @@ fun AuctionsScreen(
                     )
                     GoldMenu(
                         label = "Sort · ${selectedSort.label}",
-                        options = MarketSortOrder.entries,
+                        options = MarketSortOrder.optionsFor(uiState.marketSourceId),
                         name = { it.label },
                         choose = { next ->
                             selectedSort = next
@@ -734,7 +744,7 @@ fun AuctionsScreen(
                                 }
                             }
 
-                            item.dealScore != null && item.hasObservedQuote -> {
+                            hasMarketAverage && item.dealScore != null && item.hasObservedQuote -> {
                                 DealScoreBadge(dealScore = item.dealScore, pctVsAvg = item.pctVsAvg)
                             }
 
@@ -750,7 +760,7 @@ fun AuctionsScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            val isDealOrSpike = hasActiveDealOrSpike(item)
+                            val isDealOrSpike = hasMarketAverage && hasActiveDealOrSpike(item)
                             if (isDealOrSpike) {
                                 val pulseAlpha = if (reducedMotion) {
                                     0.65f

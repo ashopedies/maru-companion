@@ -229,7 +229,9 @@ class UiLanguageAndMarketMoversTest {
             region = WowRegion.EU,
             ruleset = WowRuleset.Normal,
             faction = WowFaction.HORDE,
-            marketItems = market
+            marketItems = market,
+            // Movers need a 7-day average, which only AHledger reports.
+            marketSourceId = com.example.domain.MarketPriceSourceId.AHLEDGER
         )
 
         composeRule.setContent {

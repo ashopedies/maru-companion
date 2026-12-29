@@ -10,13 +10,14 @@ enum class PriceHistoryPeriod(val label: String, val windowMs: Long) {
 }
 
 /**
- * Whether automatic history is collected for an item. Mirrors the market providers
- * (AhLedgerMarket / Saddlebag), which only fetch and record [ForeverCatalog.trackedMarketItems].
+ * Whether automatic history is collected for an item. AhLedgerMarket / Saddlebag only fetch and record
+ * [ForeverCatalog.trackedMarketItems]. Umbral returns the whole house, and every verified buyout is recorded.
  */
 enum class PriceHistoryCoverage { TRACKED, UNTRACKED, UNKNOWN }
 
-fun priceHistoryCoverage(itemId: Int?): PriceHistoryCoverage = when {
+fun priceHistoryCoverage(itemId: Int?, sourceId: MarketPriceSourceId): PriceHistoryCoverage = when {
     itemId == null || itemId <= 0 -> PriceHistoryCoverage.UNKNOWN
+    sourceId == MarketPriceSourceId.UMBRAL -> PriceHistoryCoverage.TRACKED
     ForeverCatalog.trackedMarketItems.any { it.itemId == itemId } -> PriceHistoryCoverage.TRACKED
     else -> PriceHistoryCoverage.UNTRACKED
 }
@@ -71,19 +72,23 @@ enum class MarketPriceSourceId(
     val storagePrefix: String,
     val displayName: String,
     val attributionLabel: String,
-    val attributionUrl: String
+    val attributionUrl: String,
+    /** Whether the source reports a 7-day average. Without one, nothing based on it is shown. */
+    val hasSevenDayAverage: Boolean
 ) {
     UMBRAL(
         storagePrefix = "umbral",
         displayName = "Umbral Market",
         attributionLabel = "Data by Umbral Market",
-        attributionUrl = "https://umbralmarket.com/forever"
+        attributionUrl = "https://umbralmarket.com/forever",
+        hasSevenDayAverage = false
     ),
     AHLEDGER(
         storagePrefix = "ahledger",
         displayName = "AHledger",
         attributionLabel = "Prices from AHledger",
-        attributionUrl = "https://ahledger.com/developers"
+        attributionUrl = "https://ahledger.com/developers",
+        hasSevenDayAverage = true
     );
 
     fun itemUrl(itemId: Int, itemName: String = ""): String = when (this) {
