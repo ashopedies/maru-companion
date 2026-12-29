@@ -6,15 +6,20 @@ internal class DungeonDropIndex(
     /** Items that only drop from creatures whose place the database doesn't know. */
     val unknownPlaceCount: Int,
     /** True when a loaded database names none of the new Forever dungeons as a source. */
-    val isNewDungeonLootMissing: Boolean = false
+    val isNewDungeonLootMissing: Boolean = false,
+    /** Highest creature level per dungeon, from every drop source in the database. */
+    val dungeonTopLevels: Map<String, Int> = emptyMap()
 ) {
     /** One item with every creature and chest that drops it in the same [kind] of place. */
     class Drop(val details: UpgradeDbItemDetails, val kind: DropPlaceKind, val sources: List<ItemDropSource>)
 
     val size: Int get() = drops.size
 
-    /** Builds the scorable items, with stats that suit [style]. */
-    fun catalogItems(style: ScoringAttackStyle): List<CatalogItem> = drops.mapNotNull { drop ->
+    /**
+     * Builds the scorable items, with stats that suit [style]. With a [characterLevel], an item names a
+     * dungeon that is still worth running when it has one.
+     */
+    fun catalogItems(style: ScoringAttackStyle, characterLevel: Int? = null): List<CatalogItem> = drops.mapNotNull { drop ->
         val details = drop.details
         val stats = details.scoringStatsFor(style)
         val isWand = details.subclass.equals("Wand", ignoreCase = true)
@@ -22,7 +27,14 @@ internal class DungeonDropIndex(
             GearDataSafety.isMissingRandomSuffix(quality = if (details.rarity == ItemRarity.UNCOMMON) 2 else 3, stats = stats)
         if (isMissingSuffix) return@mapNotNull null
 
-        val source = bestSource(details.itemId, drop.sources)
+        val worthRunning = if (characterLevel == null || drop.kind != DropPlaceKind.DUNGEON) {
+            drop.sources
+        } else {
+            drop.sources.filterNot {
+                DungeonDropCatalog.isTooLow(it.place.orEmpty(), characterLevel, dungeonTopLevels)
+            }
+        }
+        val source = bestSource(details.itemId, worthRunning.ifEmpty { drop.sources })
         val isWeapon = details.itemClass.equals("Weapon", ignoreCase = true)
         CatalogItem(
             itemId = details.itemId,
@@ -71,15 +83,26 @@ internal class DungeonDropIndex(
                 }
                 .toMap()
 
+            fun placed(source: ItemDropSource): ItemDropSource {
+                val known = if (source.place == null) placedSourceByCreature[source.creatureName.lowercase()] else null
+                return if (known == null) source else source.copy(place = known.place, isRaid = known.isRaid)
+            }
+            val dungeonTopLevels = HashMap<String, Int>()
+            summaries.forEach { (_, summary) ->
+                summary.drops.map(::placed)
+                    .filter { DropPlaces.kindOf(it) == DropPlaceKind.DUNGEON }
+                    .forEach { source ->
+                        val level = source.maxLevel ?: return@forEach
+                        dungeonTopLevels.merge(DropPlaces.displayName(source.place.orEmpty()), level, ::maxOf)
+                    }
+            }
+
             var unknownPlaceCount = 0
             val drops = summaries.mapNotNull { (item, summary) ->
                 if (summary.isWorldDrop || (summary.drops.isEmpty() && summary.chests.isEmpty()) || !isSafeGear(item)) {
                     return@mapNotNull null
                 }
-                val creatures = summary.drops.map { source ->
-                    val placed = if (source.place == null) placedSourceByCreature[source.creatureName.lowercase()] else null
-                    if (placed == null) source else source.copy(place = placed.place, isRaid = placed.isRaid)
-                }
+                val creatures = summary.drops.map(::placed)
                 // A chest without a place stays unplaced: it is neither guessed nor counted as left out.
                 val sourcesByKind = (creatures + summary.chests).groupBy { DropPlaces.kindOf(it) }
                 val kind = listOf(DropPlaceKind.DUNGEON, DropPlaceKind.RAID).firstOrNull { it in sourcesByKind }
@@ -92,7 +115,12 @@ internal class DungeonDropIndex(
             val hasNewDungeonLoot = summaries.any { (_, summary) ->
                 (summary.drops + summary.chests).any { source -> source.place?.let(DropPlaces::isNewDungeon) == true }
             }
-            return DungeonDropIndex(drops, unknownPlaceCount, details.isNotEmpty() && !hasNewDungeonLoot)
+            return DungeonDropIndex(
+                drops,
+                unknownPlaceCount,
+                details.isNotEmpty() && !hasNewDungeonLoot,
+                dungeonTopLevels
+            )
         }
 
         private fun isSafeGear(item: UpgradeDbItemDetails): Boolean {
@@ -129,11 +157,33 @@ internal class DungeonDropIndex(
 internal data class DungeonDropUpgrades(
     val entries: List<GearBrowserEntry>,
     val unknownPlaceCount: Int,
-    val isNewDungeonLootMissing: Boolean
+    val isNewDungeonLootMissing: Boolean,
+    val dungeonTopLevels: Map<String, Int> = emptyMap()
 )
 
 /** Scores the database drops and keeps the last result, so reopening the Gear tab is instant. */
 internal object DungeonDropCatalog {
+
+    /** A dungeon is shown while its highest creature is at most this many levels below the character. */
+    const val MAX_LEVELS_BELOW_CHARACTER = 7
+
+    /** False for an unknown dungeon level: it is never guessed. */
+    fun isTooLow(place: String, characterLevel: Int, dungeonTopLevels: Map<String, Int>): Boolean {
+        val top = dungeonTopLevels[DropPlaces.wholeDungeonName(place)] ?: return false
+        return top < characterLevel - MAX_LEVELS_BELOW_CHARACTER
+    }
+
+    /** Flags dungeon drops and dungeon quests from dungeons far below the character. */
+    fun markLowDungeons(
+        entries: List<GearBrowserEntry>,
+        characterLevel: Int,
+        dungeonTopLevels: Map<String, Int>
+    ): List<GearBrowserEntry> = entries.map { entry ->
+        val item = entry.offer.item
+        val isInDungeon = item.acquireType == ItemAcquireType.DUNGEON ||
+            (item.acquireType == ItemAcquireType.QUEST && item.dungeonQuest)
+        entry.copy(isLowDungeon = isInDungeon && isTooLow(item.sourceLocation, characterLevel, dungeonTopLevels))
+    }
 
     /** Everything a result depends on. [scoringInputs] are the values the scorer was built from. */
     data class Key(
@@ -172,12 +222,12 @@ internal object DungeonDropCatalog {
         currentHit: Double?,
         playIntent: CharacterPlayIntent = CharacterPlayIntent.AUTO
     ): DungeonDropUpgrades = DungeonDropUpgrades(
-        entries = GearUpgradeBrowser.markSmallGains(
+        entries = GearUpgradeBrowser.markMinorGains(
             entries = GearUpgradeBrowser.buildDungeonCatalogEntries(
                 character = character,
                 scorer = scorer,
                 currentHit = currentHit,
-                catalog = index.catalogItems(scorer.attackStyle)
+                catalog = index.catalogItems(scorer.attackStyle, character.level)
             ),
             character = character,
             scorer = scorer,
@@ -185,6 +235,7 @@ internal object DungeonDropCatalog {
             playIntent = playIntent
         ),
         unknownPlaceCount = index.unknownPlaceCount,
-        isNewDungeonLootMissing = index.isNewDungeonLootMissing
+        isNewDungeonLootMissing = index.isNewDungeonLootMissing,
+        dungeonTopLevels = index.dungeonTopLevels
     )
 }

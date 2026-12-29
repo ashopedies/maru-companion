@@ -160,7 +160,8 @@ class GearDungeonDropsTest {
         itemLevel: Int = 50,
         slot: GearSlot = GearSlot.CHEST,
         acquireType: ItemAcquireType = ItemAcquireType.DUNGEON,
-        isSmallGain: Boolean = false
+        isMinorGain: Boolean = false,
+        isLowDungeon: Boolean = false
     ): GearBrowserEntry {
         val item = ForeverCatalog.gearCatalog.first().copy(
             itemId = id, name = "Entry $id", slot = slot, itemLevel = itemLevel, acquireType = acquireType,
@@ -172,7 +173,8 @@ class GearDungeonDropsTest {
             gainPercent = 20.0,
             isAhOffer = acquireType == ItemAcquireType.AH_BOE,
             itemLevel = itemLevel,
-            isSmallGain = isSmallGain
+            isMinorGain = isMinorGain,
+            isLowDungeon = isLowDungeon
         )
     }
 
@@ -464,15 +466,15 @@ class GearDungeonDropsTest {
             entry(4, 30.0, itemLevel = 30),
             entry(3, 30.0, itemLevel = 30),
             entry(5, 40.0, itemLevel = 30),
-            entry(6, 1.0, itemLevel = 10, isSmallGain = true)
+            entry(6, 1.0, itemLevel = 10, isMinorGain = true)
         )
         val view = GearUpgradeBrowser.pageUpgradeEntries(
             entries, GearUpgradeSourceFilter.DUNGEONS, sortOrder = GearUpgradeSortOrder.LOWEST_ITEM_LEVEL
         )
         assertEquals(listOf(5, 3, 4, 2, 1), view.shown(1).ids())
         assertEquals(5, view.totalCount)
-        assertEquals(1, view.hiddenSmallGainCount)
-        assertEquals("1 small gain hidden", GearUpgradeBrowser.formatHiddenSmallGains(1))
+        assertEquals(1, view.hiddenMinorCount)
+        assertEquals("1 minor hidden", GearUpgradeBrowser.formatHiddenUpgrades(view.hiddenMinorCount, 0))
     }
 
     @Test
@@ -523,7 +525,7 @@ class GearDungeonDropsTest {
     }
 
     @Test
-    fun smallGainFlag_matchesTheAssessment() {
+    fun minorGainFlag_matchesTheAssessment() {
         val hero = hero()
         val entries = DungeonDropCatalog.score(
             index(dbItem(1), dbItem(2, stats = CharacterStats(strength = 3.5, armor = 105.0))), hero, scorer(hero), null
@@ -534,9 +536,181 @@ class GearDungeonDropsTest {
                 offer = entry.offer, scorer = scorer(hero), equipped = hero.equippedItems.first(), currentHit = null,
                 equippedBySlot = hero.equippedItems.associateBy { it.slot }, character = hero
             ).verdict
-            assertEquals(verdict == GearComparisonVerdict.SMALL_GAIN, entry.isSmallGain)
+            assertEquals(verdict in setOf(GearComparisonVerdict.SMALL_GAIN, GearComparisonVerdict.SIDEGRADE), entry.isMinorGain)
         }
-        assertEquals(listOf(2), entries.filter { it.isSmallGain }.ids())
+        assertEquals(listOf(2), entries.filter { it.isMinorGain }.ids())
+    }
+
+    // Low-level dungeons and minor gains
+
+    private fun creature(level: Int, place: String, name: String = "Boss $level $place") =
+        "Drop: $name (lvl $level elite, $place, 10%)"
+
+    private fun tabEntries(hero: ForeverCharacter, vararg items: UpgradeDbItemDetails): List<GearBrowserEntry> {
+        val loaded = DungeonDropCatalog.score(index(*items), hero, scorer(hero), currentHit = null)
+        return DungeonDropCatalog.markLowDungeons(loaded.entries, hero.level, loaded.dungeonTopLevels)
+    }
+
+    private fun shownIds(entries: List<GearBrowserEntry>, order: GearUpgradeSortOrder = GearUpgradeSortOrder.LARGEST_GAIN) =
+        GearUpgradeBrowser.pageUpgradeEntries(entries, GearUpgradeSourceFilter.DUNGEONS, sortOrder = order)
+            .pages.flatten().ids().toSet()
+
+    @Test
+    fun theReportedItems_areHiddenAtLevel59() {
+        val reported = arrayOf(
+            dbItem(10331, "Drop: Scarlet Centurion (lvl 38-39 elite, Scarlet Monastery, 1.35%)"),
+            dbItem(7724, "Drop: Scarlet Commander Mograine (lvl 42 elite, Scarlet Monastery, 25%)"),
+            dbItem(9479, "Drop: Chief Ukorz Sandscalp (lvl 48 elite, Zul'Farrak, 20%)"),
+            dbItem(17767, "Drop: Meshlok the Harvester (lvl 48 rare elite, Maraudon, 33.3%)"),
+            // Only sets Maraudon's highest level, as Princess Theradras does in the database.
+            dbItem(1, creature(51, "Maraudon"))
+        )
+        val entries = tabEntries(hero(level = 59), *reported)
+        assertEquals(5, entries.size)
+        assertEquals(emptySet<Int>(), shownIds(entries))
+    }
+
+    @Test
+    fun dungeonLevel_sevenBelowIsShown_eightBelowIsHidden() {
+        val entries = tabEntries(
+            hero(level = 59),
+            dbItem(1, creature(52, "Sunken Temple")),
+            dbItem(2, creature(51, "Maraudon"))
+        )
+        assertEquals(setOf(1), shownIds(entries))
+    }
+
+    @Test
+    fun sunkenTemple_showsAt59And60_andScarletMonasteryAt46() {
+        for (level in listOf(59, 60)) {
+            val temple = dbItem(1, creature(55, "Sunken Temple"))
+            assertEquals("Level $level", setOf(1), shownIds(tabEntries(hero(level = level), temple)))
+        }
+        val monastery = dbItem(1, creature(42, "Scarlet Monastery"), requiredLevel = 40)
+        assertEquals(setOf(1), shownIds(tabEntries(hero(level = 46), monastery)))
+    }
+
+    @Test
+    fun aShownDungeon_keepsItsLowBossesAndChests() {
+        val entries = tabEntries(
+            hero(level = 59),
+            dbItem(1, creature(59, "Blackrock Depths")),
+            dbItem(2, creature(48, "Blackrock Depths")),
+            dbItem(3, SEVEN)
+        )
+        assertEquals(setOf(1, 2, 3), shownIds(entries))
+    }
+
+    @Test
+    fun anItemFromTwoDungeons_namesTheOneThatIsShown() {
+        val entries = tabEntries(
+            hero(level = 59),
+            dbItem(
+                1,
+                "Drop: Low Boss (lvl 42 elite, Scarlet Monastery, 90%); High Boss (lvl 59 elite, Blackrock Depths, 1%)"
+            )
+        )
+        assertEquals("Blackrock Depths", entries.single().offer.item.sourceLocation)
+        assertEquals(setOf(1), shownIds(entries))
+    }
+
+    @Test
+    fun curatedPlaces_mapToTheDatabaseDungeon_andUnknownLevelsStayVisible() {
+        val curatedPlaces = ForeverCatalog.gearCatalog
+            .filter { it.acquireType == ItemAcquireType.DUNGEON || it.dungeonQuest }
+            .map { it.sourceLocation }.distinct()
+        // Every curated dungeon place must be recognised, whatever its wing is called.
+        curatedPlaces.forEach { place ->
+            val tops = listOf(
+                "Deadmines", "Shadowfang Keep", "Blackfathom Deeps", "Scarlet Monastery", "Zul'Farrak",
+                "Maraudon", "Blackrock Depths", "Blackrock Spire", "Stratholme", "Scholomance"
+            ).associateWith { 20 }
+            assertTrue(place, DungeonDropCatalog.isTooLow(place, 60, tops))
+            assertFalse(place, DungeonDropCatalog.isTooLow(place, 60, emptyMap()))
+        }
+        assertTrue("The Deadmines" in curatedPlaces && "Upper Blackrock Spire" in curatedPlaces)
+
+        fun curated(acquireType: ItemAcquireType, place: String, dungeonQuest: Boolean = false): GearBrowserEntry {
+            val base = entry(1, 10.0, acquireType = acquireType)
+            val item = base.offer.item.copy(sourceLocation = place, dungeonQuest = dungeonQuest)
+            return base.copy(offer = base.offer.copy(item = item))
+        }
+        fun isLow(entry: GearBrowserEntry) = DungeonDropCatalog
+            .markLowDungeons(listOf(entry), 60, mapOf("Scarlet Monastery" to 42, "Molten Core" to 20))
+            .single().isLowDungeon
+        assertTrue(isLow(curated(ItemAcquireType.DUNGEON, "Scarlet Monastery Cathedral")))
+        assertTrue(isLow(curated(ItemAcquireType.QUEST, "Scarlet Monastery", dungeonQuest = true)))
+        assertFalse("Open-world quest", isLow(curated(ItemAcquireType.QUEST, "Scarlet Monastery")))
+        assertFalse(isLow(curated(ItemAcquireType.CRAFTED, "Scarlet Monastery")))
+        assertFalse(isLow(curated(ItemAcquireType.RAID, "Molten Core")))
+        assertFalse("Unknown level", isLow(curated(ItemAcquireType.DUNGEON, "Alcaz Prison")))
+    }
+
+    @Test
+    fun hiddenEntries_areLeftOutOfBothOrders_countsAndPages() {
+        val entries = (1..40).map { entry(it, delta = 100.0 - it) } +
+            entry(41, 200.0, isMinorGain = true) +
+            entry(42, 200.0, isLowDungeon = true) +
+            entry(43, 200.0, isMinorGain = true, isLowDungeon = true)
+        for (order in GearUpgradeBrowser.availableSortOrders(GearUpgradeSourceFilter.DUNGEONS)) {
+            val view = GearUpgradeBrowser.pageUpgradeEntries(entries, GearUpgradeSourceFilter.DUNGEONS, sortOrder = order)
+            assertEquals((1..40).toSet(), view.pages.flatten().ids().toSet())
+            assertEquals(40, view.pages.flatten().size)
+            assertEquals(40, view.totalCount)
+            assertEquals(1, view.hiddenMinorCount)
+            assertEquals("Both reasons count once, as low-level", 2, view.hiddenLowDungeonCount)
+        }
+    }
+
+    @Test
+    fun hiddenLine_andEmptyState_sayWhatIsHidden() {
+        assertEquals("8 minor · 12 from low-level dungeons hidden", GearUpgradeBrowser.formatHiddenUpgrades(8, 12))
+        assertEquals("8 minor hidden", GearUpgradeBrowser.formatHiddenUpgrades(8, 0))
+        assertEquals("12 from low-level dungeons hidden", GearUpgradeBrowser.formatHiddenUpgrades(0, 12))
+        assertNull(GearUpgradeBrowser.formatHiddenUpgrades(0, 0))
+
+        fun message(slot: String?, minor: Int, low: Int) = GearUpgradeBrowser.emptyListMessage(
+            GearUpgradeSourceFilter.DUNGEONS, slot, GearCategoryFilter.ALL, minor, low
+        )
+        assertEquals("All dungeon upgrades for Head are hidden: minor or from low-level dungeons.", message("Head", 1, 1))
+        assertEquals("All dungeon upgrades are hidden: from low-level dungeons.", message(null, 0, 3))
+        assertEquals("No dungeon upgrades found for your character right now.", message(null, 0, 0))
+    }
+
+    @Test
+    fun weakSlot_neverSwitchesAwayFromAMatch_toAHiddenOrEmptyList() {
+        val entries = listOf(
+            entry(1, 10.0, isLowDungeon = true),
+            entry(2, 10.0, acquireType = ItemAcquireType.AH_BOE),
+            entry(3, 10.0, slot = GearSlot.HEAD, isMinorGain = true)
+        )
+        fun target(current: GearUpgradeSourceFilter, slot: GearFilterSlot) = GearUpgradeBrowser.sourceForSlot(
+            entries, current, slot, GearCategoryFilter.ALL, GearUpgradeBrowser.defaultSortOrder(current)
+        )
+        assertEquals(GearUpgradeSourceFilter.AH, target(GearUpgradeSourceFilter.DUNGEONS, GearFilterSlot.CHEST))
+        assertEquals(GearUpgradeSourceFilter.AH, target(GearUpgradeSourceFilter.AH, GearFilterSlot.CHEST))
+        // Neither source can show a head item, so the current one stays and explains itself.
+        assertEquals(GearUpgradeSourceFilter.DUNGEONS, target(GearUpgradeSourceFilter.DUNGEONS, GearFilterSlot.HEAD))
+    }
+
+    @Test
+    fun auctionResults_andDreams_areUnaffected() {
+        val auction = listOf(entry(1, 10.0, acquireType = ItemAcquireType.AH_BOE))
+        val marked = DungeonDropCatalog.markLowDungeons(auction, 60, mapOf("Scarlet Monastery" to 42))
+        assertEquals(auction, marked)
+        val view = GearUpgradeBrowser.pageUpgradeEntries(
+            marked, GearUpgradeSourceFilter.AH, sortOrder = GearUpgradeSortOrder.LARGEST_GAIN
+        )
+        assertEquals(listOf(1), view.shown(1).ids())
+        assertNull(GearUpgradeBrowser.formatHiddenUpgrades(view.hiddenMinorCount, view.hiddenLowDungeonCount))
+
+        // A dream can still come from a dungeon that the tab now hides.
+        val hero = hero(level = 59)
+        fun dreams() = MaruDreamSelector.findEligibleLootCandidates(hero, scorer(hero))
+        val before = dreams()
+        ItemDisplayResolver.registerUpgradeDbDetails(mapOf(1 to dbItem(1, creature(20, "Scarlet Monastery"))))
+        tabEntries(hero, dbItem(1, creature(20, "Scarlet Monastery")))
+        assertEquals(before, dreams())
     }
 
     // Living without the All tab
@@ -787,7 +961,7 @@ class GearDungeonDropsTest {
         val raid = dbItem(500, GEDDON, itemLevel = 3)
         ItemDisplayResolver.registerUpgradeDbDetails((drops + raid).associateBy { it.itemId })
         val curated = GearUpgradeBrowser.pageUpgradeEntries(
-            GearUpgradeBrowser.markSmallGains(
+            GearUpgradeBrowser.markMinorGains(
                 GearUpgradeBrowser.buildDungeonCatalogEntries(hero, scorer(hero), currentHit = null),
                 hero, scorer(hero), null, CharacterPlayIntent.AUTO
             ),

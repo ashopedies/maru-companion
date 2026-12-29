@@ -58,8 +58,10 @@ data class GearBrowserEntry(
     ),
     val weaponSubtype: GearEquipmentSubtype? = ClassEquipmentRules.resolveWeaponSubtype(offer.item),
     val itemLevel: Int = GearUpgradeBrowser.resolveItemLevel(offer.item.itemId, offer.item.itemLevel),
-    /** True when the comparison assessment calls this a "Small gain". Only set for dungeon entries. */
-    val isSmallGain: Boolean = false
+    /** True when the assessment calls this a "Small gain" or "Sidegrade". Only set for dungeon entries. */
+    val isMinorGain: Boolean = false,
+    /** True when this comes from a dungeon far below the character. Only set for dungeon entries. */
+    val isLowDungeon: Boolean = false
 ) {
     fun itemLevelLabel(): String? = GearUpgradeBrowser.formatItemLevelLabel(itemLevel)
 
@@ -88,7 +90,9 @@ data class GearBrowserEntry(
 data class GearUpgradePages(
     val pages: List<List<GearBrowserEntry>>,
     val totalCount: Int,
-    val hiddenSmallGainCount: Int = 0
+    val hiddenMinorCount: Int = 0,
+    /** Entries hidden for both reasons count here only. */
+    val hiddenLowDungeonCount: Int = 0
 ) {
     val isEmpty: Boolean get() = pages.isEmpty()
 
@@ -467,8 +471,8 @@ object GearUpgradeBrowser {
         }
     }
 
-    /** Flags the entries that [assessOffer] calls a "Small gain". */
-    internal fun markSmallGains(
+    /** Flags the entries that [assessOffer] calls a "Small gain" or "Sidegrade". */
+    internal fun markMinorGains(
         entries: List<GearBrowserEntry>,
         character: ForeverCharacter,
         scorer: GearScore,
@@ -487,7 +491,10 @@ object GearUpgradeBrowser {
                 character = character,
                 playIntent = playIntent
             )
-            entry.copy(isSmallGain = assessment.verdict == GearComparisonVerdict.SMALL_GAIN)
+            entry.copy(
+                isMinorGain = assessment.verdict == GearComparisonVerdict.SMALL_GAIN ||
+                    assessment.verdict == GearComparisonVerdict.SIDEGRADE
+            )
         }
     }
 
@@ -1089,8 +1096,8 @@ object GearUpgradeBrowser {
 
     /**
      * What the Gear list shows for the current filters. AH keeps its one curated page. Dungeon
-     * upgrades stay complete: "Largest +pts" starts with the curated page and continues with the
-     * rest, and "Lowest ilvl" lists everything except small gains.
+     * upgrades stay complete apart from minor gains and low-level dungeons: "Largest +pts" starts with
+     * the curated page and continues with the rest, and "Lowest ilvl" lists them by item level.
      */
     fun pageUpgradeEntries(
         entries: List<GearBrowserEntry>,
@@ -1101,13 +1108,15 @@ object GearUpgradeBrowser {
     ): GearUpgradePages {
         val order = effectiveSortOrder(sourceFilter, sortOrder)
         val comparator = entryComparator(order)
-        val matches = positiveMatches(entries, sourceFilter, slotFilter, categoryFilter)
+        val positive = positiveMatches(entries, sourceFilter, slotFilter, categoryFilter)
+        val (lowDungeon, rest) = positive.partition { it.isLowDungeon }
+        val (minor, matches) = rest.partition { it.isMinorGain }
         if (order == GearUpgradeSortOrder.LOWEST_ITEM_LEVEL) {
-            val (smallGains, realUpgrades) = matches.partition { it.isSmallGain }
             return GearUpgradePages(
-                pages = realUpgrades.sortedWith(comparator).chunked(ITEM_LEVEL_PAGE_SIZE),
-                totalCount = realUpgrades.size,
-                hiddenSmallGainCount = smallGains.size
+                pages = matches.sortedWith(comparator).chunked(ITEM_LEVEL_PAGE_SIZE),
+                totalCount = matches.size,
+                hiddenMinorCount = minor.size,
+                hiddenLowDungeonCount = lowDungeon.size
             )
         }
         // Variety between slots means nothing once a single dungeon slot is picked.
@@ -1132,11 +1141,16 @@ object GearUpgradeBrowser {
         }
         return GearUpgradePages(
             pages = (listOf(firstPage) + laterPages).filter { it.isNotEmpty() },
-            totalCount = matches.size
+            totalCount = matches.size,
+            hiddenMinorCount = minor.size,
+            hiddenLowDungeonCount = lowDungeon.size
         )
     }
 
-    /** Where to look for [slotFilter]: the [current] source if it shows a match, otherwise the other one. */
+    /**
+     * Where to look for [slotFilter]: the other source when only it shows a match, otherwise the
+     * [current] one, which can then say what it hides.
+     */
     fun sourceForSlot(
         entries: List<GearBrowserEntry>,
         current: GearUpgradeSourceFilter,
@@ -1144,20 +1158,37 @@ object GearUpgradeBrowser {
         categoryFilter: GearCategoryFilter,
         sortOrder: GearUpgradeSortOrder
     ): GearUpgradeSourceFilter {
-        val hasMatch = !pageUpgradeEntries(entries, current, slotFilter, categoryFilter, sortOrder).isEmpty
-        return if (hasMatch) current else GearUpgradeSourceFilter.entries.first { it != current }
+        fun hasMatch(source: GearUpgradeSourceFilter) =
+            !pageUpgradeEntries(entries, source, slotFilter, categoryFilter, sortOrder).isEmpty
+        val other = GearUpgradeSourceFilter.entries.first { it != current }
+        return if (!hasMatch(current) && hasMatch(other)) other else current
     }
 
-    fun formatHiddenSmallGains(count: Int): String =
-        if (count == 1) "1 small gain hidden" else "$count small gains hidden"
+    /** "8 minor · 12 from low-level dungeons hidden", or null when nothing is hidden. */
+    fun formatHiddenUpgrades(minorCount: Int, lowDungeonCount: Int): String? {
+        val parts = listOfNotNull(
+            "$minorCount minor".takeIf { minorCount > 0 },
+            "$lowDungeonCount from low-level dungeons".takeIf { lowDungeonCount > 0 }
+        )
+        return if (parts.isEmpty()) null else parts.joinToString(" · ") + " hidden"
+    }
 
     fun emptyListMessage(
         sourceFilter: GearUpgradeSourceFilter,
         slotLabel: String?,
-        categoryFilter: GearCategoryFilter
+        categoryFilter: GearCategoryFilter,
+        hiddenMinorCount: Int = 0,
+        hiddenLowDungeonCount: Int = 0
     ): String {
         val source = if (sourceFilter == GearUpgradeSourceFilter.AH) "AH" else "dungeon"
+        val hiddenReason = listOfNotNull(
+            "minor".takeIf { hiddenMinorCount > 0 },
+            "from low-level dungeons".takeIf { hiddenLowDungeonCount > 0 }
+        ).joinToString(" or ")
+        val target = slotLabel ?: categoryFilter.label.takeIf { categoryFilter != GearCategoryFilter.ALL }
         return when {
+            hiddenReason.isNotEmpty() ->
+                "All $source upgrades${target?.let { " for $it" }.orEmpty()} are hidden: $hiddenReason."
             slotLabel != null -> "No $source upgrades found for $slotLabel."
             categoryFilter != GearCategoryFilter.ALL -> "No $source upgrades found for ${categoryFilter.label}."
             else -> "No $source upgrades found for your character right now."

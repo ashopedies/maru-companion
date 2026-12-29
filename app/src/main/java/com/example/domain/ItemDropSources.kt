@@ -192,6 +192,18 @@ internal object DropPlaces {
 
     fun displayName(place: String): String = dungeonName(place) ?: place.trim()
 
+    /** Wing and half names used by the curated catalog, to the dungeon the database names. */
+    private val wings: Map<String, String> = mapOf(
+        "scarlet monastery armory" to "Scarlet Monastery",
+        "scarlet monastery cathedral" to "Scarlet Monastery",
+        "stratholme live" to "Stratholme",
+        "stratholme undead" to "Stratholme",
+        "upper blackrock spire" to "Blackrock Spire"
+    )
+
+    /** [displayName] of the whole dungeon that [place] belongs to. */
+    fun wholeDungeonName(place: String): String = wings[place.trim().lowercase(Locale.ROOT)] ?: displayName(place)
+
     fun kindOf(source: ItemDropSource): DropPlaceKind {
         val place = source.place?.trim()?.lowercase(Locale.ROOT)
         return when {

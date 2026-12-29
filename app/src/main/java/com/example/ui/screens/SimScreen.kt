@@ -581,7 +581,7 @@ fun SimScreen(
         catalogVersion,
         upgradeDbRevision
     ) {
-        GearUpgradeBrowser.markSmallGains(
+        GearUpgradeBrowser.markMinorGains(
             entries = GearUpgradeBrowser.buildDungeonCatalogEntries(
                 character = activeChar,
                 scorer = activeScorer,
@@ -630,7 +630,11 @@ fun SimScreen(
     }
     var includeRaids by rememberSaveable(activeChar.id) { mutableStateOf(false) }
     val dungeonEntries = remember(curatedDungeonEntries, loadedDatabaseDrops, includeRaids) {
-        val all = curatedDungeonEntries + loadedDatabaseDrops?.entries.orEmpty()
+        val all = DungeonDropCatalog.markLowDungeons(
+            entries = curatedDungeonEntries + loadedDatabaseDrops?.entries.orEmpty(),
+            characterLevel = activeChar.level,
+            dungeonTopLevels = loadedDatabaseDrops?.dungeonTopLevels.orEmpty()
+        )
         if (includeRaids) all else GearUpgradeBrowser.withoutRaidDrops(all)
     }
     val combinedEntries = remember(ahBrowserEntries, dungeonEntries) {
@@ -1167,7 +1171,7 @@ fun SimScreen(
                                 val fixedOfferCount = offers.count { !it.isLiveListedSuffixVariant }
                                 val suffixOfferCount = offers.count { it.isLiveListedSuffixVariant } + randomSuffixRollOffers.size
                                 Text(
-                                    text = "Observed $shortTime · ${result.scored} of ${result.totalListedEligible} listed items scored · $fixedOfferCount fixed AH + $suffixOfferCount suffix AH · ${dungeonEntries.size} drops",
+                                    text = "Observed $shortTime · ${result.scored} of ${result.totalListedEligible} listed items scored · $fixedOfferCount fixed AH + $suffixOfferCount suffix AH · ${dungeonEntries.count { !it.isMinorGain && !it.isLowDungeon }} drops",
                                     style = MaterialTheme.typography.bodySmall.copy(fontFamily = maruTabularFontFamily()),
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.testTag("ah_upgrade_coverage")
@@ -1326,12 +1330,15 @@ fun SimScreen(
                             label = { Text("Include raids") },
                             modifier = Modifier.testTag("gear_include_raids")
                         )
-                        if (upgradePages.hiddenSmallGainCount > 0) {
+                        GearUpgradeBrowser.formatHiddenUpgrades(
+                            upgradePages.hiddenMinorCount,
+                            upgradePages.hiddenLowDungeonCount
+                        )?.let { hiddenLine ->
                             Text(
-                                text = GearUpgradeBrowser.formatHiddenSmallGains(upgradePages.hiddenSmallGainCount),
+                                text = hiddenLine,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.testTag("gear_small_gains_hidden")
+                                modifier = Modifier.testTag("gear_hidden_upgrades")
                             )
                         }
                     }
@@ -1421,7 +1428,9 @@ fun SimScreen(
                             text = GearUpgradeBrowser.emptyListMessage(
                                 sourceFilter = sourceFilter,
                                 slotLabel = focusedSlotFilter?.displayLabel(activeChar.wowClass),
-                                categoryFilter = categoryFilter
+                                categoryFilter = categoryFilter,
+                                hiddenMinorCount = upgradePages.hiddenMinorCount,
+                                hiddenLowDungeonCount = upgradePages.hiddenLowDungeonCount
                             ),
                             style = MaterialTheme.typography.bodyMedium
                         )
