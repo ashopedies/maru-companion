@@ -4,6 +4,8 @@ import androidx.annotation.DrawableRes
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
@@ -83,6 +85,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.TextUnitType
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.util.lerp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -99,6 +102,7 @@ import com.example.data.GuildHallAnchorMember
 import com.example.data.GuildHallMood
 import com.example.data.GuildHallSceneResolver
 import com.example.data.GuildHallSceneState
+import com.example.data.GuildHallTimeAmbience
 import com.example.data.GuildLedgerEntry
 import com.example.data.GuildLedgerEntryKind
 import com.example.data.GuildLedgerSummary
@@ -111,9 +115,12 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.util.TimeZone
 import kotlin.time.Duration.Companion.milliseconds
 
 private const val GUILD_SCENE_CROSSFADE_MS = 300
+private const val GUILD_DAY_NIGHT_CROSSFADE_MS = 1_200
+private const val HOUR_MS = 3_600_000L
 private const val EVENT_AWAKE_HOLD_MS = 2_000L
 private const val PLAQUE_HIGHLIGHT_HOLD_MS = 380L
 private const val LEVEL_UP_WARMTH_HOLD_MS = 620L
@@ -127,6 +134,8 @@ private const val PLAQUE_FACT_HOLD_MS = 4_000L
  */
 internal const val GUILD_HALL_IDLE_DRAWABLE_NAME = "guild_hall_idle"
 internal const val GUILD_HALL_EVENT_AWAKE_DRAWABLE_NAME = "guild_hall_event_awake"
+internal const val GUILD_HALL_NIGHT_DRAWABLE_NAME = "guild_hall_night"
+internal const val GUILD_HALL_NIGHT_AWAKE_DRAWABLE_NAME = "guild_hall_night_awake"
 internal const val GUILD_HALL_EVENT_AWAKE_STATUS_CAPTION = "Crew Stirred · Event"
 
 /**
@@ -145,13 +154,29 @@ internal object GuildHallSemantics {
  * When a custom [resolveDrawableByName] lookup is supplied (e.g. in fallback unit tests),
  * locks both moods to the same frame whenever a distinct `EVENT_AWAKE` frame is absent so
  * tapping never shifts framing between mismatched images.
+ *
+ * During [GuildHallTimeAmbience.LATE_NIGHT] the night pair is used, but only when both of its frames
+ * resolve, so a night frame is never mixed with a daytime one.
  */
 @DrawableRes
 internal fun resolveGuildHallSceneDrawableRes(
     sceneState: GuildHallSceneState,
     mood: GuildHallMood = GuildHallMood.IDLE,
-    resolveDrawableByName: ((String) -> Int)? = null
+    resolveDrawableByName: ((String) -> Int)? = null,
+    timeAmbience: GuildHallTimeAmbience = sceneState.timeAmbience
 ): Int {
+    if (timeAmbience == GuildHallTimeAmbience.LATE_NIGHT) {
+        val nightRes = resolveDrawableByName?.invoke(GUILD_HALL_NIGHT_DRAWABLE_NAME)
+            ?: R.drawable.guild_hall_night
+        val nightAwakeRes = resolveDrawableByName?.invoke(GUILD_HALL_NIGHT_AWAKE_DRAWABLE_NAME)
+            ?: R.drawable.guild_hall_night_awake
+        if (nightRes != 0 && nightAwakeRes != 0) {
+            return when (mood) {
+                GuildHallMood.IDLE -> nightRes
+                GuildHallMood.EVENT_AWAKE -> nightAwakeRes
+            }
+        }
+    }
     val idleRes = resolveDrawableByName?.invoke(GUILD_HALL_IDLE_DRAWABLE_NAME)
         ?: R.drawable.guild_hall_idle
     val eventAwakeRes = resolveDrawableByName?.invoke(GUILD_HALL_EVENT_AWAKE_DRAWABLE_NAME)
@@ -166,6 +191,36 @@ internal fun resolveGuildHallSceneDrawableRes(
         GuildHallActivityState.ACTIVE -> R.drawable.img_maru_guild_hall_active
         GuildHallActivityState.QUIET -> R.drawable.img_maru_guild_hall_quiet
     }
+}
+
+/** The two frames shown together at one time of day. */
+private data class GuildHallScenePair(
+    @param:DrawableRes val idleRes: Int,
+    @param:DrawableRes val awakeRes: Int
+)
+
+/**
+ * Current time of day for the painting. Checks the clock when the hall opens, on [resumeTick] and at each
+ * full local hour, so the scene follows the evening without a sync. Kept apart from [GuildHallSceneState]
+ * so a passing hour never touches status text, freshness or level-up celebrations.
+ */
+@Composable
+internal fun rememberGuildHallTimeAmbience(
+    nowMs: Long?,
+    resumeTick: Int,
+    clock: () -> Long = System::currentTimeMillis
+): GuildHallTimeAmbience {
+    if (nowMs != null) return GuildHallSceneResolver.resolveTimeAmbience(nowMs)
+    var ambience by remember { mutableStateOf(GuildHallSceneResolver.resolveTimeAmbience(clock())) }
+    LaunchedEffect(resumeTick) {
+        while (true) {
+            val now = clock()
+            ambience = GuildHallSceneResolver.resolveTimeAmbience(now)
+            val localMs = now + TimeZone.getDefault().getOffset(now)
+            delay((HOUR_MS - Math.floorMod(localMs, HOUR_MS)).milliseconds)
+        }
+    }
+    return ambience
 }
 
 /**
@@ -402,6 +457,7 @@ fun GuildHallSceneCard(
     isTabActive: Boolean = true,
     isLifecycleActiveOverride: Boolean? = null,
     nowMs: Long? = null,
+    timeAmbience: GuildHallTimeAmbience = sceneState.timeAmbience,
     onMarkLevelUpSeen: (String) -> Unit = {},
     propDrawableResolver: ((String) -> Int)? = null,
     bottomOverlayContent: (@Composable () -> Unit)? = null
@@ -522,15 +578,25 @@ fun GuildHallSceneCard(
         seenUnlockedKey = unlockedAchievementKey
     }
 
-    val idleDrawableRes = resolveGuildHallSceneDrawableRes(
-        sceneState = sceneState,
-        mood = GuildHallMood.IDLE
+    val scenePair = GuildHallScenePair(
+        idleRes = resolveGuildHallSceneDrawableRes(
+            sceneState = sceneState,
+            mood = GuildHallMood.IDLE,
+            timeAmbience = timeAmbience
+        ),
+        awakeRes = resolveGuildHallSceneDrawableRes(
+            sceneState = sceneState,
+            mood = GuildHallMood.EVENT_AWAKE,
+            timeAmbience = timeAmbience
+        )
     )
-    val eventAwakeDrawableRes = resolveGuildHallSceneDrawableRes(
-        sceneState = sceneState,
-        mood = GuildHallMood.EVENT_AWAKE
+    val isNightScene = scenePair.idleRes == R.drawable.guild_hall_night
+    // The night brazier has burned down to embers: its glow sits lower and softer, fading along with the painting.
+    val nightGlow by animateFloatAsState(
+        targetValue = if (isNightScene) 1f else 0f,
+        animationSpec = if (effectiveReducedMotion) snap() else tween(durationMillis = GUILD_DAY_NIGHT_CROSSFADE_MS),
+        label = "guild_hall_night_glow"
     )
-    val hasDistinctEventAwakeFrame = idleDrawableRes != eventAwakeDrawableRes
 
     val effectivePropResolver: (String) -> Int = remember(context, propDrawableResolver) {
         propDrawableResolver ?: { name ->
@@ -573,7 +639,13 @@ fun GuildHallSceneCard(
                 }
                 contentDescription = buildString {
                     append(if (sceneState.isActiveHall) "Active Guild Hall" else "Quiet Guild Hall")
-                    append(" unified tavern scene with guildmates and sleeping hearth dog. ")
+                    append(
+                        if (isNightScene) {
+                            " unified tavern scene at night with sleeping guildmates and hearth dog. "
+                        } else {
+                            " unified tavern scene with guildmates and sleeping hearth dog. "
+                        }
+                    )
                     if (sceneState.maxLevelCount > 0) {
                         append("${sceneState.sixtyTier.label} tier with ${sceneState.maxLevelCount} level 60 members. ")
                     }
@@ -636,22 +708,25 @@ fun GuildHallSceneCard(
                         if (effectiveReducedMotion) {
                             GuildHallSceneMoodFrame(
                                 mood = reactionState.mood,
-                                idleDrawableRes = idleDrawableRes,
-                                eventAwakeDrawableRes = eventAwakeDrawableRes,
-                                showFallbackWarmWash = !hasDistinctEventAwakeFrame
+                                scenePair = scenePair
                             )
                         } else {
+                            // Day <-> night fades slowly around the unchanged IDLE <-> EVENT_AWAKE fade
                             Crossfade(
-                                targetState = reactionState.mood,
-                                animationSpec = tween(durationMillis = GUILD_SCENE_CROSSFADE_MS),
-                                label = "guild_hall_scene_crossfade"
-                            ) { targetMood ->
-                                GuildHallSceneMoodFrame(
-                                    mood = targetMood,
-                                    idleDrawableRes = idleDrawableRes,
-                                    eventAwakeDrawableRes = eventAwakeDrawableRes,
-                                    showFallbackWarmWash = !hasDistinctEventAwakeFrame
-                                )
+                                targetState = scenePair,
+                                animationSpec = tween(durationMillis = GUILD_DAY_NIGHT_CROSSFADE_MS),
+                                label = "guild_hall_day_night_crossfade"
+                            ) { targetPair ->
+                                Crossfade(
+                                    targetState = reactionState.mood,
+                                    animationSpec = tween(durationMillis = GUILD_SCENE_CROSSFADE_MS),
+                                    label = "guild_hall_scene_crossfade"
+                                ) { targetMood ->
+                                    GuildHallSceneMoodFrame(
+                                        mood = targetMood,
+                                        scenePair = targetPair
+                                    )
+                                }
                             }
                         }
                     }
@@ -671,8 +746,9 @@ fun GuildHallSceneCard(
                         reducedMotion = effectiveReducedMotion,
                         isActive = isAmbientRunning,
                         isRoomActive = sceneState.isActiveHall || reactionState.mood == GuildHallMood.EVENT_AWAKE,
-                        glowCenterXFraction = 0.21f,
-                        glowCenterYFraction = 0.60f,
+                        glowCenterXFraction = lerp(0.21f, 0.19f, nightGlow),
+                        glowCenterYFraction = lerp(0.60f, 0.64f, nightGlow),
+                        hearthGlowStrength = lerp(1f, 0.6f, nightGlow),
                         lanternCenterXFraction = 0.73f,
                         lanternCenterYFraction = 0.66f,
                         flareIntensity = reactionState.warmthFlare,
@@ -915,17 +991,15 @@ fun GuildHallSceneCard(
 @Composable
 private fun GuildHallSceneMoodFrame(
     mood: GuildHallMood,
-    @DrawableRes idleDrawableRes: Int,
-    @DrawableRes eventAwakeDrawableRes: Int,
-    showFallbackWarmWash: Boolean
+    scenePair: GuildHallScenePair
 ) {
     val drawableRes = when (mood) {
-        GuildHallMood.IDLE -> idleDrawableRes
-        GuildHallMood.EVENT_AWAKE -> eventAwakeDrawableRes
+        GuildHallMood.IDLE -> scenePair.idleRes
+        GuildHallMood.EVENT_AWAKE -> scenePair.awakeRes
     }
-    Box(modifier = Modifier.fillMaxSize()) {
+    Box(modifier = Modifier.fillMaxSize().testTag("guild_hall_frame_$drawableRes")) {
         GuildHallIllustrationImage(drawableRes = drawableRes)
-        if (mood == GuildHallMood.EVENT_AWAKE && showFallbackWarmWash) {
+        if (mood == GuildHallMood.EVENT_AWAKE && scenePair.idleRes == scenePair.awakeRes) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()

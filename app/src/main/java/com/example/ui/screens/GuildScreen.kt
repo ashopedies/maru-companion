@@ -93,6 +93,7 @@ import com.example.data.FollowedGuildRecord
 import com.example.data.GuildCharacterPairing
 import com.example.data.GuildHallSceneResolver
 import com.example.data.GuildHallSceneState
+import com.example.data.GuildHallTimeAmbience
 import com.example.data.GuildLedger
 import com.example.data.GuildMemberOwner
 import com.example.data.GuildMilestoneKind
@@ -114,6 +115,7 @@ import com.example.ui.components.MaruMascotResolver
 import com.example.ui.components.MaruSyncActionButton
 import com.example.ui.components.MaruSyncButtonSize
 import com.example.ui.components.rememberForegroundResumeTick
+import com.example.ui.components.rememberGuildHallTimeAmbience
 import com.example.ui.components.rememberReducedMotion
 import com.example.ui.theme.maruTabularFontFamily
 import com.example.ui.theme.maruColors
@@ -157,6 +159,7 @@ fun GuildScreen(
         uiState.cachedGuildMemberProfiles,
         uiState.selectedManualGuildKey
     ) { System.currentTimeMillis() }
+    val hallTimeAmbience = rememberGuildHallTimeAmbience(nowMs = nowMs, resumeTick = foregroundResumeTick)
 
     var selectedRoleFilter by rememberSaveable { mutableStateOf<GuildPlanningRole?>(null) }
     var expandedProfessionName by rememberSaveable { mutableStateOf<String?>(null) }
@@ -405,6 +408,7 @@ fun GuildScreen(
                 selection = selection,
                 guild = reconciledGuild,
                 guildHallSceneState = guildHallSceneState,
+                hallTimeAmbience = hallTimeAmbience,
                 activeCharacterClass = activeHero?.wowClass,
                 reducedMotion = reducedMotion,
                 isSceneVisible = isHeaderVisible,
@@ -1528,6 +1532,7 @@ private fun GuildScreenHeaderCard(
     selection: ActiveGuildSelection,
     guild: FollowedGuildRecord?,
     guildHallSceneState: GuildHallSceneState,
+    hallTimeAmbience: GuildHallTimeAmbience,
     activeCharacterClass: WowClass?,
     reducedMotion: Boolean,
     isSceneVisible: Boolean = true,
@@ -1568,6 +1573,7 @@ private fun GuildScreenHeaderCard(
             if (guild != null) {
                 GuildHallSceneCard(
                     sceneState = guildHallSceneState,
+                    timeAmbience = hallTimeAmbience,
                     reducedMotion = reducedMotion,
                     embedded = true,
                     isSceneVisible = isSceneVisible,

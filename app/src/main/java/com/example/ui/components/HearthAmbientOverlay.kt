@@ -109,7 +109,8 @@ fun HearthAmbientOverlay(
     glowCenterYFraction: Float = 0.45f,
     flareIntensity: Float = 0f,
     lanternCenterXFraction: Float = 0.76f,
-    lanternCenterYFraction: Float = 0.71f
+    lanternCenterYFraction: Float = 0.71f,
+    hearthGlowStrength: Float = 1f
 ) {
     val animateParticles = !reducedMotion && isActive && !LocalInspectionMode.current
     val particlePhase: Float
@@ -167,7 +168,7 @@ fun HearthAmbientOverlay(
             (if (isRoomActive) 0.13f else 0.09f) +
                 (if (isRoomActive) 0.18f else 0.13f) * livePulse +
                 0.14f * clampedFlare
-            ).coerceIn(0f, 0.44f)
+            ).coerceIn(0f, 0.44f) * hearthGlowStrength.coerceIn(0f, 1f)
         drawCircle(
             brush = Brush.radialGradient(
                 colors = listOf(
@@ -186,7 +187,7 @@ fun HearthAmbientOverlay(
             (if (isRoomActive) 0.09f else 0.06f) +
                 (if (isRoomActive) 0.15f else 0.10f) * livePulse +
                 0.10f * clampedFlare
-            ).coerceIn(0f, 0.36f)
+            ).coerceIn(0f, 0.36f) * hearthGlowStrength.coerceIn(0f, 1f)
         drawCircle(
             brush = Brush.radialGradient(
                 colors = listOf(
