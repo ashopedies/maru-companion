@@ -4667,7 +4667,7 @@ internal fun resolveCampfireHeroAlignment(
         com.example.domain.WowClass.SHAMAN -> BiasAlignment(0.24f, -0.82f)
         com.example.domain.WowClass.PRIEST -> BiasAlignment(0.04f, -0.82f)
         null -> topCenter
-        else -> BiasAlignment(0f, -0.82f)
+        else -> BiasAlignment(0.24f, 0f)
     }
 }
 

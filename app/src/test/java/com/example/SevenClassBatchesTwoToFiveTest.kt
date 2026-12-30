@@ -347,7 +347,7 @@ class SevenClassBatchesTwoToFiveTest {
         assertEquals(BiasAlignment(0.24f, -0.82f), resolveCampfireHeroAlignment(WowClass.SHAMAN, true))
         assertEquals(BiasAlignment(0.04f, -0.82f), resolveCampfireHeroAlignment(WowClass.PRIEST, true))
         for (cls in listOf(WowClass.WARRIOR, WowClass.PALADIN, WowClass.HUNTER, WowClass.ROGUE, WowClass.MAGE, WowClass.WARLOCK, WowClass.DRUID)) {
-            assertEquals(BiasAlignment(0f, -0.82f), resolveCampfireHeroAlignment(cls, true))
+            assertEquals(BiasAlignment(0.24f, 0f), resolveCampfireHeroAlignment(cls, true))
         }
 
         // Neutral wand milestone copy (no hardcoded gendered pronoun)

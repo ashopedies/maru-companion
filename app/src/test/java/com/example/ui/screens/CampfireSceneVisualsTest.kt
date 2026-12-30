@@ -340,6 +340,19 @@ class CampfireSceneVisualsTest {
     private val everyFire = listOf(HearthFire.Sleeping, HearthFire.awake(null, false)) +
         WowClass.entries.map { HearthFire.awake(it, true) }
 
+    /** Read off the paintings: where he and what he wears begin, at the height of the fire's tap spot. */
+    private fun leftEdgeOfMaru(wowClass: WowClass?): Float = when (wowClass) {
+        null, WowClass.SHAMAN -> 640f
+        WowClass.PRIEST -> 610f
+        WowClass.PALADIN -> 702f
+        WowClass.WARRIOR -> 679f
+        WowClass.ROGUE -> 704f
+        WowClass.MAGE -> 700f
+        WowClass.HUNTER -> 613f // the arrows in his quiver
+        WowClass.DRUID -> 675f
+        WowClass.WARLOCK -> 691f
+    } / 1280f
+
     @Test
     fun embers_areFewSmallAndInsideThePaintedOpening() {
         everyFire.forEach { fire ->
@@ -355,7 +368,10 @@ class CampfireSceneVisualsTest {
         }
         val quiet = (0..6_000).count { hearthEmbersAt(it / 10f, HearthFire.Sleeping.emberArea).isEmpty() } / 6_000f
         assertTrue("mostly there is no spark at all, was $quiet", quiet in 0.5f..0.9f)
-        assertEquals("his hat covers the fire", null, HearthFire.awake(WowClass.MAGE, true).emberArea)
+        for (look in listOf(null) + WowClass.entries) {
+            val sparks = HearthFire.awake(look, look != null).emberArea!!
+            assertTrue("$look: sparks stay off him", sparks.right < leftEdgeOfMaru(look))
+        }
         assertFalse(HearthFire.Sleeping.emberArea!!.overlaps(sleepingMaru))
     }
 
@@ -370,12 +386,14 @@ class CampfireSceneVisualsTest {
             return hearthEbbAlpha(firelight = 0f, flare = 0f) * hearthGlowFalloff(distance)
         }
         assertTrue("sleeping back never darkens", ebbAt(HearthFire.Sleeping, 0.44f, 0.54f) < 0.05f)
-        assertEquals("warrior eyes", 0f, ebbAt(HearthFire.awake(WowClass.WARRIOR, true), 0.49f, 0.33f), 0f)
+        assertEquals("warrior eyes", 0f, ebbAt(HearthFire.awake(WowClass.WARRIOR, true), 0.653f, 0.328f), 0f)
+        assertTrue("hunter arrows never darken", ebbAt(HearthFire.awake(WowClass.HUNTER, true), 0.482f, 0.387f) < 0.05f)
         assertTrue(glowAt(HearthFire.Sleeping, 0.428f, 0.40f, isAwake = false) > 0.18f)
         assertTrue("sleeping back", glowAt(HearthFire.Sleeping, 0.44f, 0.54f, isAwake = false) < 0.07f)
         assertEquals("sleeping face", 0f, glowAt(HearthFire.Sleeping, 0.42f, 0.66f, isAwake = false), 0.005f)
-        assertTrue("warrior cheek", glowAt(HearthFire.awake(WowClass.WARRIOR, true), 0.456f, 0.40f, isAwake = true) < 0.09f)
-        assertEquals("warrior eyes", 0f, glowAt(HearthFire.awake(WowClass.WARRIOR, true), 0.52f, 0.33f, isAwake = true), 0.001f)
+        assertTrue("warrior shoulder", glowAt(HearthFire.awake(WowClass.WARRIOR, true), 0.531f, 0.505f, isAwake = true) < 0.09f)
+        assertTrue("hunter arrows", glowAt(HearthFire.awake(WowClass.HUNTER, true), 0.482f, 0.387f, isAwake = true) < 0.09f)
+        assertEquals("warrior eyes", 0f, glowAt(HearthFire.awake(WowClass.WARRIOR, true), 0.653f, 0.328f, isAwake = true), 0.001f)
     }
 
     // --- Blinking ---
@@ -523,13 +541,6 @@ class CampfireSceneVisualsTest {
 
     @Test
     fun theFire_canBeTappedInEveryRoom_withoutTakingTapsFromMaru() {
-        // Read off the paintings: where he begins, at the height of the fire.
-        fun leftEdgeOfMaru(wowClass: WowClass?) = when (wowClass) {
-            null, WowClass.SHAMAN -> 640f / 1280f
-            WowClass.PRIEST -> 610f / 1280f
-            WowClass.MAGE -> 590f / 1376f
-            else -> 595f / 1376f
-        }
         var look by mutableStateOf<WowClass?>(null)
         var width by mutableStateOf(328.dp)
         composeRule.setContent {

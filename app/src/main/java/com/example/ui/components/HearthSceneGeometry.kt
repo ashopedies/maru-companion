@@ -129,7 +129,7 @@ internal data class HearthFire(
             touch = Offset(HearthSceneProp.FIREPLACE.xFraction, HearthSceneProp.FIREPLACE.yFraction)
         )
 
-        /** Original, Shaman and Priest, where Maru sits well to the right of the fire. */
+        /** The Original look. Maru sits well to the right of the fire here, as he does in every class painting. */
         private val BesideMaru = HearthFire(
             aspectRatio = HEARTH_QUIET_ARTWORK_ASPECT_RATIO,
             centerX = 0.422f,
@@ -141,36 +141,19 @@ internal data class HearthFire(
             touch = Offset(0.408f, 0.380f)
         )
 
-        /** The other classes, where his cheek and shoulder cover half the fireplace. */
-        private val BehindMaru = HearthFire(
-            aspectRatio = 1376f / 768f,
-            centerX = 0.418f,
-            centerY = 0.390f,
-            glowRadius = 0.07f,
-            emberArea = Rect(0.402f, 0.294f, 0.428f, 0.396f),
-            arch = HearthLight(0.402f, 0.250f, 0.045f, 0.18f),
-            // The right-hand candle on the mantel stands too close to his ear.
-            lights = listOf(
-                HearthLight(0.914f, 0.768f, 0.055f, LANTERN),
-                HearthLight(0.384f, 0.073f, 0.024f, CANDLE),
-                HearthLight(0.580f, 0.120f, 0.022f, LANTERN)
-            ),
-            touch = Offset(0.372f, 0.330f)
-        )
-
-        private val Shaman = BesideMaru.copy(lights = tableLanternAnd(0.838f, 0.528f, 0.050f))
+        /** Every class but Priest: one room, with the lantern on the near end of the table. */
+        private val ClassRoom = BesideMaru.copy(lights = tableLanternAnd(0.838f, 0.528f, 0.050f))
         private val Priest = BesideMaru.copy(lights = tableLanternAnd(0.914f, 0.763f, 0.055f))
-        /** The brim of his hat crosses the opening. */
-        private val Mage = BehindMaru.copy(emberArea = null, arch = null, touch = Offset(0.372f, 0.460f))
+        /** The arrows on his back reach towards the fire, and pale feathers show every flicker. */
+        private val Hunter = ClassRoom.copy(glowRadius = 0.085f)
 
         fun awake(wowClass: WowClass?, matchClassLook: Boolean): HearthFire = when {
             !matchClassLook -> BesideMaru
             else -> when (wowClass) {
                 null -> BesideMaru
-                WowClass.SHAMAN -> Shaman
                 WowClass.PRIEST -> Priest
-                WowClass.MAGE -> Mage
-                else -> BehindMaru
+                WowClass.HUNTER -> Hunter
+                else -> ClassRoom
             }
         }
 
