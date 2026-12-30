@@ -1883,7 +1883,7 @@ fun SettingsBottomSheet(
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Text(
-                        text = "Move your full workspace to another phone without signing in. Includes characters, Maru's memories, guilds, addon snapshots (Attune, Poise, Syndicator, Journalator), price history, and settings.",
+                        text = "Move your workspace to another phone without signing in. Includes characters, Maru's memories, guilds, saved gold plans, addon snapshots (Attune, Poise, Syndicator, Journalator), price history, and settings. Umbral price history is not included.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -1977,9 +1977,9 @@ fun SettingsBottomSheet(
                 ) {
                     Text(
                         text = if (signedInGoogleUid != null) {
-                            "Your characters, sim profiles, and saved gold plans stay stored locally on this phone and can be backed up or restored with Google."
+                            "Your characters and sim profiles can be backed up or restored with Google. Everything else, including saved gold plans, stays only on this phone. Use Phone Transfer to move it."
                         } else {
-                            "Maru saves your workspace locally on this device and works completely offline. Optionally back up characters, sim profiles, and gold plans with Google."
+                            "Maru saves your workspace locally on this device and works completely offline. Optionally back up characters and sim profiles with Google. Saved gold plans are not part of that backup."
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant

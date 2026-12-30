@@ -110,6 +110,7 @@ class GearSavedAuctionsRestoreTest {
     private var networkCalls = 0
     private var listingCalls = 0
     private var listedPrice = 40_000L
+    private var extraListedIds = emptySet<Int>()
 
     private val shaman = hero("char_shaman", "Toren", WowClass.SHAMAN, "Enhancement")
     private val priest = hero("char_priest", "Wita", WowClass.PRIEST, "Holy")
@@ -253,7 +254,7 @@ class GearSavedAuctionsRestoreTest {
             } else {
                 listingCalls += 1
                 // 13103 is one of the few items the built-in catalog knows.
-                val rows = (shamanItems + priestItems + 13103).joinToString(",") {
+                val rows = (shamanItems + priestItems + 13103 + extraListedIds).joinToString(",") {
                     """[$it,"","","Listed item $it",3,$listedPrice,60000,55000,2]"""
                 }
                 """{"region":"eu","set":"eu-normal","faction":"horde","house":114,"ts":$ts,"scanned":$ts,
@@ -505,6 +506,43 @@ class GearSavedAuctionsRestoreTest {
         }
         assertEquals(emptyList<String>(), wrongLists)
         assertEquals(0, networkCalls)
+    }
+
+    @Test
+    fun itemsWearableSoon_areListedInGearOnly_andRescoredAfterALevelUp() = runTest(testDispatcher) {
+        writeItemDatabase()
+        SQLiteDatabase.openDatabase(dbFile.path, null, SQLiteDatabase.OPEN_READWRITE).use { db ->
+            fun insert(id: Int, requiredLevel: Int, inventory: Int, slot: String) = db.execSQL(
+                "INSERT INTO items (id, name, quality, item_level, required_level, item_class, subclass, " +
+                    "inventory_type, slot, stamina, armor, strength) " +
+                    "VALUES ($id, 'Listed $id', 4, 70, $requiredLevel, 'Armor', 'Mail', $inventory, '$slot', 30, 400, 60)"
+            )
+            insert(70060, 60, 8, "Feet")
+            insert(70061, 61, 10, "Hands") // above the highest level a character can reach
+        }
+        extraListedIds = setOf(70060, 70061)
+        saveListings()
+        val atLevel59 = shaman.copy(level = 59)
+        val repo = FakeRepo(listOf(atLevel59), atLevel59.id)
+        val vm = startApp(repo = repo)
+        show(vm)
+
+        settle(vm, "list at level 59") { it.activeCharacter?.level == 59 && 70060 in it.listedIds() }
+        val before = vm.uiState.value
+        assertEquals(60, before.ahUpgradeScan!!.allRankedOffers.single { it.item.itemId == 70060 }.item.requiredLevel)
+        assertFalse(70061 in before.listedIds())
+        assertTrue(before.campfireGearFinds.isNotEmpty())
+        assertFalse(before.campfireGearFinds.any { it.item.itemId == 70060 })
+        assertFalse(before.ahUpgradeScan!!.offers.any { it.item.itemId == 70060 })
+
+        repo.saveCharacter(atLevel59.copy(level = 60))
+        settle(vm, "list at level 60") { ui ->
+            ui.activeCharacter?.level == 60 && ui.hasExactGearScanForCurrentScoring &&
+                ui.ahUpgradeScan!!.offers.any { it.item.itemId == 70060 }
+        }
+        assertTrue(vm.uiState.value.campfireGearFinds.any { it.item.itemId == 70060 })
+        assertFalse(70061 in vm.uiState.value.listedIds())
+        assertEquals("Rescored from saved auctions", 0, networkCalls)
     }
 
     @Test

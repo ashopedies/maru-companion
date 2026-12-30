@@ -277,6 +277,9 @@ fun GuildScreen(
         guild?.let { uiState.guildChronicle.guild(it.guildKey) }
     }
 
+    // One "Sync guild" tap covers everything in a small guild, so it needs no second refresh button.
+    val isSmallGuild = GuildPlanning.isSmallGuild(guild?.latest)
+
     val guildHallSceneState = remember(
         reconciledGuild,
         resolvedMembers,
@@ -416,7 +419,10 @@ fun GuildScreen(
                 onMarkLevelUpSeen = onAcknowledgeGuildHallEvent,
                 marketContextLabel = marketContextLabel,
                 isOffline = isOffline,
-                isSyncingGuild = guild != null && uiState.syncingGuildKey == guild.guildKey,
+                isSyncingGuild = guild != null && (
+                    uiState.syncingGuildKey == guild.guildKey ||
+                        (isSmallGuild && uiState.guildRefreshByKey[guild.guildKey]?.isRefreshing == true)
+                    ),
                 guildSyncError = uiState.guildSyncError,
                 persistedGuildFreshness = guild?.let {
                     uiState.sourceFreshness[DataFreshnessPolicy.guildScopeKey(it.guildKey)]
@@ -784,8 +790,12 @@ fun GuildScreen(
             val isRefreshingDetails = guildRefresh?.isRefreshing ?: uiState.isRefreshingGuildProfiles
             val refreshButtonLabel = guildRefresh?.actionLabel
                 ?: if (isRefreshingDetails) "Checking…" else "Refresh specs & professions"
-            val refreshStatusSummary = guildRefresh?.statusSummary?.takeUnless { isRefreshingDetails && it == refreshButtonLabel }
-                ?: if (!isRefreshingDetails) uiState.guildProfileRefreshStatus else null
+            val refreshStatusSummary = when {
+                // Without its own button, a small guild shows the progress here.
+                isSmallGuild && isRefreshingDetails -> refreshButtonLabel
+                else -> guildRefresh?.statusSummary?.takeUnless { isRefreshingDetails && it == refreshButtonLabel }
+                    ?: if (!isRefreshingDetails) uiState.guildProfileRefreshStatus else null
+            }
             val unavailableMemberKeys = guildRefresh?.unavailableMemberKeys.orEmpty()
             val checkedProfilesCount = resolvedMembers.count { it.hasProfileData }
             val totalProfilesCount = resolvedMembers.size
@@ -822,7 +832,7 @@ fun GuildScreen(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            OutlinedButton(
+                            if (!isSmallGuild) OutlinedButton(
                                 onClick = { onRefreshGuildProfiles(guild.guildKey) },
                                 enabled = !isRefreshingDetails && !isOffline,
                                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
@@ -1174,6 +1184,7 @@ fun GuildScreen(
                     GuildProfessionsCard(
                         directory = professionDirectory,
                         isOffline = isOffline,
+                        refreshActionLabel = if (isSmallGuild) "Sync guild" else "Refresh specs & professions",
                         expandedProfessionName = expandedProfessionName,
                         onToggleExpandProfession = { name ->
                             expandedProfessionName = if (expandedProfessionName == name) null else name
@@ -1221,6 +1232,7 @@ fun GuildScreen(
 private fun GuildProfessionsCard(
     directory: GuildProfessionDirectory,
     isOffline: Boolean,
+    refreshActionLabel: String,
     expandedProfessionName: String?,
     onToggleExpandProfession: (String) -> Unit,
     showMissingProfiles: Boolean,
@@ -1256,9 +1268,9 @@ private fun GuildProfessionsCard(
             if (directory.groups.isEmpty()) {
                 Text(
                     text = if (isOffline) {
-                        "No cached guild professions yet. Refresh specs & professions when back online."
+                        "No cached guild professions yet. Tap $refreshActionLabel when back online."
                     } else {
-                        "No guild professions cached yet. Tap Refresh specs & professions below to load public Armory professions."
+                        "No guild professions cached yet. Tap $refreshActionLabel above to load public Armory professions."
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1428,7 +1440,7 @@ private fun GuildProfessionGroupRow(
                             )
                             if (group.holders.size > 1) {
                                 Text(
-                                    text = "${group.holders.size} alts",
+                                    text = "${group.holders.size} members",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.maruColors.mutedText
                                 )

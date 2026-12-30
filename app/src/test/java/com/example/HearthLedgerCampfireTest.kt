@@ -260,7 +260,8 @@ class HearthLedgerCampfireTest {
         context.getSharedPreferences(prefsName, Context.MODE_PRIVATE).edit().clear().commit()
 
         val shaman = CampfirePreviewSamples.sampleShaman.copy(id = "shaman-42", level = 42)
-        val priest = CampfirePreviewSamples.samplePriest.copy(id = "priest-24", level = 24)
+        // High enough to wear the shared Req Lv 40 finds; Campfire never suggests items for later.
+        val priest = CampfirePreviewSamples.samplePriest.copy(id = "priest-41", level = 41)
         val offer1 = makeOffer(itemId = 13006, name = "Mass of McGowan", metricDelta = 24.0, priceCopper = 200_000L)
         val offer2 = makeOffer(itemId = 13032, name = "Stoneshell Guard", slot = GearSlot.OFF_HAND, metricDelta = 15.0, priceCopper = 300_000L)
         val sharedScan = UpgradeScanResult(

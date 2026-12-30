@@ -649,7 +649,11 @@ data class HearthKeepsakeEvalContext(
     val lastGuildSyncMs: Long? = null,
     val lastLuaSyncMs: Long? = null,
     val lastAhSyncMs: Long? = null,
-    val hearthVisitDays: Set<String> = emptySet()
+    val hearthVisitDays: Set<String> = emptySet(),
+    /** Professions with a Lua recipe scan; a first scan reveals recipes that were learned long before. */
+    val scannedProfessions: Set<String> = emptySet(),
+    /** Any trace of an earlier Lua import, for any character. */
+    val hasLuaHistory: Boolean = false
 )
 
 /**
@@ -839,6 +843,13 @@ object HearthCompanion {
         return best
     }
 
+    /** True when today and the [days] - 1 days before it were all Hearth visits. */
+    private fun isOnHearthVisitStreak(visitDays: Set<String>, nowMs: Long, days: Int): Boolean {
+        val today = parseUtcDayOrdinal(formatUtcDayStamp(nowMs)) ?: return false
+        val visited = visitDays.mapNotNullTo(mutableSetOf(), ::parseUtcDayOrdinal) + today
+        return (0 until days).all { today - it in visited }
+    }
+
     /**
      * Single source of truth for whether a character currently qualifies for a fresh profitable
      * crafting opportunity verdict (`CRAFT_TRACKER_FIRST`).
@@ -875,6 +886,9 @@ object HearthCompanion {
      * Evaluates all Hearth keepsake progression milestones (Leveling 10–60, Professions & Crafting,
      * Epic Gear, Economy & AH, and Habits & Syncs) from a character's synced state and optional
      * [context]. Already-persisted keepsakes in [existingKeepsakes] are never revoked on partial syncs.
+     *
+     * [previousContext] is what Maru knew right before the import or sync being evaluated. Without it, a
+     * total that is already reached counts as a first sighting, never as something Maru witnessed.
      */
     fun evaluateCharacterKeepsakes(
         hero: ForeverCharacter,
@@ -885,7 +899,8 @@ object HearthCompanion {
         previousProfessionSkills: Map<String, Int>? = null,
         nowMs: Long,
         context: HearthKeepsakeEvalContext = HearthKeepsakeEvalContext(),
-        allowGearMilestones: Boolean = true
+        allowGearMilestones: Boolean = true,
+        previousContext: HearthKeepsakeEvalContext? = null
     ): List<HearthKeepsakeRecord> {
         val charKey = CampfireMemory.key(hero)
         val earned = mutableListOf<HearthKeepsakeRecord>()
@@ -935,6 +950,16 @@ object HearthCompanion {
                 earnedAtEpochMs = nowMs,
                 isBaselineSighting = !isCrossing
             )
+        }
+
+        // Activity milestones keep whatever was saved first; older entries are never turned into witnessed ones.
+        fun addIfNew(kind: HearthKeepsakeKind, isWitnessed: Boolean, story: String, observedValue: Int? = null) {
+            val isSaved = if (kind.ownershipScope == HearthKeepsakeOwnershipScope.ACCOUNT_SHARED) {
+                existingKeepsakes.values.any { it.kind == kind }
+            } else {
+                keepsakeId(kind, charKey) in existingKeepsakes
+            }
+            if (!isSaved) maybeAdd(kind = kind, isCrossing = isWitnessed, story = story, observedValue = observedValue)
         }
 
         // 1. Level Milestones: 10, 20, 30, 40, 50, 55, 60
@@ -1034,18 +1059,21 @@ object HearthCompanion {
         }
 
         if (context.knownRecipeCount >= 10) {
-            maybeAdd(
+            addIfNew(
                 kind = HearthKeepsakeKind.RECIPE_COLLECTOR_10,
-                isCrossing = false,
+                isWitnessed = previousContext != null &&
+                    previousContext.knownRecipeCount < 10 &&
+                    previousContext.scannedProfessions.containsAll(context.scannedProfessions),
                 story = "${hero.name} has ${context.knownRecipeCount} crafting recipes recorded as of $dateText.",
                 observedValue = context.knownRecipeCount
             )
         }
 
         if (context.hasProfitableCraftVerdict) {
-            maybeAdd(
+            // The verdict is Maru's own, so its first one is always witnessed.
+            addIfNew(
                 kind = HearthKeepsakeKind.CRAFT_TRACKER_FIRST,
-                isCrossing = false,
+                isWitnessed = true,
                 story = "Maru logged a profitable craft verdict for ${hero.name} on $dateText."
             )
         }
@@ -1071,24 +1099,25 @@ object HearthCompanion {
 
         // 4. Economy & Auction House
         if (context.verifiedAhDealCount > 0) {
-            maybeAdd(
+            addIfNew(
                 kind = HearthKeepsakeKind.FIRST_VERIFIED_AH_DEAL,
-                isCrossing = false,
+                isWitnessed = true, // Maru found the deal himself
                 story = "Maru spotted ${context.verifiedAhDealCount} verified AH upgrade deal${if (context.verifiedAhDealCount == 1) "" else "s"} for ${hero.name} on $dateText.",
                 observedValue = context.verifiedAhDealCount
             )
         }
 
         val wholeGold = (context.characterGoldCopper.coerceAtLeast(0L) / GOLD_COPPER).toInt()
+        val previousWholeGold = previousContext?.characterGoldCopper?.takeIf { it > 0L }?.div(GOLD_COPPER)?.toInt()
         listOf(
             100 to HearthKeepsakeKind.COFFERS_100G,
             500 to HearthKeepsakeKind.COFFERS_500G,
             1000 to HearthKeepsakeKind.COFFERS_1000G
         ).forEach { (goldTarget, kind) ->
             if (wholeGold >= goldTarget) {
-                maybeAdd(
+                addIfNew(
                     kind = kind,
-                    isCrossing = false,
+                    isWitnessed = previousWholeGold != null && previousWholeGold < goldTarget,
                     story = "${hero.name} held ${formatGoldCompact(context.characterGoldCopper)} in synced coffers on $dateText.",
                     observedValue = wholeGold
                 )
@@ -1097,9 +1126,11 @@ object HearthCompanion {
 
         // 5. Habits & Hearth Syncs (account/Hearth-wide activity — never stamped onto a single hero)
         if (context.hasSuccessfulLuaImport) {
-            maybeAdd(
+            addIfNew(
                 kind = HearthKeepsakeKind.FIRST_LUA_IMPORT,
-                isCrossing = false,
+                isWitnessed = previousContext != null &&
+                    !previousContext.hasSuccessfulLuaImport &&
+                    !previousContext.hasLuaHistory,
                 story = "Linked SavedVariables Lua data synced cleanly to the Hearth on $dateText."
             )
         }
@@ -1111,9 +1142,9 @@ object HearthCompanion {
             context.lastAhSyncMs
         ).count { ts -> ts != null && ts > 0L && (nowMs - ts) in 0L..FULL_KIT_FRESH_WINDOW_MS }
         if (freshSourcesCount >= 4) {
-            maybeAdd(
+            addIfNew(
                 kind = HearthKeepsakeKind.FULL_KIT_FRESH,
-                isCrossing = false,
+                isWitnessed = true, // describes this moment, not an older total
                 story = "Character, Guild, Lua, and AH all synced fresh within 24h on $dateText.",
                 observedValue = 4
             )
@@ -1121,9 +1152,9 @@ object HearthCompanion {
 
         val maxStreakDays = computeMaxHearthVisitStreakDays(context.hearthVisitDays, nowMs)
         if (maxStreakDays >= 7) {
-            maybeAdd(
+            addIfNew(
                 kind = HearthKeepsakeKind.HEARTH_STREAK_7D,
-                isCrossing = false,
+                isWitnessed = isOnHearthVisitStreak(context.hearthVisitDays, nowMs, days = 7),
                 story = "Visited the Hearth $maxStreakDays days in a row by $dateText.",
                 observedValue = maxStreakDays
             )

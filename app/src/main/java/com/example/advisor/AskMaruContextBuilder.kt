@@ -299,7 +299,10 @@ object AskMaruContextBuilder {
         if (focusContext?.itemId != null && focusContext.itemId > 0) {
             val focusedId = focusContext.itemId
             val marketSnap = uiState.marketItems[focusedId]
-            val upgradeMatch = uiState.ahUpgradeScan?.allRankedOffers?.firstOrNull { it.item.itemId == focusedId }
+            val upgradeMatch = uiState.ahUpgradeScan?.allRankedOffers?.firstOrNull {
+                it.item.itemId == focusedId &&
+                    it.item.requiredLevel <= (uiState.activeCharacter?.level ?: it.item.requiredLevel)
+            }
             val craftMatch = uiState.craftGoldOpportunities.firstOrNull { it.spec.finishedItemId == focusedId }
             val farmMatch = uiState.farmGoldOpportunities.firstOrNull { it.spec.primaryItemId == focusedId }
             val focusedObj = JSONObject()

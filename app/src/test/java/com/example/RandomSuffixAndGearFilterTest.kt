@@ -259,7 +259,7 @@ class RandomSuffixAndGearFilterTest {
             parsedLegacy?.runnerUpLabel
         )
 
-        // At Lv 53: Req Lv 54 items must be excluded
+        // At Lv 53, Req Lv 54 items are listed as wearable soon, but never in the wear-now shortlist
         val scanLv53 = AuctionUpgradeScan(context).run(
             character = enhancementShaman(level = 53),
             config = SimConfig(leveling = true, bossLevelDelta = 0),
@@ -267,7 +267,18 @@ class RandomSuffixAndGearFilterTest {
             intent = CharacterPlayIntent.AUTO
         )!!
         assertNull(scanLv53.offers.firstOrNull { it.item.itemId == 1022201 })
-        assertNull(scanLv53.unverifiedOffers.firstOrNull { it.item.itemId == 10222 })
+        assertNotNull(scanLv53.allRankedOffers.firstOrNull { it.item.itemId == 1022201 })
+        assertNotNull(scanLv53.unverifiedOffers.firstOrNull { it.item.itemId == 10222 })
+
+        // At Lv 50 they are more than three levels away
+        val scanLv50 = AuctionUpgradeScan(context).run(
+            character = enhancementShaman(level = 50),
+            config = SimConfig(leveling = true, bossLevelDelta = 0),
+            refresh = false,
+            intent = CharacterPlayIntent.AUTO
+        )!!
+        assertNull(scanLv50.allRankedOffers.firstOrNull { it.item.itemId == 1022201 })
+        assertNull(scanLv50.unverifiedOffers.firstOrNull { it.item.itemId == 10222 })
     }
 
     @Test

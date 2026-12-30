@@ -616,9 +616,10 @@ class GuildOneTapAndOfflineSketchbookTest {
         composeRule.onNodeWithTag("guild_prof_holder_enchanting_tali-novice")
             .assertTextContains("Skill unknown", substring = true)
 
-        // Scroll to roster controls -> check unified Refresh specs & professions + result summary + row honesty labels
+        // Scroll to roster controls -> result summary + row honesty labels. This guild is small enough for
+        // "Sync guild" to refresh the profiles too, so it has no second button.
         composeRule.onNodeWithTag("guild_screen_list").performScrollToKey("guild_roster_controls")
-        composeRule.onNodeWithTag("guild_refresh_details_btn").assertTextContains("Refresh specs & professions")
+        composeRule.onAllNodesWithTag("guild_refresh_details_btn").assertCountEquals(0)
         composeRule.onNodeWithTag("guild_profile_refresh_status").assertTextContains("1 profile updated · 1 unavailable.")
 
         composeRule.onNodeWithTag("guild_screen_list").performScrollToKey("kora-heilt")
@@ -1102,7 +1103,7 @@ class GuildOneTapAndOfflineSketchbookTest {
         composeRule.onNodeWithTag("guild_screen_list").performScrollToKey("guild_our_professions")
         composeRule.onNodeWithTag("guild_professions_section").assertIsDisplayed()
         composeRule.onNodeWithTag("guild_screen_list").performScrollToKey("guild_roster_controls")
-        composeRule.onNodeWithTag("guild_refresh_details_btn").assertTextContains("Checking 2 of 4…")
+        composeRule.onNodeWithTag("guild_profile_refresh_status").assertTextContains("Checking 2 of 4…")
         composeRule.waitForIdle()
         captureUiPng("05_guild_refresh_in_progress_360dp.png")
 

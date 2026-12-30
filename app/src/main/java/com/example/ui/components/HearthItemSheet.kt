@@ -154,8 +154,19 @@ internal const val CLASSIC_STATS_NOTE = "Stats from Classic data, may differ in 
 data class EquippedInstanceFacts(
     val slot: GearSlot,
     val equippedItem: EquippedSlotItem?,
-    val isViewingEquippedItem: Boolean = false
+    val isViewingEquippedItem: Boolean = false,
+    /** [equippedItem] is the item from a saved memory, which the character no longer wears. */
+    val isNoLongerWorn: Boolean = false
 )
+
+/** Whether [item] is among [equippedItems]. Rings and trinkets may have moved; another suffix is another item. */
+internal fun isWearing(equippedItems: List<EquippedSlotItem>, item: EquippedSlotItem): Boolean {
+    fun suffixOf(name: String) =
+        com.example.domain.RandomSuffixResolver.splitBaseNameAndSuffix(name)?.second?.lowercase()
+    return item.itemId > 0 && equippedItems.any {
+        it.itemId == item.itemId && suffixOf(it.name) == suffixOf(item.name)
+    }
+}
 
 @Immutable
 data class ItemMarketQuoteFacts(
@@ -1073,7 +1084,9 @@ fun MaruItemDetailSheetContent(
                         } else null,
                         iconSize = 48.dp,
                         itemId = data.baseItem.itemId.takeIf { it > 0 },
-                        iconName = data.equippedInstance?.takeIf { it.isViewingEquippedItem }?.equippedItem?.iconName,
+                        iconName = data.equippedInstance
+                            ?.takeIf { it.isViewingEquippedItem || it.isNoLongerWorn }
+                            ?.equippedItem?.iconName,
                         onItemNameClick = marketItemNameClick
                     )
                 }
@@ -1226,7 +1239,11 @@ fun MaruItemDetailSheetContent(
             // 2. Equipped Instance (character-specific worn slot + enchant)
             data.equippedInstance?.let { instance ->
                 LedgerFactCard(
-                    title = if (instance.isViewingEquippedItem) "Equipped instance" else "Currently equipped (${instance.slot.label})",
+                    title = when {
+                        instance.isViewingEquippedItem -> "Equipped instance"
+                        instance.isNoLongerWorn -> "Worn back then (${instance.slot.label})"
+                        else -> "Currently equipped (${instance.slot.label})"
+                    },
                     subtitle = "Character slot state · separate from base item",
                     modifier = Modifier.testTag("item_sheet_equipped_instance")
                 ) {
@@ -2575,7 +2592,7 @@ private fun RecipeContextCard(
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     if (context.onToggleKnownRecipe != null && !context.activeCharacterName.isNullOrBlank()) {
-                        val isKnown = recipe.spec.finishedItemId in context.knownRecipeIds
+                        val isKnown = recipe.isKnownFromScan || recipe.spec.finishedItemId in context.knownRecipeIds
                         if (isKnown) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
@@ -2588,7 +2605,7 @@ private fun RecipeContextCard(
                                     fontWeight = FontWeight.SemiBold,
                                     modifier = Modifier.testTag("known_by_label_${recipe.spec.finishedItemId}")
                                 )
-                                TextButton(
+                                if (!recipe.isKnownFromScan) TextButton(
                                     onClick = { context.onToggleKnownRecipe.invoke(recipe.spec.finishedItemId, false) },
                                     modifier = Modifier.testTag("undo_known_recipe_btn_${recipe.spec.finishedItemId}")
                                 ) {

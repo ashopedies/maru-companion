@@ -51,6 +51,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.StarBorder
 import androidx.compose.material.icons.filled.WarningAmber
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -88,6 +89,7 @@ import com.example.data.FollowedGuildRecord
 import com.example.data.GuildLedger
 import com.example.data.SavedArmoryProfileRecord
 import com.example.data.parseOfficialForeverArmoryUrl
+import com.example.domain.ForeverCharacter
 import com.example.domain.DataFreshnessPolicy
 import com.example.domain.FreshnessSource
 import com.example.domain.GearSlot
@@ -207,6 +209,39 @@ fun ArmoryScreen(
         } else {
             null
         }
+    }
+
+    var characterPendingDelete by remember { mutableStateOf<ForeverCharacter?>(null) }
+    characterPendingDelete?.let { pending ->
+        AlertDialog(
+            onDismissRequest = { characterPendingDelete = null },
+            title = { Text("Remove ${pending.name}?") },
+            text = {
+                Text(
+                    "This removes the character, its saved Armory profile, its Hearth keepsakes and its " +
+                        "Ask Maru chat from this device. Its Sketchbook memories stay."
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        characterPendingDelete = null
+                        onDeleteCharacter(pending.id)
+                    },
+                    modifier = Modifier.testTag("delete_char_confirm_btn")
+                ) {
+                    Text("Remove", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { characterPendingDelete = null },
+                    modifier = Modifier.testTag("delete_char_cancel_btn")
+                ) {
+                    Text("Cancel")
+                }
+            }
+        )
     }
 
     inspectedEquippedItem?.let { equipped ->
@@ -914,7 +949,7 @@ fun ArmoryScreen(
                                         }
                                     }
                                     IconButton(
-                                        onClick = { onDeleteCharacter(char.id) },
+                                        onClick = { characterPendingDelete = char },
                                         modifier = Modifier.testTag("delete_char_${char.id}")
                                     ) {
                                         Icon(

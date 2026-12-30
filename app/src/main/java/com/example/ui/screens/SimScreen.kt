@@ -165,7 +165,8 @@ fun SimScreen(
     modifier: Modifier = Modifier,
     listState: androidx.compose.foundation.lazy.LazyListState = androidx.compose.foundation.lazy.rememberLazyListState(),
     currentEpochDay: Long? = null,
-    nowMs: Long = System.currentTimeMillis()
+    /** Fixed clock for previews and tests; leave null for the clock that ticks once a minute. */
+    nowMs: Long? = null
 ) {
     val activeChar = uiState.activeCharacter
     val simResult = uiState.simResult
@@ -862,7 +863,7 @@ fun SimScreen(
             currentHit = currentHitPct,
             priceHistory = matchedHistory,
             showPriceHistory = matchedHistory != null,
-            nowMs = nowMs,
+            nowMs = gearClockNowMs,
             playIntent = uiState.activePlayIntent,
             marketSourceId = uiState.marketSourceId
         )
@@ -1118,7 +1119,7 @@ fun SimScreen(
                         val scanSummaryPrefix = when {
                             scan == null -> ""
                             sourceFilter == GearUpgradeSourceFilter.DUNGEONS -> "Drops & quests · "
-                            else -> "AH ${formatRelativeAge(scan.observed, nowMs)} · "
+                            else -> "AH ${formatRelativeAge(scan.observed, gearClockNowMs)} · "
                         }
                         Row(
                             modifier = Modifier
@@ -1503,7 +1504,7 @@ fun SimScreen(
                 marketSourceId = uiState.marketSourceId,
                 scan = scan,
                 summaryShowsScanAge = summaryShowsScanAge,
-                nowMs = nowMs,
+                nowMs = gearClockNowMs,
                 isLiveMarketApi = uiState.isLiveMarketApi,
                 currentHitPct = currentHitPct,
                 isWatched = entry.offer.item.itemId in uiState.watchedItemIds ||
@@ -1591,7 +1592,7 @@ fun SimScreen(
                     scan?.observed,
                     scan?.refreshFailed,
                     summaryShowsScanAge,
-                    nowMs,
+                    gearClockNowMs,
                     uiState.isLiveMarketApi
                 ) {
                     GearUpgradeBrowser.resolveCardMarketAndAgeDiff(
@@ -1600,7 +1601,7 @@ fun SimScreen(
                         marketItem = uiState.marketItems[candidate.item.itemId],
                         summaryScanObservedMs = scan?.observed,
                         summaryShowsScanAge = summaryShowsScanAge,
-                        nowMs = nowMs,
+                        nowMs = gearClockNowMs,
                         isCachedFallback = scan?.refreshFailed == true || !uiState.isLiveMarketApi,
                         isSavedListing = candidate.isStaleListing,
                         formatAge = ::formatRelativeAge

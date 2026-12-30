@@ -485,9 +485,11 @@ internal fun MaruCompanionShell(viewModel: MaruViewModel) {
     )
 
     // Lightweight metadata-only check for linked SavedVariables last-modified timestamps when
-    // opening Settings or Gold (never reads or parses file contents automatically).
+    // opening Settings, Gold or Campfire (never reads or parses file contents automatically).
+    // Coming back to the app is covered by resumeMaruVisit.
     LaunchedEffect(uiState.settingsSheetOpen, uiState.selectedTab, uiState.linkedLuaFiles.size) {
-        if ((uiState.settingsSheetOpen || uiState.selectedTab == MaruTab.MAKE_GOLD) &&
+        val showsLuaAge = uiState.selectedTab == MaruTab.MAKE_GOLD || uiState.selectedTab == MaruTab.CAMPFIRE
+        if ((uiState.settingsSheetOpen || showsLuaAge) &&
             uiState.linkedLuaFiles.isNotEmpty()
         ) {
             viewModel.probeLinkedLuaModifiedTimestamps()
@@ -869,6 +871,12 @@ internal fun MaruCompanionShell(viewModel: MaruViewModel) {
                 } else null
                 val isPaired = currentPairing?.partnerMemberSlug.equals(inspected.member.normalizedSlug, ignoreCase = true)
                 val isSelf = activeChar != null && activeChar.name.equals(inspected.member.name, ignoreCase = true) && activeChar.region == inspected.region
+                val canPair = isPaired || com.example.data.GuildPlanning.canPairWith(
+                    member = inspected.member,
+                    region = inspected.region,
+                    ownedCharacters = uiState.characters,
+                    planningNote = note
+                )
 
                 com.example.ui.components.GuildmateReadOnlySheet(
                     state = inspected,
@@ -890,7 +898,7 @@ internal fun MaruCompanionShell(viewModel: MaruViewModel) {
                             secondaryRole = secondaryRole
                         )
                     },
-                    onTogglePairWithActive = if (resolvedGuildKey != null && activeChar != null && !isSelf) {
+                    onTogglePairWithActive = if (resolvedGuildKey != null && activeChar != null && !isSelf && canPair) {
                         {
                             viewModel.setGuildPairing(
                                 guildKey = resolvedGuildKey,

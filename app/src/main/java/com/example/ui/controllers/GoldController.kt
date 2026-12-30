@@ -107,6 +107,8 @@ internal class GoldController(
     private val uiStateProvider: () -> MaruUiState,
     private val onObserveHeroProfessionsAndBank: (ForeverCharacter, List<CharacterProfessionEntry>, Map<Int, Int>, Long) -> Unit,
     private val onPropagateVerifiedGuildProfessions: (ForeverCharacter, List<CharacterProfessionEntry>, Long, GuildChronicleObservationSource) -> Unit = { _, _, _, _ -> },
+    private val onBeforeProgressChange: () -> Unit = {},
+    private val onAfterProgressChange: () -> Unit = {},
     private val savedVariablesReader: SavedVariablesDocumentReader? = null,
     private val savedVariablesParser: (String) -> SavedVariablesImportResult = SavedVariablesImportRouter::parse,
     private val enableAutoItemIconLookup: Boolean = false,
@@ -806,8 +808,20 @@ internal class GoldController(
         localState.update { it.copy(statusMessage = "Saved professions privately on device.") }
     }
 
-    fun importSavedVariablesLua(rawLua: String, silent: Boolean = false): Result<String> =
-        importParsedSavedVariables(savedVariablesParser(rawLua), silent).first
+    fun importSavedVariablesLua(rawLua: String, silent: Boolean = false): Result<String> {
+        val parsed = savedVariablesParser(rawLua)
+        return watchingProgress { importParsedSavedVariables(parsed, silent).first }
+    }
+
+    /** Lets Maru compare what he knew before and after [change], so he can tell a new milestone from an old one. */
+    private inline fun <T> watchingProgress(change: () -> T): T {
+        onBeforeProgressChange()
+        return try {
+            change()
+        } finally {
+            onAfterProgressChange()
+        }
+    }
 
     private fun importParsedSavedVariables(
         routed: SavedVariablesImportResult,
@@ -1261,6 +1275,7 @@ internal class GoldController(
             return Result.success("Lua sync already in progress.")
         }
         localState.update { it.copy(isSyncingLinkedLuaFiles = true) }
+        onBeforeProgressChange()
         return try {
             val state = uiStateProvider()
             if (marketHistoryWindowFlow.value.first != scopedHistoryKey(state.region, state.ruleset, state.faction)) {
@@ -1408,6 +1423,7 @@ internal class GoldController(
             }
         } finally {
             localState.update { it.copy(isSyncingLinkedLuaFiles = false) }
+            onAfterProgressChange()
         }
     }
 
@@ -1536,16 +1552,18 @@ internal class GoldController(
         } else {
             existing?.knownRecipeIds.orEmpty() - recipeFinishedItemId
         }
-        personalStore.saveProfessionProfile(
-            CharacterProfessionProfile(
-                characterId = characterId,
-                professions = existing?.professions.orEmpty(),
-                knownRecipeIds = nextKnown,
-                ownedMaterials = existing?.ownedMaterials.orEmpty(),
-                scannedRecipes = existing?.scannedRecipes.orEmpty(),
-                presentMaterialIds = existing?.presentMaterialIds.orEmpty()
+        watchingProgress {
+            personalStore.saveProfessionProfile(
+                CharacterProfessionProfile(
+                    characterId = characterId,
+                    professions = existing?.professions.orEmpty(),
+                    knownRecipeIds = nextKnown,
+                    ownedMaterials = existing?.ownedMaterials.orEmpty(),
+                    scannedRecipes = existing?.scannedRecipes.orEmpty(),
+                    presentMaterialIds = existing?.presentMaterialIds.orEmpty()
+                )
             )
-        )
+        }
     }
 
     fun recordMaterialVerdicts(observations: Map<String, MaterialVerdictObservation>) {

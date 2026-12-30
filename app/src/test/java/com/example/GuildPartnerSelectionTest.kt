@@ -8,6 +8,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -529,8 +530,9 @@ class GuildPartnerSelectionTest {
             composeRule.onNodeWithTag("guild_roster_member_$priestSlug").assertTextContains("Paired", substring = true)
 
             // Confirm offline state before bringing connectivity back for the partial refresh
-            composeRule.onNodeWithTag("guild_screen_list").performScrollToKey("guild_roster_controls")
-            composeRule.onNodeWithTag("guild_refresh_details_btn").assertTextContains("Offline · Cached roster")
+            // (a small guild has only the "Sync guild" button in the header)
+            composeRule.onNodeWithTag("guild_screen_list").performScrollToKey("guild_header")
+            composeRule.onNodeWithTag("guild_header_refresh_btn").assertIsNotEnabled()
 
             // =====================================================================
             // SESSION 2 -> PARTIAL ROSTER REFRESH omitting Priest, including Kora
@@ -540,9 +542,9 @@ class GuildPartnerSelectionTest {
             currentNow += 15 * 60_000L
             composeRule.waitForIdle()
 
-            composeRule.onNodeWithTag("guild_refresh_details_btn")
+            composeRule.onNodeWithTag("guild_header_refresh_btn")
                 .assertIsDisplayed()
-                .assertTextContains("Refresh specs & professions")
+                .assertTextContains("Sync guild")
                 .performClick()
             composeRule.waitForIdle()
             composeRule.waitUntil(3_000) {

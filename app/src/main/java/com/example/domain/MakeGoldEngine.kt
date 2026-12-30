@@ -1423,6 +1423,7 @@ object MakeGoldEngine {
                 pctVsAvg = finishedSnap?.pctVsAvg,
                 priceHistoryCopper = finishedSnap?.priceSeries7d?.map { it.priceCopper }.orEmpty(),
                 isRecipeConfirmedKnown = isConfirmedKnown,
+                isKnownFromScan = scannedEntry?.learned == true,
                 thinSupplyWarning = thinSupplyWarning,
                 depositCautionNote = depositCautionNote,
                 cachedFallbackAgeLabel = cachedFallbackAgeLabel,

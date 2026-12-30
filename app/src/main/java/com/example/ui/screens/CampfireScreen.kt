@@ -653,7 +653,8 @@ fun CampfireScreen(
                     nowMs = currentNowMs,
                     allMemories = uiState.sketchbookMemories,
                     campfireMemoryForCharacter = uiState.campfireMemoriesByKey[mem.characterKey]
-                        ?: uiState.campfireMemory
+                        ?: uiState.campfireMemory,
+                    characters = uiState.characters
                 ) to true
             }
             mem != null -> {
@@ -743,6 +744,7 @@ fun CampfireScreen(
         MaruSketchbookSheet(
             memories = uiState.sketchbookMemories,
             activeCharacter = activeHero,
+            characters = uiState.characters,
             marketItems = uiState.marketItems,
             marketPoolLabel = marketFullLabel,
             nowMs = currentNowMs,
@@ -910,8 +912,13 @@ fun CampfireScreen(
 
     val activeFinds = uiState.campfireGearFinds
     val currentFind = activeFinds.getOrNull(uiState.activeCampfireFindIndex)
-    val totalBeforeIgnore = remember(uiState.ahUpgradeScan, uiState.marketItems) {
-        filterCampfireGearFinds(uiState.ahUpgradeScan, emptySet(), uiState.marketItems).size
+    val totalBeforeIgnore = remember(uiState.ahUpgradeScan, uiState.marketItems, uiState.activeCharacter?.level) {
+        filterCampfireGearFinds(
+            uiState.ahUpgradeScan,
+            emptySet(),
+            uiState.marketItems,
+            uiState.activeCharacter?.level
+        ).size
     }
     val scanObservedMs = uiState.ahUpgradeScan?.observed?.takeIf { it > 0L } ?: uiState.marketLastSyncedMs.takeIf { it > 0L }
     val quoteAgeLabel = scanObservedMs?.let { ts ->
@@ -2293,7 +2300,8 @@ private fun resolveArrivalGearSheet(
             nowMs = nowMs,
             allMemories = uiState.sketchbookMemories,
             campfireMemoryForCharacter = uiState.campfireMemoriesByKey[memoryForChange.characterKey]
-                ?: uiState.campfireMemory
+                ?: uiState.campfireMemory,
+            characters = uiState.characters
         )
     }
     if (change == null) return null

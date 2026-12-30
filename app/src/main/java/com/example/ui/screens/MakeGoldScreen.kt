@@ -104,6 +104,7 @@ import com.example.domain.FarmGoldOpportunity
 import com.example.domain.ForeverCatalog
 import com.example.domain.FreshnessSource
 import com.example.ui.components.MaruFreshnessScanButton
+import com.example.ui.components.rememberFreshnessClockMs
 import com.example.domain.MakeGoldEngine
 import com.example.domain.MakeGoldFilterState
 import com.example.domain.MakeGoldSegment
@@ -188,9 +189,7 @@ fun MakeGoldScreen(
     val watchedIds = remember(uiState.watchedItemIds, uiState.marketRadarPrefs.pinnedItemIds) {
         uiState.watchedItemIds + uiState.marketRadarPrefs.pinnedItemIds
     }
-    val nowMs = remember(uiState.marketLastSyncedMs, uiState.activeSyndicatorSnapshot?.syncedAtMs) {
-        System.currentTimeMillis()
-    }
+    val nowMs = rememberFreshnessClockMs()
 
     var craftView by remember(activeChar?.id, activeProfile?.professions) { mutableStateOf(CraftView.BUY) }
     var craftOrder by remember(activeChar?.id, craftView) { mutableStateOf(CraftOrder.GAIN) }
@@ -2049,6 +2048,7 @@ private fun CraftOpportunityCard(
 
                     if (onToggleKnownRecipe != null && !activeCharacterName.isNullOrBlank()) {
                         if (opp.isRecipeConfirmedKnown) {
+                            // A Lua scan would keep showing the recipe as known, so there is nothing to undo.
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -2060,7 +2060,7 @@ private fun CraftOpportunityCard(
                                     fontWeight = FontWeight.SemiBold,
                                     modifier = Modifier.testTag("known_by_label_${opp.spec.finishedItemId}")
                                 )
-                                TextButton(
+                                if (!opp.isKnownFromScan) TextButton(
                                     onClick = { onToggleKnownRecipe(false) },
                                     modifier = Modifier.testTag("undo_known_recipe_btn_${opp.spec.finishedItemId}")
                                 ) {

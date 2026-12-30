@@ -16,6 +16,7 @@ import com.example.data.GuildLedger
 import com.example.data.GuildPlanning
 import com.example.data.HearthCompanion
 import com.example.data.HearthKeepsakeEvalContext
+import com.example.data.HearthKeepsakeKind
 import com.example.data.JournalatorMilestoneScope
 import com.example.data.MarketFetchBundle
 import com.example.data.MarketPriceSource
@@ -87,6 +88,41 @@ internal class CampfireController(
 
     private var quietSyncTokenSeq: Long = 0L
     private var requestNumber: Long = 0L
+
+    // What Maru knew about each character right before the running import or recipe change.
+    private var contextsBeforeChange: Map<String, HearthKeepsakeEvalContext> = emptyMap()
+    private var openChanges = 0
+
+    /** Call right before an import or recipe change, and always pair it with [endProgressChange]. */
+    fun beginProgressChange() {
+        if (openChanges++ > 0) return
+        val personal = personalStore.state.value
+        val ui = uiStateProvider()
+        contextsBeforeChange = ui.characters.associate { it.id to buildKeepsakeEvalContext(it, personal, ui) }
+    }
+
+    /** Saves what Maru just watched happen. Totals that were already reached wait for the next sync. */
+    fun endProgressChange() {
+        if (openChanges == 0 || --openChanges > 0) return
+        val before = contextsBeforeChange
+        contextsBeforeChange = emptyMap()
+        val ui = uiStateProvider()
+        ui.characters.forEach { hero ->
+            val previous = before[hero.id] ?: return@forEach
+            val personal = personalStore.state.value
+            val current = buildKeepsakeEvalContext(hero, personal, ui)
+            if (current == previous) return@forEach
+            val witnessed = HearthCompanion.evaluateCharacterKeepsakes(
+                hero = hero,
+                existingKeepsakes = personal.hearthKeepsakes,
+                nowMs = clockMillis(),
+                context = current,
+                allowGearMilestones = false,
+                previousContext = previous
+            ).filter { it.kind in IMPORT_KEEPSAKES && !it.isBaselineSighting }
+            if (witnessed.isNotEmpty()) personalStore.recordHearthKeepsakes(witnessed)
+        }
+    }
     private val syncJobs = mutableMapOf<String, Job>()
 
     fun pinCampfireGreeting(pin: CampfirePinnedGreeting) {
@@ -281,7 +317,13 @@ internal class CampfireController(
             lastGuildSyncMs = guildSyncMs,
             lastLuaSyncMs = luaSyncMs,
             lastAhSyncMs = ahSyncMs,
-            hearthVisitDays = personal.hearthVisitDays
+            hearthVisitDays = personal.hearthVisitDays,
+            scannedProfessions = profProfile?.scannedRecipes?.keys.orEmpty(),
+            hasLuaHistory = personal.linkedLuaFiles.any { it.lastSyncedAtMs != null } ||
+                personal.syndicatorSnapshots.isNotEmpty() ||
+                personal.journalatorStatsSnapshot != null ||
+                personal.attuneSnapshot != null ||
+                personal.professionProfiles.values.any { it.scannedRecipes.isNotEmpty() }
         )
     }
 
@@ -292,7 +334,8 @@ internal class CampfireController(
         previousEquippedItems: List<EquippedSlotItem>? = null,
         previousProfessionSkills: Map<String, Int>? = null,
         nowMs: Long = clockMillis(),
-        allowGearMilestones: Boolean = true
+        allowGearMilestones: Boolean = true,
+        previousContext: HearthKeepsakeEvalContext? = contextsBeforeChange[hero.id]
     ) {
         val personal = personalStore.state.value
         val evalContext = buildKeepsakeEvalContext(hero, personal, uiStateProvider())
@@ -305,7 +348,8 @@ internal class CampfireController(
             previousProfessionSkills = previousProfessionSkills,
             nowMs = nowMs,
             context = evalContext,
-            allowGearMilestones = allowGearMilestones
+            allowGearMilestones = allowGearMilestones,
+            previousContext = previousContext
         )
         if (evaluated.isNotEmpty()) {
             personalStore.recordHearthKeepsakes(evaluated)
@@ -347,6 +391,7 @@ internal class CampfireController(
             try {
                 val startedAtMs = clockMillis()
                 val startPersonal = personalStore.state.value
+                val contextBeforeSync = buildKeepsakeEvalContext(hero, startPersonal, uiStateProvider())
                 val previous = startPersonal.syncs[key] ?: CampfireSync()
                 val preSyndicator = startPersonal.syndicatorSnapshots[hero.id]
                 val preProf = startPersonal.professionProfiles[hero.id]
@@ -483,7 +528,8 @@ internal class CampfireController(
                                                 hero = fresh,
                                                 professions = p.professions.map { CharacterProfessionEntry(it.name, it.skillPoints) }
                                                     .ifEmpty { personalStore.state.value.professionProfiles[hero.id]?.professions.orEmpty() },
-                                                nowMs = observedTenureMs
+                                                nowMs = observedTenureMs,
+                                                previousContext = contextBeforeSync
                                             )
                                         } else {
                                             val memory = CampfireMemory(fresh, priorGearBaseline, p.fetchedAtEpochMs, p.armoryUrl)
@@ -529,7 +575,8 @@ internal class CampfireController(
                                                 previousLevel = priorGearBaseline.level,
                                                 previousEquippedItems = if (armorySpecSwap) null else priorGearBaseline.equippedItems,
                                                 nowMs = observedTenureMs,
-                                                allowGearMilestones = !armorySpecSwap
+                                                allowGearMilestones = !armorySpecSwap,
+                                                previousContext = contextBeforeSync
                                             )
                                             val baseRecord = nowBaseline ?: CharacterHearthBaseline(
                                                 characterKey = key,
@@ -1061,7 +1108,8 @@ internal class CampfireController(
                     previousLevel = priorGearBaseline?.level,
                     previousEquippedItems = if (armorySpecSwap) null else priorGearBaseline?.equippedItems,
                     nowMs = nowMs,
-                    allowGearMilestones = !armorySpecSwap
+                    allowGearMilestones = !armorySpecSwap,
+                    previousContext = contextBeforeSync
                 )
                 val canEmitQuietSyncToken = !hasNewResult &&
                     armoryOutcome != SyncSourceOutcome.FAILED &&
@@ -1089,6 +1137,9 @@ internal class CampfireController(
         syncJobs[key] = job
     }
 }
+
+/** Milestones an import or a marked recipe can reach outside a Campfire sync. */
+private val IMPORT_KEEPSAKES = setOf(HearthKeepsakeKind.FIRST_LUA_IMPORT, HearthKeepsakeKind.RECIPE_COLLECTOR_10)
 
 internal fun levelGainReaction(levels: Int): String =
     if (levels == 1) "One level higher than last visit." else "$levels levels higher than last visit."

@@ -23,11 +23,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.TrendingDown
 import androidx.compose.material.icons.automirrored.rounded.TrendingUp
+import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
-import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.rounded.NotificationsOff
-import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Radar
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -63,7 +63,7 @@ import kotlin.math.roundToInt
 /**
  * Collapsible Market Radar card showing live Auction House snipe (buy low) and spike (sell high)
  * opportunities relative to rolling 7-day baseline medians, with sensitivity presets,
- * tap-to-inspect, and one-tap pin / 12h snooze controls.
+ * tap-to-inspect, and one-tap watch / 12h snooze controls.
  */
 @Composable
 fun MarketRadarCard(
@@ -295,8 +295,8 @@ private fun MarketRadarAlertRow(
                 )
                 if (alert.isPinned) {
                     Icon(
-                        imageVector = Icons.Rounded.PushPin,
-                        contentDescription = "Pinned on radar",
+                        imageVector = Icons.Filled.Bookmark,
+                        contentDescription = "Watched",
                         tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(13.dp)
                     )
@@ -329,11 +329,11 @@ private fun MarketRadarAlertRow(
             modifier = Modifier.testTag("radar_pin_${alert.itemId}")
         ) {
             Icon(
-                imageVector = if (alert.isPinned) Icons.Rounded.PushPin else Icons.Outlined.PushPin,
+                imageVector = if (alert.isPinned) Icons.Filled.Bookmark else Icons.Filled.BookmarkBorder,
                 contentDescription = if (alert.isPinned) {
-                    "Unpin ${alert.itemName} from radar"
+                    "Stop watching ${alert.itemName}"
                 } else {
-                    "Pin ${alert.itemName} on radar"
+                    "Watch ${alert.itemName}"
                 },
                 tint = if (alert.isPinned) {
                     MaterialTheme.colorScheme.primary

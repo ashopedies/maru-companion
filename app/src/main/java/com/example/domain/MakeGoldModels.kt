@@ -318,6 +318,8 @@ data class CraftGoldOpportunity(
     val cachedFallbackAgeLabel: String? = null,
     val isScannedFromAddon: Boolean = false,
     val isScannedUnlearned: Boolean = false,
+    /** Learned according to a Lua scan, whatever the user marked by hand. */
+    val isKnownFromScan: Boolean = false,
     val usesCachedFallbackPrice: Boolean = false,
     val effectSummary: String? = ConsumableEffectCatalog.summaryFor(spec.finishedItemId, spec.name)
 ) {

@@ -103,6 +103,14 @@ data class GearUpgradePages(
 
 object GearUpgradeBrowser {
 
+    /** How many levels ahead Gear looks for items to wear soon, in both AH and Dungeons. */
+    const val MAX_SOON_LEVELS = 3
+    private const val MAX_CHARACTER_LEVEL = 60
+
+    /** Highest required level Gear > AH lists for a character of [characterLevel]; never above 60. */
+    fun maxListedRequiredLevel(characterLevel: Int): Int =
+        (characterLevel + MAX_SOON_LEVELS).coerceAtMost(MAX_CHARACTER_LEVEL)
+
     fun resolveItemLevel(itemId: Int, fallbackItemLevel: Int): Int =
         fallbackItemLevel.takeIf { it > 0 }
             ?: ForeverCatalog.gearCatalog.firstOrNull { it.itemId == itemId }?.itemLevel?.takeIf { it > 0 }
@@ -376,7 +384,7 @@ object GearUpgradeBrowser {
         character: ForeverCharacter,
         scorer: GearScore,
         currentHit: Double?,
-        maxSoonLevels: Int = 3,
+        maxSoonLevels: Int = MAX_SOON_LEVELS,
         excludeItemIds: Set<Int> = emptySet(),
         catalog: List<CatalogItem> = ForeverCatalog.gearCatalog
     ): List<GearBrowserEntry> {

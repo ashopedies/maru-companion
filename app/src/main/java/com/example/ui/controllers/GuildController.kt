@@ -6,6 +6,7 @@ import com.example.data.ArmoryFetchResult
 import com.example.data.ArmoryGuildSearchResult
 import com.example.data.ArmoryProfessionSnapshot
 import com.example.data.ArmoryProfilePreview
+import com.example.data.CachedGuildMemberProfile
 import com.example.data.ForeverArmoryLinkClient
 import com.example.data.ForeverArmorySearchAndGuildClient
 import com.example.data.GuildCharacterPairing
@@ -419,7 +420,15 @@ internal class GuildController(
         return CampfireGuildSyncResult(attempted = true, failed = guildFailed, changed = guildChanged)
     }
 
-    fun followAndSyncGuild(region: WowRegion, guildSlugOrName: String, fallbackName: String? = null) {
+    fun followAndSyncGuild(region: WowRegion, guildSlugOrName: String, fallbackName: String? = null) =
+        syncGuildRoster(region, guildSlugOrName, fallbackName, refreshSmallGuildProfiles = false)
+
+    private fun syncGuildRoster(
+        region: WowRegion,
+        guildSlugOrName: String,
+        fallbackName: String?,
+        refreshSmallGuildProfiles: Boolean
+    ) {
         val slug = GuildLedger.slugify(guildSlugOrName)
         if (slug.isBlank()) {
             armorySearchAndGuildFlow.update {
@@ -488,6 +497,14 @@ internal class GuildController(
                             "Synced ${updated.name} — $newEventCount update(s)."
                     }
                     localState.update { it.copy(statusMessage = message) }
+                    if (refreshSmallGuildProfiles && GuildPlanning.isSmallGuild(updated.latest)) {
+                        refreshRosterDetails(
+                            guildKey = key,
+                            forceRosterRefresh = false,
+                            profileStaleMs = GuildPlanning.SMALL_GUILD_PROFILE_STALE_MS,
+                            isRosterJustSynced = true
+                        )
+                    }
                 }
                 is GuildFetchResult.Failure -> {
                     val errMsg = if (existing?.hasBaseline == true) {
@@ -507,9 +524,12 @@ internal class GuildController(
         }
     }
 
+    /** The user's "Sync guild" tap: the roster, and in a small guild also the member profiles. */
     fun syncFollowedGuild(guildKey: String) {
         val existing = personalStore.state.value.followedGuilds[guildKey] ?: return
-        followAndSyncGuild(existing.region, existing.slug, existing.name)
+        val isRefreshingProfiles = armorySearchAndGuildFlow.value.guildRefreshByKey[guildKey]?.isRefreshing == true
+        if (isRefreshingProfiles && GuildPlanning.isSmallGuild(existing.latest)) return
+        syncGuildRoster(existing.region, existing.slug, existing.name, refreshSmallGuildProfiles = true)
     }
 
     fun selectManualGuild(guildKey: String?) {
@@ -632,7 +652,9 @@ internal class GuildController(
     fun refreshRosterDetails(
         guildKey: String,
         forceRosterRefresh: Boolean = true,
-        forceAllProfiles: Boolean = false
+        forceAllProfiles: Boolean = false,
+        profileStaleMs: Long = GuildPlanning.PROFILE_STALE_MS,
+        isRosterJustSynced: Boolean = false
     ) {
         val initialPersonal = personalStore.state.value
         var guild = initialPersonal.followedGuilds[guildKey] ?: return
@@ -642,11 +664,13 @@ internal class GuildController(
         val nowAtStart = clockMillis()
         val rosterAge = nowAtStart - (guild.lastCheckedAtEpochMs ?: 0L)
         val latestSnapshot = guild.latest
-        val shouldRefreshRoster = forceRosterRefresh ||
-            latestSnapshot == null ||
-            latestSnapshot.members.isEmpty() ||
-            latestSnapshot.isPartialRoster ||
-            rosterAge >= GuildPlanning.PROFILE_STALE_MS
+        val shouldRefreshRoster = !isRosterJustSynced && (
+            forceRosterRefresh ||
+                latestSnapshot == null ||
+                latestSnapshot.members.isEmpty() ||
+                latestSnapshot.isPartialRoster ||
+                rosterAge >= GuildPlanning.PROFILE_STALE_MS
+            )
 
         armorySearchAndGuildFlow.update { current ->
             val progress = GuildRosterRefreshProgress(
@@ -755,7 +779,8 @@ internal class GuildController(
                 guild = guild,
                 resolvedMembers = resolved,
                 nowMs = clockMillis(),
-                forceAll = forceAllProfiles
+                forceAll = forceAllProfiles,
+                staleAfterMs = profileStaleMs
             )
 
             if (targets.isEmpty()) {
@@ -932,7 +957,18 @@ internal class GuildController(
     ) {
         val memberKey = GuildPlanning.memberKey(region, member.normalizedSlug)
         val personalSnapshot = personalStore.state.value
-        val cachedExisting = personalSnapshot.cachedGuildMemberProfiles[memberKey]
+        val ownHero = uiStateProvider().characters.firstOrNull {
+            GuildPlanning.isOwnedCharacterMatch(member.name, member.normalizedSlug, region, listOf(it))
+        }
+        // Shown, not stored: the user's own saved Armory and Lua data often knows more than the guild cache.
+        fun withOwnData(cached: CachedGuildMemberProfile?): CachedGuildMemberProfile? {
+            if (ownHero == null) return cached
+            val personal = personalStore.state.value
+            val profile = personal.professionProfiles[ownHero.id]
+            val saved = personal.armoryProfileFor(ownHero)
+            return GuildPlanning.ownCharacterProfile(member, region, ownHero, saved, profile, cached)
+        }
+        val cachedExisting = withOwnData(personalSnapshot.cachedGuildMemberProfiles[memberKey])
         val matchedGuildObservedAt = personalSnapshot.followedGuilds.values
             .firstOrNull { g ->
                 g.region == region && (
@@ -956,7 +992,8 @@ internal class GuildController(
                         preview = null,
                         cachedProfile = cachedExisting,
                         errorMessage = null,
-                        profileUnavailableNote = "Blizzard has not published a public Forever Armory profile for ${member.name} yet (no profile link in the guild roster). Showing verified roster details only.",
+                        profileUnavailableNote = "Blizzard has not published a public Forever Armory profile for ${member.name} yet (no profile link in the guild roster). " +
+                            if (ownHero != null) "Showing your own saved data." else "Showing verified roster details only.",
                         rosterObservedAtMs = matchedGuildObservedAt
                     )
                 )
@@ -1018,7 +1055,7 @@ internal class GuildController(
                                 member = updatedMember,
                                 isLoading = false,
                                 preview = result.preview,
-                                cachedProfile = cached,
+                                cachedProfile = withOwnData(cached),
                                 errorMessage = null,
                                 profileUnavailableNote = null
                             )

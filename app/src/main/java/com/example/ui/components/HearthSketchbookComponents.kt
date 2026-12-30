@@ -1400,6 +1400,8 @@ fun MaruSketchbookSheet(
     savedExpandedBundleIds: Set<String>? = null,
     onSavedExpandedBundleIdsChange: ((Set<String>) -> Unit)? = null,
     retiredGear: List<EquipmentTenureRecord> = emptyList(),
+    /** The user's characters with their current gear, to tell worn items from past ones. */
+    characters: List<ForeverCharacter> = emptyList(),
     /** Called each time the shelf is opened; returns what Maru says about it, if anything. */
     onOpenRetirementShelf: () -> String? = { null },
     onDismiss: () -> Unit
@@ -1488,7 +1490,8 @@ fun MaruSketchbookSheet(
                 marketPoolLabel = marketPoolLabel,
                 nowMs = nowMs,
                 allMemories = memories,
-                campfireMemoryForCharacter = campfireMemoriesByKey[mem.characterKey]
+                campfireMemoryForCharacter = campfireMemoriesByKey[mem.characterKey],
+                characters = characters
             )
             if (onInspectGearSketchMemory != null) {
                 onInspectGearSketchMemory(mem, sheetData)
@@ -2120,12 +2123,17 @@ fun buildImmutableSketchComparisonSheetData(
     marketPoolLabel: String,
     nowMs: Long = System.currentTimeMillis(),
     allMemories: List<SketchbookMemoryRecord> = emptyList(),
-    campfireMemoryForCharacter: com.example.data.CampfireMemory? = null
+    campfireMemoryForCharacter: com.example.data.CampfireMemory? = null,
+    characters: List<ForeverCharacter> = emptyList()
 ): MaruItemSheetData {
     val incoming = requireNotNull(sketch.incomingItem) {
         "SketchbookMemoryRecord ${sketch.id} must have an incomingItem for gear comparison"
     }
     val outgoing = sketch.outgoingItem
+    val isWornNow = isWearing(
+        characters.firstOrNull { it.id == sketch.characterId }?.equippedItems.orEmpty(),
+        incoming
+    )
     val marketSnap = marketItems[incoming.itemId]
     val base = HearthItemCatalogIndex.resolveBaseItemFacts(
         itemId = incoming.itemId,
@@ -2206,7 +2214,8 @@ fun buildImmutableSketchComparisonSheetData(
         equippedInstance = EquippedInstanceFacts(
             slot = incoming.slot,
             equippedItem = incoming,
-            isViewingEquippedItem = true
+            isViewingEquippedItem = isWornNow,
+            isNoLongerWorn = !isWornNow
         ),
         marketQuote = null,
         swapComparison = ItemSwapComparison(

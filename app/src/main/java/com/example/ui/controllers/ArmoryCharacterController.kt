@@ -53,6 +53,15 @@ internal class ArmoryCharacterController(
     private val onRefreshInspectedItemHistoryIfOpen: suspend (WowRegion, WowRuleset, WowFaction) -> Unit,
     private val computationContext: CoroutineContext = EmptyCoroutineContext
 ) {
+    private var latestPreviewRequest = 0
+
+    /** An Armory error belongs to the character it was shown for. */
+    private fun LocalWorkspaceState.withoutArmoryErrors() = copy(
+        armoryPreviewError = null,
+        armoryPreviewErrorUrl = null,
+        armoryRefreshError = null
+    )
+
     fun previewArmoryUrl(rawUrl: String) = requestArmoryPreview(rawUrl, null)
 
     fun confirmArmoryMarket(rawUrl: String) {
@@ -61,6 +70,8 @@ internal class ArmoryCharacterController(
     }
 
     private fun requestArmoryPreview(rawUrl: String, confirmed: Pair<WowRuleset, WowFaction>?) {
+        val request = ++latestPreviewRequest
+        val launchedActiveId = uiStateProvider().activeCharacter?.id
         scope.launch {
             localState.update {
                 it.copy(
@@ -94,6 +105,11 @@ internal class ArmoryCharacterController(
                     }
                 }
                 is ArmoryFetchResult.Failure -> {
+                    if (request != latestPreviewRequest) return@launch
+                    if (uiStateProvider().activeCharacter?.id != launchedActiveId) {
+                        localState.update { it.copy(isPreviewingArmoryUrl = false) }
+                        return@launch
+                    }
                     localState.update {
                         it.copy(
                             isPreviewingArmoryUrl = false,
@@ -247,6 +263,11 @@ internal class ArmoryCharacterController(
         val activeChar = uiStateProvider().activeCharacter
         val launchedActiveId = activeChar?.id
         val saved = personalStore.state.value.armoryProfileFor(activeChar) ?: return
+        // A late error must not appear under another character.
+        fun LocalWorkspaceState.withRefreshError(message: String) = copy(
+            isRefreshingSavedArmory = false,
+            armoryRefreshError = if (uiStateProvider().activeCharacter?.id == launchedActiveId) message else armoryRefreshError
+        )
         localState.update {
             it.copy(isRefreshingSavedArmory = true, armoryRefreshError = null)
         }
@@ -269,10 +290,7 @@ internal class ArmoryCharacterController(
                     val incoming = preview.character
                     if (old != null && isPartialEquipmentSnapshot(old, incoming)) {
                         localState.update {
-                            it.copy(
-                                isRefreshingSavedArmory = false,
-                                armoryRefreshError = "Blizzard returned an incomplete equipment snapshot. Kept your previous gear baseline."
-                            )
+                            it.withRefreshError("Blizzard returned an incomplete equipment snapshot. Kept your previous gear baseline.")
                         }
                         return@launch
                     }
@@ -452,20 +470,14 @@ internal class ArmoryCharacterController(
                         }
                     }.onFailure { err ->
                         localState.update {
-                            it.copy(
-                                isRefreshingSavedArmory = false,
-                                armoryRefreshError = err.message ?: "Could not save refreshed profile."
-                            )
+                            it.withRefreshError(err.message ?: "Could not save refreshed profile.")
                         }
                     }
                 }
                 is ArmoryFetchResult.Failure -> {
                     // Preserve previous good snapshot and original lastSuccessfulImportMs untouched.
                     localState.update {
-                        it.copy(
-                            isRefreshingSavedArmory = false,
-                            armoryRefreshError = result.userMessage
-                        )
+                        it.withRefreshError(result.userMessage)
                     }
                 }
             }
@@ -511,7 +523,7 @@ internal class ArmoryCharacterController(
                     activeCharacterId = savedId
                 )
                 localState.update {
-                    it.copy(
+                    it.withoutArmoryErrors().copy(
                         statusMessage = "Saved $cleanName to your local workspace."
                     )
                 }
@@ -554,6 +566,7 @@ internal class ArmoryCharacterController(
             onCharacterMarketChanged(selected)
         }
         localActiveCharOverride.value = characterId
+        if (previousActive?.id != characterId) localState.update { it.withoutArmoryErrors() }
         scope.launch {
             repository.ensureOrUpdatePreferences(
                 region = selected.region,
@@ -586,7 +599,7 @@ internal class ArmoryCharacterController(
                         activeCharacterId = savedId
                     )
                     localState.update {
-                        it.copy(
+                        it.withoutArmoryErrors().copy(
                             statusMessage = "Imported ${character.name} (${character.sourceType.label}) to device."
                         )
                     }
@@ -607,6 +620,7 @@ internal class ArmoryCharacterController(
     }
 
     fun deleteCharacter(characterId: String) {
+        val wasActive = uiStateProvider().activeCharacter?.id == characterId
         scope.launch {
             repository.deleteCharacter(characterId).onSuccess {
                 if (localActiveCharOverride.value == characterId) {
@@ -614,7 +628,10 @@ internal class ArmoryCharacterController(
                 }
                 personalStore.removeArmoryProfile(characterId)
                 personalStore.removeCharacterFromOrder(characterId)
-                localState.update { it.copy(statusMessage = "Removed character from local roster.") }
+                localState.update {
+                    (if (wasActive) it.withoutArmoryErrors() else it)
+                        .copy(statusMessage = "Removed character from local roster.")
+                }
             }.onFailure { err ->
                 localState.update { it.copy(errorBanner = err.message) }
             }

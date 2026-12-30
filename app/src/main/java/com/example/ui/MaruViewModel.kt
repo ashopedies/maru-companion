@@ -246,6 +246,8 @@ class MaruViewModel(
         onPropagateVerifiedGuildProfessions = { hero, entries, observedMs, source ->
             guildController.propagateOwnCharacterProfessions(hero, entries, observedMs, source)
         },
+        onBeforeProgressChange = { beginProgressChangeInternal() },
+        onAfterProgressChange = { endProgressChangeInternal() },
         savedVariablesReader = savedVariablesReader,
         savedVariablesParser = savedVariablesParser,
         enableAutoItemIconLookup = enableAutoItemIconLookup,
@@ -355,6 +357,10 @@ class MaruViewModel(
             goldController.refreshMarketHistoryWindow(region, ruleset, faction)
         }
     )
+
+    private fun beginProgressChangeInternal() = campfireController.beginProgressChange()
+
+    private fun endProgressChangeInternal() = campfireController.endProgressChange()
 
     private fun observeHeroProfessionsAndBankInternal(
         hero: ForeverCharacter,
@@ -997,7 +1003,8 @@ class MaruViewModel(
         val finds = filterCampfireGearFinds(
             scan = effectiveScan,
             ignoredItemIds = state.ignoredFindItemIds,
-            marketItems = state.marketItems
+            marketItems = state.marketItems,
+            characterLevel = activeChar?.level
         )
         val rawIndex = activeChar?.let { scanState.findIndexByCharId[it.id] } ?: 0
         val clampedIndex = if (finds.isEmpty()) 0 else rawIndex.mod(finds.size)
@@ -1287,7 +1294,11 @@ class MaruViewModel(
     fun recordMaruPresentation(shown: com.example.data.MaruPresentationRecord) =
         campfireController.recordMaruPresentation(shown)
 
-    fun resumeMaruVisit() = campfireController.resumeMaruVisit()
+    fun resumeMaruVisit() {
+        campfireController.resumeMaruVisit()
+        // Lua files usually change while the player is in the game. Looks at file dates only.
+        probeLinkedLuaModifiedTimestamps()
+    }
 
     fun pauseMaruVisit() = campfireController.pauseMaruVisit()
 

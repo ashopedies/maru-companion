@@ -719,7 +719,8 @@ class UxPolishEightFixesTest {
 
         composeRule.onNodeWithTag("guild_screen_list").performScrollToNode(hasTestTag("guild_roster_header"))
         composeRule.onNodeWithTag("guild_roster_header").assertTextEquals("Roster and roles")
-        composeRule.onNodeWithTag("guild_refresh_details_btn").assertTextContains("Refresh specs & professions")
+        // Four members: "Sync guild" above refreshes the profiles too, so there is no second button.
+        composeRule.onAllNodesWithTag("guild_refresh_details_btn").assertCountEquals(0)
         composeRule.onNodeWithTag("guild_profile_coverage")
             .assertTextContains("profiles checked", substring = true)
 

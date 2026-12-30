@@ -161,8 +161,7 @@ internal fun GuildmateReadOnlySheetContent(
         )
     }
     val effectiveProfessions = remember(preview?.professions, cached?.professions) {
-        val raw = preview?.professions?.takeIf { it.isNotEmpty() } ?: cached?.professions.orEmpty()
-        raw.map { p ->
+        GuildPlanning.mergeHigherSkills(preview?.professions.orEmpty(), cached?.professions.orEmpty()).map { p ->
             val canon = GuildPlanning.canonicalProfessionName(p.name)
             p.copy(
                 name = canon.ifBlank { p.name },

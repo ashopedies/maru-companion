@@ -159,17 +159,25 @@ internal fun rankAuctionOffers(offers: List<UpgradeCandidateResult>) = offers
 /**
  * Resolves verified, eligible AH gear opportunities for Campfire "Find me something" using the
  * exact same ranking order as Gear, filtered by this character's ignored item IDs.
+ * Gear also lists items for the next few levels; with [characterLevel] only wearable ones remain here.
  */
 fun filterCampfireGearFinds(
     scan: UpgradeScanResult?,
     ignoredItemIds: Set<Int>,
-    marketItems: Map<Int, MarketItemSnapshot> = emptyMap()
+    marketItems: Map<Int, MarketItemSnapshot> = emptyMap(),
+    characterLevel: Int? = null
 ): List<UpgradeCandidateResult> {
     if (scan == null) return emptyList()
     val source = if (scan.allRankedOffers.isNotEmpty()) scan.allRankedOffers else scan.offers
     return rankAllAuctionOffers(source, marketItems, includeUnverified = false)
         .filter { it.item.itemId !in ignoredItemIds }
+        .filter { characterLevel == null || it.item.requiredLevel <= characterLevel }
 }
+
+/** Shortlist for everything that recommends a purchase: only items wearable at [characterLevel]. */
+private fun wearableShortlist(ranked: List<UpgradeCandidateResult>, characterLevel: Int) = ranked
+    .filter { it.item.requiredLevel <= characterLevel }
+    .take(SimEngine.AH_SHORTLIST_SIZE)
 
 /**
  * Evaluates eligible AH BoE gear items from the offline Forever catalog against observed quotes
@@ -200,10 +208,14 @@ fun scoreCatalogAhGearOffers(
         .asSequence()
         .filter { item ->
             item.acquireType == ItemAcquireType.AH_BOE &&
-                item.requiredLevel <= character.level &&
+                item.requiredLevel <= GearUpgradeBrowser.maxListedRequiredLevel(character.level) &&
                 character.wowClass in item.suitableClasses &&
                 (item.factionOnly == null || item.factionOnly == character.faction) &&
-                (item.armorType == null || ClassEquipmentRules.canEquipArmor(character.wowClass, character.level, item.armorType))
+                (item.armorType == null || ClassEquipmentRules.canEquipArmor(
+                    character.wowClass,
+                    maxOf(character.level, item.requiredLevel),
+                    item.armorType
+                ))
         }
         .map { GearUpgradeBrowser.withSuitedHitAndCrit(it, scorer) }
         .forEach { rawItem ->
@@ -339,7 +351,7 @@ fun scoreCatalogAhGearOffers(
         scored = scored,
         positive = rankedAll.size,
         skipReasons = skipReasons,
-        offers = rankedAll.take(SimEngine.AH_SHORTLIST_SIZE),
+        offers = wearableShortlist(rankedAll, character.level),
         refreshFailed = false,
         totalListedEligible = scored + skipReasons.values.sum(),
         profileLabel = scorer.profile.displayName,
@@ -773,9 +785,10 @@ class AuctionUpgradeScan(
                 (1,2,3,5,6,7,8,9,10,11,12,13,14,15,16,17,20,21,22,23,25,26,28)
                 AND (class_mask IS NULL OR class_mask IN (0,-1) OR (class_mask & ?) != 0)
                 AND ((item_class='Weapon' COLLATE NOCASE AND EXISTS (SELECT 1 FROM proficiency p WHERE p.class=? AND p.subclass=i.subclass))
-                OR (item_class='Armor' COLLATE NOCASE AND (i.inventory_type = 28 OR EXISTS (SELECT 1 FROM armor_proficiency a WHERE a.class=? AND a.armor=i.subclass AND a.from_level <= CAST(? AS INTEGER)))))
+                OR (item_class='Armor' COLLATE NOCASE AND (i.inventory_type = 28 OR EXISTS (SELECT 1 FROM armor_proficiency a WHERE a.class=? AND a.armor=i.subclass AND a.from_level <= MAX(CAST(? AS INTEGER), COALESCE(i.required_level, 0))))))
             """.trimIndent()
             val level = character.level.toString()
+            val maxRequiredLevel = GearUpgradeBrowser.maxListedRequiredLevel(character.level).toString()
             val cls = character.wowClass.displayName
             val equipment = character.equippedItems.associateBy { it.slot }
             val saved = matchingScoreProfile(character, profile)
@@ -904,7 +917,7 @@ class AuctionUpgradeScan(
                     }
                 }
                 val classBit = ClassEquipmentRules.classMaskBit(character.wowClass).toString()
-                db.rawQuery(sql, arrayOf(level, classBit, cls, cls, level)).use { c ->
+                db.rawQuery(sql, arrayOf(maxRequiredLevel, classBit, cls, cls, level)).use { c ->
                     fun number(k: String) = c.getDouble(c.getColumnIndexOrThrow(k))
                     fun str(k: String) = c.getString(c.getColumnIndexOrThrow(k)).orEmpty()
                     while (c.moveToNext()) {
@@ -978,12 +991,14 @@ class AuctionUpgradeScan(
                             }
                         } else true
                         val mainHandIsTwoHanded = worn[GearSlot.MAIN_HAND]?.inventory == 17
+                        val requiredLevel = number("required_level").toInt()
+                        val equipCheckLevel = maxOf(character.level, requiredLevel)
                         val canEquipAsOffHandWeapon = weaponType != null &&
-                            ClassEquipmentRules.canEquipOffHand(character.wowClass, character.level, weaponType, mainHandIsTwoHanded)
+                            ClassEquipmentRules.canEquipOffHand(character.wowClass, equipCheckLevel, weaponType, mainHandIsTwoHanded)
                         val equipReason = when {
                             str("required_reputation").isNotBlank() -> "Reputation requirement"
                             inv == 28 && !relicMatchesClass -> "Class relic unsupported for class"
-                            armorType != null && !ClassEquipmentRules.canEquipArmor(character.wowClass, character.level, armorType) ->
+                            armorType != null && !ClassEquipmentRules.canEquipArmor(character.wowClass, equipCheckLevel, armorType) ->
                                 "Armor proficiency requires higher level or different class"
                             weaponType != null && !ClassEquipmentRules.canEquipWeapon(character.wowClass, weaponType) ->
                                 "Weapon proficiency unsupported for class"
@@ -1003,7 +1018,6 @@ class AuctionUpgradeScan(
 
                         val baseKey = resolvedName.trim().lowercase(Locale.ROOT)
                         val itemLevel = number("item_level").toInt()
-                        val requiredLevel = number("required_level").toInt()
                         val itemRarity = ItemRarity.fromRaw(str("quality_name"))
 
                         // Score every live random-suffix variant listing individually with its real AH price
@@ -1404,7 +1418,7 @@ class AuctionUpgradeScan(
                 scored = scored,
                 positive = rankedAll.size,
                 skipReasons = skipped,
-                offers = rankedAll.take(SimEngine.AH_SHORTLIST_SIZE),
+                offers = wearableShortlist(rankedAll, character.level),
                 refreshFailed = snapshot.refreshFailed,
                 totalListedEligible = listedEligible,
                 profileLabel = scorer.profile.displayName,

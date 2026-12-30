@@ -275,6 +275,14 @@ object GuildPlanning {
     const val MAX_PROFILE_REFRESH_BATCH = 60
     const val PROFILE_STALE_MS = 6L * 60L * 60L * 1000L // 6 hours
 
+    /** Guilds up to this size refresh roster and member profiles with a single "Sync guild" tap. */
+    const val SMALL_GUILD_MAX_MEMBERS = 10
+    const val SMALL_GUILD_PROFILE_STALE_MS = 10L * 60L * 1000L // 10 minutes
+
+    fun isSmallGuild(snapshot: GuildSnapshot?): Boolean =
+        snapshot != null && snapshot.members.isNotEmpty() &&
+            maxOf(snapshot.memberCount, snapshot.members.size) <= SMALL_GUILD_MAX_MEMBERS
+
     fun isProfileStale(lastCheckedAtEpochMs: Long?, nowMs: Long): Boolean =
         lastCheckedAtEpochMs == null || lastCheckedAtEpochMs <= 0L || (nowMs - lastCheckedAtEpochMs) >= PROFILE_STALE_MS
 
@@ -317,6 +325,15 @@ object GuildPlanning {
                 (cleanSlug != null && (cleanSlug == ownedSlug || cleanSlug == ownedName))
         }
     }
+
+    /** "Pair with" is for other players; a character the user owns can only be unpaired. */
+    fun canPairWith(
+        member: GuildRosterMemberSnapshot,
+        region: WowRegion,
+        ownedCharacters: List<ForeverCharacter>,
+        planningNote: GuildMemberPlanningNote? = null
+    ): Boolean = planningNote?.owner != GuildMemberOwner.MINE &&
+        !isOwnedCharacterMatch(member.name, member.normalizedSlug, region, ownedCharacters)
 
     /**
      * Strict skill formatting rule:
@@ -514,6 +531,60 @@ object GuildPlanning {
             locale = preview.locale
         )
         return mergeCachedProfile(existing, incoming)
+    }
+
+    /**
+     * What the user already saved about their own [hero] (Armory import, Lua and manual professions),
+     * joined with the [cached] guild profile, fresher source first. For display only: never store it as
+     * a guild profile, because it does not come from one single check.
+     */
+    fun ownCharacterProfile(
+        member: GuildRosterMemberSnapshot,
+        region: WowRegion,
+        hero: ForeverCharacter,
+        saved: SavedArmoryProfileRecord?,
+        professionProfile: CharacterProfessionProfile?,
+        cached: CachedGuildMemberProfile?
+    ): CachedGuildMemberProfile {
+        val ownImportMs = saved?.lastSuccessfulImportMs ?: 0L
+        val cachedCheckMs = cached?.lastCheckedAtEpochMs ?: 0L
+        val ownFirst = cached == null || ownImportMs >= cachedCheckMs
+        val ownTrees = saved?.talentTrees.orEmpty()
+        val cachedTrees = cached?.talentTrees.orEmpty()
+        val talentTrees = if (ownFirst) ownTrees.ifEmpty { cachedTrees } else cachedTrees.ifEmpty { ownTrees }
+        val ownSpec = hero.spec.takeIf { it.isNotBlank() && !it.equals("Unknown", true) }
+        val specState = resolveSpecState(
+            wowClass = hero.wowClass,
+            rawSpec = if (ownFirst) ownSpec ?: cached?.verifiedSpec else cached?.verifiedSpec ?: ownSpec,
+            talentTrees = talentTrees
+        )
+        val ownProfs = saved?.professions.orEmpty()
+        val cachedProfs = cached?.professions.orEmpty()
+        return CachedGuildMemberProfile(
+            memberKey = memberKey(region, member.normalizedSlug),
+            characterSlug = member.normalizedSlug,
+            region = region,
+            name = hero.name,
+            level = reconcileVerifiedLevel(cached?.level, cachedCheckMs, hero.level, ownImportMs),
+            wowClass = hero.wowClass,
+            verifiedSpec = specState.canonicalSpec,
+            isSpecAmbiguous = specState.isAmbiguous,
+            talentsSummary = if (ownFirst) hero.talentsSummary ?: cached?.talentsSummary else cached?.talentsSummary,
+            talentTrees = talentTrees,
+            professions = mergeProfessionsForMember(
+                if (ownFirst) ownProfs.ifEmpty { cachedProfs } else cachedProfs.ifEmpty { ownProfs },
+                professionProfile?.professions.orEmpty()
+            ),
+            blizzardLastUpdatedIso = if (ownFirst) {
+                saved?.blizzardLastUpdatedIso ?: cached?.blizzardLastUpdatedIso
+            } else {
+                cached?.blizzardLastUpdatedIso ?: saved?.blizzardLastUpdatedIso
+            },
+            lastCheckedAtEpochMs = maxOf(ownImportMs, cachedCheckMs),
+            lastObservedBuildOrSkillChangeMs = cached?.lastObservedBuildOrSkillChangeMs,
+            armoryUrl = saved?.armoryUrl?.takeIf { it.isNotBlank() } ?: cached?.armoryUrl ?: member.armoryUrl,
+            locale = saved?.locale ?: cached?.locale ?: "en-us"
+        )
     }
 
     /**
@@ -732,28 +803,43 @@ object GuildPlanning {
     private fun mergeProfessionsForMember(
         armoryProfs: List<ArmoryProfessionSnapshot>,
         manualEntries: List<com.example.domain.CharacterProfessionEntry>
+    ): List<ArmoryProfessionSnapshot> = mergeHigherSkills(
+        armoryProfs,
+        manualEntries.map { entry ->
+            ArmoryProfessionSnapshot(
+                name = entry.name,
+                skillPoints = entry.skillLevel.coerceAtLeast(0),
+                maxSkillPoints = 0, // Manual entry only stores current skill, never invent max
+                isPrimary = !isSecondaryProfession(canonicalProfessionName(entry.name))
+            )
+        }
+    )
+
+    /**
+     * Joins two sources of the same character's professions. Skill never goes down in game, so the higher
+     * one is the newer one. A maximum below that skill is outdated and becomes unknown (0).
+     */
+    fun mergeHigherSkills(
+        first: List<ArmoryProfessionSnapshot>,
+        second: List<ArmoryProfessionSnapshot>
     ): List<ArmoryProfessionSnapshot> {
         val byCanonical = linkedMapOf<String, ArmoryProfessionSnapshot>()
-        armoryProfs.forEach { snap ->
+        (first + second).forEach { snap ->
             val canon = canonicalProfessionName(snap.name)
             if (canon.isBlank()) return@forEach
             val existing = byCanonical[canon]
-            if (existing == null || snap.skillPoints > existing.skillPoints) {
-                byCanonical[canon] = snap.copy(
+            byCanonical[canon] = when {
+                existing == null -> snap.copy(
                     name = canon,
                     isPrimary = !isSecondaryProfession(canon) && snap.isPrimary
                 )
+                snap.skillPoints > existing.skillPoints -> existing.copy(
+                    skillPoints = snap.skillPoints,
+                    maxSkillPoints = maxOf(snap.maxSkillPoints, existing.maxSkillPoints)
+                        .takeIf { it >= snap.skillPoints } ?: 0
+                )
+                else -> existing
             }
-        }
-        manualEntries.forEach { entry ->
-            val canon = canonicalProfessionName(entry.name)
-            if (canon.isBlank() || canon in byCanonical) return@forEach
-            byCanonical[canon] = ArmoryProfessionSnapshot(
-                name = canon,
-                skillPoints = entry.skillLevel.coerceAtLeast(0),
-                maxSkillPoints = 0, // Manual entry only stores current skill, never invent max
-                isPrimary = !isSecondaryProfession(canon)
-            )
         }
         return byCanonical.values.toList()
     }
@@ -853,13 +939,15 @@ object GuildPlanning {
      * Selects a bounded list of guild members whose profiles should be refreshed on demand.
      * Skips members without a public [GuildRosterMemberSnapshot.armoryUrl] and skips fresh
      * own-character profiles or fresh cached guildmate profiles (unless [forceAll] is true).
+     * A profile is fresh until it is [staleAfterMs] old.
      */
     fun selectMembersNeedingProfileRefresh(
         guild: FollowedGuildRecord,
         resolvedMembers: List<ResolvedGuildMember>,
         nowMs: Long,
         forceAll: Boolean = false,
-        maxBatch: Int = MAX_PROFILE_REFRESH_BATCH
+        maxBatch: Int = MAX_PROFILE_REFRESH_BATCH,
+        staleAfterMs: Long = PROFILE_STALE_MS
     ): List<GuildRosterMemberSnapshot> {
         return resolvedMembers
             .asSequence()
@@ -867,7 +955,7 @@ object GuildPlanning {
             .filter { resolved ->
                 if (forceAll) return@filter true
                 val lastChecked = resolved.profileLastCheckedAtEpochMs ?: 0L
-                !resolved.hasProfileData || (nowMs - lastChecked) >= PROFILE_STALE_MS
+                !resolved.hasProfileData || (nowMs - lastChecked) >= staleAfterMs
             }
             .sortedWith(
                 compareBy<ResolvedGuildMember> { it.hasProfileData } // missing profiles first
